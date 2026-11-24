@@ -3114,7 +3114,12 @@
         "attachSearch": "Search profiles…",
         "attachEmpty": "No profiles found",
         "newProfile": "+ Create new cost profile",
-        "removeLabel": "Remove profile"
+        "removeLabel": "Remove profile",
+        "editAmountLabel": "Edit the amount of {name}",
+        "amountInputLabel": "Amount (VAT included)",
+        "saveAmount": "Save",
+        "cancelEdit": "Cancel",
+        "amountInvalid": "Enter a valid amount, for example 12,50."
       }
     },
     "desiCell": {
@@ -3134,6 +3139,10 @@
           "INVALID_DIMENSIONAL_WEIGHT_TOO_SMALL": "Desi must be at least 1.",
           "INVALID_DIMENSIONAL_WEIGHT_TOO_LARGE": "Desi can be at most 999.99."
         }
+      },
+      "clearConfirm": {
+        "title": "Clear the desi?",
+        "confirm": "Clear desi"
       }
     },
     "parentCostCell": {
@@ -3288,7 +3297,7 @@
     },
     "archive": {
       "confirmTitle": "Archive profile",
-      "confirmDescription": "This cost profile will be archived and can no longer be attached to new variants. Past orders are unaffected. You can restore it at any time.",
+      "confirmDescription": "This cost profile will be archived and can no longer be added to new variants. You can restore it later, but an order whose day ended without a cost stays out of profit.",
       "confirm": "Archive",
       "cancel": "Cancel"
     },
@@ -3303,6 +3312,15 @@
           "archivedAt": "Archived"
         }
       }
+    },
+    "editConfirm": {
+      "title": "This cost is used by other products",
+      "description": "Saving changes the cost of every product listed below.",
+      "confirm": "Save for all products"
+    },
+    "detachConfirm": {
+      "title": "Remove the cost from the product?",
+      "confirm": "Remove cost"
     }
   },
   "features": {
@@ -3795,7 +3813,10 @@
       "emptyTitle": "No orders yet today",
       "noResultsTitle": "No results",
       "noResultsDescription": "No product matches the search or filter.",
-      "clearFilters": "Clear filters"
+      "clearFilters": "Clear filters",
+      "costEditAria": "Edit the cost of {product}",
+      "costMissingReadOnly": "No cost",
+      "desiMissingReadOnly": "No desi"
     },
     "orders": {
       "title": "Today's Orders",
@@ -3872,5 +3893,16 @@
       "MISSING_COMMISSION_RATE": "The order's commission rate could not be found.",
       "MISSING_COST": "A product in the order has no cost."
     }
+  },
+  "todayImpact": {
+    "note": "{count, plural, =0 {No order of today is affected.} one {# of today's orders will be recalculated.} other {# of today's orders will be recalculated.}}",
+    "changedOrders": "{count, plural, =0 {No order of today changes.} one {The profit of # of today's orders will be recalculated.} other {The profit of # of today's orders will be recalculated.}}",
+    "uncalculableCost": "{count, plural, one {# of today's orders will be left without a cost. Unless a cost is added before 00:00 it stays out of profit for good.} other {# of today's orders will be left without a cost. Unless a cost is added before 00:00 they stay out of profit for good.}}",
+    "uncalculableDesi": "{count, plural, one {# of today's orders will be left without a desi. Unless a desi is entered before 00:00 it stays out of profit for good.} other {# of today's orders will be left without a desi. Unless a desi is entered before 00:00 they stay out of profit for good.}}",
+    "pastDaysUnchanged": "Orders of earlier days do not change.",
+    "productsHeading": "Other products that use this cost",
+    "moreProducts": "{count, plural, one {and # more product} other {and # more products}}",
+    "loading": "Checking today's orders",
+    "loadError": "The number of affected orders could not be loaded. You can still continue."
   }
 }
