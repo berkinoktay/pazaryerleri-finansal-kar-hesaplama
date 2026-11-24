@@ -1331,6 +1331,24 @@ section "Versioning" for details.
 
 ### Added
 
+- **Today's order impact preview**
+  (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`). A
+  read-only preview of how many of today's orders a cost or desi change reaches: an order's cost
+  and desi are the values in force at the end of its Istanbul business day, so a change made
+  today reaches every order of today. The body is the new `TodayOrderImpactChange` component
+  schema, a union on `kind`: `COST_PROFILE_EDIT` (`profileId`, optional `originVariantId`, the
+  variant the edit starts from), `COST_PROFILE_ARCHIVE` (`profileId`), `COST_DETACH`
+  (`profileIds`, 1 to 100, and `variantIds`, 1 to 500) and `DESI_CLEAR` (`variantIds`, 1 to 500).
+  The response is the new `TodayOrderImpact` component schema: `businessDate` (today's business
+  date, `YYYY-MM-DD`), `changedOrderCount` (today's stored orders of the store, not cancelled,
+  whose profit the change recalculates; buffered orders are not counted),
+  `uncalculableOrderCount` (those of them left without a cost or a desi by the change), and, for
+  `COST_PROFILE_EDIT` only, `linkedProductCount`, `otherProductCount`, `sharedAcrossProducts`
+  (the edit reaches a product other than the origin's; sizes of one product are one product) and
+  `otherProducts` (at most 5 of `{ productId, title, imageUrl }`, ordered by title). Any member
+  with access to the store may call it, VIEWER included. A cost profile outside the store answers
+  404 `COST_PROFILE_NOT_FOUND`, an origin variant outside it 404 `NOT_FOUND`; variant ids outside
+  the store in the list kinds are dropped. Additive.
 - **`openDay` on the orders list response** (`GET /v1/organizations/{orgId}/stores/{storeId}/orders`).
   The list now leaves out the open (today's) business day, and `openDay`, the new
   `OrderListOpenDay` component schema, describes that day: `businessDate` (today's Istanbul
