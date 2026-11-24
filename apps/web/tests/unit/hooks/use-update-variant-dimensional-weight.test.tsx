@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { type ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ProductFacetsResponse } from '@/features/products/api/list-product-facets.api';
 import type {
@@ -166,6 +166,72 @@ describe('useUpdateVariantDimensionalWeight', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     await waitFor(() => expect(client.getQueryState(facetsKey)?.isInvalidated).toBe(true));
+  });
+
+  // The literal pins the live root's value: today's orders on the live page
+  // read the desi, so a desi written on any page refreshes them.
+  it.each([
+    ['a value save', '2.5'],
+    ['a clear', null],
+  ] as const)('a saved desi refreshes live performance (%s)', async (_label, dimensionalWeight) => {
+    server.use(
+      http.patch(PATCH_URL, () =>
+        HttpResponse.json({
+          id: VARIANT_ID,
+          dimensionalWeight: dimensionalWeight ?? '1.20',
+          syncedDimensionalWeight: '1.20',
+          isDimensionalWeightOverridden: dimensionalWeight !== null,
+          isDimensionalWeightMissing: false,
+        }),
+      ),
+    );
+    const client = makeClient();
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useUpdateVariantDimensionalWeight(), {
+      wrapper: wrap(client),
+    });
+    result.current.mutate({
+      orgId: ORG_ID,
+      storeId: STORE_ID,
+      variantId: VARIANT_ID,
+      dimensionalWeight,
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['live-performance'] });
+  });
+
+  it('a failed desi save does not refresh live performance', async () => {
+    server.use(
+      http.patch(PATCH_URL, () =>
+        HttpResponse.json(
+          {
+            type: 'https://api.pazarsync.com/errors/internal',
+            title: 'Internal',
+            status: 500,
+            code: 'INTERNAL_ERROR',
+          },
+          { status: 500 },
+        ),
+      ),
+    );
+    const client = makeClient();
+    const facetsKey = seedFacetsCache(client);
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useUpdateVariantDimensionalWeight(), {
+      wrapper: wrap(client),
+    });
+    result.current.mutate({
+      orgId: ORG_ID,
+      storeId: STORE_ID,
+      variantId: VARIANT_ID,
+      dimensionalWeight: '2.5',
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    // The settle-time invalidation still ran; only the live refresh is held back.
+    await waitFor(() => expect(client.getQueryState(facetsKey)?.isInvalidated).toBe(true));
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['live-performance'] });
   });
 
   it('optimistically clears the missing flag when a desi is entered', async () => {

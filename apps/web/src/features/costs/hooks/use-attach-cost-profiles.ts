@@ -2,6 +2,8 @@
 
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
+import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+
 import {
   attachCostProfiles,
   type AttachCostProfilesArgs,
@@ -39,6 +41,8 @@ interface MutationContext {
  *   - On error, snapshots are restored.
  *   - On settled, the per-variant cache and the products list are invalidated
  *     so badges/aggregate values reconcile with server state.
+ *   - On success only, the live performance root is refreshed: today's orders
+ *     gain the cost (refreshLivePerformance).
  *
  * No custom onError toast — the global QueryProvider pipeline handles toasting.
  *
@@ -74,7 +78,10 @@ export function useAttachCostProfiles(options?: {
       }
       return { snapshots };
     },
-    onSuccess: () => options?.onSuccess?.(),
+    onSuccess: () => {
+      refreshLivePerformance(queryClient);
+      options?.onSuccess?.();
+    },
     onError: (_err, _variables, context) => {
       if (context === undefined) return;
       for (const [key, value] of context.snapshots) {

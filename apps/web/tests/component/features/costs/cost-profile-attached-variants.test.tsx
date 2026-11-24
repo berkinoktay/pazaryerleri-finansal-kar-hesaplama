@@ -1,4 +1,4 @@
-import { NextIntlClientProvider } from 'next-intl';
+import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import * as React from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
@@ -26,7 +26,7 @@ import type { AttachedVariant } from '@/features/costs/types/cost-profile.types'
 
 import { FORMATS } from '../../../../src/i18n/formats';
 import trMessages from '../../../../messages/tr.json';
-import { render, screen, waitFor, createTestQueryClient } from '../../../helpers/render';
+import { render, screen, waitFor, within, createTestQueryClient } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
 function Wrapper({ children }: { children: React.ReactNode }) {
@@ -51,7 +51,26 @@ function renderWithIntl(ui: React.ReactElement) {
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
+const STORE_ID = '00000000-0000-0000-0000-0000000000a1';
 const PROFILE_ID = 'profile-uuid-0001';
+
+const DETACH_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profile-attachments/detach`;
+const IMPACT_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/today-order-impact`;
+
+// Expected copy comes from the catalog so these tests stay ASCII.
+const tDetach = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.detachConfirm',
+});
+const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tAttached = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.detail.attachedVariants',
+});
+const DETACH_SKU_001 = tAttached('detachLabel', { stockCode: 'SKU-001' });
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -79,6 +98,46 @@ const VARIANT_2: AttachedVariant = {
   attachedBy: 'user-abc',
 };
 
+function countDetaches(): () => number {
+  let calls = 0;
+  server.use(
+    http.post(DETACH_URL, () => {
+      calls += 1;
+      return HttpResponse.json({ detached: 1 });
+    }),
+  );
+  return () => calls;
+}
+
+// Removing the profile leaves three of today's orders without a cost.
+function serveBareImpact(): void {
+  server.use(
+    http.post(IMPACT_URL, () =>
+      HttpResponse.json({
+        businessDate: '2026-01-01',
+        changedOrderCount: 3,
+        uncalculableOrderCount: 3,
+        linkedProductCount: 0,
+        otherProductCount: 0,
+        sharedAcrossProducts: false,
+        otherProducts: [],
+      }),
+    ),
+  );
+}
+
+function renderOneVariant() {
+  return renderWithIntl(
+    <CostProfileAttachedVariants
+      orgId={ORG_ID}
+      storeId={STORE_ID}
+      profileId={PROFILE_ID}
+      variants={[VARIANT_1]}
+      isLoading={false}
+    />,
+  );
+}
+
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('CostProfileAttachedVariants', () => {
@@ -86,6 +145,7 @@ describe('CostProfileAttachedVariants', () => {
     renderWithIntl(
       <CostProfileAttachedVariants
         orgId={ORG_ID}
+        storeId={STORE_ID}
         profileId={PROFILE_ID}
         variants={[]}
         isLoading={false}
@@ -98,6 +158,7 @@ describe('CostProfileAttachedVariants', () => {
     renderWithIntl(
       <CostProfileAttachedVariants
         orgId={ORG_ID}
+        storeId={STORE_ID}
         profileId={PROFILE_ID}
         variants={[]}
         isLoading={true}
@@ -110,6 +171,7 @@ describe('CostProfileAttachedVariants', () => {
     renderWithIntl(
       <CostProfileAttachedVariants
         orgId={ORG_ID}
+        storeId={STORE_ID}
         profileId={PROFILE_ID}
         variants={[VARIANT_1, VARIANT_2]}
         isLoading={false}
@@ -125,6 +187,7 @@ describe('CostProfileAttachedVariants', () => {
     renderWithIntl(
       <CostProfileAttachedVariants
         orgId={ORG_ID}
+        storeId={STORE_ID}
         profileId={PROFILE_ID}
         variants={[VARIANT_1, VARIANT_2]}
         isLoading={false}
@@ -151,6 +214,7 @@ describe('CostProfileAttachedVariants', () => {
     const { user } = renderWithIntl(
       <CostProfileAttachedVariants
         orgId={ORG_ID}
+        storeId={STORE_ID}
         profileId={PROFILE_ID}
         variants={[VARIANT_1]}
         isLoading={false}
@@ -165,5 +229,45 @@ describe('CostProfileAttachedVariants', () => {
         variantIds: ['variant-1'],
       });
     });
+  });
+
+  it("detaching a variant whose today's orders lose their only cost asks first", async () => {
+    const detachCalls = countDetaches();
+    serveBareImpact();
+    const { user } = renderOneVariant();
+
+    await user.click(screen.getByRole('button', { name: DETACH_SKU_001 }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(tDetach('title'))).toBeInTheDocument();
+    expect(within(dialog).getByText(tImpact('uncalculableCost', { count: 3 }))).toBeInTheDocument();
+    expect(detachCalls()).toBe(0);
+
+    await user.click(within(dialog).getByRole('button', { name: tDetach('confirm') }));
+    await waitFor(() => expect(detachCalls()).toBe(1));
+  });
+
+  it('cancel sends no detach request', async () => {
+    const detachCalls = countDetaches();
+    serveBareImpact();
+    const { user } = renderOneVariant();
+
+    await user.click(screen.getByRole('button', { name: DETACH_SKU_001 }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(detachCalls()).toBe(0);
+  });
+
+  it('detaches at once when no order becomes not calculable', async () => {
+    // The default impact handler answers zero: nothing to ask about.
+    const detachCalls = countDetaches();
+    const { user } = renderOneVariant();
+
+    await user.click(screen.getByRole('button', { name: DETACH_SKU_001 }));
+
+    await waitFor(() => expect(detachCalls()).toBe(1));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });

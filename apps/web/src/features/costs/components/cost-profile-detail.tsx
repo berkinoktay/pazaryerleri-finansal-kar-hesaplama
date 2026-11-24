@@ -4,16 +4,17 @@ import { ArrowLeft01Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
-import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { PageHeader } from '@/components/patterns/page-header';
 import { PageSkeleton } from '@/components/patterns/page-skeleton';
 import { TimeAgo } from '@/components/patterns/time-ago';
+import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Link } from '@/i18n/navigation';
+import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 import { useCostProfile } from '../hooks/use-cost-profile';
@@ -66,7 +67,6 @@ export function CostProfileDetail({
   const tCommon = useTranslations('common');
 
   // ─── State ─────────────────────────────────────────────────────────────
-  const [archiveConfirmOpen, setArchiveConfirmOpen] = React.useState(false);
   const [activeTab, setActiveTab] = React.useState<TabValue>(TAB_DETAIL);
 
   // ─── Queries ────────────────────────────────────────────────────────────
@@ -88,19 +88,22 @@ export function CostProfileDetail({
   const archive = useArchiveCostProfile();
   const restore = useRestoreCostProfile();
   const update = useUpdateCostProfile();
+  // Profiles are store-scoped: the preview reads the profile's own store. The
+  // empty fallback is never sent: the archive button renders only once the
+  // profile has loaded, and handleArchiveClick guards it.
+  const archiveGate = useTodayImpactGate({ orgId, storeId: profile?.storeId ?? '' });
+  const archiveGateBusy = archiveGate.isChecking || archiveGate.pending !== null;
 
-  function handleArchiveConfirm() {
-    return new Promise<void>((resolve, reject) => {
-      archive.mutate(
-        { orgId, profileId },
-        {
-          onSuccess: () => {
-            setArchiveConfirmOpen(false);
-            resolve();
-          },
-          onError: reject,
-        },
-      );
+  // ALWAYS: the dialog opens at once and the archive runs only from its confirm,
+  // so `run` never runs the action itself and cannot reject.
+  function handleArchiveClick() {
+    if (profile === undefined || archiveGateBusy) return;
+    void archiveGate.run({
+      change: { kind: 'COST_PROFILE_ARCHIVE', profileId },
+      policy: 'ALWAYS',
+      action: async () => {
+        await archive.mutateAsync({ orgId, profileId });
+      },
     });
   }
 
@@ -170,8 +173,8 @@ export function CostProfileDetail({
       <Button
         variant="outline"
         size="sm"
-        onClick={() => setArchiveConfirmOpen(true)}
-        disabled={archive.isPending}
+        onClick={handleArchiveClick}
+        disabled={archive.isPending || archiveGateBusy}
         className="text-warning hover:text-warning hover:border-warning/40"
       >
         {tDetail('actions.archive')}
@@ -279,6 +282,7 @@ export function CostProfileDetail({
             <CardContent>
               <CostProfileAttachedVariants
                 orgId={orgId}
+                storeId={profile?.storeId ?? ''}
                 profileId={profileId}
                 variants={variants}
                 isLoading={variantsLoading}
@@ -288,17 +292,13 @@ export function CostProfileDetail({
         </TabsContent>
       </Tabs>
 
-      {/* Archive confirmation dialog */}
-      <ConfirmDialog
-        open={archiveConfirmOpen}
-        onOpenChange={setArchiveConfirmOpen}
+      {/* Archive confirmation dialog: how many of today's orders lose this cost */}
+      <TodayImpactConfirm
+        gate={archiveGate}
         title={tDetail('archiveConfirm.title')}
         description={tDetail('archiveConfirm.description')}
         tone="default"
         confirmLabel={tDetail('archiveConfirm.confirm')}
-        cancelLabel={tDetail('archiveConfirm.cancel')}
-        onConfirm={handleArchiveConfirm}
-        loading={archive.isPending}
       />
     </div>
   );

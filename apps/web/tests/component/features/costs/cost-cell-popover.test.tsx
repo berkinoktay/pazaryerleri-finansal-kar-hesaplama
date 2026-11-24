@@ -1,14 +1,22 @@
+import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CostCellPopover } from '@/features/costs/components/cost-cell-popover';
 
 import trMessages from '../../../../messages/tr.json';
-import { render, screen, waitFor } from '../../../helpers/render';
+import { render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
 // Turkish copy comes from the catalog so the new tests stay ASCII.
 const removeLabel = (name: string): string =>
   trMessages.products.costCell.popover.removeLabel.replace('{name}', name);
+const tDetach = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.detachConfirm',
+});
+const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -74,6 +82,44 @@ const allProfilesResponse = {
   ],
   meta: { nextCursor: null, hasMore: false },
 };
+
+const IMPACT_URL = `${TEST_API_BASE}/v1/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/today-order-impact`;
+
+// Serves the attached and store profiles, and counts detach requests.
+function serveProfilesCountingDetaches(): { detachCalls: () => number } {
+  let detachCalls = 0;
+  server.use(
+    http.get(
+      `${TEST_API_BASE}/v1/organizations/${ORG_ID}/variants/${VARIANT_ID}/cost-profiles`,
+      () => HttpResponse.json(attachedProfilesResponse),
+    ),
+    http.get(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`, () =>
+      HttpResponse.json(allProfilesResponse),
+    ),
+    http.post(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profile-attachments/detach`, () => {
+      detachCalls += 1;
+      return HttpResponse.json({ detached: 1 });
+    }),
+  );
+  return { detachCalls: () => detachCalls };
+}
+
+// Removing the only cost leaves two of today's orders without one.
+function serveBareImpact(): void {
+  server.use(
+    http.post(IMPACT_URL, () =>
+      HttpResponse.json({
+        businessDate: '2026-01-01',
+        changedOrderCount: 2,
+        uncalculableOrderCount: 2,
+        linkedProductCount: 0,
+        otherProductCount: 0,
+        sharedAcrossProducts: false,
+        otherProducts: [],
+      }),
+    ),
+  );
+}
 
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
@@ -343,5 +389,63 @@ describe('CostCellPopover', () => {
 
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(detachCalls).toBe(1);
+  });
+
+  it('detaching the last cost of a product with orders today asks first', async () => {
+    const { detachCalls } = serveProfilesCountingDetaches();
+    serveBareImpact();
+    const { user } = render(
+      <CostCellPopover orgId={ORG_ID} variantId={VARIANT_ID} storeId={STORE_ID}>
+        <button type="button">Open</button>
+      </CostCellPopover>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(await screen.findByRole('button', { name: removeLabel('COGS Profil') }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(tDetach('title'))).toBeInTheDocument();
+    expect(within(dialog).getByText(tImpact('uncalculableCost', { count: 2 }))).toBeInTheDocument();
+    expect(detachCalls()).toBe(0);
+    // The dialog replaces the popover.
+    expect(screen.queryByRole('button', { name: removeLabel('COGS Profil') })).toBeNull();
+
+    await user.click(within(dialog).getByRole('button', { name: tDetach('confirm') }));
+    await waitFor(() => expect(detachCalls()).toBe(1));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('cancel sends no detach request', async () => {
+    const { detachCalls } = serveProfilesCountingDetaches();
+    serveBareImpact();
+    const { user } = render(
+      <CostCellPopover orgId={ORG_ID} variantId={VARIANT_ID} storeId={STORE_ID}>
+        <button type="button">Open</button>
+      </CostCellPopover>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(await screen.findByRole('button', { name: removeLabel('COGS Profil') }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(detachCalls()).toBe(0);
+  });
+
+  it('detaches at once when no order becomes not calculable', async () => {
+    // The default impact handler answers zero: nothing to ask about.
+    const { detachCalls } = serveProfilesCountingDetaches();
+    const { user } = render(
+      <CostCellPopover orgId={ORG_ID} variantId={VARIANT_ID} storeId={STORE_ID}>
+        <button type="button">Open</button>
+      </CostCellPopover>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(await screen.findByRole('button', { name: removeLabel('COGS Profil') }));
+
+    await waitFor(() => expect(detachCalls()).toBe(1));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });

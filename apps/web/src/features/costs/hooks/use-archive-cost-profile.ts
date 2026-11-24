@@ -2,6 +2,8 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
+import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+
 import { archiveCostProfile } from '../api/archive-cost-profile.api';
 import type { CostProfile } from '../types/cost-profile.types';
 
@@ -19,6 +21,7 @@ interface ArchiveArgs {
  *   - profile(id) — archivedAt is now set
  *   - profiles() — archived profiles are filtered from the default list view
  *   - All variantAttachments — archived profiles are excluded from popover combobox
+ *   - live performance root: today's orders lose this cost (refreshLivePerformance)
  *
  * No custom onError — the global QueryProvider error pipeline handles toasting.
  */
@@ -36,6 +39,7 @@ export function useArchiveCostProfile() {
       // and the missing-cost banner change with it.
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       void queryClient.invalidateQueries({ queryKey: costsKeys.missingCostStats(variables.orgId) });
+      refreshLivePerformance(queryClient);
     },
   });
 }

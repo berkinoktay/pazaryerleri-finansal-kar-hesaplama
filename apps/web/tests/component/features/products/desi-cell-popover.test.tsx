@@ -1,3 +1,4 @@
+import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { VariantSummary } from '@/features/products/api/list-products.api';
@@ -10,7 +11,7 @@ import {
 import trMessages from '../../../../messages/tr.json';
 import { http, HttpResponse, server } from '../../../helpers/msw';
 import { MISSING_DESI_FIELDS, makeVariantSummary } from '../../../helpers/product-fixtures';
-import { render, screen, waitFor } from '../../../helpers/render';
+import { render, screen, waitFor, within } from '../../../helpers/render';
 
 // Turkish copy comes from the catalog so this file stays ASCII.
 const desiCell = trMessages.products.desiCell;
@@ -21,6 +22,41 @@ const ORG_ID = '00000000-0000-0000-0000-000000000001';
 const STORE_ID = '00000000-0000-0000-0000-000000000002';
 const VARIANT_ID = '00000000-0000-0000-0000-0000000000a1';
 const PATCH_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/stores/${STORE_ID}/products/variants/${VARIANT_ID}/dimensional-weight`;
+const IMPACT_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/today-order-impact`;
+
+const tClear = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.desiCell.clearConfirm',
+});
+const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+
+// A seller desi over no Trendyol desi: clearing it leaves the variant without one.
+const OVERRIDE_WITHOUT_SYNCED = makeVariantSummary({
+  id: VARIANT_ID,
+  dimensionalWeight: '5.00',
+  syncedDimensionalWeight: null,
+  isDimensionalWeightOverridden: true,
+  isDimensionalWeightMissing: false,
+});
+
+// Clearing the desi leaves one of today's orders without a desi.
+function serveBareDesiImpact(): void {
+  server.use(
+    http.post(IMPACT_URL, () =>
+      HttpResponse.json({
+        businessDate: '2026-01-01',
+        changedOrderCount: 1,
+        uncalculableOrderCount: 1,
+        linkedProductCount: 0,
+        otherProductCount: 0,
+        sharedAcrossProducts: false,
+        otherProducts: [],
+      }),
+    ),
+  );
+}
 
 const MISSING_VARIANT = makeVariantSummary({ id: VARIANT_ID, ...MISSING_DESI_FIELDS });
 
@@ -359,5 +395,135 @@ describe('DesiCellPopover', () => {
 
     await waitFor(() => expect(bodies).toEqual([{ dimensionalWeight: '2' }]));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  });
+
+  it("resetting a seller desi asks first when today's orders would lose their desi", async () => {
+    const bodies = capturePatches();
+    serveBareDesiImpact();
+    const { user } = renderPopover(OVERRIDE_WITHOUT_SYNCED);
+    await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
+    await user.click(screen.getByRole('button', { name: popover.reset }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(tClear('title'))).toBeInTheDocument();
+    expect(within(dialog).getByText(tImpact('uncalculableDesi', { count: 1 }))).toBeInTheDocument();
+    expect(bodies).toEqual([]);
+    // The dialog replaces the popover.
+    expect(screen.queryByLabelText(popover.title)).toBeNull();
+
+    await user.click(within(dialog).getByRole('button', { name: tClear('confirm') }));
+    await waitFor(() => expect(bodies).toEqual([{ dimensionalWeight: null }]));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('saving an empty input asks first', async () => {
+    const bodies = capturePatches();
+    serveBareDesiImpact();
+    const { user } = renderPopover(OVERRIDE_WITHOUT_SYNCED);
+    await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
+    await user.clear(screen.getByLabelText(popover.title));
+    await user.click(screen.getByRole('button', { name: popover.save }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(tImpact('uncalculableDesi', { count: 1 }))).toBeInTheDocument();
+    expect(bodies).toEqual([]);
+
+    await user.click(within(dialog).getByRole('button', { name: tClear('confirm') }));
+    await waitFor(() => expect(bodies).toEqual([{ dimensionalWeight: null }]));
+  });
+
+  it('cancel sends no request', async () => {
+    const bodies = capturePatches();
+    serveBareDesiImpact();
+    const { user } = renderPopover(OVERRIDE_WITHOUT_SYNCED);
+    await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
+    await user.click(screen.getByRole('button', { name: popover.reset }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(bodies).toEqual([]);
+  });
+
+  it('cancelling the popover while the preview loads clears nothing', async () => {
+    // The preview is held, then answers "nothing to ask": without the cancel the
+    // reset would go through once it lands.
+    let releasePreview = (): void => {};
+    const previewHeld = new Promise<void>((resolve) => {
+      releasePreview = resolve;
+    });
+    let previewCalls = 0;
+    server.use(
+      http.post(IMPACT_URL, async () => {
+        previewCalls += 1;
+        await previewHeld;
+        return HttpResponse.json({
+          businessDate: '2026-01-01',
+          changedOrderCount: 1,
+          uncalculableOrderCount: 0,
+          linkedProductCount: 0,
+          otherProductCount: 0,
+          sharedAcrossProducts: false,
+          otherProducts: [],
+        });
+      }),
+    );
+    const bodies = capturePatches();
+    const { user } = renderPopover(OVERRIDDEN_VARIANT);
+    await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
+    await user.click(screen.getByRole('button', { name: popover.reset }));
+    await waitFor(() => expect(previewCalls).toBe(1));
+
+    try {
+      await user.click(screen.getByRole('button', { name: popover.cancel }));
+      await waitFor(() => expect(screen.queryByLabelText(popover.title)).toBeNull());
+    } finally {
+      releasePreview();
+    }
+
+    // Give the released preview time to land; nothing is written.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(bodies).toEqual([]);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('resets at once when Trendyol has a desi', async () => {
+    // The default impact handler answers zero: Trendyol's desi takes over.
+    const bodies = capturePatches();
+    const { user } = renderPopover(OVERRIDDEN_VARIANT);
+    await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
+    await user.click(screen.getByRole('button', { name: popover.reset }));
+
+    await waitFor(() => expect(bodies).toEqual([{ dimensionalWeight: null }]));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('saving a value never asks', async () => {
+    const bodies = capturePatches();
+    let previewCalls = 0;
+    server.use(
+      http.post(IMPACT_URL, () => {
+        previewCalls += 1;
+        return HttpResponse.json({
+          businessDate: '2026-01-01',
+          changedOrderCount: 1,
+          uncalculableOrderCount: 1,
+          linkedProductCount: 0,
+          otherProductCount: 0,
+          sharedAcrossProducts: false,
+          otherProducts: [],
+        });
+      }),
+    );
+    const { user } = renderPopover(OVERRIDE_WITHOUT_SYNCED);
+    await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
+    await user.clear(screen.getByLabelText(popover.title));
+    await user.type(screen.getByLabelText(popover.title), '2');
+    await user.click(screen.getByRole('button', { name: popover.save }));
+
+    await waitFor(() => expect(bodies).toEqual([{ dimensionalWeight: '2' }]));
+    expect(previewCalls).toBe(0);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });

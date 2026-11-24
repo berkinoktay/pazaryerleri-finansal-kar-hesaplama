@@ -291,6 +291,91 @@ describe('useTodayImpactGate', () => {
     expect(action).not.toHaveBeenCalled();
   });
 
+  it('isChecking is true while the preview is in flight', async () => {
+    const release = deferred();
+    server.use(
+      http.post(PATH, async () => {
+        await release.promise;
+        return HttpResponse.json(ZERO_IMPACT);
+      }),
+    );
+    const action = vi.fn<() => void>();
+    const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
+
+    let running: Promise<void> = Promise.resolve();
+    act(() => {
+      running = result.current.run({ change: DETACH_CHANGE, policy: 'WHEN_UNCALCULABLE', action });
+    });
+
+    await waitFor(() => expect(result.current.isChecking).toBe(true));
+    expect(result.current.pending).toBeNull();
+    expect(action).not.toHaveBeenCalled();
+
+    release.resolve();
+    await act(async () => {
+      await running;
+    });
+
+    expect(result.current.isChecking).toBe(false);
+    expect(action).toHaveBeenCalledOnce();
+  });
+
+  it('cancel while the preview is in flight drops the action', async () => {
+    const release = deferred();
+    server.use(
+      http.post(PATH, async () => {
+        await release.promise;
+        return HttpResponse.json(ZERO_IMPACT);
+      }),
+    );
+    const action = vi.fn<() => void>();
+    const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
+
+    let running: Promise<void> = Promise.resolve();
+    act(() => {
+      running = result.current.run({ change: DETACH_CHANGE, policy: 'WHEN_UNCALCULABLE', action });
+    });
+    await waitFor(() => expect(result.current.isChecking).toBe(true));
+
+    act(() => {
+      result.current.cancel();
+    });
+    release.resolve();
+    await act(async () => {
+      await running;
+    });
+
+    expect(action).not.toHaveBeenCalled();
+    expect(result.current.pending).toBeNull();
+  });
+
+  it('unmounting while the preview is in flight drops the action', async () => {
+    const release = deferred();
+    server.use(
+      http.post(PATH, async () => {
+        await release.promise;
+        return HttpResponse.json(ZERO_IMPACT);
+      }),
+    );
+    const action = vi.fn<() => void>();
+    const { result, unmount } = renderHook(() => useTodayImpactGate(SCOPE), {
+      wrapper: makeWrapper(),
+    });
+
+    let running: Promise<void> = Promise.resolve();
+    act(() => {
+      running = result.current.run({ change: DETACH_CHANGE, policy: 'WHEN_UNCALCULABLE', action });
+    });
+    await waitFor(() => expect(result.current.isChecking).toBe(true));
+
+    // The form that started the run closes (a bulk desi form inside a dialog).
+    unmount();
+    release.resolve();
+    await running;
+
+    expect(action).not.toHaveBeenCalled();
+  });
+
   it('keeps the dialog open when the action rejects', async () => {
     serveImpact(BARE_IMPACT);
     const action = vi.fn<() => Promise<void>>().mockRejectedValue(new Error('write failed'));

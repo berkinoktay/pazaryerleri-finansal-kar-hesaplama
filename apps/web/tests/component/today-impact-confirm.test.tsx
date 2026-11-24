@@ -296,4 +296,12 @@ describe('<TodayImpactNote>', () => {
     );
     expect(failed.container).toBeEmptyDOMElement();
   });
+
+  it('the note shows the zero line when no order of today is affected', async () => {
+    serveImpact(impact({ changedOrderCount: 0 }));
+    render(<TodayImpactNote orgId={ORG} storeId={STORE} change={EDIT_CHANGE} />);
+
+    // A zero count is information, not an absence: the =0 line is shown.
+    expect(await screen.findByText(tImpact('note', { count: 0 }))).toBeInTheDocument();
+  });
 });

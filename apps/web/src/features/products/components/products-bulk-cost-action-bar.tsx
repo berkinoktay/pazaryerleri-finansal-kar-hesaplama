@@ -10,6 +10,7 @@ import { formatCurrency } from '@pazarsync/utils';
 import { BulkActionBar } from '@/components/patterns/bulk-action-bar';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Combobox, type ComboboxOption } from '@/components/patterns/combobox';
+import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { CostProfileTypeBadge } from '@/features/costs/components/cost-profile-type-badge';
 import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-profiles';
@@ -17,6 +18,7 @@ import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-pr
 import { useReplaceCostProfiles } from '@/features/costs/hooks/use-replace-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
+import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import { BulkDesiDialog } from './bulk-desi-dialog';
 import type { ProductRow } from './products-bulk-cost-action-bar.types';
@@ -76,6 +78,7 @@ export function ProductsBulkCostActionBar({
 }: ProductsBulkCostActionBarProps): React.ReactElement | null {
   const t = useTranslations('products.bulkCost');
   const tDesi = useTranslations('products.bulkDesi');
+  const tDetachConfirm = useTranslations('costs.detachConfirm');
 
   const [activeDialog, setActiveDialog] = React.useState<ActiveDialog>(null);
   const [replaceProfileId, setReplaceProfileId] = React.useState<string | null>(null);
@@ -88,14 +91,22 @@ export function ProductsBulkCostActionBar({
   const attachMutation = useAttachCostProfiles();
   const detachMutation = useDetachCostProfiles();
   const replaceMutation = useReplaceCostProfiles();
+  // A bulk detach that would leave today's orders without any cost asks first.
+  const detachGate = useTodayImpactGate({ orgId, storeId });
+  const detachGateBusy = detachGate.isChecking || detachGate.pending !== null;
 
   const variantIds = React.useMemo(() => resolveVariantIds(selectedRows), [selectedRows]);
 
   const selectedCount = selectedRows.length;
 
-  // Any cost mutation in flight drives the bar's busy state — disables every
-  // action + the clear button so a seller can't double-fire or deselect mid-op.
-  const busy = attachMutation.isPending || detachMutation.isPending || replaceMutation.isPending;
+  // Any cost mutation in flight (or a detach preview still checking) drives the
+  // bar's busy state — disables every action + the clear button so a seller
+  // can't double-fire or deselect mid-op.
+  const busy =
+    attachMutation.isPending ||
+    detachMutation.isPending ||
+    replaceMutation.isPending ||
+    detachGate.isChecking;
 
   // Build combobox options from the non-archived profiles list.
   const profileOptions: ComboboxOption[] = React.useMemo(() => {
@@ -131,19 +142,32 @@ export function ProductsBulkCostActionBar({
     );
   }
 
-  function handleDetach(profileId: string | null) {
-    if (profileId === null) return;
+  async function handleDetach(profileId: string | null): Promise<void> {
+    if (profileId === null || detachGateBusy) return;
+    const profileIds = [profileId];
     const affected = variantIds.length;
-    detachMutation.mutate(
-      { orgId, profileIds: [profileId], variantIds },
-      {
-        onSuccess: () => {
+    // Set when the gate runs the detach itself (nothing to ask). Still false
+    // once `run` resolves means the gate opened its dialog instead.
+    let detachedAtOnce = false;
+    try {
+      await detachGate.run({
+        change: { kind: 'COST_DETACH', profileIds, variantIds },
+        policy: 'WHEN_UNCALCULABLE',
+        action: async () => {
+          detachedAtOnce = true;
+          await detachMutation.mutateAsync({ orgId, profileIds, variantIds });
           toast.success(t('toast.detached', { count: affected }));
           setActiveDialog(null);
           onClearSelection();
         },
-      },
-    );
+      });
+    } catch {
+      // A detach run at once failed: the global MutationCache onError has
+      // already toasted it; the picker stays open for another try.
+      return;
+    }
+    // The impact dialog replaces the picker, as the replace confirm does.
+    if (!detachedAtOnce) setActiveDialog(null);
   }
 
   function handleReplacePick(profileId: string | null) {
@@ -242,9 +266,9 @@ export function ProductsBulkCostActionBar({
       placeholderKey: 'detachDialog.placeholder',
       searchKey: 'detachDialog.search',
       emptyKey: 'detachDialog.empty',
-      onChange: handleDetach,
-      loading: detachMutation.isPending || profilesQuery.isLoading,
-      disabled: detachMutation.isPending,
+      onChange: (id) => void handleDetach(id),
+      loading: detachMutation.isPending || detachGate.isChecking || profilesQuery.isLoading,
+      disabled: detachMutation.isPending || detachGateBusy,
     },
     {
       id: 'replace',
@@ -306,6 +330,12 @@ export function ProductsBulkCostActionBar({
         tone="destructive"
         onConfirm={handleReplaceConfirm}
         loading={replaceMutation.isPending}
+      />
+
+      <TodayImpactConfirm
+        gate={detachGate}
+        title={tDetachConfirm('title')}
+        confirmLabel={tDetachConfirm('confirm')}
       />
 
       <BulkDesiDialog

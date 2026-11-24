@@ -97,6 +97,18 @@ export function useTodayImpactGate(scope: { orgId: string; storeId: string }): T
   // was cancelled or superseded is dropped (no reopened dialog, no action).
   const runIdRef = React.useRef(0);
 
+  // A run still checking when its owner unmounts (a bulk desi form inside a
+  // closing dialog or popover) is dropped: the seller closed the surface, so the
+  // action must not fire once the preview lands. Unmount cleanup of a ref only,
+  // no state is set.
+  React.useEffect(
+    () => () => {
+      runIdRef.current += 1;
+      actionRef.current = null;
+    },
+    [],
+  );
+
   const loadPreview = React.useCallback(
     async (change: TodayOrderImpactChange): Promise<TodayImpactPreview> => {
       try {

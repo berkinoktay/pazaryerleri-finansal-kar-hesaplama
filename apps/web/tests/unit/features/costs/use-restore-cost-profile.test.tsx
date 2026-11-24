@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { type ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { useRestoreCostProfile } from '@/features/costs/hooks/use-restore-cost-profile';
 import { costsKeys } from '@/features/costs/hooks/costs-keys';
@@ -65,6 +65,7 @@ describe('useRestoreCostProfile', () => {
     const productsListKey = ['products', 'list', { storeId: 'store-1' }];
     queryClient.setQueryData(productsListKey, { data: [] });
     queryClient.setQueryData(costsKeys.missingCostStats(ORG_ID), { count: 1 });
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
     const { result } = renderHook(() => useRestoreCostProfile(), {
       wrapper: makeWrapper(queryClient),
@@ -78,5 +79,7 @@ describe('useRestoreCostProfile', () => {
     expect(queryClient.getQueryState(costsKeys.profiles(ORG_ID))?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(productsListKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(costsKeys.missingCostStats(ORG_ID))?.isInvalidated).toBe(true);
+    // Today's orders on the live page gain or lose this cost.
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['live-performance'] });
   });
 });

@@ -2,6 +2,8 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
+import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+
 import { updateCostProfile, type UpdateCostProfileArgs } from '../api/update-cost-profile.api';
 import type { CostProfile } from '../types/cost-profile.types';
 
@@ -15,6 +17,8 @@ import { costsKeys } from './costs-keys';
  *   - profileVersions(id) — new version row was inserted
  *   - profiles() — name/amount shown in the list may have changed
  *   - ['products'] — live currentCostTry in the products table may have changed
+ *   - live performance root: today's orders carry the new amount and profit
+ *     (refreshLivePerformance: now and once more after the worker recompute)
  *
  * The ['products'] invalidation uses a string literal instead of importing
  * productKeys from @/features/products to keep the cross-feature audit clean
@@ -36,6 +40,7 @@ export function useUpdateCostProfile() {
       });
       void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
       void queryClient.invalidateQueries({ queryKey: ['products'] });
+      refreshLivePerformance(queryClient);
     },
   });
 }

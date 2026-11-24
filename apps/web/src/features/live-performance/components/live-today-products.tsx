@@ -74,8 +74,11 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
   const queryClient = useQueryClient();
   // Stable identity: it is a `columns` dependency, and a fresh function per
   // render would rebuild the cells (closing an open popover mid-save).
+  // The cost and desi write hooks already refresh the live root before this
+  // callback runs; `cancelRefetch: false` joins that in-flight fetch instead
+  // of cancelling it and sending a second request.
   const refreshLive = React.useCallback(
-    () => void queryClient.invalidateQueries({ queryKey: liveKeys.all }),
+    () => void queryClient.invalidateQueries({ queryKey: liveKeys.all }, { cancelRefetch: false }),
     [queryClient],
   );
   // Stable reference (`?? []` makes a fresh array each render) so the derived

@@ -49,8 +49,11 @@ export function BufferOrderDetail({
   const tCommon = useTranslations('common');
   const query = useBufferDetail(orgId, storeId, bufferId);
   const queryClient = useQueryClient();
+  // The cost and desi write hooks already refresh the live root before this
+  // callback runs; `cancelRefetch: false` joins that in-flight fetch instead
+  // of cancelling it and sending a second request.
   const refreshLive = React.useCallback(
-    () => void queryClient.invalidateQueries({ queryKey: liveKeys.all }),
+    () => void queryClient.invalidateQueries({ queryKey: liveKeys.all }, { cancelRefetch: false }),
     [queryClient],
   );
 

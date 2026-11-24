@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { type ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { useUpdateCostProfile } from '@/features/costs/hooks/use-update-cost-profile';
 import { costsKeys } from '@/features/costs/hooks/costs-keys';
@@ -59,6 +59,7 @@ describe('useUpdateCostProfile', () => {
     queryClient.setQueryData(costsKeys.profiles(ORG_ID), { data: [BASE_PROFILE], meta: {} });
     // Seed a products cache entry to assert it gets invalidated
     queryClient.setQueryData(productKeys.all, []);
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
 
     const { result } = renderHook(() => useUpdateCostProfile(), {
       wrapper: makeWrapper(queryClient),
@@ -84,5 +85,7 @@ describe('useUpdateCostProfile', () => {
     );
     expect(queryClient.getQueryState(costsKeys.profiles(ORG_ID))?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(productKeys.all)?.isInvalidated).toBe(true);
+    // A new amount changes the cost and profit of today's orders on the live page.
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['live-performance'] });
   });
 });

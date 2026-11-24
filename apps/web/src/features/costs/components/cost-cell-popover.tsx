@@ -4,6 +4,7 @@ import { Cancel01Icon, PlusSignIcon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
+import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import {
   Command,
   CommandEmpty,
@@ -24,6 +25,7 @@ import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-pr
 import { useVariantCostProfiles } from '@/features/costs/hooks/use-variant-cost-profiles';
 import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
+import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { cn } from '@/lib/utils';
 
 import { CostCellCreateBridge } from './cost-cell-create-bridge';
@@ -64,6 +66,9 @@ export interface CostCellPopoverProps {
  *   Search results / "no match" message
  *   Footer: "+ Yeni profil oluştur"
  *
+ * A detach that would leave today's orders without any cost asks first: the
+ * impact dialog replaces the popover (rendered outside PopoverContent).
+ *
  * The search uses `Command` (cmdk) inline so the input and option list
  * live in the same layer as the panel. Borders between sections come
  * from the panel's own divider rule, not from the CommandInput's wrapper
@@ -82,6 +87,7 @@ export function CostCellPopover({
 }: CostCellPopoverProps): React.ReactElement {
   const t = useTranslations('products.costCell.popover');
   const tCommon = useTranslations('common');
+  const tDetachConfirm = useTranslations('costs.detachConfirm');
   const [open, setOpen] = React.useState(false);
   const [createOpen, setCreateOpen] = React.useState(false);
 
@@ -92,6 +98,8 @@ export function CostCellPopover({
 
   const attachMutation = useAttachCostProfiles({ onSuccess: onChanged });
   const detachMutation = useDetachCostProfiles({ onSuccess: onChanged });
+  const detachGate = useTodayImpactGate({ orgId, storeId });
+  const detachGateBusy = detachGate.isChecking || detachGate.pending !== null;
 
   const attachedProfiles = attachedQuery.data?.data ?? [];
   const attachedIds = React.useMemo(
@@ -114,12 +122,28 @@ export function CostCellPopover({
     });
   }
 
-  function handleDetach(profile: CostProfile) {
-    detachMutation.mutate({
-      orgId,
-      profileIds: [profile.id],
-      variantIds: [variantId],
-    });
+  async function handleDetach(profile: CostProfile): Promise<void> {
+    const profileIds = [profile.id];
+    const variantIds = [variantId];
+    // Set when the gate runs the detach itself (nothing to ask). Still false
+    // once `run` resolves means the gate opened its dialog instead.
+    let detachedAtOnce = false;
+    try {
+      await detachGate.run({
+        change: { kind: 'COST_DETACH', profileIds, variantIds },
+        policy: 'WHEN_UNCALCULABLE',
+        action: async () => {
+          detachedAtOnce = true;
+          await detachMutation.mutateAsync({ orgId, profileIds, variantIds });
+        },
+      });
+    } catch {
+      // A detach run at once failed: the global MutationCache onError has
+      // already toasted it and onError restored the attached list.
+      return;
+    }
+    // The impact dialog replaces the popover, as the create bridge does.
+    if (!detachedAtOnce) setOpen(false);
   }
 
   const isInitialLoading = attachedQuery.isLoading;
@@ -155,11 +179,12 @@ export function CostCellPopover({
                 <AttachedProfileRow
                   key={profile.id}
                   profile={profile}
-                  onRemove={() => handleDetach(profile)}
+                  onRemove={() => void handleDetach(profile)}
                   removeLabel={t('removeLabel', { name: profile.name })}
                   isPending={
-                    detachMutation.isPending &&
-                    detachMutation.variables?.profileIds.includes(profile.id)
+                    detachGateBusy ||
+                    (detachMutation.isPending &&
+                      detachMutation.variables?.profileIds.includes(profile.id))
                   }
                 />
               ))}
@@ -241,6 +266,12 @@ export function CostCellPopover({
         open={createOpen}
         onOpenChange={setCreateOpen}
         onChanged={onChanged}
+      />
+
+      <TodayImpactConfirm
+        gate={detachGate}
+        title={tDetachConfirm('title')}
+        confirmLabel={tDetachConfirm('confirm')}
       />
     </>
   );

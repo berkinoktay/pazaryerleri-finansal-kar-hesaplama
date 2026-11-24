@@ -1,11 +1,12 @@
 import { delay } from 'msw';
+import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 
 import { BulkDesiDialog } from '@/features/products/components/bulk-desi-dialog';
 
 import trMessages from '../../../../messages/tr.json';
 import { http, HttpResponse, server } from '../../../helpers/msw';
-import { render, screen, waitFor } from '../../../helpers/render';
+import { render, screen, waitFor, within } from '../../../helpers/render';
 
 const toastSuccess = vi.hoisted(() => vi.fn());
 vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
@@ -22,6 +23,32 @@ const VARIANT_IDS = [
   '00000000-0000-0000-0000-0000000000a2',
 ];
 const BULK_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/stores/${STORE_ID}/products/variants/dimensional-weight`;
+const IMPACT_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/today-order-impact`;
+
+const tClear = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.desiCell.clearConfirm',
+});
+const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+
+// Clearing the selection's desi leaves two of today's orders without one.
+function serveBareDesiImpact(): void {
+  server.use(
+    http.post(IMPACT_URL, () =>
+      HttpResponse.json({
+        businessDate: '2026-01-01',
+        changedOrderCount: 2,
+        uncalculableOrderCount: 2,
+        linkedProductCount: 0,
+        otherProductCount: 0,
+        sharedAcrossProducts: false,
+        otherProducts: [],
+      }),
+    ),
+  );
+}
 
 function captureBulkPatches(): unknown[] {
   const bodies: unknown[] = [];
@@ -165,5 +192,38 @@ describe('BulkDesiDialog', () => {
         withCount(bulkDesi.toast.cleared, VARIANT_IDS.length),
       ),
     );
+  });
+
+  it('clear all asks first', async () => {
+    const bodies = captureBulkPatches();
+    serveBareDesiImpact();
+    const { user, onClearSelection } = renderDialog();
+
+    await user.click(screen.getByRole('button', { name: bulkDesi.clearAll }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(tClear('title'))).toBeInTheDocument();
+    expect(within(dialog).getByText(tImpact('uncalculableDesi', { count: 2 }))).toBeInTheDocument();
+    expect(bodies).toEqual([]);
+
+    await user.click(within(dialog).getByRole('button', { name: tClear('confirm') }));
+    await waitFor(() =>
+      expect(bodies).toEqual([{ variantIds: VARIANT_IDS, dimensionalWeight: null }]),
+    );
+    await waitFor(() => expect(onClearSelection).toHaveBeenCalledTimes(1));
+  });
+
+  it('cancel sends no clear request', async () => {
+    const bodies = captureBulkPatches();
+    serveBareDesiImpact();
+    const { user, onClearSelection } = renderDialog();
+
+    await user.click(screen.getByRole('button', { name: bulkDesi.clearAll }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(bodies).toEqual([]);
+    expect(onClearSelection).not.toHaveBeenCalled();
   });
 });

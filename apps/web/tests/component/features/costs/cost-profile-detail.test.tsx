@@ -1,4 +1,4 @@
-import { NextIntlClientProvider } from 'next-intl';
+import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import * as React from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
@@ -20,7 +20,7 @@ import { CostProfileDetail } from '@/features/costs/components/cost-profile-deta
 
 import { FORMATS } from '../../../../src/i18n/formats';
 import trMessages from '../../../../messages/tr.json';
-import { render, screen, waitFor, createTestQueryClient } from '../../../helpers/render';
+import { render, screen, waitFor, within, createTestQueryClient } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
 function Wrapper({ children }: { children: React.ReactNode }) {
@@ -45,13 +45,22 @@ function renderWithIntl(ui: React.ReactElement) {
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
+const STORE_ID = '00000000-0000-0000-0000-0000000000a1';
 const PROFILE_ID = 'profile-uuid-0001';
+const ARCHIVE_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}/archive`;
+const IMPACT_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/today-order-impact`;
+
+// Expected copy comes from the catalog so these tests stay ASCII.
+const tDetail = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.detail' });
+const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 const MOCK_PROFILE = {
   id: PROFILE_ID,
   organizationId: ORG_ID,
+  storeId: STORE_ID,
   name: 'Hammadde COGS',
   type: 'COGS',
   amountGross: '25.50',
@@ -107,6 +116,44 @@ function setupDefaultHandlers() {
       () => HttpResponse.json(MOCK_VARIANTS_RESPONSE),
     ),
   );
+}
+
+function countArchives(): () => number {
+  let calls = 0;
+  server.use(
+    http.post(ARCHIVE_URL, () => {
+      calls += 1;
+      return HttpResponse.json({ ...MOCK_PROFILE, archivedAt: '2026-05-01T12:00:00Z' });
+    }),
+  );
+  return () => calls;
+}
+
+// Archiving the profile leaves three of today's orders without a cost.
+function serveBareImpact(): void {
+  server.use(
+    http.post(IMPACT_URL, () =>
+      HttpResponse.json({
+        businessDate: '2026-01-01',
+        changedOrderCount: 3,
+        uncalculableOrderCount: 3,
+        linkedProductCount: 0,
+        otherProductCount: 0,
+        sharedAcrossProducts: false,
+        otherProducts: [],
+      }),
+    ),
+  );
+}
+
+async function openArchiveDialog(): Promise<{
+  dialog: HTMLElement;
+  user: ReturnType<typeof renderWithIntl>['user'];
+}> {
+  const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+  await user.click(await screen.findByRole('button', { name: tDetail('actions.archive') }));
+  const dialog = await screen.findByRole('alertdialog');
+  return { dialog, user };
 }
 
 // The tabs mount only after the profile query resolves (loading shows a
@@ -204,5 +251,60 @@ describe('CostProfileDetail', () => {
     await waitFor(() => {
       expect(updateCalled).toBe(true);
     });
+  });
+
+  it("the archive dialog says how many of today's orders become not calculable", async () => {
+    setupDefaultHandlers();
+    countArchives();
+    serveBareImpact();
+    const { dialog } = await openArchiveDialog();
+
+    expect(
+      await within(dialog).findByText(tImpact('uncalculableCost', { count: 3 })),
+    ).toBeInTheDocument();
+  });
+
+  it('archives after confirm', async () => {
+    setupDefaultHandlers();
+    const archiveCalls = countArchives();
+    serveBareImpact();
+    const { dialog, user } = await openArchiveDialog();
+
+    await within(dialog).findByText(tImpact('uncalculableCost', { count: 3 }));
+    expect(archiveCalls()).toBe(0);
+    await user.click(
+      within(dialog).getByRole('button', { name: tDetail('archiveConfirm.confirm') }),
+    );
+
+    await waitFor(() => expect(archiveCalls()).toBe(1));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('cancel sends no archive request', async () => {
+    setupDefaultHandlers();
+    const archiveCalls = countArchives();
+    serveBareImpact();
+    const { dialog, user } = await openArchiveDialog();
+
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(archiveCalls()).toBe(0);
+  });
+
+  it('the archive dialog does not claim that orders are unaffected', async () => {
+    setupDefaultHandlers();
+    countArchives();
+    serveBareImpact();
+    const { dialog } = await openArchiveDialog();
+
+    const descriptionId = dialog.getAttribute('aria-describedby');
+    const descriptionElement =
+      descriptionId === null ? null : document.getElementById(descriptionId);
+    expect(descriptionElement).toHaveTextContent(tDetail('archiveConfirm.description'));
+    // The old copy said earlier orders are unaffected; only the impact body
+    // speaks about earlier days now, exactly once.
+    expect(descriptionElement).not.toHaveTextContent(/etkilenmez/);
+    expect(await within(dialog).findAllByText(tImpact('pastDaysUnchanged'))).toHaveLength(1);
   });
 });

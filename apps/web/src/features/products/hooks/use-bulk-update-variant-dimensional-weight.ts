@@ -2,6 +2,8 @@
 
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
+import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+
 import {
   bulkUpdateVariantDimensionalWeight,
   type BulkUpdateVariantDimensionalWeightArgs,
@@ -35,7 +37,9 @@ export type BulkDesiMutation = ReturnType<typeof useBulkUpdateVariantDimensional
  * over no Trendyol desi makes a variant miss desi again; over a Trendyol desi
  * it falls back to that value). The bulk response carries
  * only a count, so the settle-time invalidation of the list and facets caches
- * is what reconciles with the server.
+ * is what reconciles with the server. On success only, the live performance
+ * root is refreshed as well: today's orders read the desi
+ * (refreshLivePerformance).
  */
 export function useBulkUpdateVariantDimensionalWeight(): UseMutationResult<
   BulkUpdateVariantDimensionalWeightResponse,
@@ -59,6 +63,9 @@ export function useBulkUpdateVariantDimensionalWeight(): UseMutationResult<
         idSet.has(v.id) ? previewVariantDesi(v, dimensionalWeight) : v,
       );
       return { snapshots };
+    },
+    onSuccess: () => {
+      refreshLivePerformance(queryClient);
     },
     onError: (_err, _variables, context) => {
       if (context === undefined) return;
