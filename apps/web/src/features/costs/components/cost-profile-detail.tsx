@@ -8,6 +8,7 @@ import { PageHeader } from '@/components/patterns/page-header';
 import { PageSkeleton } from '@/components/patterns/page-skeleton';
 import { TimeAgo } from '@/components/patterns/time-ago';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
+import { TodayImpactNote } from '@/components/patterns/today-impact-note';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -17,6 +18,7 @@ import { Link } from '@/i18n/navigation';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
+import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { useCostProfile } from '../hooks/use-cost-profile';
 import { useCostProfileVersions } from '../hooks/use-cost-profile-versions';
 import { useCostProfileAttachedVariants } from '../hooks/use-cost-profile-attached-variants';
@@ -28,7 +30,7 @@ import { CostProfileForm, profileToFormValues } from './cost-profile-form';
 import { CostProfileHistoryList } from './cost-profile-history-list';
 import { CostProfileAttachedVariants } from './cost-profile-attached-variants';
 
-import type { CostProfileType } from '../types/cost-profile.types';
+import type { CostProfileType, UpdateCostProfileInput } from '../types/cost-profile.types';
 
 // ─── Tab values (stable strings used as Radix value) ─────────────────────────
 const TAB_DETAIL = 'detail' as const;
@@ -64,6 +66,7 @@ export function CostProfileDetail({
   profileId,
 }: CostProfileDetailProps): React.ReactElement {
   const tDetail = useTranslations('costs.detail');
+  const tEditConfirm = useTranslations('costs.editConfirm');
   const tCommon = useTranslations('common');
 
   // ─── State ─────────────────────────────────────────────────────────────
@@ -97,7 +100,7 @@ export function CostProfileDetail({
   // ALWAYS: the dialog opens at once and the archive runs only from its confirm,
   // so `run` never runs the action itself and cannot reject.
   function handleArchiveClick() {
-    if (profile === undefined || archiveGateBusy) return;
+    if (profile === undefined || archiveGateBusy || editGateBusy) return;
     void archiveGate.run({
       change: { kind: 'COST_PROFILE_ARCHIVE', profileId },
       policy: 'ALWAYS',
@@ -111,18 +114,43 @@ export function CostProfileDetail({
     restore.mutate({ orgId, profileId });
   }
 
+  // A priced edit asks first when another product uses the profile. A second
+  // gate: each impact dialog opens on its own gate's pending preview.
+  const editGate = useTodayImpactGate({ orgId, storeId: profile?.storeId ?? '' });
+  const editGateBusy = editGate.isChecking || editGate.pending !== null;
+  // The preview failed, so whether another product shares the cost is unknown.
+  const editImpactUnknown = editGate.pending?.preview.status === 'failed';
+
+  async function savePricedEdit(body: UpdateCostProfileInput): Promise<void> {
+    try {
+      await editGate.run({
+        change: { kind: 'COST_PROFILE_EDIT', profileId },
+        policy: 'WHEN_SHARED',
+        action: async () => {
+          await update.mutateAsync({ orgId, profileId, body });
+        },
+      });
+    } catch {
+      // A save run at once failed: the global MutationCache onError has
+      // already toasted it; the form keeps the typed values.
+    }
+  }
+
   function handleFormSubmit(values: CostProfileFormValues) {
-    update.mutate({
-      orgId,
-      profileId,
-      body: {
-        name: values.name,
-        type: values.type,
-        amountGross: values.amountGross,
-        vatRate: values.vatRate,
-        note: values.note ?? undefined,
-      },
-    });
+    if (profile === undefined || editGateBusy || archiveGateBusy) return;
+    const body: UpdateCostProfileInput = {
+      name: values.name,
+      type: values.type,
+      amountGross: values.amountGross,
+      vatRate: values.vatRate,
+      note: values.note ?? undefined,
+    };
+    // Compared with the saved profile, not the form's initial values.
+    if (pricedFieldsChanged(profile, values)) {
+      void savePricedEdit(body);
+      return;
+    }
+    update.mutate({ orgId, profileId, body });
   }
 
   // The whole screen (header title/meta/actions, tab counts, form) hangs off
@@ -174,7 +202,7 @@ export function CostProfileDetail({
         variant="outline"
         size="sm"
         onClick={handleArchiveClick}
-        disabled={archive.isPending || archiveGateBusy}
+        disabled={archive.isPending || archiveGateBusy || editGateBusy}
         className="text-warning hover:text-warning hover:border-warning/40"
       >
         {tDetail('actions.archive')}
@@ -247,7 +275,14 @@ export function CostProfileDetail({
                     onCancel={() => {
                       // Reset to last saved — parent re-fetches after successful update
                     }}
-                    isSubmitting={update.isPending}
+                    isSubmitting={update.isPending || editGateBusy || archiveGateBusy}
+                    footerNote={
+                      <TodayImpactNote
+                        orgId={orgId}
+                        storeId={profile.storeId}
+                        change={{ kind: 'COST_PROFILE_EDIT', profileId }}
+                      />
+                    }
                   />
                 </div>
               )}
@@ -299,6 +334,17 @@ export function CostProfileDetail({
         description={tDetail('archiveConfirm.description')}
         tone="default"
         confirmLabel={tDetail('archiveConfirm.confirm')}
+      />
+
+      {/* Shared-profile confirmation of a priced edit */}
+      <TodayImpactConfirm
+        gate={editGate}
+        title={editImpactUnknown ? tEditConfirm('unknownTitle') : tEditConfirm('title')}
+        description={
+          editImpactUnknown ? tEditConfirm('unknownDescription') : tEditConfirm('description')
+        }
+        confirmLabel={tEditConfirm('confirm')}
+        tone="default"
       />
     </div>
   );

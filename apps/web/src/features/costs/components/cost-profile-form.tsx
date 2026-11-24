@@ -59,6 +59,8 @@ interface CostProfileFormProps {
   onSubmit: (values: CostProfileFormValues) => void;
   onCancel: () => void;
   isSubmitting?: boolean;
+  /** Rendered above the button row, e.g. the today's-orders note of an edit. */
+  footerNote?: React.ReactNode;
 }
 
 /**
@@ -72,6 +74,7 @@ export function CostProfileForm({
   onSubmit,
   onCancel,
   isSubmitting = false,
+  footerNote,
 }: CostProfileFormProps): React.ReactElement {
   const t = useTranslations('costs.form');
   const tTypes = useTranslations('costs.types');
@@ -210,6 +213,8 @@ export function CostProfileForm({
             </FormItem>
           )}
         />
+
+        {footerNote}
 
         {/* Actions */}
         <div className="gap-sm flex justify-end">

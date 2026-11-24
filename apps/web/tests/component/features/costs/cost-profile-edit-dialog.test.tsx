@@ -1,0 +1,305 @@
+import { createTranslator } from 'next-intl';
+import { describe, expect, it, vi } from 'vitest';
+
+import { CostProfileCreateDialog } from '@/features/costs/components/cost-profile-create-dialog';
+import type { CostProfile } from '@/features/costs/types/cost-profile.types';
+import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
+
+import trMessages from '../../../../messages/tr.json';
+import { HttpResponse, http, server } from '../../../helpers/msw';
+import { render, screen, waitFor, within } from '../../../helpers/render';
+
+// Expected copy comes from the catalog so these tests stay ASCII.
+const tForm = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.form' });
+const tEditConfirm = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.editConfirm',
+});
+const tCreate = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.createDialog',
+});
+const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+
+const ORG_ID = '00000000-0000-0000-0000-000000000001';
+const STORE_ID = '00000000-0000-0000-0000-0000000000a1';
+const PROFILE_ID = '00000000-0000-0000-0000-0000000000c1';
+const API = 'http://localhost:3001/v1';
+const PROFILE_URL = `${API}/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`;
+const IMPACT_URL = `${API}/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/today-order-impact`;
+
+const PROFILE: CostProfile = {
+  id: PROFILE_ID,
+  organizationId: ORG_ID,
+  storeId: STORE_ID,
+  name: 'Packaging cost',
+  type: 'PACKAGING',
+  amountGross: '10.00',
+  vatRate: 20,
+  note: null,
+  archivedAt: null,
+  createdBy: null,
+  updatedBy: null,
+  createdAt: '2026-05-01T00:00:00Z',
+  updatedAt: '2026-05-01T00:00:00Z',
+};
+
+const ZERO_IMPACT: TodayOrderImpact = {
+  businessDate: '2026-01-01',
+  changedOrderCount: 0,
+  uncalculableOrderCount: 0,
+  linkedProductCount: 0,
+  otherProductCount: 0,
+  sharedAcrossProducts: false,
+  otherProducts: [],
+};
+
+// The profile is linked to this product and two others; three of today's orders change.
+const SHARED_IMPACT: TodayOrderImpact = {
+  ...ZERO_IMPACT,
+  changedOrderCount: 3,
+  linkedProductCount: 3,
+  otherProductCount: 2,
+  sharedAcrossProducts: true,
+  otherProducts: [
+    { productId: 'product-a', title: 'Blue shirt', imageUrl: null },
+    { productId: 'product-b', title: 'Red shirt', imageUrl: null },
+  ],
+};
+
+// The profile is linked only to sizes of one product.
+const SIZES_ONLY_IMPACT: TodayOrderImpact = {
+  ...ZERO_IMPACT,
+  changedOrderCount: 2,
+  linkedProductCount: 1,
+};
+
+// Serves the preview with the given impact and counts the preview requests.
+function serveImpact(impact: TodayOrderImpact): () => number {
+  let calls = 0;
+  server.use(
+    http.post(IMPACT_URL, () => {
+      calls += 1;
+      return HttpResponse.json(impact);
+    }),
+  );
+  return () => calls;
+}
+
+function serveFailedImpact(): void {
+  server.use(
+    http.post(IMPACT_URL, () =>
+      HttpResponse.json(
+        {
+          type: 'about:blank',
+          title: 'Internal Server Error',
+          status: 500,
+          code: 'INTERNAL_ERROR',
+          detail: 'boom',
+        },
+        { status: 500, headers: { 'content-type': 'application/problem+json' } },
+      ),
+    ),
+  );
+}
+
+// Counts the PATCH requests and keeps their bodies.
+function servePatch(): { bodies: unknown[] } {
+  const bodies: unknown[] = [];
+  server.use(
+    http.patch(PROFILE_URL, async ({ request }) => {
+      const body: unknown = await request.json();
+      bodies.push(body);
+      return HttpResponse.json(PROFILE);
+    }),
+  );
+  return { bodies };
+}
+
+function renderEditDialog(): ReturnType<typeof render> & {
+  onOpenChange: ReturnType<typeof vi.fn>;
+} {
+  const onOpenChange = vi.fn();
+  const result = render(
+    <CostProfileCreateDialog
+      orgId={ORG_ID}
+      storeId={STORE_ID}
+      open
+      onOpenChange={onOpenChange}
+      editProfile={PROFILE}
+    />,
+  );
+  return { ...result, onOpenChange };
+}
+
+async function typeAmount(user: ReturnType<typeof render>['user'], amount: string): Promise<void> {
+  const input = screen.getByLabelText(tForm('fields.amountGross'));
+  await user.clear(input);
+  await user.type(input, amount);
+}
+
+describe('CostProfileCreateDialog in edit mode', () => {
+  it("shows how many of today's orders an edit reaches", async () => {
+    serveImpact({ ...ZERO_IMPACT, changedOrderCount: 4, linkedProductCount: 1 });
+    renderEditDialog();
+
+    expect(await screen.findByText(tImpact('note', { count: 4 }))).toBeInTheDocument();
+  });
+
+  it('an amount change of a shared profile asks first', async () => {
+    serveImpact(SHARED_IMPACT);
+    const { bodies } = servePatch();
+    const { user, onOpenChange } = renderEditDialog();
+
+    await typeAmount(user, '30.00');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(tEditConfirm('title'))).toBeInTheDocument();
+    expect(within(dialog).getByText(tEditConfirm('description'))).toBeInTheDocument();
+    expect(within(dialog).getByText('Blue shirt')).toBeInTheDocument();
+    expect(within(dialog).getByText('Red shirt')).toBeInTheDocument();
+    expect(within(dialog).getByText(tImpact('changedOrders', { count: 3 }))).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: tEditConfirm('confirm') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '30.00' });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('saves without a dialog when the profile is linked only to sizes of one product', async () => {
+    serveImpact(SIZES_ONLY_IMPACT);
+    const { bodies } = servePatch();
+    const { user, onOpenChange } = renderEditDialog();
+
+    await typeAmount(user, '30.00');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '30.00' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it('a name-only change saves without the preview gate', async () => {
+    const previewCalls = serveImpact(SHARED_IMPACT);
+    const { bodies } = servePatch();
+    const { user } = renderEditDialog();
+
+    // The note's own preview has landed.
+    await screen.findByText(tImpact('note', { count: 3 }));
+    const previewCallsBeforeSubmit = previewCalls();
+
+    const nameInput = screen.getByLabelText(tForm('fields.name'));
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Renamed cost');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ name: 'Renamed cost' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(previewCalls()).toBe(previewCallsBeforeSubmit);
+  });
+
+  it('cancel sends no PATCH', async () => {
+    serveImpact(SHARED_IMPACT);
+    const { bodies } = servePatch();
+    const { user, onOpenChange } = renderEditDialog();
+
+    await typeAmount(user, '30.00');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(bodies).toHaveLength(0);
+    // The edit dialog stays open with the typed amount.
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('30.00');
+  });
+
+  it('closing the dialog while the save is being checked sends nothing', async () => {
+    // The save's preview is held, then answers "nothing to ask": without the
+    // drop the save would go through once it lands.
+    const { bodies } = servePatch();
+    let releasePreview = (): void => {};
+    const previewHeld = new Promise<void>((resolve) => {
+      releasePreview = resolve;
+    });
+    let previewCalls = 0;
+    server.use(
+      http.post(IMPACT_URL, async () => {
+        previewCalls += 1;
+        // The note's preview answers at once; the save's preview is held.
+        if (previewCalls > 1) await previewHeld;
+        return HttpResponse.json(SIZES_ONLY_IMPACT);
+      }),
+    );
+    const { user, onOpenChange } = renderEditDialog();
+    await screen.findByText(tImpact('note', { count: 2 }));
+
+    await typeAmount(user, '30.00');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+    await waitFor(() => expect(previewCalls).toBe(2));
+
+    try {
+      await user.keyboard('{Escape}');
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    } finally {
+      releasePreview();
+    }
+
+    // Give the released preview time to land; nothing is written.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(bodies).toHaveLength(0);
+  });
+
+  it('asks with the neutral copy when the preview fails', async () => {
+    serveFailedImpact();
+    const { bodies } = servePatch();
+    const { user } = renderEditDialog();
+
+    await typeAmount(user, '30.00');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(tEditConfirm('unknownTitle'))).toBeInTheDocument();
+    expect(within(dialog).getByText(tEditConfirm('unknownDescription'))).toBeInTheDocument();
+    expect(within(dialog).queryByText(tEditConfirm('title'))).toBeNull();
+    expect(within(dialog).getByText(tImpact('loadError'))).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: tEditConfirm('confirm') }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+  });
+
+  it('create mode shows no note and no dialog', async () => {
+    const previewCalls = serveImpact(SHARED_IMPACT);
+    let createCalls = 0;
+    server.use(
+      http.post(`${API}/organizations/${ORG_ID}/cost-profiles`, () => {
+        createCalls += 1;
+        return HttpResponse.json(PROFILE, { status: 201 });
+      }),
+    );
+    const { user } = render(
+      <CostProfileCreateDialog orgId={ORG_ID} storeId={STORE_ID} open onOpenChange={vi.fn()} />,
+    );
+
+    expect(screen.getByText(tCreate('title'))).toBeInTheDocument();
+    await user.type(screen.getByLabelText(tForm('fields.name')), 'New cost');
+    await typeAmount(user, '30.00');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(createCalls).toBe(1));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByText(tImpact('note', { count: 3 }))).toBeNull();
+    expect(previewCalls()).toBe(0);
+  });
+});

@@ -17,6 +17,7 @@ import { costsKeys } from './costs-keys';
  *   - profileVersions(id) — new version row was inserted
  *   - profiles() — name/amount shown in the list may have changed
  *   - ['products'] — live currentCostTry in the products table may have changed
+ *   - All variantAttachments — every open cost popover lists the new amount
  *   - live performance root: today's orders carry the new amount and profit
  *     (refreshLivePerformance: now and once more after the worker recompute)
  *
@@ -39,6 +40,8 @@ export function useUpdateCostProfile() {
         queryKey: costsKeys.profileVersions(variables.profileId),
       });
       void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
+      // Invalidate all variant attachments — the popovers show the profile's amount
+      void queryClient.invalidateQueries({ queryKey: [...costsKeys.all, 'variant'] });
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       refreshLivePerformance(queryClient);
     },

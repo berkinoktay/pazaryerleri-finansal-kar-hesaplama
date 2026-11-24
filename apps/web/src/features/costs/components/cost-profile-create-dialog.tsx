@@ -3,6 +3,8 @@
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
+import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
+import { TodayImpactNote } from '@/components/patterns/today-impact-note';
 import {
   Dialog,
   DialogContent,
@@ -10,10 +12,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
-import type { CostProfile } from '../types/cost-profile.types';
+import type { CostProfile, UpdateCostProfileInput } from '../types/cost-profile.types';
 import { useCreateCostProfile } from '../hooks/use-create-cost-profile';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
+import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 
 import { CostProfileForm, profileToFormValues } from './cost-profile-form';
@@ -47,6 +51,11 @@ interface CostProfileCreateDialogProps {
  *
  * On success, closes itself and calls `onSuccess(profile)` if provided.
  * No custom onError — the global QueryProvider error pipeline handles toasting.
+ *
+ * Edit mode shows how many of today's orders the save recalculates. An
+ * amount, VAT or type change of a profile that another product also uses asks
+ * first (the impact dialog opens over this one, which stays open on cancel); a
+ * name-only or note-only save never asks.
  */
 export function CostProfileCreateDialog({
   orgId,
@@ -61,8 +70,44 @@ export function CostProfileCreateDialog({
 
   const createMutation = useCreateCostProfile();
   const updateMutation = useUpdateCostProfile();
+  // Profiles are store-scoped: an edit previews the profile's own store. The
+  // fallback is never sent (the gate runs only for an edit).
+  const editGate = useTodayImpactGate({ orgId, storeId: editProfile?.storeId ?? storeId });
+  const editGateBusy = editGate.isChecking || editGate.pending !== null;
+  // The preview failed, so whether another product shares the cost is unknown.
+  const editImpactUnknown = editGate.pending?.preview.status === 'failed';
 
-  const isSubmitting = createMutation.isPending || updateMutation.isPending;
+  const isSubmitting = createMutation.isPending || updateMutation.isPending || editGateBusy;
+
+  function handleOpenChange(next: boolean) {
+    // Closing while a priced edit is still being checked drops that save.
+    if (!next && editGate.isChecking && editGate.pending === null) editGate.cancel();
+    onOpenChange(next);
+  }
+
+  // A priced change asks first when another product uses the profile. Once
+  // the dialog is up the save runs from its confirm, and a rejection there
+  // keeps the dialog open.
+  async function savePricedEdit(profile: CostProfile, body: UpdateCostProfileInput) {
+    try {
+      await editGate.run({
+        change: { kind: 'COST_PROFILE_EDIT', profileId: profile.id },
+        policy: 'WHEN_SHARED',
+        action: async () => {
+          const updated = await updateMutation.mutateAsync({
+            orgId,
+            profileId: profile.id,
+            body,
+          });
+          onOpenChange(false);
+          onSuccess?.(updated);
+        },
+      });
+    } catch {
+      // A save run at once failed: the global MutationCache onError has
+      // already toasted it; the form stays open with the typed values.
+    }
+  }
 
   function handleSubmit(values: CostProfileFormValues) {
     // The form uses `note: string | null` to distinguish "cleared" from
@@ -73,6 +118,11 @@ export function CostProfileCreateDialog({
     };
 
     if (isEditing && editProfile !== null && editProfile !== undefined) {
+      if (editGateBusy) return;
+      if (pricedFieldsChanged(editProfile, values)) {
+        void savePricedEdit(editProfile, apiBody);
+        return;
+      }
       updateMutation.mutate(
         { orgId, profileId: editProfile.id, body: apiBody },
         {
@@ -96,24 +146,45 @@ export function CostProfileCreateDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-modal">
-        <DialogHeader>
-          <DialogTitle>{isEditing ? editProfile?.name : t('createDialog.title')}</DialogTitle>
-          <DialogDescription>
-            {isEditing ? t('form.fields.note') : t('createDialog.description')}
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className="max-w-modal">
+          <DialogHeader>
+            <DialogTitle>{isEditing ? editProfile?.name : t('createDialog.title')}</DialogTitle>
+            <DialogDescription>
+              {isEditing ? t('form.fields.note') : t('createDialog.description')}
+            </DialogDescription>
+          </DialogHeader>
 
-        <CostProfileForm
-          initialValues={
-            isEditing && editProfile !== null ? profileToFormValues(editProfile) : undefined
-          }
-          onSubmit={handleSubmit}
-          onCancel={() => onOpenChange(false)}
-          isSubmitting={isSubmitting}
-        />
-      </DialogContent>
-    </Dialog>
+          <CostProfileForm
+            initialValues={
+              isEditing && editProfile !== null ? profileToFormValues(editProfile) : undefined
+            }
+            onSubmit={handleSubmit}
+            onCancel={() => handleOpenChange(false)}
+            isSubmitting={isSubmitting}
+            footerNote={
+              editProfile !== null && editProfile !== undefined ? (
+                <TodayImpactNote
+                  orgId={orgId}
+                  storeId={editProfile.storeId}
+                  change={{ kind: 'COST_PROFILE_EDIT', profileId: editProfile.id }}
+                />
+              ) : undefined
+            }
+          />
+        </DialogContent>
+      </Dialog>
+
+      <TodayImpactConfirm
+        gate={editGate}
+        title={editImpactUnknown ? t('editConfirm.unknownTitle') : t('editConfirm.title')}
+        description={
+          editImpactUnknown ? t('editConfirm.unknownDescription') : t('editConfirm.description')
+        }
+        confirmLabel={t('editConfirm.confirm')}
+        tone="default"
+      />
+    </>
   );
 }

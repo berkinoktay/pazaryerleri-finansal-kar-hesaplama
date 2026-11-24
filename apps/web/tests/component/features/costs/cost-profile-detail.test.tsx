@@ -17,6 +17,7 @@ vi.mock('@/i18n/navigation', () => ({
 }));
 
 import { CostProfileDetail } from '@/features/costs/components/cost-profile-detail';
+import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
 import { FORMATS } from '../../../../src/i18n/formats';
 import trMessages from '../../../../messages/tr.json';
@@ -54,6 +55,12 @@ const IMPACT_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/stores/${ST
 const tDetail = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.detail' });
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tForm = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.form' });
+const tEditConfirm = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.editConfirm',
+});
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -144,6 +151,86 @@ function serveBareImpact(): void {
       }),
     ),
   );
+}
+
+const ZERO_IMPACT: TodayOrderImpact = {
+  businessDate: '2026-01-01',
+  changedOrderCount: 0,
+  uncalculableOrderCount: 0,
+  linkedProductCount: 0,
+  otherProductCount: 0,
+  sharedAcrossProducts: false,
+  otherProducts: [],
+};
+
+// The profile is linked to two products; three of today's orders change.
+const SHARED_IMPACT: TodayOrderImpact = {
+  ...ZERO_IMPACT,
+  changedOrderCount: 3,
+  linkedProductCount: 2,
+  otherProductCount: 2,
+  sharedAcrossProducts: true,
+  otherProducts: [
+    { productId: 'product-a', title: 'Blue shirt', imageUrl: null },
+    { productId: 'product-b', title: 'Red shirt', imageUrl: null },
+  ],
+};
+
+// Serves the preview with the given impact and counts the preview requests.
+function serveImpact(impact: TodayOrderImpact): () => number {
+  let calls = 0;
+  server.use(
+    http.post(IMPACT_URL, () => {
+      calls += 1;
+      return HttpResponse.json(impact);
+    }),
+  );
+  return () => calls;
+}
+
+function serveFailedImpact(): void {
+  server.use(
+    http.post(IMPACT_URL, () =>
+      HttpResponse.json(
+        {
+          type: 'about:blank',
+          title: 'Internal Server Error',
+          status: 500,
+          code: 'INTERNAL_ERROR',
+          detail: 'boom',
+        },
+        { status: 500, headers: { 'content-type': 'application/problem+json' } },
+      ),
+    ),
+  );
+}
+
+// Counts the PATCH requests and keeps their bodies.
+function servePatch(): { bodies: unknown[] } {
+  const bodies: unknown[] = [];
+  server.use(
+    http.patch(
+      `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+      async ({ request }) => {
+        const body: unknown = await request.json();
+        bodies.push(body);
+        return HttpResponse.json(MOCK_PROFILE);
+      },
+    ),
+  );
+  return { bodies };
+}
+
+// Renders the page, waits for the form and submits a new amount.
+async function submitNewAmount(amount: string): Promise<{
+  user: ReturnType<typeof renderWithIntl>['user'];
+}> {
+  const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+  const input = await screen.findByLabelText(tForm('fields.amountGross'));
+  await user.clear(input);
+  await user.type(input, amount);
+  await user.click(screen.getByRole('button', { name: tForm('submit') }));
+  return { user };
 }
 
 async function openArchiveDialog(): Promise<{
@@ -306,5 +393,94 @@ describe('CostProfileDetail', () => {
     // speaks about earlier days now, exactly once.
     expect(descriptionElement).not.toHaveTextContent(/etkilenmez/);
     expect(await within(dialog).findAllByText(tImpact('pastDaysUnchanged'))).toHaveLength(1);
+  });
+
+  it("the detail form shows how many of today's orders an edit reaches", async () => {
+    setupDefaultHandlers();
+    serveImpact({ ...ZERO_IMPACT, changedOrderCount: 4, linkedProductCount: 1 });
+    renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+
+    expect(await screen.findByText(tImpact('note', { count: 4 }))).toBeInTheDocument();
+  });
+
+  it('an amount change of a shared profile asks first', async () => {
+    setupDefaultHandlers();
+    serveImpact(SHARED_IMPACT);
+    const { bodies } = servePatch();
+    const { user } = await submitNewAmount('30.00');
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(tEditConfirm('title'))).toBeInTheDocument();
+    expect(within(dialog).getByText('Blue shirt')).toBeInTheDocument();
+    expect(within(dialog).getByText('Red shirt')).toBeInTheDocument();
+    expect(within(dialog).getByText(tImpact('changedOrders', { count: 3 }))).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: tEditConfirm('confirm') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '30.00' });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('saves without a dialog when the profile is linked only to sizes of one product', async () => {
+    setupDefaultHandlers();
+    serveImpact({ ...ZERO_IMPACT, changedOrderCount: 2, linkedProductCount: 1 });
+    const { bodies } = servePatch();
+    await submitNewAmount('30.00');
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '30.00' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('a name-only change saves without the preview gate', async () => {
+    setupDefaultHandlers();
+    const previewCalls = serveImpact(SHARED_IMPACT);
+    const { bodies } = servePatch();
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+
+    // The note's own preview has landed.
+    await screen.findByText(tImpact('note', { count: 3 }));
+    const previewCallsBeforeSubmit = previewCalls();
+
+    const nameInput = screen.getByLabelText(tForm('fields.name'));
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Renamed cost');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ name: 'Renamed cost' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(previewCalls()).toBe(previewCallsBeforeSubmit);
+  });
+
+  it('cancel sends no PATCH', async () => {
+    setupDefaultHandlers();
+    serveImpact(SHARED_IMPACT);
+    const { bodies } = servePatch();
+    const { user } = await submitNewAmount('30.00');
+
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(bodies).toHaveLength(0);
+  });
+
+  it('asks with the neutral copy when the preview fails', async () => {
+    setupDefaultHandlers();
+    serveFailedImpact();
+    const { bodies } = servePatch();
+    const { user } = await submitNewAmount('30.00');
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(tEditConfirm('unknownTitle'))).toBeInTheDocument();
+    expect(within(dialog).getByText(tEditConfirm('unknownDescription'))).toBeInTheDocument();
+    expect(within(dialog).queryByText(tEditConfirm('title'))).toBeNull();
+    expect(bodies).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: tEditConfirm('confirm') }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
   });
 });
