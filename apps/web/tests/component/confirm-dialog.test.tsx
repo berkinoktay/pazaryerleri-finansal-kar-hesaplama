@@ -1,3 +1,4 @@
+import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -5,6 +6,9 @@ import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Button } from '@/components/ui/button';
 
 import { render, screen, waitFor } from '../helpers/render';
+import trMessages from '../../messages/tr.json';
+
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
 
 interface ControlledHarnessProps {
   initialOpen?: boolean;
@@ -158,6 +162,22 @@ describe('<ConfirmDialog>', () => {
       });
 
       resolve?.();
+    });
+
+    it('confirmDisabled disables the confirm button and leaves cancel enabled', () => {
+      render(
+        <ConfirmDialog
+          open
+          onOpenChange={vi.fn()}
+          title="Waiting title"
+          confirmLabel="Proceed"
+          onConfirm={vi.fn()}
+          confirmDisabled
+        />,
+      );
+
+      expect(screen.getByRole('button', { name: 'Proceed' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: tCommon('cancel') })).toBeEnabled();
     });
   });
 

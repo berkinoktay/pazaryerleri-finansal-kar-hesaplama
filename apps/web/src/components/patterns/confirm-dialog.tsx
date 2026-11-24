@@ -87,6 +87,12 @@ export interface ConfirmDialogProps {
    * reflect it without owning the promise inside `onConfirm`.
    */
   loading?: boolean;
+  /**
+   * Disables ONLY the confirm button (no spinner), e.g. while the body still
+   * loads what the user is about to confirm. Unlike `loading`, Cancel stays
+   * enabled, so a slow load never traps the user in the dialog.
+   */
+  confirmDisabled?: boolean;
 }
 
 export function ConfirmDialog({
@@ -101,6 +107,7 @@ export function ConfirmDialog({
   cancelLabel,
   onConfirm,
   loading = false,
+  confirmDisabled = false,
 }: ConfirmDialogProps): React.ReactElement {
   const t = useTranslations('common');
   const [isPending, setIsPending] = React.useState(false);
@@ -112,7 +119,7 @@ export function ConfirmDialog({
     // it open while the async work runs (and re-throw to keep it open
     // on failure).
     event.preventDefault();
-    if (isBusy) return;
+    if (isBusy || confirmDisabled) return;
     try {
       setIsPending(true);
       await onConfirm();
@@ -142,7 +149,7 @@ export function ConfirmDialog({
             onClick={(event) => {
               void handleConfirm(event);
             }}
-            disabled={isBusy}
+            disabled={isBusy || confirmDisabled}
             className={cn(tone === 'default' && buttonVariants({ variant: 'default' }), 'gap-xs')}
           >
             {isBusy ? <Spinner /> : null}
