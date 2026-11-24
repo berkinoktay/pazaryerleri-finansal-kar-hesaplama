@@ -3316,7 +3316,9 @@
     "editConfirm": {
       "title": "This cost is used by other products",
       "description": "Saving changes the cost of every product listed below.",
-      "confirm": "Save for all products"
+      "confirm": "Save for all products",
+      "unknownTitle": "Save the cost change?",
+      "unknownDescription": "Saving changes the cost of every product that uses this cost."
     },
     "detachConfirm": {
       "title": "Remove the cost from the product?",

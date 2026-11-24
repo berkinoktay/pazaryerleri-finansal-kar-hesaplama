@@ -3377,7 +3377,9 @@
     "editConfirm": {
       "title": "Bu maliyet başka ürünlerde de kullanılıyor",
       "description": "Kaydedince aşağıdaki ürünlerin hepsinin maliyeti değişir.",
-      "confirm": "Tüm ürünler için kaydet"
+      "confirm": "Tüm ürünler için kaydet",
+      "unknownTitle": "Maliyet değişikliği kaydedilsin mi?",
+      "unknownDescription": "Kaydedersen bu maliyeti kullanan bütün ürünlerin maliyeti değişir."
     },
     "detachConfirm": {
       "title": "Maliyet üründen kaldırılsın mı?",
