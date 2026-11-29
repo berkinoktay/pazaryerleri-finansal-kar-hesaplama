@@ -270,6 +270,20 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  it('a cleared amount says it is required, not invalid, and sends nothing', async () => {
+    serveImpact(SIZES_ONLY_IMPACT);
+    const { bodies } = servePatch();
+    const { user, onOpenChange } = renderEditDialog();
+
+    await user.clear(screen.getByLabelText(tForm('fields.amountGross')));
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    expect(await screen.findByText(tForm('validation.amountRequired'))).toBeInTheDocument();
+    expect(screen.queryByText(tPopover('amountInvalid'))).not.toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
   it('a name-only change saves without the preview gate', async () => {
     const previewCalls = serveImpact(SHARED_IMPACT);
     const { bodies } = servePatch();
