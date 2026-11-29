@@ -3958,8 +3958,8 @@
     }
   },
   "todayImpact": {
-    "note": "{count, plural, =0 {Bugünkü siparişlerden hiçbiri etkilenmiyor.} other {Bugünkü # siparişin kârı yeniden hesaplanacak.}}",
-    "changedOrders": "{count, plural, =0 {Bugünkü siparişlerden hiçbiri değişmiyor.} other {Bugünkü # siparişin kârı yeniden hesaplanacak.}}",
+    "note": "{count, plural, =0 {Kârı hesaplanmış bugünkü siparişlerden hiçbiri değişmiyor.} other {Bugünkü # siparişin kârı yeniden hesaplanacak.}}",
+    "changedOrders": "{count, plural, =0 {Kârı hesaplanmış bugünkü siparişlerden hiçbiri değişmiyor.} other {Bugünkü # siparişin kârı yeniden hesaplanacak.}}",
     "uncalculableCost": "{count, plural, other {Bugünkü # sipariş maliyetsiz kalacak. Saat 00:00'a kadar maliyet eklenmezse bu siparişler kalıcı olarak kâr hesabının dışında kalır.}}",
     "uncalculableDesi": "{count, plural, other {Bugünkü # sipariş desisiz kalacak. Saat 00:00'a kadar desi girilmezse bu siparişler kalıcı olarak kâr hesabının dışında kalır.}}",
     "pastDaysUnchanged": "Önceki günlerin siparişleri değişmez.",

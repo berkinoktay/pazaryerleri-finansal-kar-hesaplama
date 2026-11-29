@@ -3897,8 +3897,8 @@
     }
   },
   "todayImpact": {
-    "note": "{count, plural, =0 {No order of today is affected.} one {# of today's orders will be recalculated.} other {# of today's orders will be recalculated.}}",
-    "changedOrders": "{count, plural, =0 {No order of today changes.} one {The profit of # of today's orders will be recalculated.} other {The profit of # of today's orders will be recalculated.}}",
+    "note": "{count, plural, =0 {None of today's orders with a calculated profit changes.} one {# of today's orders will be recalculated.} other {# of today's orders will be recalculated.}}",
+    "changedOrders": "{count, plural, =0 {None of today's orders with a calculated profit changes.} one {The profit of # of today's orders will be recalculated.} other {The profit of # of today's orders will be recalculated.}}",
     "uncalculableCost": "{count, plural, one {# of today's orders will be left without a cost. Unless a cost is added before 00:00 it stays out of profit for good.} other {# of today's orders will be left without a cost. Unless a cost is added before 00:00 they stay out of profit for good.}}",
     "uncalculableDesi": "{count, plural, one {# of today's orders will be left without a desi. Unless a desi is entered before 00:00 it stays out of profit for good.} other {# of today's orders will be left without a desi. Unless a desi is entered before 00:00 they stay out of profit for good.}}",
     "pastDaysUnchanged": "Orders of earlier days do not change.",
