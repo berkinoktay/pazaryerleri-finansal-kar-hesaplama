@@ -15,9 +15,10 @@ const MALFORMED_ENTRY_LOG =
  * null when the payload does not have that shape. The flip reads nothing else from
  * it. A malformed entry can never become calculable (a line without a barcode never
  * resolves to a variant), so the caller skips it instead of failing the seller's cost
- * or desi write; the day-end flush handles it through its own failure path.
+ * or desi write; the day-end flush handles it through its own failure path. The
+ * today-order impact preview reads buffered lines through it too.
  */
-function readLineBarcodes(mappedOrder: unknown): string[] | null {
+export function readLineBarcodes(mappedOrder: unknown): string[] | null {
   if (typeof mappedOrder !== 'object' || mappedOrder === null || !('lines' in mappedOrder)) {
     return null;
   }

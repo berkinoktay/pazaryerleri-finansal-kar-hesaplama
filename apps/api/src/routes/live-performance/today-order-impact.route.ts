@@ -31,10 +31,12 @@ const todayOrderImpactRoute = createRoute({
     "Read-only. An order's cost and desi are the values in force at the end of its Istanbul " +
     'business day, so a change made today reaches every order of today. Answers how many of ' +
     "today's stored orders of the store (not cancelled) the change recalculates, how many of " +
-    'them it leaves without a cost or a desi, and, for a cost profile edit, which other ' +
-    'products use the profile. Buffered (waiting) orders are not counted. Any member with ' +
-    'access to the store may call it (VIEWER included). POST because a bulk selection carries ' +
-    'up to 500 variant ids.',
+    "today's orders it leaves without a cost or a desi, and, for a cost profile edit, which " +
+    'other products use the profile. Buffered orders of today still waiting to become orders ' +
+    '(not permanently failed) count only toward the orders left without a cost or a desi, ' +
+    'never toward the recalculated orders, so that count can exceed the recalculated one. Any ' +
+    'member with access to the store may call it (VIEWER included). POST because a bulk ' +
+    'selection carries up to 500 variant ids.',
   security: [{ bearerAuth: [] }],
   request: {
     params: storeScopeParams,

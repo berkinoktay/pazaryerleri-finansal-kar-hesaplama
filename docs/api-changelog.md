@@ -26,6 +26,15 @@ section "Versioning" for details.
 
 ### Changed
 
+- **Today's order impact counts waiting orders left without a cost or a desi**
+  (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`).
+  `uncalculableOrderCount` now also counts today's live performance buffer entries of the store
+  that are still waiting to become orders (pending, promoting or failed; not permanently failed)
+  and carry a line whose variant the change leaves without a cost or a desi. A buffered line
+  names the first variant of its barcode in the store (lowest id), as the calculability gate
+  does. The count can therefore exceed `changedOrderCount`, which still counts stored orders
+  only. _(Amends "Today's order impact preview" under Added within this Unreleased, which says
+  the count is a subset of the stored orders.)_ Same request and response shape. Not breaking.
 - **Today's products show the product's current cost**
   (`GET /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-products`). Each row
   drops `unitCost` (the unit cost read from the stored cost lines of one of today's orders) and
@@ -1342,7 +1351,9 @@ section "Versioning" for details.
   The response is the new `TodayOrderImpact` component schema: `businessDate` (today's business
   date, `YYYY-MM-DD`), `changedOrderCount` (today's stored orders of the store, not cancelled,
   whose profit the change recalculates; buffered orders are not counted),
-  `uncalculableOrderCount` (those of them left without a cost or a desi by the change), and, for
+  `uncalculableOrderCount` (today's orders the change leaves without a cost or a desi: the stored
+  ones above plus today's buffered orders still waiting to graduate, so it can exceed
+  `changedOrderCount`), and, for
   `COST_PROFILE_EDIT` only, `linkedProductCount`, `otherProductCount`, `sharedAcrossProducts`
   (the edit reaches a product other than the origin's; sizes of one product are one product) and
   `otherProducts` (at most 5 of `{ productId, title, imageUrl }`, ordered by title). Any member

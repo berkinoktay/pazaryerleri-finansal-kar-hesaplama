@@ -102,8 +102,11 @@ export const TodayOrderImpactSchema = z
     }),
     uncalculableOrderCount: countSchema.openapi({
       description:
-        'Of those orders, the ones that carry a line the change leaves without a cost or a desi. ' +
-        'Unless fixed before the day ends (00:00 Istanbul) they stay out of profit for good.',
+        "Today's orders of the store that carry a line the change leaves without a cost or a " +
+        'desi: the stored orders of changedOrderCount that do, plus the buffered (waiting) ' +
+        'orders of today still waiting to become orders (not permanently failed) that do, ' +
+        'so it can exceed changedOrderCount. Unless fixed before the day ends (00:00 Istanbul) ' +
+        'they stay out of profit for good.',
       example: 0,
     }),
     linkedProductCount: countSchema.openapi({

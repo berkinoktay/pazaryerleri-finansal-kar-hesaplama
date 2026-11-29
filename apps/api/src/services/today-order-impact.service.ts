@@ -5,7 +5,12 @@ import { OrderStatus } from '@pazarsync/db/enums';
 import { completedDaysScope } from '../lib/completed-days';
 import { CostProfileNotFoundError, NotFoundError } from '../lib/errors';
 import { MISSING_DESI_VARIANT_WHERE } from '../validators/product.validator';
+import { readLineBarcodes } from './live-performance-buffer-flip.service';
+import { FINALIZING_BUFFER_STATUSES } from './order.service';
 import { ACTIVE_COST_PROFILE_WHERE } from './products-list.service';
+
+const MALFORMED_ENTRY_LOG =
+  '[today-order-impact] skipped a buffer entry with malformed mapped order lines';
 
 /**
  * Read-only preview of how many of today's orders a seller-input change reaches
@@ -16,7 +21,10 @@ import { ACTIVE_COST_PROFILE_WHERE } from './products-list.service';
  * open business day (`completedDaysScope().cutoff`, the exact complement of the orders
  * page filter), not cancelled. Never "non-final orders": yesterday's orders stay
  * non-final for a short while after 00:00, an edit queues them, and they do not change.
- * Buffered (waiting) orders are not counted: they have no stored profit to change.
+ * Buffered (waiting) orders have no stored profit to change, so the changed count
+ * leaves them out; the uncalculable count adds today's buffered orders still waiting to
+ * graduate whose line names a variant the change leaves bare (owner decision, plan
+ * amendment P3).
  *
  * The preview reads the API process clock (presentation); which day a write lands on
  * is decided by the database stamp, so in the seconds around 00:00 the preview can
@@ -51,9 +59,12 @@ export interface TodayOrderImpactProduct {
 export interface TodayOrderImpact {
   /** The open business date the counts describe (YYYY-MM-DD). */
   businessDate: string;
-  /** Today's orders whose profit is recalculated by the change. */
+  /** Today's stored orders whose profit is recalculated by the change. */
   changedOrderCount: number;
-  /** Today's orders that carry a line left without a cost or a desi by the change. */
+  /**
+   * Today's orders that carry a line left without a cost or a desi by the change: stored
+   * orders plus buffered orders still waiting to graduate (can exceed changedOrderCount).
+   */
   uncalculableOrderCount: number;
   /** Distinct products of the variants the change reaches (cost edit only, else 0). */
   linkedProductCount: number;
@@ -101,7 +112,9 @@ function noProductImpact(): ProductImpact {
 /**
  * The number of distinct stored orders of the store placed on or after `cutoff`, not
  * cancelled, carrying at least one item of the given variants. The ONLY place that
- * counts for the preview. An empty variant list returns 0 without a query.
+ * counts stored orders for the preview (buffered orders:
+ * countTodayWaitingBufferEntriesForVariants). An empty variant list returns 0 without a
+ * query.
  */
 export async function countTodayOrdersForVariants(
   client: Prisma.TransactionClient,
@@ -120,6 +133,89 @@ export async function countTodayOrdersForVariants(
       items: { some: { organizationId, productVariantId: { in: [...variantIds] } } },
     },
   });
+}
+
+/**
+ * The number of distinct buffer entries of the store dated `openDayAnchor` (today's
+ * business date; `order_date` is a DATE, so the anchor, never the instant cutoff) that
+ * are still waiting to graduate (FINALIZING_BUFFER_STATUSES; a PERMANENT_FAILED entry
+ * never becomes an order) and carry a line naming one of the given variants.
+ *
+ * A buffered line carries a barcode, not a variant. It names the barcode's FIRST
+ * variant in the store (lowest id), the variant the calculability gate checks
+ * (findFirstVariantByBarcode), so a barcode whose first variant is outside the set
+ * does not count. An entry whose lines cannot be read is not counted. An empty
+ * variant list returns 0 without a query.
+ */
+async function countTodayWaitingBufferEntriesForVariants(
+  client: Prisma.TransactionClient,
+  args: {
+    organizationId: string;
+    storeId: string;
+    variantIds: readonly string[];
+    openDayAnchor: Date;
+  },
+): Promise<number> {
+  const { organizationId, storeId, variantIds, openDayAnchor } = args;
+  if (variantIds.length === 0) {
+    return 0;
+  }
+  const setVariants = await client.productVariant.findMany({
+    where: { organizationId, storeId, id: { in: [...variantIds] } },
+    select: { barcode: true },
+  });
+  if (setVariants.length === 0) {
+    return 0;
+  }
+
+  // Every variant of those barcodes in the store, in id order: the first row of a
+  // barcode is the variant its lines name (one batched lookup, no per-barcode query).
+  const sameBarcodeVariants = await client.productVariant.findMany({
+    where: {
+      organizationId,
+      storeId,
+      barcode: { in: [...new Set(setVariants.map((variant) => variant.barcode))] },
+    },
+    orderBy: { id: 'asc' },
+    select: { id: true, barcode: true },
+  });
+  const firstVariantByBarcode = new Map<string, string>();
+  for (const variant of sameBarcodeVariants) {
+    if (!firstVariantByBarcode.has(variant.barcode)) {
+      firstVariantByBarcode.set(variant.barcode, variant.id);
+    }
+  }
+  const inSet = new Set(variantIds);
+  const namingBarcodes = new Set(
+    [...firstVariantByBarcode]
+      .filter(([, variantId]) => inSet.has(variantId))
+      .map(([barcode]) => barcode),
+  );
+  if (namingBarcodes.size === 0) {
+    return 0;
+  }
+
+  const entries = await client.livePerformanceBuffer.findMany({
+    where: {
+      organizationId,
+      storeId,
+      orderDate: openDayAnchor,
+      status: { in: [...FINALIZING_BUFFER_STATUSES] },
+    },
+    select: { id: true, mappedOrder: true },
+  });
+  let count = 0;
+  for (const entry of entries) {
+    const lineBarcodes = readLineBarcodes(entry.mappedOrder);
+    if (lineBarcodes === null) {
+      console.warn(MALFORMED_ENTRY_LOG, { organizationId, storeId, entryId: entry.id });
+      continue;
+    }
+    if (lineBarcodes.some((barcode) => namingBarcodes.has(barcode))) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 /** The profile of the store, or 404 (same answer for a missing, foreign-org or foreign-store id). */
@@ -369,18 +465,25 @@ export async function getTodayOrderImpact(args: {
   now?: Date;
 }): Promise<TodayOrderImpact> {
   const scope: StoreScope = { organizationId: args.organizationId, storeId: args.storeId };
-  const { cutoff, openBusinessDate } = completedDaysScope(args.now);
+  const { cutoff, openBusinessDate, openDayAnchor } = completedDaysScope(args.now);
   const resolved = await resolveChange(scope, args.change);
 
-  const [changedOrderCount, uncalculableOrderCount] = await Promise.all([
+  // Separate reads: an entry promoted between them can be seen on both sides or on
+  // neither for that one preview (a display risk only; nothing is written here).
+  const [changedOrderCount, uncalculableStoredCount, uncalculableWaitingCount] = await Promise.all([
     countTodayOrdersForVariants(prisma, { ...scope, variantIds: resolved.changed, cutoff }),
     countTodayOrdersForVariants(prisma, { ...scope, variantIds: resolved.bare, cutoff }),
+    countTodayWaitingBufferEntriesForVariants(prisma, {
+      ...scope,
+      variantIds: resolved.bare,
+      openDayAnchor,
+    }),
   ]);
 
   return {
     businessDate: openBusinessDate,
     changedOrderCount,
-    uncalculableOrderCount,
+    uncalculableOrderCount: uncalculableStoredCount + uncalculableWaitingCount,
     linkedProductCount: resolved.products.linkedProductCount,
     otherProductCount: resolved.products.otherProductCount,
     sharedAcrossProducts: resolved.products.sharedAcrossProducts,

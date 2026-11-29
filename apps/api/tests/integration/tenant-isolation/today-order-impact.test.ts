@@ -4,12 +4,15 @@
  *
  * The preview reveals counts and product titles of one store. A caller outside the
  * organization gets 403, a MEMBER without the store grant gets 404, another tenant's
- * profile id is indistinguishable from a missing one, and variant ids of another
- * organization or another store contribute nothing. Every case carries a positive
+ * profile id is indistinguishable from a missing one, variant ids of another
+ * organization or another store contribute nothing, and buffered orders of another
+ * organization or another store are not counted. Every case carries a positive
  * control in the same test.
  */
 
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { getBusinessDateAnchor } from '@pazarsync/utils';
 
 import { createApp } from '@/app';
 
@@ -18,6 +21,7 @@ import { openBusinessDayInstant } from '../../helpers/completed-day';
 import { ensureDbReachable, prisma, truncateAll } from '../../helpers/db';
 import {
   COST_FIXTURE_EPOCH,
+  createBufferEntry,
   createCostProfile,
   createMemberStoreAccess,
   createMembership,
@@ -219,6 +223,47 @@ describe('Tenant isolation: today-order impact preview', () => {
       const mixedBody: ImpactBody = await mixed.json();
       expect(mixedBody.changedOrderCount).toBe(1);
       expect(mixedBody.uncalculableOrderCount).toBe(1);
+    }
+  });
+
+  it('buffered orders of another organization or another store are not counted', async () => {
+    const userA = await createAuthenticatedTestUser();
+    const orgA = await createOrganization();
+    await createMembership(orgA.id, userA.id);
+    const storeA1 = await createStore(orgA.id);
+    const storeA2 = await createStore(orgA.id);
+    const orgB = await createOrganization();
+    const storeB = await createStore(orgB.id);
+
+    const profileA = await createCostProfile(orgA.id, { storeId: storeA1.id });
+    const ownVariant = await bareVariantSoldToday(orgA.id, storeA1.id, profileA.id);
+    const { barcode } = await prisma.productVariant.findUniqueOrThrow({
+      where: { id: ownVariant },
+      select: { barcode: true },
+    });
+    const waitingToday = {
+      orderDate: getBusinessDateAnchor(),
+      mappedOrder: { lines: [{ barcode, quantity: 1, lineSaleGross: '50.00' }] },
+    };
+
+    // Waiting entries of today on the same barcode, outside the caller's store: org B's
+    // own store, a row filed under org B in store A1, and another store of org A.
+    await createBufferEntry(orgB.id, storeB.id, waitingToday);
+    await createBufferEntry(orgB.id, storeA1.id, waitingToday);
+    await createBufferEntry(orgA.id, storeA2.id, waitingToday);
+    // Positive control: the caller's own store's entry counts.
+    await createBufferEntry(orgA.id, storeA1.id, waitingToday);
+
+    const changes = [
+      { kind: 'COST_DETACH', profileIds: [profileA.id], variantIds: [ownVariant] },
+      { kind: 'DESI_CLEAR', variantIds: [ownVariant] },
+    ];
+    for (const change of changes) {
+      const res = await post(userA.accessToken, orgA.id, storeA1.id, change);
+      expect(res.status).toBe(200);
+      const body: ImpactBody = await res.json();
+      expect(body.changedOrderCount).toBe(1);
+      expect(body.uncalculableOrderCount).toBe(2); // 1 stored order + store A1's entry
     }
   });
 });

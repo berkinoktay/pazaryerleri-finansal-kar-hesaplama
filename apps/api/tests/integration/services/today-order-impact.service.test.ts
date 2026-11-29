@@ -1,7 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { OrderStatus } from '@pazarsync/db/enums';
+import { BufferEntryStatus, OrderStatus } from '@pazarsync/db/enums';
 import { drainProfitRecomputeQueue, recomputeParcelProfit } from '@pazarsync/profit';
+import { getBusinessDateAnchor } from '@pazarsync/utils';
 
 import { CostProfileNotFoundError, NotFoundError } from '@/lib/errors';
 import { updateCostProfile } from '@/services/cost-profile.service';
@@ -17,6 +18,7 @@ import { completedBusinessDayInstant, openBusinessDayInstant } from '../../helpe
 import { ensureDbReachable, prisma, truncateAll } from '../../helpers/db';
 import {
   COST_FIXTURE_EPOCH,
+  createBufferEntry,
   createCostProfile,
   createMembership,
   createOrder,
@@ -104,6 +106,87 @@ function impactOf(
   change: TodayOrderImpactChange,
 ): Promise<TodayOrderImpact> {
   return getTodayOrderImpact({ organizationId: orgId, storeId, change });
+}
+
+const BUFFER_LINE_GROSS = '50.00';
+const SHARED_BARCODE = 'BC-SHARED';
+// Fixed ids: the lower one is inserted LAST, so only an explicit id order (not the
+// insertion order) names it as the barcode's variant.
+const LOW_VARIANT_ID = '00000000-0000-4000-8000-000000000001';
+const HIGH_VARIANT_ID = 'ffffffff-ffff-4fff-bfff-ffffffffffff';
+
+async function barcodeOf(variantId: string): Promise<string> {
+  const variant = await prisma.productVariant.findUniqueOrThrow({
+    where: { id: variantId },
+    select: { barcode: true },
+  });
+  return variant.barcode;
+}
+
+/** A buffered (waiting) order of the store with one line per barcode; today and PENDING by default. */
+async function bufferOrder(
+  { orgId, storeId }: StoreFixture,
+  barcodes: readonly string[],
+  overrides: { status?: BufferEntryStatus; orderDate?: Date } = {},
+): Promise<void> {
+  await createBufferEntry(orgId, storeId, {
+    orderDate: overrides.orderDate ?? getBusinessDateAnchor(),
+    status: overrides.status ?? BufferEntryStatus.PENDING,
+    mappedOrder: {
+      lines: barcodes.map((barcode) => ({
+        barcode,
+        quantity: 1,
+        lineSaleGross: BUFFER_LINE_GROSS,
+      })),
+    },
+  });
+}
+
+/**
+ * Two variants of one product of the store that share SHARED_BARCODE. A buffered line
+ * names the barcode's lowest-id variant (findFirstVariantByBarcode), so it names
+ * `lowId` and never `highId`. `highDesi` is written together with the high variant's
+ * id, so the low variant stays the last row written.
+ */
+async function variantsSharingBarcode(
+  fixture: StoreFixture,
+  highDesi: { dimensionalWeightOverride?: string; syncedDimensionalWeight?: null } = {},
+): Promise<{ lowId: string; highId: string }> {
+  const product = await createProduct(fixture.orgId, fixture.storeId, { title: 'Shared barcode' });
+  const high = await createProductVariant(fixture.orgId, fixture.storeId, product.id, {
+    barcode: SHARED_BARCODE,
+  });
+  await prisma.productVariant.update({
+    where: { id: high.id },
+    data: { id: HIGH_VARIANT_ID, ...highDesi },
+  });
+  const low = await createProductVariant(fixture.orgId, fixture.storeId, product.id, {
+    barcode: SHARED_BARCODE,
+  });
+  await prisma.productVariant.update({ where: { id: low.id }, data: { id: LOW_VARIANT_ID } });
+  return { lowId: LOW_VARIANT_ID, highId: HIGH_VARIANT_ID };
+}
+
+/**
+ * Buffered orders around a bare variant of the store whose barcode is `bareBarcode`.
+ * Counted (3): one waiting entry of today on it per waiting status, PENDING (two lines
+ * on it, counted once), PROMOTING and FAILED. Not counted, each unlike a counted entry
+ * in one respect only: PERMANENT_FAILED; the last completed day; another store of the
+ * organization; SHARED_BARCODE, whose first variant (`lowId`) is outside the bare set
+ * while `highId` is in it.
+ */
+async function bufferAroundBareVariant(shop: StoreFixture, bareBarcode: string): Promise<void> {
+  const otherStore = await newStore(shop.orgId);
+  await bufferOrder(shop, [bareBarcode, bareBarcode]);
+  await bufferOrder(shop, [bareBarcode], { status: BufferEntryStatus.PROMOTING });
+  await bufferOrder(shop, [bareBarcode], { status: BufferEntryStatus.FAILED });
+
+  await bufferOrder(shop, [bareBarcode], { status: BufferEntryStatus.PERMANENT_FAILED });
+  await bufferOrder(shop, [bareBarcode], {
+    orderDate: getBusinessDateAnchor(completedBusinessDayInstant(1)),
+  });
+  await bufferOrder(otherStore, [bareBarcode]);
+  await bufferOrder(shop, [SHARED_BARCODE]);
 }
 
 describe('today-order impact service', () => {
@@ -569,6 +652,81 @@ describe('today-order impact service', () => {
     const noOverrideImpact = await impactOf(shop, { kind: 'DESI_CLEAR', variantIds: [noOverride] });
     expect(noOverrideImpact.changedOrderCount).toBe(0);
     expect(noOverrideImpact.uncalculableOrderCount).toBe(0);
+  });
+
+  // --- buffered (waiting) orders ---------------------------------------------
+
+  it("archive: today's waiting buffer entries on a bare variant are left without a cost", async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const bare = await productWithVariant(shop);
+    const shared = await variantsSharingBarcode(shop);
+    await link(shop.orgId, profile.id, bare.variantId);
+    await link(shop.orgId, profile.id, shared.highId);
+    await sellVariantToday(shop, bare.variantId);
+    await bufferAroundBareVariant(shop, await barcodeOf(bare.variantId));
+
+    const impact = await impactOf(shop, { kind: 'COST_PROFILE_ARCHIVE', profileId: profile.id });
+
+    expect(impact.changedOrderCount).toBe(1); // stored orders only
+    expect(impact.uncalculableOrderCount).toBe(4); // 1 stored order + 3 waiting entries
+  });
+
+  it("detach: today's waiting buffer entries on a bare variant are left without a cost", async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const bare = await productWithVariant(shop);
+    const shared = await variantsSharingBarcode(shop);
+    await link(shop.orgId, profile.id, bare.variantId);
+    await link(shop.orgId, profile.id, shared.highId);
+    await sellVariantToday(shop, bare.variantId);
+    await bufferAroundBareVariant(shop, await barcodeOf(bare.variantId));
+
+    const impact = await impactOf(shop, {
+      kind: 'COST_DETACH',
+      profileIds: [profile.id],
+      variantIds: [bare.variantId, shared.highId],
+    });
+
+    expect(impact.changedOrderCount).toBe(1); // stored orders only
+    expect(impact.uncalculableOrderCount).toBe(4); // 1 stored order + 3 waiting entries
+  });
+
+  it("desi clear: today's waiting buffer entries on a bare variant are left without a desi", async () => {
+    const shop = await newStore();
+    const bareVariantId = await variantWithDesi(shop, { override: '2.00', synced: null });
+    const shared = await variantsSharingBarcode(shop, {
+      dimensionalWeightOverride: '2.00',
+      syncedDimensionalWeight: null,
+    });
+    await sellVariantToday(shop, bareVariantId);
+    await bufferAroundBareVariant(shop, await barcodeOf(bareVariantId));
+
+    const impact = await impactOf(shop, {
+      kind: 'DESI_CLEAR',
+      variantIds: [bareVariantId, shared.highId],
+    });
+
+    expect(impact.changedOrderCount).toBe(1); // stored orders only
+    expect(impact.uncalculableOrderCount).toBe(4); // 1 stored order + 3 waiting entries
+  });
+
+  it("an edit's changed count ignores buffer entries", async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const a = await productWithVariant(shop);
+    await link(shop.orgId, profile.id, a.variantId);
+    await sellVariantToday(shop, a.variantId);
+    await bufferOrder(shop, [await barcodeOf(a.variantId)]);
+
+    const edit = await impactOf(shop, { kind: 'COST_PROFILE_EDIT', profileId: profile.id });
+    expect(edit.changedOrderCount).toBe(1);
+    expect(edit.uncalculableOrderCount).toBe(0);
+
+    // Positive control: the same entry counts once the change leaves its variant bare.
+    const archive = await impactOf(shop, { kind: 'COST_PROFILE_ARCHIVE', profileId: profile.id });
+    expect(archive.changedOrderCount).toBe(1);
+    expect(archive.uncalculableOrderCount).toBe(2);
   });
 
   // --- not found -------------------------------------------------------------
