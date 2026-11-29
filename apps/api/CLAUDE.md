@@ -200,6 +200,7 @@ Domain error vocabulary (`apps/api/src/lib/errors.ts`) — every error thrown in
 | `InvalidReferenceError` | 422  | `INVALID_REFERENCE` | FK target doesn't exist (e.g. posting an order under a non-member store)              |
 | `RateLimitedError`      | 429  | `RATE_LIMITED`      | Our own rate limit hit — paired with `Retry-After` header                             |
 | `WorkbookConflictError` | 409  | its reason          | A campaign workbook conflict; its codes are the literal table in `problem-details.ts` |
+| `AdminAccessError`      | 403  | its reason          | The `/v1/admin` gate refuses: no platform admin row, or the session is not AAL2       |
 
 `WorkbookConflictError` keeps `err.code` `CONFLICT` for `instanceof ConflictError` readers, but the wire `code` is its reason, taken from the literal `WORKBOOK_CONFLICT_PROBLEMS` table so `pnpm audit:errors` sees every code. A new reason needs, in the same commit, its literal there, its `tr`/`en` translation under `common.errors` and its `KNOWN_CODES` entry in `apps/web/src/providers/query-provider.tsx`.
 

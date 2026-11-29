@@ -55,6 +55,12 @@ const TENANT_TABLES = [
   'organizations',
   'marketplace_commission_rate',
   'fee_definitions',
+  // Platform tables (not tenant-scoped, listed because a test may dirty them).
+  // Pooled auth users survive truncateAll, so a platform_admins row left behind
+  // would turn a later test's non-admin into an admin. TRUNCATE does not fire
+  // the row-level append-only trigger of admin_audit_logs.
+  'platform_admins',
+  'admin_audit_logs',
 ] as const;
 
 /**

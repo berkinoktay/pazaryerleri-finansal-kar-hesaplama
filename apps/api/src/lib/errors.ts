@@ -148,6 +148,39 @@ export class ForbiddenError extends Error {
   }
 }
 
+// --- Platform admin gate -----------------------------------------------------
+// The two 403 conditions of the `/v1/admin` gate. Same pattern as
+// WorkbookConflictError: the class declares no `code` of its own, so `err.code`
+// stays `FORBIDDEN` for every `instanceof ForbiddenError` reader; the wire code
+// is the reason, taken from the literal table in problem-details.ts.
+
+export type AdminAccessReason = 'PLATFORM_ADMIN_REQUIRED' | 'MFA_REQUIRED';
+
+/**
+ * The fixed English `detail` of each reason. Never built from the caller's
+ * email, the admin list or the reason a token failed.
+ */
+export const ADMIN_ACCESS_DETAILS: Readonly<Record<AdminAccessReason, string>> = {
+  PLATFORM_ADMIN_REQUIRED: 'This area is available to platform administrators only',
+  MFA_REQUIRED: 'This area requires a session verified with an authenticator code',
+};
+
+/**
+ * A request to the platform admin surface that the gate refuses: the caller
+ * has no platform admin row, or the session is not verified with a TOTP
+ * factor (AAL2). Extends `ForbiddenError`; problem-details.ts checks it first
+ * and answers its `reason` as the wire code.
+ */
+export class AdminAccessError extends ForbiddenError {
+  readonly reason: AdminAccessReason;
+
+  constructor(reason: AdminAccessReason) {
+    super(ADMIN_ACCESS_DETAILS[reason]);
+    this.name = 'AdminAccessError';
+    this.reason = reason;
+  }
+}
+
 // --- Upload / import transport errors ---------------------------------------
 // Raised by the workbook upload guard and the import services. They describe
 // the request transport (body size, content type) or server capacity, not the

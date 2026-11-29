@@ -392,6 +392,12 @@ enum ProfitRecomputeReason {
   DAY_CLOSE
 }
 
+// What a row of admin_audit_logs records. A new admin action adds its value by migration.
+enum AdminAuditAction {
+  PLATFORM_ADMIN_GRANTED
+  PLATFORM_ADMIN_REVOKED
+}
+
 // ─── Models ──────────────────────────────────────────
 
 model UserProfile {
@@ -2553,4 +2559,54 @@ model MicroExportReturnFeeTierVersion {
   tiers MicroExportReturnFeeTier[]
 
   @@map("micro_export_return_fee_tier_versions")
+}
+
+// ─── Platform administration ─────────────────────────
+// Platform tables, not tenant tables: no client role (anon, authenticated) may
+// read or write them. The migration enables RLS with no policy and revokes the
+// client roles' privileges; the backend and the operator CLI write through the
+// postgres connection.
+
+// A user who holds the platform admin capability. Granted and revoked only by
+// the operator CLI, never through the API. userId is an auth.users id: reference
+// only, no FK (Prisma cannot model the auth schema, and a deleted user's uuid is
+// never reused). grantedBy is the operator label given to the CLI, never a secret.
+model PlatformAdmin {
+  userId    String   @id @map("user_id") @db.Uuid
+  grantedBy String   @map("granted_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_admins")
+}
+
+// One row per admin action, written in the same transaction as the action.
+// Append-only: there is deliberately no updated_at (an exception to the
+// created_at + updated_at convention), because a row never changes. No FK on
+// any column: a row outlives the admin user it names (actorUserId, an
+// auth.users id, as in PriceChangeLog.userId) and the organization it concerns
+// (an organization FK would either cascade-delete history or make the row block
+// deleting the organization). actorUserId is null only for operator CLI
+// actions, which carry actorLabel instead. targetType is the @@map table name of
+// the target. beforeState and afterState never hold credentials, tokens or
+// customer PII. requestId is the X-Request-Id of the request, for correlation
+// with the server logs.
+model AdminAuditLog {
+  id             String           @id @default(uuid()) @db.Uuid
+  actorUserId    String?          @map("actor_user_id") @db.Uuid
+  actorLabel     String?          @map("actor_label")
+  action         AdminAuditAction
+  targetType     String           @map("target_type")
+  targetId       String           @map("target_id") @db.Uuid
+  organizationId String?          @map("organization_id") @db.Uuid
+  beforeState    Json?            @map("before_state")
+  afterState     Json?            @map("after_state")
+  reason         String
+  requestId      String?          @map("request_id")
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  @@index([targetType, targetId, createdAt(sort: Desc)])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("admin_audit_logs")
 }

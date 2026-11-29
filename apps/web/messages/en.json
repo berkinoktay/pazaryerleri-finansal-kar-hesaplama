@@ -225,7 +225,9 @@
       "ROW_NOT_FOUND": "A row that must be written is missing from the stored file. Upload the file again.",
       "EXPORT_FILENAME_COLLISION": "Two periods with the same number of days have different choices, so two files of the export would share one name. Make those choices the same and export again.",
       "SELECTION_PRICE_UNKNOWN": "A product you selected has no known price to write, so the file was not created. Open the tariff, choose another option or enter a custom price for that product, and export again.",
-      "SELECTION_COMMISSION_UNKNOWN": "A product you joined to Plus has no known Plus commission offer, so the file was not created. Open the tariff, remove that product from Plus, and export again."
+      "SELECTION_COMMISSION_UNKNOWN": "A product you joined to Plus has no known Plus commission offer, so the file was not created. Open the tariff, remove that product from Plus, and export again.",
+      "PLATFORM_ADMIN_REQUIRED": "This area is only open to platform admins.",
+      "MFA_REQUIRED": "Two-step verification is required for this area. Sign in again with the code from your authenticator app."
     },
     "unmatchedBadge": "Awaiting match",
     "vendorMissingBadge": "Not in Trendyol catalog",

@@ -767,3 +767,21 @@ export async function createTestCarrierWithVersions(
   });
   return carrier.id;
 }
+
+// ─── Platform admins ───────────────────────────────────────────────────
+// platform_admins is truncated between tests (tests/helpers/db.ts), so a user
+// granted here is never a later test's admin, even when the auth user is pooled.
+
+export interface CreatePlatformAdminOverrides {
+  grantedBy?: string;
+}
+
+/** Grants the platform admin capability to `userId` (an auth.users id; no FK). */
+export async function createPlatformAdmin(
+  userId: string,
+  overrides: CreatePlatformAdminOverrides = {},
+) {
+  return prisma.platformAdmin.create({
+    data: { userId, grantedBy: overrides.grantedBy ?? 'test-operator' },
+  });
+}
