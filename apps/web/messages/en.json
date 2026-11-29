@@ -3277,7 +3277,6 @@
         "type": "Type",
         "amountGross": "Cost (VAT included)",
         "amountGrossHelp": "Enter the VAT-included amount from your supplier invoice.",
-        "amountPlaceholder": "0.00",
         "vatRate": "VAT rate",
         "note": "Note",
         "notePlaceholder": "Optional description…"

@@ -402,7 +402,7 @@ describe('CostProfileDetail', () => {
 
     const amountInput = await screen.findByLabelText(tForm('fields.amountGross'));
     await user.clear(amountInput);
-    await user.type(amountInput, '30.00');
+    await user.type(amountInput, '30,00');
 
     expect(await screen.findByText(tImpact('note', { count: 4 }))).toBeInTheDocument();
   });
@@ -428,12 +428,12 @@ describe('CostProfileDetail', () => {
     // Positive control: an amount change shows the line.
     const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
     await user.clear(amountInput);
-    await user.type(amountInput, '30.00');
+    await user.type(amountInput, '30,00');
     expect(await screen.findByText(note)).toBeInTheDocument();
 
     // Back to the saved '25.50' in another notation: the line goes again.
     await user.clear(amountInput);
-    await user.type(amountInput, '25.5');
+    await user.type(amountInput, '25,5');
     await waitFor(() => expect(screen.queryByText(note)).toBeNull());
   });
 
@@ -441,7 +441,7 @@ describe('CostProfileDetail', () => {
     setupDefaultHandlers();
     serveImpact(SHARED_IMPACT);
     const { bodies } = servePatch();
-    const { user } = await submitNewAmount('30.00');
+    const { user } = await submitNewAmount('30,00');
 
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText(tEditConfirm('title'))).toBeInTheDocument();
@@ -461,11 +461,38 @@ describe('CostProfileDetail', () => {
     setupDefaultHandlers();
     serveImpact({ ...ZERO_IMPACT, changedOrderCount: 2, linkedProductCount: 1 });
     const { bodies } = servePatch();
-    await submitNewAmount('30.00');
+    await submitNewAmount('30,00');
 
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ amountGross: '30.00' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('pre-fills the saved amount in Turkish notation and an untouched save keeps it', async () => {
+    setupDefaultHandlers();
+    const previewCalls = serveImpact(SHARED_IMPACT);
+    const { bodies } = servePatch();
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+
+    // The saved '25.50' is shown the way the seller types it.
+    expect(await screen.findByLabelText(tForm('fields.amountGross'))).toHaveValue('25,5');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '25.50' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    // Not a priced change: neither a note nor the gate asked for a preview.
+    expect(previewCalls()).toBe(0);
+  });
+
+  it('sends a Turkish grouped amount in dot notation', async () => {
+    setupDefaultHandlers();
+    serveImpact({ ...ZERO_IMPACT, changedOrderCount: 2, linkedProductCount: 1 });
+    const { bodies } = servePatch();
+    await submitNewAmount('1.250,50');
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '1250.50' });
   });
 
   it('a name-only change saves without the preview gate', async () => {
@@ -490,7 +517,7 @@ describe('CostProfileDetail', () => {
     setupDefaultHandlers();
     serveImpact(SHARED_IMPACT);
     const { bodies } = servePatch();
-    const { user } = await submitNewAmount('30.00');
+    const { user } = await submitNewAmount('30,00');
 
     const dialog = await screen.findByRole('alertdialog');
     await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
@@ -503,7 +530,7 @@ describe('CostProfileDetail', () => {
     setupDefaultHandlers();
     serveFailedImpact();
     const { bodies } = servePatch();
-    const { user } = await submitNewAmount('30.00');
+    const { user } = await submitNewAmount('30,00');
 
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText(tEditConfirm('unknownTitle'))).toBeInTheDocument();
