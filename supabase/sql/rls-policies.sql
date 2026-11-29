@@ -64,6 +64,75 @@ BEGIN
 END
 $$;
 
+-- ─── Platform tables: closed to every client role ─────────────────────────
+-- platform_admins (who holds the platform admin capability) and
+-- admin_audit_logs (the append-only record of admin actions) are platform
+-- tables, not tenant tables. No client role may read or write either: a user
+-- must not list the admins, make themselves admin, or read or forge history.
+-- The backend and the operator CLI use the postgres connection (Prisma), which
+-- bypasses RLS and grants, and nothing reads these tables through PostgREST.
+--
+-- RLS with NO policy denies every row to every client command. It is not
+-- enough on its own: the grant baseline above re-grants table DML to
+-- `authenticated` on every apply, and TRUNCATE is a privilege RLS does not
+-- cover, so every privilege is revoked from the client roles too. Both tables
+-- are deliberately absent from TENANT_TABLES in coverage.rls.test.ts (that list
+-- requires a SELECT policy); its "no public base table is readable by
+-- authenticated without RLS" check covers them.
+--
+-- service_role (the secret key, BYPASSRLS) gets least privilege: nothing on
+-- platform_admins, and on admin_audit_logs it keeps only reading and
+-- appending. The append-only trigger in triggers.sql stops UPDATE and DELETE
+-- for every role, postgres included.
+--
+-- The migration that created the tables (20261129201610) already enables RLS
+-- and revokes the client roles, so the tables are closed between `prisma
+-- migrate deploy` and this apply. Must stay BELOW the grant baseline: this file
+-- runs as one implicit transaction, so the baseline's re-grant is never
+-- visible to another session.
+ALTER TABLE platform_admins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_audit_logs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE platform_admins, admin_audit_logs FROM authenticated, anon;
+REVOKE ALL ON TABLE platform_admins FROM service_role;
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE admin_audit_logs FROM service_role;
+
+-- Check the EFFECTIVE privileges afterwards (they include grants this block
+-- cannot see: another grantor, PUBLIC, an inherited role), so a leftover grant
+-- fails the apply loudly instead of leaving a table open.
+DO $$
+DECLARE
+  _table text;
+  _role text;
+  _priv text;
+BEGIN
+  FOREACH _table IN ARRAY ARRAY['platform_admins', 'admin_audit_logs'] LOOP
+    FOREACH _role IN ARRAY ARRAY['authenticated', 'anon'] LOOP
+      FOREACH _priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] LOOP
+        IF has_table_privilege(_role, format('public.%I', _table), _priv) THEN
+          RAISE EXCEPTION '% still holds % on public.% after the platform table revoke', _role, _priv, _table;
+        END IF;
+      END LOOP;
+      FOREACH _priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE'] LOOP
+        IF has_any_column_privilege(_role, format('public.%I', _table), _priv) THEN
+          RAISE EXCEPTION '% still holds column-level % on public.% after the platform table revoke', _role, _priv, _table;
+        END IF;
+      END LOOP;
+    END LOOP;
+  END LOOP;
+
+  FOREACH _priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] LOOP
+    IF has_table_privilege('service_role', 'public.platform_admins', _priv) THEN
+      RAISE EXCEPTION 'service_role still holds % on public.platform_admins after the platform table revoke', _priv;
+    END IF;
+  END LOOP;
+  FOREACH _priv IN ARRAY ARRAY['UPDATE', 'DELETE', 'TRUNCATE'] LOOP
+    IF has_table_privilege('service_role', 'public.admin_audit_logs', _priv) THEN
+      RAISE EXCEPTION 'service_role still holds % on public.admin_audit_logs after the platform table revoke', _priv;
+    END IF;
+  END LOOP;
+END
+$$;
+
 -- ─── is_org_member helper ──────────────────────────────────────────────
 -- A naive policy like
 --   USING (EXISTS (SELECT 1 FROM organization_members WHERE …))

@@ -240,3 +240,37 @@ CREATE TRIGGER trg_log_variant_desi_change
   WHEN (OLD.dimensional_weight_override IS DISTINCT FROM NEW.dimensional_weight_override
         OR OLD.synced_dimensional_weight IS DISTINCT FROM NEW.synced_dimensional_weight)
   EXECUTE FUNCTION public.log_variant_desi_change();
+
+-- --- reject_admin_audit_log_change ------------------------------------------
+-- admin_audit_logs is append-only (spec 6.9): a row records who did what to
+-- which platform value and why, and must never be rewritten or removed. RLS and
+-- the privilege revokes in rls-policies.sql only stop the client roles; Prisma
+-- connects as postgres, which bypasses both, so this trigger is what stops an
+-- application bug (or a hand-written query) from changing history.
+--
+-- Row-level BEFORE UPDATE OR DELETE: every changed or deleted row is refused,
+-- through any role and any connection. TRUNCATE does not fire row triggers and
+-- stays possible on purpose for the owning role (the test truncate helper,
+-- `pnpm db:reset:clean`, migrations); the client roles and service_role do not
+-- hold the TRUNCATE privilege.
+--
+-- Not SECURITY DEFINER: its only job is to deny, so it runs with the caller's
+-- privileges, never as postgres. The empty search_path is safe because the body
+-- references no object.
+CREATE OR REPLACE FUNCTION public.reject_admin_audit_log_change()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  RAISE EXCEPTION 'admin audit log is append-only'
+    USING ERRCODE = '42501',
+          HINT = 'Rows of admin_audit_logs are never updated or deleted; record a new row instead.';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_reject_admin_audit_log_change ON admin_audit_logs;
+CREATE TRIGGER trg_reject_admin_audit_log_change
+  BEFORE UPDATE OR DELETE ON admin_audit_logs
+  FOR EACH ROW
+  EXECUTE FUNCTION public.reject_admin_audit_log_change();

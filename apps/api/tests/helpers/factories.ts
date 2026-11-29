@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type {
+  AdminAuditAction,
   BaremTier,
   BufferEntryStatus,
   CostProfileType,
@@ -783,5 +784,34 @@ export async function createPlatformAdmin(
 ) {
   return prisma.platformAdmin.create({
     data: { userId, grantedBy: overrides.grantedBy ?? 'test-operator' },
+  });
+}
+
+// ─── Admin audit log ───────────────────────────────────────────────────
+// A direct insert, bypassing the audit service, for tests of the table's own
+// guards (append-only trigger, CHECKs, privileges). Defaults to an operator CLI
+// actor; pass `actorLabel: null` to omit the label.
+
+export interface CreateAdminAuditLogOverrides {
+  actorUserId?: string | null;
+  actorLabel?: string | null;
+  action?: AdminAuditAction;
+  targetType?: string;
+  targetId?: string;
+  organizationId?: string | null;
+  reason?: string;
+}
+
+export async function createAdminAuditLog(overrides: CreateAdminAuditLogOverrides = {}) {
+  return prisma.adminAuditLog.create({
+    data: {
+      actorUserId: overrides.actorUserId ?? null,
+      actorLabel: overrides.actorLabel === undefined ? 'test-operator' : overrides.actorLabel,
+      action: overrides.action ?? 'PLATFORM_ADMIN_GRANTED',
+      targetType: overrides.targetType ?? 'platform_admins',
+      targetId: overrides.targetId ?? randomUUID(),
+      organizationId: overrides.organizationId ?? null,
+      reason: overrides.reason ?? 'test reason',
+    },
   });
 }
