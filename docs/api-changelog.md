@@ -2383,6 +2383,13 @@ supplierId, apiKey, apiSecret } }`. Credentials are probed against
 
 ### Fixed
 
+- **A cost profile PATCH without `vatRate` keeps the stored VAT rate**
+  (`PATCH /v1/organizations/{orgId}/cost-profiles/{id}`). `UpdateCostProfileInput.vatRate` has no
+  default any more: an omitted `vatRate` stays undefined and the stored rate is kept, where it
+  used to be set to 0 (the create schema's default applied inside the partial update schema), so
+  an amount-only or name-only edit silently cleared the VAT. No other update field has a default.
+  `CreateCostProfileInput.vatRate` still defaults to 0. Wire shape unchanged apart from the
+  removed `default` in the spec.
 - **Today's products keep an order line without a variant**
   (`GET /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-products`). Such a line is
   shown by its barcode, resolved like a buffer line, instead of being dropped. Wire shape unchanged.

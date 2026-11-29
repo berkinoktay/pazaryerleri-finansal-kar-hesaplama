@@ -3,8 +3,9 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useFormContext, useWatch } from 'react-hook-form';
 
+import { TodayImpactNote } from '@/components/patterns/today-impact-note';
 import { Button } from '@/components/ui/button';
 import {
   Form,
@@ -25,6 +26,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 
+import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { CostProfileType } from '../types/cost-profile.types';
 import type { CostProfile } from '../types/cost-profile.types';
 import {
@@ -227,6 +229,41 @@ export function CostProfileForm({
         </div>
       </form>
     </Form>
+  );
+}
+
+interface CostProfileEditImpactNoteProps {
+  orgId: string;
+  /** The saved profile the form edits; its store scopes the preview. */
+  profile: CostProfile;
+}
+
+/**
+ * The edit form's note on how many of today's orders the save recalculates,
+ * shown only while the amount, the VAT rate or the type differs from the saved
+ * profile: a name- or note-only save recalculates nothing, so it shows no line
+ * and asks for no preview. Reads the values of the enclosing `CostProfileForm`
+ * (its form context), so it is rendered as that form's `footerNote`. Watches
+ * only the three priced fields, so typing a name does not re-render it.
+ */
+export function CostProfileEditImpactNote({
+  orgId,
+  profile,
+}: CostProfileEditImpactNoteProps): React.ReactElement | null {
+  const { control } = useFormContext<CostProfileFormValues>();
+  const [type, vatRate, amountGross] = useWatch({
+    control,
+    name: ['type', 'vatRate', 'amountGross'],
+  });
+  // Name and note never count as a priced change, so the saved ones stand in.
+  const values = { name: profile.name, note: profile.note, type, vatRate, amountGross };
+  if (!pricedFieldsChanged(profile, values)) return null;
+  return (
+    <TodayImpactNote
+      orgId={orgId}
+      storeId={profile.storeId}
+      change={{ kind: 'COST_PROFILE_EDIT', profileId: profile.id }}
+    />
   );
 }
 

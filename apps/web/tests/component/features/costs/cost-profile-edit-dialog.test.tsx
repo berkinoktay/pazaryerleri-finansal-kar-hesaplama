@@ -144,9 +144,37 @@ async function typeAmount(user: ReturnType<typeof render>['user'], amount: strin
 describe('CostProfileCreateDialog in edit mode', () => {
   it("shows how many of today's orders an edit reaches", async () => {
     serveImpact({ ...ZERO_IMPACT, changedOrderCount: 4, linkedProductCount: 1 });
-    renderEditDialog();
+    const { user } = renderEditDialog();
+
+    await typeAmount(user, '30.00');
 
     expect(await screen.findByText(tImpact('note', { count: 4 }))).toBeInTheDocument();
+  });
+
+  it('the note shows only while a priced field differs from the saved profile', async () => {
+    const previewCalls = serveImpact({
+      ...ZERO_IMPACT,
+      changedOrderCount: 4,
+      linkedProductCount: 1,
+    });
+    const { user } = renderEditDialog();
+    const note = tImpact('note', { count: 4 });
+
+    // A name- or note-only edit recalculates nothing: no line, no preview.
+    const nameInput = screen.getByLabelText(tForm('fields.name'));
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Renamed cost');
+    await user.type(screen.getByLabelText(tForm('fields.note')), 'A note');
+    expect(screen.queryByText(note)).toBeNull();
+    expect(previewCalls()).toBe(0);
+
+    // Positive control: an amount change shows the line.
+    await typeAmount(user, '30.00');
+    expect(await screen.findByText(note)).toBeInTheDocument();
+
+    // Back to the saved '10.00' in another notation: the line goes again.
+    await typeAmount(user, '10');
+    await waitFor(() => expect(screen.queryByText(note)).toBeNull());
   });
 
   it('an amount change of a shared profile asks first', async () => {
@@ -192,10 +220,6 @@ describe('CostProfileCreateDialog in edit mode', () => {
     const { bodies } = servePatch();
     const { user } = renderEditDialog();
 
-    // The note's own preview has landed.
-    await screen.findByText(tImpact('note', { count: 3 }));
-    const previewCallsBeforeSubmit = previewCalls();
-
     const nameInput = screen.getByLabelText(tForm('fields.name'));
     await user.clear(nameInput);
     await user.type(nameInput, 'Renamed cost');
@@ -204,7 +228,8 @@ describe('CostProfileCreateDialog in edit mode', () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ name: 'Renamed cost' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(previewCalls()).toBe(previewCallsBeforeSubmit);
+    // Neither a note nor the gate asked for a preview.
+    expect(previewCalls()).toBe(0);
   });
 
   it('cancel sends no PATCH', async () => {
@@ -242,9 +267,10 @@ describe('CostProfileCreateDialog in edit mode', () => {
       }),
     );
     const { user, onOpenChange } = renderEditDialog();
-    await screen.findByText(tImpact('note', { count: 2 }));
 
     await typeAmount(user, '30.00');
+    // The note's own preview has landed.
+    await screen.findByText(tImpact('note', { count: 2 }));
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
     await waitFor(() => expect(previewCalls).toBe(2));
 

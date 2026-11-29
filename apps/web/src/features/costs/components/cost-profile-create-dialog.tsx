@@ -4,7 +4,6 @@ import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
-import { TodayImpactNote } from '@/components/patterns/today-impact-note';
 import {
   Dialog,
   DialogContent,
@@ -20,7 +19,11 @@ import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 
-import { CostProfileForm, profileToFormValues } from './cost-profile-form';
+import {
+  CostProfileEditImpactNote,
+  CostProfileForm,
+  profileToFormValues,
+} from './cost-profile-form';
 
 interface CostProfileCreateDialogProps {
   orgId: string;
@@ -52,7 +55,8 @@ interface CostProfileCreateDialogProps {
  * On success, closes itself and calls `onSuccess(profile)` if provided.
  * No custom onError — the global QueryProvider error pipeline handles toasting.
  *
- * Edit mode shows how many of today's orders the save recalculates. An
+ * Edit mode shows, while the amount, VAT or type differs from the saved
+ * profile, how many of today's orders the save recalculates. An
  * amount, VAT or type change of a profile that another product also uses asks
  * first (the impact dialog opens over this one, which stays open on cancel); a
  * name-only or note-only save never asks.
@@ -165,11 +169,7 @@ export function CostProfileCreateDialog({
             isSubmitting={isSubmitting}
             footerNote={
               editProfile !== null && editProfile !== undefined ? (
-                <TodayImpactNote
-                  orgId={orgId}
-                  storeId={editProfile.storeId}
-                  change={{ kind: 'COST_PROFILE_EDIT', profileId: editProfile.id }}
-                />
+                <CostProfileEditImpactNote orgId={orgId} profile={editProfile} />
               ) : undefined
             }
           />

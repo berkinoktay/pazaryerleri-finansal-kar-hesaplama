@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createCostProfileSchema,
   listCostProfilesQuerySchema,
+  updateCostProfileSchema,
 } from '@/validators/cost-profile.validator';
 
 // A cost profile is store-scoped: both schemas require a storeId.
@@ -54,6 +55,25 @@ describe('createCostProfileSchema', () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.vatRate).toBe(0);
+    }
+  });
+});
+
+// ─── updateCostProfileSchema ──────────────────────────────────────────────────
+
+describe('updateCostProfileSchema', () => {
+  it('leaves an omitted field undefined: a PATCH changes only the fields it sends', () => {
+    const amountOnly = updateCostProfileSchema.safeParse({ amountGross: '30.00' });
+    expect(amountOnly.success).toBe(true);
+    if (amountOnly.success) {
+      expect(amountOnly.data).toEqual({ amountGross: '30.00' });
+      expect(amountOnly.data.vatRate).toBeUndefined();
+    }
+
+    const empty = updateCostProfileSchema.safeParse({});
+    expect(empty.success).toBe(true);
+    if (empty.success) {
+      expect(empty.data).toEqual({});
     }
   });
 });

@@ -30,8 +30,9 @@ import { cn } from '@/lib/utils';
  *   own visibility via `AlertDialogTrigger`.
  *
  * `onConfirm` is async-friendly. While the promise is pending the
- * confirm button shows a spinner and both buttons disable so the
- * user can't double-fire or escape mid-flight. Reject from inside
+ * confirm button shows a spinner, both buttons disable and a close
+ * request (Escape) is ignored in controlled mode, so the user can't
+ * double-fire or escape mid-flight. Reject from inside
  * `onConfirm` to keep the dialog open (caller surfaces the error
  * via toast / inline copy).
  *
@@ -114,6 +115,14 @@ export function ConfirmDialog({
   const isBusy = loading || isPending;
   const resolvedCancelLabel = cancelLabel ?? t('cancel');
 
+  // While an async onConfirm is pending, a close request (Escape) is ignored,
+  // as the disabled Cancel button is: the action's own result closes the
+  // dialog. The success close below calls the prop directly, not this guard.
+  const handleOpenChange = (next: boolean): void => {
+    if (!next && isPending) return;
+    onOpenChange?.(next);
+  };
+
   const handleConfirm = async (event: React.MouseEvent<HTMLButtonElement>): Promise<void> => {
     // Stop Radix from auto-closing the dialog so the caller can keep
     // it open while the async work runs (and re-throw to keep it open
@@ -133,7 +142,7 @@ export function ConfirmDialog({
   };
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       {trigger !== undefined ? <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger> : null}
       <AlertDialogContent>
         <AlertDialogHeader>

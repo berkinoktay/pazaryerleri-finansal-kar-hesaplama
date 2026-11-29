@@ -551,6 +551,155 @@ describe('CostCellPopover', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
+  it('closing the popover while a detach is being checked sends nothing', async () => {
+    // The detach preview is held, then answers "nothing to ask": without the
+    // drop the detach would go through once it lands.
+    const { detachCalls } = serveProfilesCountingDetaches();
+    let releasePreview = (): void => {};
+    const previewHeld = new Promise<void>((resolve) => {
+      releasePreview = resolve;
+    });
+    let previewCalls = 0;
+    server.use(
+      http.post(IMPACT_URL, async () => {
+        previewCalls += 1;
+        await previewHeld;
+        return HttpResponse.json(ZERO_IMPACT);
+      }),
+    );
+    const { user } = render(
+      <CostCellPopover orgId={ORG_ID} variantId={VARIANT_ID} storeId={STORE_ID}>
+        <button type="button">Open</button>
+      </CostCellPopover>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(await screen.findByRole('button', { name: removeLabel('COGS Profil') }));
+    await waitFor(() => expect(previewCalls).toBe(1));
+
+    try {
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('button', { name: removeLabel('COGS Profil') })).toBeNull();
+      // Reopened before the dropped preview lands: the late answer leaves it open.
+      await user.click(screen.getByRole('button', { name: 'Open' }));
+      await screen.findByRole('button', { name: removeLabel('COGS Profil') });
+    } finally {
+      releasePreview();
+    }
+
+    // Give the released preview time to land; nothing is detached.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(detachCalls()).toBe(0);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('button', { name: removeLabel('COGS Profil') })).toBeEnabled();
+  });
+
+  it('opening the create dialog while a detach is being checked sends nothing', async () => {
+    // The footer closes the popover too, so it drops the held detach as well.
+    const { detachCalls } = serveProfilesCountingDetaches();
+    let releasePreview = (): void => {};
+    const previewHeld = new Promise<void>((resolve) => {
+      releasePreview = resolve;
+    });
+    let previewCalls = 0;
+    server.use(
+      http.post(IMPACT_URL, async () => {
+        previewCalls += 1;
+        await previewHeld;
+        return HttpResponse.json(ZERO_IMPACT);
+      }),
+    );
+    const { user } = render(
+      <CostCellPopover orgId={ORG_ID} variantId={VARIANT_ID} storeId={STORE_ID}>
+        <button type="button">Open</button>
+      </CostCellPopover>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(await screen.findByRole('button', { name: removeLabel('COGS Profil') }));
+    await waitFor(() => expect(previewCalls).toBe(1));
+
+    try {
+      await user.click(screen.getByRole('button', { name: tPopover('newProfile') }));
+    } finally {
+      releasePreview();
+    }
+
+    // Give the released preview time to land; nothing is detached.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(detachCalls()).toBe(0);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('a second detach cannot be previewed while the first one is written', async () => {
+    // Two attached profiles; the first detach runs at once (nothing to ask)
+    // and its write is held.
+    const { bodies: previewBodies } = serveImpactKeepingBodies(ZERO_IMPACT);
+    let releaseDetach = (): void => {};
+    const detachHeld = new Promise<void>((resolve) => {
+      releaseDetach = resolve;
+    });
+    let detachCalls = 0;
+    server.use(
+      http.get(
+        `${TEST_API_BASE}/v1/organizations/${ORG_ID}/variants/${VARIANT_ID}/cost-profiles`,
+        () => HttpResponse.json({ data: allProfilesResponse.data }),
+      ),
+      http.get(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`, () =>
+        HttpResponse.json(allProfilesResponse),
+      ),
+      http.post(
+        `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profile-attachments/detach`,
+        async () => {
+          detachCalls += 1;
+          await detachHeld;
+          return HttpResponse.json({ detached: 1 });
+        },
+      ),
+    );
+    const { user } = render(
+      <CostCellPopover orgId={ORG_ID} variantId={VARIANT_ID} storeId={STORE_ID}>
+        <button type="button">Open</button>
+      </CostCellPopover>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(await screen.findByRole('button', { name: removeLabel('COGS Profil') }));
+    await waitFor(() => expect(detachCalls).toBe(1));
+
+    try {
+      // The other row stays locked until the first write settles.
+      const secondRemove = screen.getByRole('button', { name: removeLabel('Paketleme') });
+      expect(secondRemove).toBeDisabled();
+      await user.click(secondRemove);
+      expect(previewBodies).toHaveLength(1);
+    } finally {
+      releaseDetach();
+    }
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: removeLabel('Paketleme') })).toBeEnabled(),
+    );
+    expect(detachCalls).toBe(1);
+  });
+
+  it('the panel is capped by the popover-available width token', async () => {
+    serveProfilesCountingDetaches();
+    const { user } = render(
+      <CostCellPopover orgId={ORG_ID} variantId={VARIANT_ID} storeId={STORE_ID}>
+        <button type="button">Open</button>
+      </CostCellPopover>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+
+    // A named size token, not an arbitrary value (happy-dom does not compute
+    // the width, so this pins the class the token is consumed through).
+    const panel = await screen.findByRole('dialog');
+    expect(panel).toHaveClass('max-w-popover-available');
+    expect(panel.className).not.toContain('max-w-[');
+  });
+
   it('edits the amount in place and sends a dot decimal', async () => {
     const { bodies } = serveProfilesCountingPatches();
     const onChanged = vi.fn();
@@ -560,8 +709,9 @@ describe('CostCellPopover', () => {
     await user.type(input, '12,50{Enter}');
 
     await waitFor(() => expect(bodies).toHaveLength(1));
-    // The saved VAT rate rides along: the PATCH schema defaults an omitted vatRate to 0.
-    expect(bodies[0]).toEqual({ amountGross: '12.50', vatRate: 18 });
+    // Only the amount: the PATCH schema no longer defaults an omitted vatRate,
+    // and the cached rate could undo a VAT change made elsewhere.
+    expect(bodies[0]).toEqual({ amountGross: '12.50' });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     // Back to the row once saved.
     await waitFor(() => expect(screen.queryByLabelText(tPopover('amountInputLabel'))).toBeNull());
@@ -701,8 +851,8 @@ describe('CostCellPopover', () => {
     await user.click(within(dialog).getByRole('button', { name: tEditConfirm('confirm') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
-    // The saved VAT rate rides along: the PATCH schema defaults an omitted vatRate to 0.
-    expect(bodies[0]).toEqual({ amountGross: '12.50', vatRate: 18 });
+    // Only the amount: the PATCH schema no longer defaults an omitted vatRate.
+    expect(bodies[0]).toEqual({ amountGross: '12.50' });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });

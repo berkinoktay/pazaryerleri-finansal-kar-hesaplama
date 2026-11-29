@@ -7,6 +7,7 @@ import {
   LIVE_RECOMPUTE_SETTLE_MS,
   refreshLivePerformance,
 } from '@/lib/live-performance-refresh';
+import { todayImpactKeys } from '@/lib/today-order-impact/today-order-impact-keys';
 
 describe('refreshLivePerformance', () => {
   beforeEach(() => {
@@ -17,20 +18,24 @@ describe('refreshLivePerformance', () => {
     vi.useRealTimers();
   });
 
-  it('invalidates the live root now and once more after the recompute settles', () => {
+  it('invalidates the live root and the impact previews now, and the live root once more after the recompute settles', () => {
     const client = new QueryClient();
     const spy = vi.spyOn(client, 'invalidateQueries');
 
     refreshLivePerformance(client);
 
-    expect(spy).toHaveBeenCalledTimes(1);
+    // First pass: the live root, and every today's-order impact preview (the
+    // write changed what a preview counts, so no note keeps an older count).
+    expect(spy).toHaveBeenCalledTimes(2);
     expect(spy).toHaveBeenCalledWith({ queryKey: LIVE_PERFORMANCE_QUERY_ROOT });
+    expect(spy).toHaveBeenCalledWith({ queryKey: todayImpactKeys.all });
 
     vi.advanceTimersByTime(LIVE_RECOMPUTE_SETTLE_MS - 1);
-    expect(spy).toHaveBeenCalledTimes(1);
-
-    vi.advanceTimersByTime(1);
     expect(spy).toHaveBeenCalledTimes(2);
+
+    // Second pass: the live root only.
+    vi.advanceTimersByTime(1);
+    expect(spy).toHaveBeenCalledTimes(3);
     expect(spy).toHaveBeenLastCalledWith({ queryKey: LIVE_PERFORMANCE_QUERY_ROOT });
   });
 

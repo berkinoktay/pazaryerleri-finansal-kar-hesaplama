@@ -5,6 +5,7 @@ import { OrderStatus } from '@pazarsync/db/enums';
 import { completedDaysScope } from '../lib/completed-days';
 import { CostProfileNotFoundError, NotFoundError } from '../lib/errors';
 import { MISSING_DESI_VARIANT_WHERE } from '../validators/product.validator';
+import { ACTIVE_COST_PROFILE_WHERE } from './products-list.service';
 
 /**
  * Read-only preview of how many of today's orders a seller-input change reaches
@@ -87,9 +88,6 @@ interface ResolvedChange {
 }
 
 type ChangeOfKind<K extends TodayOrderImpactKind> = Extract<TodayOrderImpactChange, { kind: K }>;
-
-/** A cost profile that is not archived; only such a profile prices an order. */
-const ACTIVE_PROFILE_WHERE = { archivedAt: null } as const satisfies Prisma.CostProfileWhereInput;
 
 function noProductImpact(): ProductImpact {
   return {
@@ -191,7 +189,7 @@ async function variantsLeftWithoutCost(
           profile: {
             organizationId: scope.organizationId,
             storeId: scope.storeId,
-            ...ACTIVE_PROFILE_WHERE,
+            ...ACTIVE_COST_PROFILE_WHERE,
           },
         },
       },
@@ -296,7 +294,7 @@ async function resolveDetach(
           profile: {
             organizationId: scope.organizationId,
             storeId: scope.storeId,
-            ...ACTIVE_PROFILE_WHERE,
+            ...ACTIVE_COST_PROFILE_WHERE,
           },
         },
       },
@@ -315,25 +313,25 @@ async function resolveDesiClear(
   scope: StoreScope,
   change: ChangeOfKind<'DESI_CLEAR'>,
 ): Promise<ResolvedChange> {
-  // Only a variant with a seller desi changes. After the clear its override is empty,
-  // so it is bare under the missing-desi rule when Trendyol has no desi either and the
-  // variant is physical (MISSING_DESI_VARIANT_WHERE, defined once).
+  // Only a physical variant with a seller desi changes: a digital line ships no parcel,
+  // so its profit does not depend on the desi. After the clear the override is empty,
+  // so a changed variant is bare under the missing-desi rule when Trendyol has no desi
+  // either (MISSING_DESI_VARIANT_WHERE, defined once).
   const rows = await prisma.productVariant.findMany({
     where: {
       organizationId: scope.organizationId,
       storeId: scope.storeId,
       id: { in: [...change.variantIds] },
       dimensionalWeightOverride: { not: MISSING_DESI_VARIANT_WHERE.dimensionalWeightOverride },
+      isDigital: MISSING_DESI_VARIANT_WHERE.isDigital,
     },
-    select: { id: true, syncedDimensionalWeight: true, isDigital: true },
+    select: { id: true, syncedDimensionalWeight: true },
   });
   return {
     changed: rows.map((row) => row.id),
     bare: rows
       .filter(
-        (row) =>
-          row.syncedDimensionalWeight === MISSING_DESI_VARIANT_WHERE.syncedDimensionalWeight &&
-          row.isDigital === MISSING_DESI_VARIANT_WHERE.isDigital,
+        (row) => row.syncedDimensionalWeight === MISSING_DESI_VARIANT_WHERE.syncedDimensionalWeight,
       )
       .map((row) => row.id),
     products: noProductImpact(),

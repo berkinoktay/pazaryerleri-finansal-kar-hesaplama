@@ -309,7 +309,8 @@ describe('LiveTodayProducts', () => {
     await user.type(input, '12,50{Enter}');
 
     await waitFor(() => expect(patchBodies).toHaveLength(1));
-    expect(patchBodies[0]).toEqual({ amountGross: '12.50', vatRate: PACKAGING_PROFILE.vatRate });
+    // Only the amount: the PATCH schema no longer defaults an omitted vatRate.
+    expect(patchBodies[0]).toEqual({ amountGross: '12.50' });
     await waitFor(() => expect(getCalls()).toBeGreaterThan(readsBeforeSave));
   });
 

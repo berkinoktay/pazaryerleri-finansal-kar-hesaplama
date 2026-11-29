@@ -4549,7 +4549,6 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100,
-            "default": 0,
             "description": "VAT rate as a whole-number percentage (0–100).",
             "example": 18
           },

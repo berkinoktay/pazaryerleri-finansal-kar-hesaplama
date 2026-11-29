@@ -4,6 +4,13 @@ import {
   TODAY_IMPACT_PRODUCT_SAMPLE_LIMIT,
   TODAY_ORDER_IMPACT_KINDS,
 } from '../services/today-order-impact.service';
+// The same id-list bounds as the cost-profile attach/detach body.
+import {
+  ATTACHMENT_PROFILE_IDS_MAX,
+  ATTACHMENT_PROFILE_IDS_MIN,
+  ATTACHMENT_VARIANT_IDS_MAX,
+  ATTACHMENT_VARIANT_IDS_MIN,
+} from './cost-profile-attachment.validator';
 
 /**
  * Body and response of
@@ -12,13 +19,6 @@ import {
  */
 
 const [COST_PROFILE_EDIT, COST_PROFILE_ARCHIVE, COST_DETACH, DESI_CLEAR] = TODAY_ORDER_IMPACT_KINDS;
-
-// The same id-list bounds as the cost-profile attach/detach body
-// (cost-profile-attachment.validator.ts).
-const PROFILE_IDS_MIN = 1;
-const PROFILE_IDS_MAX = 100;
-const VARIANT_IDS_MIN = 1;
-const VARIANT_IDS_MAX = 500;
 
 // Placeholder ids for the OpenAPI examples (never real data).
 const EXAMPLE_PROFILE_ID = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
@@ -32,8 +32,8 @@ const profileIdSchema = z.string().uuid().openapi({
 
 const variantIdsSchema = z
   .array(z.string().uuid())
-  .min(VARIANT_IDS_MIN)
-  .max(VARIANT_IDS_MAX)
+  .min(ATTACHMENT_VARIANT_IDS_MIN)
+  .max(ATTACHMENT_VARIANT_IDS_MAX)
   .openapi({
     description:
       'UUIDs of product variants of the store. At least 1, max 500. Ids outside the store ' +
@@ -65,8 +65,8 @@ export const TodayOrderImpactChangeSchema = z
       kind: z.literal(COST_DETACH),
       profileIds: z
         .array(z.string().uuid())
-        .min(PROFILE_IDS_MIN)
-        .max(PROFILE_IDS_MAX)
+        .min(ATTACHMENT_PROFILE_IDS_MIN)
+        .max(ATTACHMENT_PROFILE_IDS_MAX)
         .openapi({
           description: 'UUIDs of the cost profiles to detach. At least 1, max 100.',
           example: [EXAMPLE_PROFILE_ID],

@@ -8,7 +8,6 @@ import { PageHeader } from '@/components/patterns/page-header';
 import { PageSkeleton } from '@/components/patterns/page-skeleton';
 import { TimeAgo } from '@/components/patterns/time-ago';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
-import { TodayImpactNote } from '@/components/patterns/today-impact-note';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -26,7 +25,11 @@ import { useArchiveCostProfile } from '../hooks/use-archive-cost-profile';
 import { useRestoreCostProfile } from '../hooks/use-restore-cost-profile';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
 import { CostProfileTypeBadge } from './cost-profile-type-badge';
-import { CostProfileForm, profileToFormValues } from './cost-profile-form';
+import {
+  CostProfileEditImpactNote,
+  CostProfileForm,
+  profileToFormValues,
+} from './cost-profile-form';
 import { CostProfileHistoryList } from './cost-profile-history-list';
 import { CostProfileAttachedVariants } from './cost-profile-attached-variants';
 
@@ -276,13 +279,7 @@ export function CostProfileDetail({
                       // Reset to last saved — parent re-fetches after successful update
                     }}
                     isSubmitting={update.isPending || editGateBusy || archiveGateBusy}
-                    footerNote={
-                      <TodayImpactNote
-                        orgId={orgId}
-                        storeId={profile.storeId}
-                        change={{ kind: 'COST_PROFILE_EDIT', profileId }}
-                      />
-                    }
+                    footerNote={<CostProfileEditImpactNote orgId={orgId} profile={profile} />}
                   />
                 </div>
               )}

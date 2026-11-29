@@ -181,6 +181,48 @@ describe('<ConfirmDialog>', () => {
     });
   });
 
+  describe('pending confirm', () => {
+    it('Escape during a pending confirm keeps the dialog open; the result still closes it', async () => {
+      let resolve: (() => void) | undefined;
+      const onConfirm = vi.fn<() => Promise<void>>().mockImplementation(
+        () =>
+          new Promise<void>((r) => {
+            resolve = r;
+          }),
+      );
+      const onOpenChange = vi.fn<(open: boolean) => void>();
+      function PendingHarness(): React.ReactElement {
+        const [open, setOpen] = React.useState(true);
+        return (
+          <ConfirmDialog
+            open={open}
+            onOpenChange={(next) => {
+              onOpenChange(next);
+              setOpen(next);
+            }}
+            title="Pending title"
+            confirmLabel="Proceed"
+            onConfirm={onConfirm}
+          />
+        );
+      }
+      const { user } = render(<PendingHarness />);
+
+      await user.click(screen.getByRole('button', { name: 'Proceed' }));
+      await waitFor(() => expect(onConfirm).toHaveBeenCalledOnce());
+
+      // Escape is ignored while the action runs, like the disabled Cancel button.
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+      expect(onOpenChange).not.toHaveBeenCalled();
+
+      // The action's result still closes the dialog.
+      resolve?.();
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+  });
+
   describe('cancel', () => {
     it('clicking Cancel closes the dialog without firing onConfirm', async () => {
       const onConfirm = vi.fn();

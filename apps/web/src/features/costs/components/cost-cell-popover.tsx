@@ -126,10 +126,13 @@ export function CostCellPopover({
   // The preview failed, so whether another product shares the cost is unknown.
   const editImpactUnknown = editGate.pending?.preview.status === 'failed';
   const editBusy = editGateBusy || updateMutation.isPending;
-  // One check or dialog at a time: a detach and an amount save never stack.
-  const rowActionsBusy = detachGateBusy || editBusy;
+  // One check, dialog or write at a time: a detach and an amount save never
+  // stack, and no second detach is previewed while the first one is written.
+  const rowActionsBusy = detachGateBusy || detachMutation.isPending || editBusy;
   // Id of the latest amount save; bumped when a save still being checked is dropped.
   const saveIdRef = React.useRef(0);
+  // Id of the latest detach; bumped when a detach still being checked is dropped.
+  const detachIdRef = React.useRef(0);
 
   const attachedProfiles = attachedQuery.data?.data ?? [];
   const attachedIds = React.useMemo(
@@ -153,6 +156,9 @@ export function CostCellPopover({
   }
 
   async function handleDetach(profile: CostProfile): Promise<void> {
+    if (rowActionsBusy) return;
+    detachIdRef.current += 1;
+    const detachId = detachIdRef.current;
     const profileIds = [profile.id];
     const variantIds = [variantId];
     // Set when the gate runs the detach itself (nothing to ask). Still false
@@ -172,6 +178,9 @@ export function CostCellPopover({
       // already toasted it and onError restored the attached list.
       return;
     }
+    // Dropped while checking (the popover closed): no dialog opened and nothing
+    // was detached, so a popover reopened meanwhile is left open.
+    if (detachIdRef.current !== detachId) return;
     // The impact dialog replaces the popover, as the create bridge does.
     if (!detachedAtOnce) setOpen(false);
   }
@@ -184,12 +193,22 @@ export function CostCellPopover({
     saveIdRef.current += 1;
   }
 
+  // Drops a detach whose preview is still loading (no dialog yet), like a save.
+  function dropCheckingDetach() {
+    if (!detachGate.isChecking || detachGate.pending !== null) return;
+    detachGate.cancel();
+    detachIdRef.current += 1;
+  }
+
   function handleOpenChange(next: boolean) {
     // Every open starts on the list, whichever way the popover was closed.
     if (next) setEditingProfileId(null);
-    // Closing while an amount save is still being checked drops that save.
+    // Closing while an amount save or a detach is still being checked drops it.
     // Once its dialog is up the popover is already closed.
-    if (!next) dropCheckingSave();
+    if (!next) {
+      dropCheckingSave();
+      dropCheckingDetach();
+    }
     setOpen(next);
   }
 
@@ -203,12 +222,10 @@ export function CostCellPopover({
     if (rowActionsBusy) return;
     saveIdRef.current += 1;
     const saveId = saveIdRef.current;
-    // The API takes a dot decimal with at most two fraction digits. The saved
-    // VAT rate rides along: the PATCH schema defaults an omitted vatRate to 0.
-    const body = {
-      amountGross: amount.toFixed(AMOUNT_MAX_FRACTION_DIGITS),
-      vatRate: profile.vatRate,
-    };
+    // The API takes a dot decimal with at most two fraction digits. Only the
+    // amount is sent: the PATCH keeps every omitted field, and the cached VAT
+    // rate could undo a VAT change made elsewhere since the popover loaded.
+    const body = { amountGross: amount.toFixed(AMOUNT_MAX_FRACTION_DIGITS) };
     // Set when the gate saves at once (no other product uses the profile).
     // Still false once `run` resolves means the gate opened its dialog instead.
     let savedAtOnce = false;
@@ -247,7 +264,7 @@ export function CostCellPopover({
         <PopoverContent
           align="start"
           sideOffset={6}
-          className="w-dropdown-popover max-w-[var(--radix-popover-content-available-width)] p-0"
+          className="w-dropdown-popover max-w-popover-available p-0"
           onEscapeKeyDown={(event) => {
             // Escape in edit mode leaves edit mode; the popover stays open.
             if (editingProfileId === null) return;
@@ -297,11 +314,7 @@ export function CostCellPopover({
                     editLabel={t('editAmountLabel', { name: profile.name })}
                     onRemove={() => void handleDetach(profile)}
                     removeLabel={t('removeLabel', { name: profile.name })}
-                    isPending={
-                      rowActionsBusy ||
-                      (detachMutation.isPending &&
-                        detachMutation.variables?.profileIds.includes(profile.id))
-                    }
+                    isPending={rowActionsBusy}
                   />
                 ),
               )}
@@ -364,7 +377,9 @@ export function CostCellPopover({
             <button
               type="button"
               onClick={() => {
-                setOpen(false);
+                // Through handleOpenChange: a save or detach still being
+                // checked is dropped, as on any other close.
+                handleOpenChange(false);
                 setCreateOpen(true);
               }}
               className="text-primary hover:bg-primary/5 duration-fast gap-xs flex w-full items-center rounded-sm px-2 py-1.5 text-xs font-medium transition-colors"

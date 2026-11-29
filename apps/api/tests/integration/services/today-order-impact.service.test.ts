@@ -540,7 +540,7 @@ describe('today-order impact service', () => {
     expect(impact.uncalculableOrderCount).toBe(0);
   });
 
-  it('desi clear: a digital variant is never bare, and a variant without an override is not changed', async () => {
+  it('desi clear: a digital variant is neither changed nor bare, and a variant without an override is not changed', async () => {
     const shop = await newStore();
     const digital = await variantWithDesi(shop, {
       override: '2.00',
@@ -551,9 +551,20 @@ describe('today-order impact service', () => {
     await sellVariantToday(shop, digital);
     await sellVariantToday(shop, noOverride);
 
+    // A digital line ships no parcel: clearing its desi does not change its profit.
     const digitalImpact = await impactOf(shop, { kind: 'DESI_CLEAR', variantIds: [digital] });
-    expect(digitalImpact.changedOrderCount).toBe(1);
+    expect(digitalImpact.changedOrderCount).toBe(0);
     expect(digitalImpact.uncalculableOrderCount).toBe(0);
+
+    // Positive control: the same order shape with a physical variant does change.
+    const physical = await variantWithDesi(shop, { override: '2.00', synced: '3.00' });
+    await sellVariantToday(shop, physical);
+    const mixedImpact = await impactOf(shop, {
+      kind: 'DESI_CLEAR',
+      variantIds: [digital, physical],
+    });
+    expect(mixedImpact.changedOrderCount).toBe(1);
+    expect(mixedImpact.uncalculableOrderCount).toBe(0);
 
     const noOverrideImpact = await impactOf(shop, { kind: 'DESI_CLEAR', variantIds: [noOverride] });
     expect(noOverrideImpact.changedOrderCount).toBe(0);

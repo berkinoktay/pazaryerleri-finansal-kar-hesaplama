@@ -217,6 +217,12 @@
   --spacing-sheet-detail: var(--size-sheet-detail);
   --spacing-modal: var(--size-modal);
   --spacing-dropdown-popover: var(--size-dropdown-popover);
+  /* Width left for a Radix popover panel inside the viewport (`max-w-popover-available`).
+     Mapped straight to the Radix variable, not through a `--size-*` alias: Radix defines
+     it on the popover element only, and a `:root` alias would resolve there to nothing
+     (a custom property resolves var() where it is declared), so the cap would vanish.
+     `@theme inline` emits the var() on the element itself. See spacing.css. */
+  --spacing-popover-available: var(--radix-popover-content-available-width);
   --spacing-switcher-panel: var(--size-switcher-panel);
   --spacing-switcher-orgpane: var(--size-switcher-orgpane);
   /* InfoHint/açıklama tooltip genişliği — bu eşleme olmadan `max-w-tooltip` no-op

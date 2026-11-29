@@ -398,9 +398,43 @@ describe('CostProfileDetail', () => {
   it("the detail form shows how many of today's orders an edit reaches", async () => {
     setupDefaultHandlers();
     serveImpact({ ...ZERO_IMPACT, changedOrderCount: 4, linkedProductCount: 1 });
-    renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+
+    const amountInput = await screen.findByLabelText(tForm('fields.amountGross'));
+    await user.clear(amountInput);
+    await user.type(amountInput, '30.00');
 
     expect(await screen.findByText(tImpact('note', { count: 4 }))).toBeInTheDocument();
+  });
+
+  it('the detail note shows only while a priced field differs from the saved profile', async () => {
+    setupDefaultHandlers();
+    const previewCalls = serveImpact({
+      ...ZERO_IMPACT,
+      changedOrderCount: 4,
+      linkedProductCount: 1,
+    });
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+    const note = tImpact('note', { count: 4 });
+
+    // A name- or note-only edit recalculates nothing: no line, no preview.
+    const nameInput = await screen.findByLabelText(tForm('fields.name'));
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Renamed cost');
+    await user.type(screen.getByLabelText(tForm('fields.note')), 'A note');
+    expect(screen.queryByText(note)).toBeNull();
+    expect(previewCalls()).toBe(0);
+
+    // Positive control: an amount change shows the line.
+    const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
+    await user.clear(amountInput);
+    await user.type(amountInput, '30.00');
+    expect(await screen.findByText(note)).toBeInTheDocument();
+
+    // Back to the saved '25.50' in another notation: the line goes again.
+    await user.clear(amountInput);
+    await user.type(amountInput, '25.5');
+    await waitFor(() => expect(screen.queryByText(note)).toBeNull());
   });
 
   it('an amount change of a shared profile asks first', async () => {
@@ -440,11 +474,7 @@ describe('CostProfileDetail', () => {
     const { bodies } = servePatch();
     const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
 
-    // The note's own preview has landed.
-    await screen.findByText(tImpact('note', { count: 3 }));
-    const previewCallsBeforeSubmit = previewCalls();
-
-    const nameInput = screen.getByLabelText(tForm('fields.name'));
+    const nameInput = await screen.findByLabelText(tForm('fields.name'));
     await user.clear(nameInput);
     await user.type(nameInput, 'Renamed cost');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
@@ -452,7 +482,8 @@ describe('CostProfileDetail', () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ name: 'Renamed cost' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(previewCalls()).toBe(previewCallsBeforeSubmit);
+    // Neither a note nor the gate asked for a preview.
+    expect(previewCalls()).toBe(0);
   });
 
   it('cancel sends no PATCH', async () => {
