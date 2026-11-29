@@ -102,7 +102,7 @@ describe('CostCellCreateBridge', () => {
 
     const amountInput = screen.getByLabelText('Maliyet (KDV dahil)');
     await user.clear(amountInput);
-    await user.type(amountInput, '30.00');
+    await user.type(amountInput, '30,00');
 
     // Submit
     const submitButton = screen.getByRole('button', { name: 'Kaydet' });
@@ -154,7 +154,7 @@ describe('CostCellCreateBridge', () => {
 
     const amountInput = screen.getByLabelText(costForm.fields.amountGross);
     await user.clear(amountInput);
-    await user.type(amountInput, '30.00');
+    await user.type(amountInput, '30,00');
 
     await user.click(screen.getByRole('button', { name: costForm.submit }));
 

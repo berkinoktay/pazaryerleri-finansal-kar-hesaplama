@@ -33,10 +33,9 @@ import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { cn } from '@/lib/utils';
 
-import { CostCellCreateBridge } from './cost-cell-create-bridge';
+import { AMOUNT_MAX_FRACTION_DIGITS } from '../validation/cost-profile.schema';
 
-/** The amount scale: a cost amount has at most two fraction digits (kurus). */
-const AMOUNT_MAX_FRACTION_DIGITS = 2;
+import { CostCellCreateBridge } from './cost-cell-create-bridge';
 
 export interface CostCellPopoverProps {
   orgId: string;

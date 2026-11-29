@@ -23,6 +23,13 @@ const tCreate = createTranslator({
 });
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+// The amount form reuses the in-place editor's message for an amount with more
+// than two fraction digits.
+const tPopover = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell.popover',
+});
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
 const STORE_ID = '00000000-0000-0000-0000-0000000000a1';
@@ -146,7 +153,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     serveImpact({ ...ZERO_IMPACT, changedOrderCount: 4, linkedProductCount: 1 });
     const { user } = renderEditDialog();
 
-    await typeAmount(user, '30.00');
+    await typeAmount(user, '30,00');
 
     expect(await screen.findByText(tImpact('note', { count: 4 }))).toBeInTheDocument();
   });
@@ -169,7 +176,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(previewCalls()).toBe(0);
 
     // Positive control: an amount change shows the line.
-    await typeAmount(user, '30.00');
+    await typeAmount(user, '30,00');
     expect(await screen.findByText(note)).toBeInTheDocument();
 
     // Back to the saved '10.00' in another notation: the line goes again.
@@ -182,7 +189,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     const { bodies } = servePatch();
     const { user, onOpenChange } = renderEditDialog();
 
-    await typeAmount(user, '30.00');
+    await typeAmount(user, '30,00');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     const dialog = await screen.findByRole('alertdialog');
@@ -206,13 +213,75 @@ describe('CostProfileCreateDialog in edit mode', () => {
     const { bodies } = servePatch();
     const { user, onOpenChange } = renderEditDialog();
 
-    await typeAmount(user, '30.00');
+    await typeAmount(user, '30,00');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ amountGross: '30.00' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it('pre-fills the saved amount in Turkish notation', () => {
+    renderEditDialog();
+
+    // The saved '10.00' is shown the way the seller types it.
+    expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('10');
+  });
+
+  it('sends a Turkish grouped amount in dot notation', async () => {
+    serveImpact(SIZES_ONLY_IMPACT);
+    const { bodies } = servePatch();
+    const { user } = renderEditDialog();
+
+    await typeAmount(user, '1.250,50');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '1250.50' });
+  });
+
+  it('refuses more than two fraction digits and sends nothing', async () => {
+    serveImpact(SIZES_ONLY_IMPACT);
+    const { bodies } = servePatch();
+    const { user, onOpenChange } = renderEditDialog();
+
+    await typeAmount(user, '12,505');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    // Refused, not rounded to 12,51.
+    expect(await screen.findByText(tPopover('amountInvalid'))).toBeInTheDocument();
+    expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('12,505');
+    expect(bodies).toHaveLength(0);
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('an unparsable amount says it is invalid, not missing, and sends nothing', async () => {
+    serveImpact(SIZES_ONLY_IMPACT);
+    const { bodies } = servePatch();
+    const { user, onOpenChange } = renderEditDialog();
+
+    await typeAmount(user, '1,2,3');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    expect(await screen.findByText(tPopover('amountInvalid'))).toBeInTheDocument();
+    expect(screen.queryByText(tForm('validation.amountRequired'))).not.toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('a cleared amount says it is required, not invalid, and sends nothing', async () => {
+    serveImpact(SIZES_ONLY_IMPACT);
+    const { bodies } = servePatch();
+    const { user, onOpenChange } = renderEditDialog();
+
+    await user.clear(screen.getByLabelText(tForm('fields.amountGross')));
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    expect(await screen.findByText(tForm('validation.amountRequired'))).toBeInTheDocument();
+    expect(screen.queryByText(tPopover('amountInvalid'))).not.toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it('a name-only change saves without the preview gate', async () => {
@@ -237,7 +306,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     const { bodies } = servePatch();
     const { user, onOpenChange } = renderEditDialog();
 
-    await typeAmount(user, '30.00');
+    await typeAmount(user, '30,00');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
     const dialog = await screen.findByRole('alertdialog');
     await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
@@ -246,7 +315,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(bodies).toHaveLength(0);
     // The edit dialog stays open with the typed amount.
     expect(onOpenChange).not.toHaveBeenCalled();
-    expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('30.00');
+    expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('30,00');
   });
 
   it('closing the dialog while the save is being checked sends nothing', async () => {
@@ -268,7 +337,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     );
     const { user, onOpenChange } = renderEditDialog();
 
-    await typeAmount(user, '30.00');
+    await typeAmount(user, '30,00');
     // The note's own preview has landed.
     await screen.findByText(tImpact('note', { count: 2 }));
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
@@ -291,7 +360,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     const { bodies } = servePatch();
     const { user } = renderEditDialog();
 
-    await typeAmount(user, '30.00');
+    await typeAmount(user, '30,00');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     const dialog = await screen.findByRole('alertdialog');
@@ -320,7 +389,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
 
     expect(screen.getByText(tCreate('title'))).toBeInTheDocument();
     await user.type(screen.getByLabelText(tForm('fields.name')), 'New cost');
-    await typeAmount(user, '30.00');
+    await typeAmount(user, '30,00');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(createCalls).toBe(1));
