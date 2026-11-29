@@ -11,8 +11,23 @@ const CostProfileTypeSchema = z.enum(CostProfileType).openapi({
   example: 'COGS',
 });
 
+// The VAT rate field WITHOUT a default. Zod 4 still applies a default inside
+// `.partial()`, so a default on the shared base object would make a PATCH that
+// omits vatRate store 0. Only the create payload defaults it.
+const vatRateSchema = z
+  .number()
+  .int('VAT_RATE_MUST_BE_INTEGER')
+  .min(0, 'VAT_RATE_TOO_SMALL')
+  .max(100, 'VAT_RATE_TOO_LARGE');
+
+const VAT_RATE_OPENAPI = {
+  description: 'VAT rate as a whole-number percentage (0–100).',
+  example: 18,
+} as const;
+
 // ─── Base object (shared between create and update) ──────────────────────────
-// Split the base object so create and update share the same field shapes.
+// Split the base object so create and update share the same field shapes. No
+// field of the base object carries a default (see vatRateSchema).
 
 const costProfileBaseObject = z.object({
   name: z.string().trim().min(1, 'NAME_REQUIRED').max(120, 'NAME_TOO_LONG').openapi({
@@ -27,13 +42,7 @@ const costProfileBaseObject = z.object({
       description: 'KDV-dahil tutar. Ondalık string, en fazla 2 basamak.',
       example: '25.50',
     }),
-  vatRate: z
-    .number()
-    .int('VAT_RATE_MUST_BE_INTEGER')
-    .min(0, 'VAT_RATE_TOO_SMALL')
-    .max(100, 'VAT_RATE_TOO_LARGE')
-    .default(0)
-    .openapi({ description: 'VAT rate as a whole-number percentage (0–100).', example: 18 }),
+  vatRate: vatRateSchema.openapi(VAT_RATE_OPENAPI),
   note: z.string().trim().max(500, 'NOTE_TOO_LONG').optional().openapi({
     description: 'Optional free-text note for the profile.',
     example: 'Kumaş + dikiş maliyeti',
@@ -47,6 +56,8 @@ const costProfileBaseObject = z.object({
  */
 export const createCostProfileSchema = costProfileBaseObject
   .extend({
+    // A new profile without a VAT rate is VAT-free.
+    vatRate: vatRateSchema.default(0).openapi(VAT_RATE_OPENAPI),
     // A cost profile belongs to exactly one store (store = operational boundary).
     // The store the caller is creating under; validated store∈org + access at the route.
     storeId: z
@@ -61,7 +72,8 @@ export type CreateCostProfileInput = z.infer<typeof createCostProfileSchema>;
 // ─── Update payload ─────────────────────────────────────────────────────────
 
 /**
- * PATCH payload — all fields optional. Only the provided fields are changed.
+ * PATCH payload — all fields optional, none defaulted. Only the provided fields
+ * are changed; an omitted field stays undefined and keeps its stored value.
  */
 export const updateCostProfileSchema = costProfileBaseObject
   .partial()

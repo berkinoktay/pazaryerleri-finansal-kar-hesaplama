@@ -5,9 +5,11 @@ import { useTranslations } from 'next-intl';
 import * as React from 'react';
 import { toast } from 'sonner';
 
+import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatTrDecimal } from '@/lib/parse-tr-decimal';
+import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { cn } from '@/lib/utils';
 
 import type { BulkDesiMutation } from '../hooks/use-bulk-update-variant-dimensional-weight';
@@ -53,7 +55,8 @@ export interface BulkDesiFormProps {
  * The input is parsed the Turkish way ("2,5" and "2.5" both mean 2.5) and
  * validated inline with the same rules as the single-variant popover; only a
  * valid value is sent, as the dot string "2.5". An empty input is a format
- * error here: clearing goes through the explicit reset action.
+ * error here: clearing goes through the explicit reset action, which asks
+ * first when today's orders would be left without a desi.
  *
  * The form keeps its own draft state. Its hosts render it inside
  * DialogContent / PopoverContent, which unmount on close, so every opening
@@ -71,9 +74,12 @@ export function BulkDesiForm({
   onCancel,
 }: BulkDesiFormProps): React.ReactElement {
   const t = useTranslations('products.bulkDesi');
+  const tClearConfirm = useTranslations('products.desiCell.clearConfirm');
   const count = variantIds.length;
   const [value, setValue] = React.useState('');
   const [errorCode, setErrorCode] = React.useState<DimensionalWeightErrorCode | null>(null);
+  const clearGate = useTodayImpactGate({ orgId, storeId });
+  const busy = mutation.isPending || clearGate.isChecking || clearGate.pending !== null;
 
   // `next` is null to clear every override, or the value to apply: `payload`
   // goes on the wire ("2.5"), `display` into the toast ("2,5").
@@ -106,6 +112,17 @@ export function BulkDesiForm({
     }
   }
 
+  // `submit` settles every outcome itself (toast, inline code), so `run` never
+  // rejects here; on a failed clear the dialog closes and the form shows it.
+  function requestClearAll(): void {
+    if (busy) return;
+    void clearGate.run({
+      change: { kind: 'DESI_CLEAR', variantIds },
+      policy: 'WHEN_UNCALCULABLE',
+      action: () => submit(null),
+    });
+  }
+
   function handleApply(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const parsed = parseDesiInput(value);
@@ -129,73 +146,80 @@ export function BulkDesiForm({
   const message = errorCode !== null ? t(`errors.${errorCode}`) : showHelp ? t('help') : null;
 
   return (
-    <form onSubmit={handleApply} noValidate className="gap-sm flex flex-col">
-      <div className="gap-2xs flex flex-col">
-        <label htmlFor={inputId} className="text-foreground text-xs font-medium">
-          {t('fieldLabel')}
-        </label>
-        <Input
-          id={inputId}
-          type="text"
-          inputMode="decimal"
-          autoComplete="off"
-          autoFocus
-          placeholder={t('placeholder')}
-          value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setErrorCode(null);
-          }}
-          aria-invalid={errorCode !== null}
-          className={cn(
-            'tabular-nums',
-            errorCode !== null && 'border-destructive focus-visible:ring-destructive',
-          )}
-          disabled={mutation.isPending}
-        />
-        {message !== null ? (
-          <p
+    <>
+      <form onSubmit={handleApply} noValidate className="gap-sm flex flex-col">
+        <div className="gap-2xs flex flex-col">
+          <label htmlFor={inputId} className="text-foreground text-xs font-medium">
+            {t('fieldLabel')}
+          </label>
+          <Input
+            id={inputId}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            autoFocus
+            placeholder={t('placeholder')}
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setErrorCode(null);
+            }}
+            aria-invalid={errorCode !== null}
             className={cn(
-              'text-xs',
-              errorCode !== null ? 'text-destructive' : 'text-muted-foreground',
+              'tabular-nums',
+              errorCode !== null && 'border-destructive focus-visible:ring-destructive',
             )}
-          >
-            {message}
-          </p>
-        ) : null}
-      </div>
-
-      {/* flex-wrap: a longer label (another locale, a bigger count) wraps the
-          actions to a second row instead of overflowing the dialog. */}
-      <div className="gap-xs flex flex-wrap items-center justify-end">
-        {allowClearAll ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => void submit(null)}
             disabled={mutation.isPending}
-            className="gap-2xs text-muted-foreground hover:text-foreground mr-auto"
-          >
-            <Refresh01Icon className="size-icon-xs" />
-            {t('clearAll')}
-          </Button>
-        ) : null}
-        <div className="gap-xs flex items-center">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onCancel}
-            disabled={mutation.isPending}
-          >
-            {t('cancel')}
-          </Button>
-          <Button type="submit" size="sm" disabled={mutation.isPending}>
-            {t('apply', { count })}
-          </Button>
+          />
+          {message !== null ? (
+            <p
+              className={cn(
+                'text-xs',
+                errorCode !== null ? 'text-destructive' : 'text-muted-foreground',
+              )}
+            >
+              {message}
+            </p>
+          ) : null}
         </div>
-      </div>
-    </form>
+
+        {/* flex-wrap: a longer label (another locale, a bigger count) wraps the
+          actions to a second row instead of overflowing the dialog. */}
+        <div className="gap-xs flex flex-wrap items-center justify-end">
+          {allowClearAll ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={requestClearAll}
+              disabled={busy}
+              className="gap-2xs text-muted-foreground hover:text-foreground mr-auto"
+            >
+              <Refresh01Icon className="size-icon-xs" />
+              {t('clearAll')}
+            </Button>
+          ) : null}
+          <div className="gap-xs flex items-center">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onCancel}
+              disabled={mutation.isPending}
+            >
+              {t('cancel')}
+            </Button>
+            <Button type="submit" size="sm" disabled={busy}>
+              {t('apply', { count })}
+            </Button>
+          </div>
+        </div>
+      </form>
+      <TodayImpactConfirm
+        gate={clearGate}
+        title={tClearConfirm('title')}
+        confirmLabel={tClearConfirm('confirm')}
+      />
+    </>
   );
 }

@@ -26,6 +26,15 @@ section "Versioning" for details.
 
 ### Changed
 
+- **Today's order impact counts waiting orders left without a cost or a desi**
+  (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`).
+  `uncalculableOrderCount` now also counts today's live performance buffer entries of the store
+  that are still waiting to become orders (pending, promoting or failed; not permanently failed)
+  and carry a line whose variant the change leaves without a cost or a desi. A buffered line
+  names the first variant of its barcode in the store (lowest id), as the calculability gate
+  does. The count can therefore exceed `changedOrderCount`, which still counts stored orders
+  only. _(Amends "Today's order impact preview" under Added within this Unreleased, which says
+  the count is a subset of the stored orders.)_ Same request and response shape. Not breaking.
 - **Today's products show the product's current cost**
   (`GET /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-products`). Each row
   drops `unitCost` (the unit cost read from the stored cost lines of one of today's orders) and
@@ -1331,6 +1340,26 @@ section "Versioning" for details.
 
 ### Added
 
+- **Today's order impact preview**
+  (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`). A
+  read-only preview of how many of today's orders a cost or desi change reaches: an order's cost
+  and desi are the values in force at the end of its Istanbul business day, so a change made
+  today reaches every order of today. The body is the new `TodayOrderImpactChange` component
+  schema, a union on `kind`: `COST_PROFILE_EDIT` (`profileId`, optional `originVariantId`, the
+  variant the edit starts from), `COST_PROFILE_ARCHIVE` (`profileId`), `COST_DETACH`
+  (`profileIds`, 1 to 100, and `variantIds`, 1 to 500) and `DESI_CLEAR` (`variantIds`, 1 to 500).
+  The response is the new `TodayOrderImpact` component schema: `businessDate` (today's business
+  date, `YYYY-MM-DD`), `changedOrderCount` (today's stored orders of the store, not cancelled,
+  whose profit the change recalculates; buffered orders are not counted),
+  `uncalculableOrderCount` (today's orders the change leaves without a cost or a desi: the stored
+  ones above plus today's buffered orders still waiting to graduate, so it can exceed
+  `changedOrderCount`), and, for
+  `COST_PROFILE_EDIT` only, `linkedProductCount`, `otherProductCount`, `sharedAcrossProducts`
+  (the edit reaches a product other than the origin's; sizes of one product are one product) and
+  `otherProducts` (at most 5 of `{ productId, title, imageUrl }`, ordered by title). Any member
+  with access to the store may call it, VIEWER included. A cost profile outside the store answers
+  404 `COST_PROFILE_NOT_FOUND`, an origin variant outside it 404 `NOT_FOUND`; variant ids outside
+  the store in the list kinds are dropped. Additive.
 - **`openDay` on the orders list response** (`GET /v1/organizations/{orgId}/stores/{storeId}/orders`).
   The list now leaves out the open (today's) business day, and `openDay`, the new
   `OrderListOpenDay` component schema, describes that day: `businessDate` (today's Istanbul
@@ -2365,6 +2394,13 @@ supplierId, apiKey, apiSecret } }`. Credentials are probed against
 
 ### Fixed
 
+- **A cost profile PATCH without `vatRate` keeps the stored VAT rate**
+  (`PATCH /v1/organizations/{orgId}/cost-profiles/{id}`). `UpdateCostProfileInput.vatRate` has no
+  default any more: an omitted `vatRate` stays undefined and the stored rate is kept, where it
+  used to be set to 0 (the create schema's default applied inside the partial update schema), so
+  an amount-only or name-only edit silently cleared the VAT. No other update field has a default.
+  `CreateCostProfileInput.vatRate` still defaults to 0. Wire shape unchanged apart from the
+  removed `default` in the spec.
 - **Today's products keep an order line without a variant**
   (`GET /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-products`). Such a line is
   shown by its barcode, resolved like a buffer line, instead of being dropped. Wire shape unchanged.

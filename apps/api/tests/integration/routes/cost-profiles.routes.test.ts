@@ -25,7 +25,10 @@ describe('Cost profile routes', () => {
   // explicit storeId so the seed lands in the store they query; the rest fetch
   // the profile by id and don't care which store it belongs to, so a throwaway
   // store is auto-created here.
-  async function seedProfile(orgId: string, opts: { storeId?: string; name?: string } = {}) {
+  async function seedProfile(
+    orgId: string,
+    opts: { storeId?: string; name?: string; vatRate?: number } = {},
+  ) {
     const storeId = opts.storeId ?? (await createStore(orgId)).id;
     return prisma.costProfile.create({
       data: {
@@ -34,7 +37,7 @@ describe('Cost profile routes', () => {
         name: opts.name ?? 'Test COGS',
         type: 'COGS',
         amountGross: new Decimal('25.50'),
-        vatRate: 18,
+        vatRate: opts.vatRate ?? 18,
       },
     });
   }
@@ -240,6 +243,51 @@ describe('Cost profile routes', () => {
       const body = (await res.json()) as { name: string; vatRate: number };
       expect(body.name).toBe('Updated Name');
       expect(body.vatRate).toBe(20);
+    });
+
+    it('keeps the stored VAT rate when the PATCH does not send one', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const profile = await seedProfile(org.id, { vatRate: 20 });
+      const url = `/v1/organizations/${org.id}/cost-profiles/${profile.id}`;
+      const headers = {
+        Authorization: bearer(user.accessToken),
+        'Content-Type': 'application/json',
+      };
+
+      const amountRes = await app.request(url, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ amountGross: '30.00' }),
+      });
+      expect(amountRes.status).toBe(200);
+      expect(await amountRes.json()).toMatchObject({ amountGross: '30', vatRate: 20 });
+
+      const nameRes = await app.request(url, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ name: 'Renamed COGS' }),
+      });
+      expect(nameRes.status).toBe(200);
+      expect(await nameRes.json()).toMatchObject({ name: 'Renamed COGS', vatRate: 20 });
+
+      const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: profile.id } });
+      expect(stored.vatRate.toString()).toBe('20');
+      expect(stored.amountGross.toString()).toBe('30');
+
+      // Both versions pin the kept rate and neither records a VAT change.
+      const versions = await prisma.costProfileVersion.findMany({
+        where: { profileId: profile.id },
+        orderBy: { version: 'asc' },
+      });
+      expect(versions).toHaveLength(2);
+      for (const version of versions) {
+        expect(version.vatRate.toString()).toBe('20');
+        expect(version.changedFields).not.toContain('vatRate');
+      }
+      expect(versions[0]?.changedFields).toEqual(['amountGross']);
+      expect(versions[1]?.changedFields).toEqual(['name']);
     });
   });
 

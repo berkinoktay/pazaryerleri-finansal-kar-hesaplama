@@ -1,3 +1,4 @@
+import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -5,6 +6,9 @@ import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Button } from '@/components/ui/button';
 
 import { render, screen, waitFor } from '../helpers/render';
+import trMessages from '../../messages/tr.json';
+
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
 
 interface ControlledHarnessProps {
   initialOpen?: boolean;
@@ -158,6 +162,64 @@ describe('<ConfirmDialog>', () => {
       });
 
       resolve?.();
+    });
+
+    it('confirmDisabled disables the confirm button and leaves cancel enabled', () => {
+      render(
+        <ConfirmDialog
+          open
+          onOpenChange={vi.fn()}
+          title="Waiting title"
+          confirmLabel="Proceed"
+          onConfirm={vi.fn()}
+          confirmDisabled
+        />,
+      );
+
+      expect(screen.getByRole('button', { name: 'Proceed' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: tCommon('cancel') })).toBeEnabled();
+    });
+  });
+
+  describe('pending confirm', () => {
+    it('Escape during a pending confirm keeps the dialog open; the result still closes it', async () => {
+      let resolve: (() => void) | undefined;
+      const onConfirm = vi.fn<() => Promise<void>>().mockImplementation(
+        () =>
+          new Promise<void>((r) => {
+            resolve = r;
+          }),
+      );
+      const onOpenChange = vi.fn<(open: boolean) => void>();
+      function PendingHarness(): React.ReactElement {
+        const [open, setOpen] = React.useState(true);
+        return (
+          <ConfirmDialog
+            open={open}
+            onOpenChange={(next) => {
+              onOpenChange(next);
+              setOpen(next);
+            }}
+            title="Pending title"
+            confirmLabel="Proceed"
+            onConfirm={onConfirm}
+          />
+        );
+      }
+      const { user } = render(<PendingHarness />);
+
+      await user.click(screen.getByRole('button', { name: 'Proceed' }));
+      await waitFor(() => expect(onConfirm).toHaveBeenCalledOnce());
+
+      // Escape is ignored while the action runs, like the disabled Cancel button.
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+      expect(onOpenChange).not.toHaveBeenCalled();
+
+      // The action's result still closes the dialog.
+      resolve?.();
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(onOpenChange).toHaveBeenCalledWith(false);
     });
   });
 

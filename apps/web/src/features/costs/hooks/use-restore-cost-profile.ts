@@ -2,6 +2,8 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
+import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+
 import { restoreCostProfile } from '../api/restore-cost-profile.api';
 import type { CostProfile } from '../types/cost-profile.types';
 
@@ -19,6 +21,7 @@ interface RestoreArgs {
  *   - profile(id) — archivedAt is now null
  *   - profiles() — restored profile re-appears in the default list view
  *   - All variantAttachments — restored profile becomes selectable in combobox
+ *   - live performance root: today's orders regain this cost (refreshLivePerformance)
  *
  * No custom onError — the global QueryProvider error pipeline handles toasting.
  */
@@ -36,6 +39,7 @@ export function useRestoreCostProfile() {
       // and the missing-cost banner change with it.
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       void queryClient.invalidateQueries({ queryKey: costsKeys.missingCostStats(variables.orgId) });
+      refreshLivePerformance(queryClient);
     },
   });
 }

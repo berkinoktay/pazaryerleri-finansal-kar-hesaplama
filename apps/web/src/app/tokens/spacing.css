@@ -104,6 +104,9 @@
   --size-modal-wide: min(64rem, 90vw); /* wide dialog (order detail) — caps at 1024px, else 90vw */
   --size-modal-tall: 85vh; /* wide dialog max height before the inner body scrolls */
   --size-dropdown-popover: 24rem; /* dropdown / popover panel width (384px) */
+  /* popover-available (max-w-popover-available): the width Radix leaves a popover panel
+   * inside the viewport. Runtime-only, so it has no :root value here; globals.css maps
+   * it straight to --radix-popover-content-available-width (see the note there). */
   --size-switcher-panel: 29rem; /* org+store switcher two-pane panel (464px) */
   --size-switcher-orgpane: 12rem; /* org+store switcher left org pane in the two-pane layout (192px) */
   --size-tooltip: 16rem; /* InfoHint / explanation tooltip readable width (256px) — wraps a sentence without sprawling */

@@ -2768,6 +2768,214 @@
           "isPromotion"
         ]
       },
+      "TodayOrderImpact": {
+        "type": "object",
+        "properties": {
+          "businessDate": {
+            "type": "string",
+            "format": "date",
+            "description": "The open (today's) Istanbul business date the counts describe (YYYY-MM-DD).",
+            "example": "2026-05-24"
+          },
+          "changedOrderCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Today's stored orders of the store (not cancelled) whose profit the change recalculates. Buffered (waiting) orders are not counted.",
+            "example": 3
+          },
+          "uncalculableOrderCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Today's orders of the store that carry a line the change leaves without a cost or a desi: the stored orders of changedOrderCount that do, plus the buffered (waiting) orders of today still waiting to become orders (not permanently failed) that do, so it can exceed changedOrderCount. Unless fixed before the day ends (00:00 Istanbul) they stay out of profit for good.",
+            "example": 0
+          },
+          "linkedProductCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "COST_PROFILE_EDIT only (else 0): the distinct products of the store the profile is linked to. Sizes (variants) of one product count once.",
+            "example": 2
+          },
+          "otherProductCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "COST_PROFILE_EDIT only (else 0): those products except the product of originVariantId (all of them without an origin).",
+            "example": 1
+          },
+          "sharedAcrossProducts": {
+            "type": "boolean",
+            "description": "COST_PROFILE_EDIT only (else false): true when the edit reaches another product than the one it is started from (with an origin: otherProductCount >= 1; without one: linkedProductCount >= 2).",
+            "example": true
+          },
+          "otherProducts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "productId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "example": "c7d8e9f0-1a2b-4c3d-9e4f-5a6b7c8d9e0f"
+                },
+                "title": {
+                  "type": "string",
+                  "example": "Example product"
+                },
+                "imageUrl": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The product's primary image, null without one.",
+                  "example": null
+                }
+              },
+              "required": [
+                "productId",
+                "title",
+                "imageUrl"
+              ]
+            },
+            "maxItems": 5,
+            "description": "At most 5 of the other products, ordered by title."
+          }
+        },
+        "required": [
+          "businessDate",
+          "changedOrderCount",
+          "uncalculableOrderCount",
+          "linkedProductCount",
+          "otherProductCount",
+          "sharedAcrossProducts",
+          "otherProducts"
+        ]
+      },
+      "TodayOrderImpactChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "COST_PROFILE_EDIT"
+                ]
+              },
+              "profileId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "A cost profile of the store. Another id answers 404 COST_PROFILE_NOT_FOUND.",
+                "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+              },
+              "originVariantId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The variant the edit is started from. Its product is not counted as another product; a variant outside the store answers 404.",
+                "example": "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+              }
+            },
+            "required": [
+              "kind",
+              "profileId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "COST_PROFILE_ARCHIVE"
+                ]
+              },
+              "profileId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "A cost profile of the store. Another id answers 404 COST_PROFILE_NOT_FOUND.",
+                "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+              }
+            },
+            "required": [
+              "kind",
+              "profileId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "COST_DETACH"
+                ]
+              },
+              "profileIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 100,
+                "description": "UUIDs of the cost profiles to detach. At least 1, max 100.",
+                "example": [
+                  "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                ]
+              },
+              "variantIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 500,
+                "description": "UUIDs of product variants of the store. At least 1, max 500. Ids outside the store are dropped and contribute nothing.",
+                "example": [
+                  "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "profileIds",
+              "variantIds"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "DESI_CLEAR"
+                ]
+              },
+              "variantIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 500,
+                "description": "UUIDs of product variants of the store. At least 1, max 500. Ids outside the store are dropped and contribute nothing.",
+                "example": [
+                  "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "variantIds"
+            ]
+          }
+        ],
+        "description": "The change to preview: an amount, VAT or type edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), detaching cost profiles from variants (COST_DETACH) or clearing the seller desi of variants (DESI_CLEAR).",
+        "example": {
+          "kind": "COST_PROFILE_EDIT",
+          "profileId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+        }
+      },
       "StartSyncResponse": {
         "type": "object",
         "properties": {
@@ -4341,7 +4549,6 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100,
-            "default": 0,
             "description": "VAT rate as a whole-number percentage (0–100).",
             "example": 18
           },
@@ -12302,6 +12509,148 @@
           },
           "422": {
             "description": "Invalid query params",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact": {
+      "post": {
+        "tags": [
+          "Live Performance"
+        ],
+        "summary": "Preview how many of today's orders a cost or desi change reaches",
+        "description": "Read-only. An order's cost and desi are the values in force at the end of its Istanbul business day, so a change made today reaches every order of today. Answers how many of today's stored orders of the store (not cancelled) the change recalculates, how many of today's orders it leaves without a cost or a desi, and, for a cost profile edit, which other products use the profile. Buffered orders of today still waiting to become orders (not permanently failed) count only toward the orders left without a cost or a desi, never toward the recalculated orders, so that count can exceed the recalculated one. Any member with access to the store may call it (VIEWER included). POST because a bulk selection carries up to 500 variant ids.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "storeId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TodayOrderImpactChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The change's reach among today's orders",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodayOrderImpact"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid auth token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Store not found or not accessible, cost profile not found in the store (COST_PROFILE_NOT_FOUND), or origin variant not found in the store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed",
             "content": {
               "application/json": {
                 "schema": {

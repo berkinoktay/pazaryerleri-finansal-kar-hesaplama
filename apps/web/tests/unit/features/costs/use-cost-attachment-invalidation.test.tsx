@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { type ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { costsKeys } from '@/features/costs/hooks/costs-keys';
 import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-profiles';
@@ -43,6 +43,18 @@ function expectCostCountsInvalidated(client: QueryClient): void {
   expect(client.getQueryState(costsKeys.missingCostStats(ORG_ID))?.isInvalidated).toBe(true);
 }
 
+// The literal pins the live root's value: today's orders on the live page gain
+// or lose the cost, so every successful attachment change refreshes them.
+const LIVE_ROOT_INVALIDATION = { queryKey: ['live-performance'] };
+
+const INTERNAL_PROBLEM = {
+  type: 'about:blank',
+  title: 'Internal Server Error',
+  status: 500,
+  code: 'INTERNAL_ERROR',
+  detail: 'Unexpected failure',
+};
+
 const ARGS = { orgId: ORG_ID, profileIds: [PROFILE_ID], variantIds: [VARIANT_ID] };
 
 describe('cost attachment mutations refresh the missing-cost counts', () => {
@@ -53,6 +65,7 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
       ),
     );
     const client = makeQueryClient();
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useAttachCostProfiles(), {
       wrapper: makeWrapper(client),
     });
@@ -60,11 +73,13 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
     result.current.mutate(ARGS);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expectCostCountsInvalidated(client);
+    expect(invalidateSpy).toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
   });
 
   it('detach invalidates the products list and the missing-cost stats', async () => {
     server.use(http.post(`${ATTACHMENTS_URL}/detach`, () => HttpResponse.json({ detached: 1 })));
     const client = makeQueryClient();
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useDetachCostProfiles(), {
       wrapper: makeWrapper(client),
     });
@@ -72,6 +87,7 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
     result.current.mutate(ARGS);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expectCostCountsInvalidated(client);
+    expect(invalidateSpy).toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
   });
 
   it('replace invalidates the products list and the missing-cost stats', async () => {
@@ -85,6 +101,7 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
       ),
     );
     const client = makeQueryClient();
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useReplaceCostProfiles(), {
       wrapper: makeWrapper(client),
     });
@@ -92,5 +109,25 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
     result.current.mutate(ARGS);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expectCostCountsInvalidated(client);
+    expect(invalidateSpy).toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
+  });
+
+  it('a failed detach does not refresh live performance', async () => {
+    server.use(
+      http.post(`${ATTACHMENTS_URL}/detach`, () =>
+        HttpResponse.json(INTERNAL_PROBLEM, { status: 500 }),
+      ),
+    );
+    const client = makeQueryClient();
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useDetachCostProfiles(), {
+      wrapper: makeWrapper(client),
+    });
+
+    result.current.mutate(ARGS);
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    // The settle-time invalidation still ran; only the live refresh is held back.
+    expectCostCountsInvalidated(client);
+    expect(invalidateSpy).not.toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
   });
 });

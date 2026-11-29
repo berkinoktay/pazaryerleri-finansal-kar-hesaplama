@@ -5,9 +5,10 @@ import { useTranslations } from 'next-intl';
 import { parseAsBoolean, parseAsString, parseAsStringEnum, useQueryStates } from 'nuqs';
 import * as React from 'react';
 
-import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { PageHeader } from '@/components/patterns/page-header';
+import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Button } from '@/components/ui/button';
+import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import { CostProfileType, type CostProfile } from '../types/cost-profile.types';
 import { useCostProfilesInfinite } from '../hooks/use-cost-profiles';
@@ -62,7 +63,6 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
   // ─── Dialog state ───────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = React.useState(false);
   const [editProfile, setEditProfile] = React.useState<CostProfile | null>(null);
-  const [archiveTarget, setArchiveTarget] = React.useState<CostProfile | null>(null);
 
   // ─── Queries (cursor-paginated — every page reachable via load-more) ────
   const query = useCostProfilesInfinite(
@@ -92,17 +92,22 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
   // ─── Mutations ──────────────────────────────────────────────────────────
   const archive = useArchiveCostProfile();
   const restore = useRestoreCostProfile();
+  // The empty fallback is never sent: the archive row action renders only on
+  // the store-scoped branch below, and handleArchiveClick guards both ids.
+  const archiveGate = useTodayImpactGate({ orgId: orgId ?? '', storeId: storeId ?? '' });
 
+  // ALWAYS: the dialog opens at once and the archive runs only from its confirm,
+  // so `run` never runs the action itself and cannot reject.
   function handleArchiveClick(profile: CostProfile) {
-    setArchiveTarget(profile);
-  }
-
-  function handleArchiveConfirm() {
-    if (orgId === null || archiveTarget === null) return;
-    archive.mutate(
-      { orgId, profileId: archiveTarget.id },
-      { onSuccess: () => setArchiveTarget(null) },
-    );
+    if (orgId === null || storeId === null) return;
+    if (archiveGate.isChecking || archiveGate.pending !== null) return;
+    void archiveGate.run({
+      change: { kind: 'COST_PROFILE_ARCHIVE', profileId: profile.id },
+      policy: 'ALWAYS',
+      action: async () => {
+        await archive.mutateAsync({ orgId, profileId: profile.id });
+      },
+    });
   }
 
   function handleRestore(profile: CostProfile) {
@@ -187,18 +192,12 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
         />
       ) : null}
 
-      <ConfirmDialog
-        open={archiveTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setArchiveTarget(null);
-        }}
+      <TodayImpactConfirm
+        gate={archiveGate}
         title={t('archive.confirmTitle')}
         description={t('archive.confirmDescription')}
         tone="default"
         confirmLabel={t('archive.confirm')}
-        cancelLabel={t('archive.cancel')}
-        onConfirm={handleArchiveConfirm}
-        loading={archive.isPending}
       />
     </div>
   );

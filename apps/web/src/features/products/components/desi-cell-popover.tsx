@@ -5,10 +5,12 @@ import { Refresh01Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
+import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { formatTrDecimal, parseTrDecimal } from '@/lib/parse-tr-decimal';
+import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { cn } from '@/lib/utils';
 
 import type { VariantSummary } from '../api/list-products.api';
@@ -88,6 +90,9 @@ function inputEqualsSyncedDesi(value: string, synced: Decimal | null): boolean {
  * Reset: the same mutation with body { dimensionalWeight: null }, which
  *   clears the override and falls back to the synced value at the next read
  *   (back to missing desi when Trendyol has none).
+ * Clear (reset or an emptied save): when today's orders would be left without
+ *   a desi, a dialog asks first; it replaces the popover (rendered outside
+ *   PopoverContent). A value save never asks.
  */
 export function DesiCellPopover({
   orgId,
@@ -97,11 +102,14 @@ export function DesiCellPopover({
   children,
 }: DesiCellPopoverProps): React.ReactElement {
   const t = useTranslations('products.desiCell.popover');
+  const tClearConfirm = useTranslations('products.desiCell.clearConfirm');
   const [open, setOpen] = React.useState(false);
   const [value, setValue] = React.useState<string>(() => initialInputValue(variant));
   const [errorCode, setErrorCode] = React.useState<DimensionalWeightErrorCode | null>(null);
 
   const mutation = useUpdateVariantDimensionalWeight({ onSaved });
+  const clearGate = useTodayImpactGate({ orgId, storeId });
+  const busy = mutation.isPending || clearGate.isChecking || clearGate.pending !== null;
 
   // Resync local state with the canonical value on every open transition.
   // Doing it in onOpenChange (instead of a useEffect-on-open) avoids the
@@ -112,10 +120,16 @@ export function DesiCellPopover({
       setValue(initialInputValue(variant));
       setErrorCode(null);
     }
+    // Closing the popover (Cancel, Escape, a click outside) while a clear is
+    // still being checked cancels that clear. Once its dialog is up the popover
+    // is already closed, so this never drops a dialog the seller is reading.
+    if (!next && clearGate.isChecking && clearGate.pending === null) {
+      clearGate.cancel();
+    }
     setOpen(next);
   }
 
-  function commit(nextValue: string | null) {
+  function commit(nextValue: string) {
     setErrorCode(null);
     mutation.mutate(
       { orgId, storeId, variantId: variant.id, dimensionalWeight: nextValue },
@@ -127,6 +141,50 @@ export function DesiCellPopover({
         },
       },
     );
+  }
+
+  // Clears the seller desi; rejects on failure so an open impact dialog stays
+  // open (the global MutationCache onError toasts the error).
+  async function clearOverride(): Promise<void> {
+    setErrorCode(null);
+    try {
+      await mutation.mutateAsync({
+        orgId,
+        storeId,
+        variantId: variant.id,
+        dimensionalWeight: null,
+      });
+    } catch (err) {
+      const code = pickDimensionalWeightErrorCode(err);
+      if (code !== null) setErrorCode(code);
+      throw err;
+    }
+    setOpen(false);
+  }
+
+  // Both clear paths (reset, an emptied save) ask first when today's orders
+  // would be left without a desi.
+  async function requestClear(): Promise<void> {
+    if (busy) return;
+    // Set when the gate clears at once (nothing to ask). Still false once `run`
+    // resolves means the gate opened its dialog instead.
+    let clearedAtOnce = false;
+    try {
+      await clearGate.run({
+        change: { kind: 'DESI_CLEAR', variantIds: [variant.id] },
+        policy: 'WHEN_UNCALCULABLE',
+        action: () => {
+          clearedAtOnce = true;
+          return clearOverride();
+        },
+      });
+    } catch {
+      // A clear run at once failed: already toasted globally, and the inline
+      // code (if any) is shown under the input.
+      return;
+    }
+    // The impact dialog replaces the popover.
+    if (!clearedAtOnce) setOpen(false);
   }
 
   function handleSave(e: React.FormEvent<HTMLFormElement>) {
@@ -145,7 +203,7 @@ export function DesiCellPopover({
     const parsed = parseDesiInput(value);
     switch (parsed.kind) {
       case 'empty':
-        commit(null);
+        void requestClear();
         return;
       case 'valid':
         commit(parsed.payload);
@@ -161,82 +219,92 @@ export function DesiCellPopover({
   }
 
   function handleReset() {
-    commit(null);
+    void requestClear();
   }
 
   const synced = syncedDesi(variant);
   const inputMatchesSynced = inputEqualsSyncedDesi(value, synced);
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent align="start" sideOffset={6} className="w-72 p-0">
-        <form onSubmit={handleSave} className="p-md gap-sm flex flex-col" noValidate>
-          <div className="gap-2xs flex flex-col">
-            <label htmlFor={`desi-${variant.id}`} className="text-foreground text-sm font-semibold">
-              {t('title')}
-            </label>
-            <Input
-              id={`desi-${variant.id}`}
-              type="text"
-              inputMode="decimal"
-              autoComplete="off"
-              placeholder={t('placeholder')}
-              value={value}
-              onChange={(e) => {
-                setValue(e.target.value);
-                setErrorCode(null);
-              }}
-              aria-invalid={errorCode !== null}
-              className={cn(
-                'tabular-nums',
-                errorCode !== null && 'border-destructive focus-visible:ring-destructive',
+    <>
+      <Popover open={open} onOpenChange={handleOpenChange}>
+        <PopoverTrigger asChild>{children}</PopoverTrigger>
+        <PopoverContent align="start" sideOffset={6} className="w-72 p-0">
+          <form onSubmit={handleSave} className="p-md gap-sm flex flex-col" noValidate>
+            <div className="gap-2xs flex flex-col">
+              <label
+                htmlFor={`desi-${variant.id}`}
+                className="text-foreground text-sm font-semibold"
+              >
+                {t('title')}
+              </label>
+              <Input
+                id={`desi-${variant.id}`}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder={t('placeholder')}
+                value={value}
+                onChange={(e) => {
+                  setValue(e.target.value);
+                  setErrorCode(null);
+                }}
+                aria-invalid={errorCode !== null}
+                className={cn(
+                  'tabular-nums',
+                  errorCode !== null && 'border-destructive focus-visible:ring-destructive',
+                )}
+              />
+              {errorCode !== null ? (
+                <p className="text-destructive text-xs">{t(`errors.${errorCode}`)}</p>
+              ) : synced === null ? (
+                <p className="text-muted-foreground text-xs">{t('syncedMissing')}</p>
+              ) : inputMatchesSynced ? null : (
+                <p className="text-muted-foreground text-xs tabular-nums">
+                  {t('syncedHint', { value: formatTrDecimal(synced) })}
+                </p>
               )}
-            />
-            {errorCode !== null ? (
-              <p className="text-destructive text-xs">{t(`errors.${errorCode}`)}</p>
-            ) : synced === null ? (
-              <p className="text-muted-foreground text-xs">{t('syncedMissing')}</p>
-            ) : inputMatchesSynced ? null : (
-              <p className="text-muted-foreground text-xs tabular-nums">
-                {t('syncedHint', { value: formatTrDecimal(synced) })}
-              </p>
-            )}
-          </div>
-
-          <div className="gap-xs flex items-center justify-between">
-            {variant.isDimensionalWeightOverridden ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleReset}
-                disabled={mutation.isPending}
-                className="gap-2xs text-muted-foreground hover:text-foreground"
-              >
-                <Refresh01Icon className="size-icon-xs" />
-                {t('reset')}
-              </Button>
-            ) : (
-              <span />
-            )}
-            <div className="gap-xs flex items-center">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setOpen(false)}
-                disabled={mutation.isPending}
-              >
-                {t('cancel')}
-              </Button>
-              <Button type="submit" size="sm" disabled={mutation.isPending}>
-                {t('save')}
-              </Button>
             </div>
-          </div>
-        </form>
-      </PopoverContent>
-    </Popover>
+
+            <div className="gap-xs flex items-center justify-between">
+              {variant.isDimensionalWeightOverridden ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleReset}
+                  disabled={busy}
+                  className="gap-2xs text-muted-foreground hover:text-foreground"
+                >
+                  <Refresh01Icon className="size-icon-xs" />
+                  {t('reset')}
+                </Button>
+              ) : (
+                <span />
+              )}
+              <div className="gap-xs flex items-center">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => handleOpenChange(false)}
+                  disabled={mutation.isPending}
+                >
+                  {t('cancel')}
+                </Button>
+                <Button type="submit" size="sm" disabled={busy}>
+                  {t('save')}
+                </Button>
+              </div>
+            </div>
+          </form>
+        </PopoverContent>
+      </Popover>
+      <TodayImpactConfirm
+        gate={clearGate}
+        title={tClearConfirm('title')}
+        confirmLabel={tClearConfirm('confirm')}
+      />
+    </>
   );
 }

@@ -30,8 +30,9 @@ import { cn } from '@/lib/utils';
  *   own visibility via `AlertDialogTrigger`.
  *
  * `onConfirm` is async-friendly. While the promise is pending the
- * confirm button shows a spinner and both buttons disable so the
- * user can't double-fire or escape mid-flight. Reject from inside
+ * confirm button shows a spinner, both buttons disable and a close
+ * request (Escape) is ignored in controlled mode, so the user can't
+ * double-fire or escape mid-flight. Reject from inside
  * `onConfirm` to keep the dialog open (caller surfaces the error
  * via toast / inline copy).
  *
@@ -87,6 +88,12 @@ export interface ConfirmDialogProps {
    * reflect it without owning the promise inside `onConfirm`.
    */
   loading?: boolean;
+  /**
+   * Disables ONLY the confirm button (no spinner), e.g. while the body still
+   * loads what the user is about to confirm. Unlike `loading`, Cancel stays
+   * enabled, so a slow load never traps the user in the dialog.
+   */
+  confirmDisabled?: boolean;
 }
 
 export function ConfirmDialog({
@@ -101,18 +108,27 @@ export function ConfirmDialog({
   cancelLabel,
   onConfirm,
   loading = false,
+  confirmDisabled = false,
 }: ConfirmDialogProps): React.ReactElement {
   const t = useTranslations('common');
   const [isPending, setIsPending] = React.useState(false);
   const isBusy = loading || isPending;
   const resolvedCancelLabel = cancelLabel ?? t('cancel');
 
+  // While an async onConfirm is pending, a close request (Escape) is ignored,
+  // as the disabled Cancel button is: the action's own result closes the
+  // dialog. The success close below calls the prop directly, not this guard.
+  const handleOpenChange = (next: boolean): void => {
+    if (!next && isPending) return;
+    onOpenChange?.(next);
+  };
+
   const handleConfirm = async (event: React.MouseEvent<HTMLButtonElement>): Promise<void> => {
     // Stop Radix from auto-closing the dialog so the caller can keep
     // it open while the async work runs (and re-throw to keep it open
     // on failure).
     event.preventDefault();
-    if (isBusy) return;
+    if (isBusy || confirmDisabled) return;
     try {
       setIsPending(true);
       await onConfirm();
@@ -126,7 +142,7 @@ export function ConfirmDialog({
   };
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       {trigger !== undefined ? <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger> : null}
       <AlertDialogContent>
         <AlertDialogHeader>
@@ -142,7 +158,7 @@ export function ConfirmDialog({
             onClick={(event) => {
               void handleConfirm(event);
             }}
-            disabled={isBusy}
+            disabled={isBusy || confirmDisabled}
             className={cn(tone === 'default' && buttonVariants({ variant: 'default' }), 'gap-xs')}
           >
             {isBusy ? <Spinner /> : null}

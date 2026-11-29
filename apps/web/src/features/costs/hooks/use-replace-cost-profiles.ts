@@ -2,6 +2,8 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
+import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+
 import {
   replaceCostProfiles,
   type ReplaceCostProfilesArgs,
@@ -32,6 +34,8 @@ interface MutationContext {
  * Optimistic UX: each variant's `variantAttachments(vid)` cache is replaced
  * with `optimisticProfiles` in onMutate. On error the snapshots are restored.
  * On settled, both the per-variant cache and the products list are invalidated.
+ * On success only, the live performance root is refreshed: today's orders carry
+ * the new cost set (refreshLivePerformance).
  *
  * No custom onError toast — the global QueryProvider pipeline handles toasting.
  */
@@ -53,6 +57,9 @@ export function useReplaceCostProfiles() {
         queryClient.setQueryData<ListVariantCostProfilesResponse>(key, { data: replacement });
       }
       return { snapshots };
+    },
+    onSuccess: () => {
+      refreshLivePerformance(queryClient);
     },
     onError: (_err, _variables, context) => {
       if (context === undefined) return;

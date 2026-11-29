@@ -1,4 +1,5 @@
 import { LIVE_ORDERS_CANCELLED_FILTER } from '@/lib/live-performance-links';
+import { LIVE_PERFORMANCE_QUERY_ROOT } from '@/lib/live-performance-refresh';
 
 // Query key factory for the live-performance feature. Mirrors
 // features/orders/query-keys.ts so React Query invalidation reads consistently
@@ -37,7 +38,8 @@ export const LIVE_QUERY_STALE_MS = 30_000;
 export const LIVE_POLL_INTERVAL_MS = 10_000;
 
 export const liveKeys = {
-  all: ['live-performance'] as const,
+  // The shared root: cost and desi writes on other pages invalidate it.
+  all: LIVE_PERFORMANCE_QUERY_ROOT,
   kpis: (orgId: string, storeId: string) => [...liveKeys.all, 'kpis', orgId, storeId] as const,
   chart: (orgId: string, storeId: string) => [...liveKeys.all, 'chart', orgId, storeId] as const,
   todayProducts: (orgId: string, storeId: string) =>

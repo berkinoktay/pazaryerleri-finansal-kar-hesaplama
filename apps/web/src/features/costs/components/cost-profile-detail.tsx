@@ -4,18 +4,20 @@ import { ArrowLeft01Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
-import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { PageHeader } from '@/components/patterns/page-header';
 import { PageSkeleton } from '@/components/patterns/page-skeleton';
 import { TimeAgo } from '@/components/patterns/time-ago';
+import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Link } from '@/i18n/navigation';
+import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
+import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { useCostProfile } from '../hooks/use-cost-profile';
 import { useCostProfileVersions } from '../hooks/use-cost-profile-versions';
 import { useCostProfileAttachedVariants } from '../hooks/use-cost-profile-attached-variants';
@@ -23,11 +25,15 @@ import { useArchiveCostProfile } from '../hooks/use-archive-cost-profile';
 import { useRestoreCostProfile } from '../hooks/use-restore-cost-profile';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
 import { CostProfileTypeBadge } from './cost-profile-type-badge';
-import { CostProfileForm, profileToFormValues } from './cost-profile-form';
+import {
+  CostProfileEditImpactNote,
+  CostProfileForm,
+  profileToFormValues,
+} from './cost-profile-form';
 import { CostProfileHistoryList } from './cost-profile-history-list';
 import { CostProfileAttachedVariants } from './cost-profile-attached-variants';
 
-import type { CostProfileType } from '../types/cost-profile.types';
+import type { CostProfileType, UpdateCostProfileInput } from '../types/cost-profile.types';
 
 // ─── Tab values (stable strings used as Radix value) ─────────────────────────
 const TAB_DETAIL = 'detail' as const;
@@ -63,10 +69,10 @@ export function CostProfileDetail({
   profileId,
 }: CostProfileDetailProps): React.ReactElement {
   const tDetail = useTranslations('costs.detail');
+  const tEditConfirm = useTranslations('costs.editConfirm');
   const tCommon = useTranslations('common');
 
   // ─── State ─────────────────────────────────────────────────────────────
-  const [archiveConfirmOpen, setArchiveConfirmOpen] = React.useState(false);
   const [activeTab, setActiveTab] = React.useState<TabValue>(TAB_DETAIL);
 
   // ─── Queries ────────────────────────────────────────────────────────────
@@ -88,19 +94,22 @@ export function CostProfileDetail({
   const archive = useArchiveCostProfile();
   const restore = useRestoreCostProfile();
   const update = useUpdateCostProfile();
+  // Profiles are store-scoped: the preview reads the profile's own store. The
+  // empty fallback is never sent: the archive button renders only once the
+  // profile has loaded, and handleArchiveClick guards it.
+  const archiveGate = useTodayImpactGate({ orgId, storeId: profile?.storeId ?? '' });
+  const archiveGateBusy = archiveGate.isChecking || archiveGate.pending !== null;
 
-  function handleArchiveConfirm() {
-    return new Promise<void>((resolve, reject) => {
-      archive.mutate(
-        { orgId, profileId },
-        {
-          onSuccess: () => {
-            setArchiveConfirmOpen(false);
-            resolve();
-          },
-          onError: reject,
-        },
-      );
+  // ALWAYS: the dialog opens at once and the archive runs only from its confirm,
+  // so `run` never runs the action itself and cannot reject.
+  function handleArchiveClick() {
+    if (profile === undefined || archiveGateBusy || editGateBusy) return;
+    void archiveGate.run({
+      change: { kind: 'COST_PROFILE_ARCHIVE', profileId },
+      policy: 'ALWAYS',
+      action: async () => {
+        await archive.mutateAsync({ orgId, profileId });
+      },
     });
   }
 
@@ -108,18 +117,43 @@ export function CostProfileDetail({
     restore.mutate({ orgId, profileId });
   }
 
+  // A priced edit asks first when another product uses the profile. A second
+  // gate: each impact dialog opens on its own gate's pending preview.
+  const editGate = useTodayImpactGate({ orgId, storeId: profile?.storeId ?? '' });
+  const editGateBusy = editGate.isChecking || editGate.pending !== null;
+  // The preview failed, so whether another product shares the cost is unknown.
+  const editImpactUnknown = editGate.pending?.preview.status === 'failed';
+
+  async function savePricedEdit(body: UpdateCostProfileInput): Promise<void> {
+    try {
+      await editGate.run({
+        change: { kind: 'COST_PROFILE_EDIT', profileId },
+        policy: 'WHEN_SHARED',
+        action: async () => {
+          await update.mutateAsync({ orgId, profileId, body });
+        },
+      });
+    } catch {
+      // A save run at once failed: the global MutationCache onError has
+      // already toasted it; the form keeps the typed values.
+    }
+  }
+
   function handleFormSubmit(values: CostProfileFormValues) {
-    update.mutate({
-      orgId,
-      profileId,
-      body: {
-        name: values.name,
-        type: values.type,
-        amountGross: values.amountGross,
-        vatRate: values.vatRate,
-        note: values.note ?? undefined,
-      },
-    });
+    if (profile === undefined || editGateBusy || archiveGateBusy) return;
+    const body: UpdateCostProfileInput = {
+      name: values.name,
+      type: values.type,
+      amountGross: values.amountGross,
+      vatRate: values.vatRate,
+      note: values.note ?? undefined,
+    };
+    // Compared with the saved profile, not the form's initial values.
+    if (pricedFieldsChanged(profile, values)) {
+      void savePricedEdit(body);
+      return;
+    }
+    update.mutate({ orgId, profileId, body });
   }
 
   // The whole screen (header title/meta/actions, tab counts, form) hangs off
@@ -170,8 +204,8 @@ export function CostProfileDetail({
       <Button
         variant="outline"
         size="sm"
-        onClick={() => setArchiveConfirmOpen(true)}
-        disabled={archive.isPending}
+        onClick={handleArchiveClick}
+        disabled={archive.isPending || archiveGateBusy || editGateBusy}
         className="text-warning hover:text-warning hover:border-warning/40"
       >
         {tDetail('actions.archive')}
@@ -244,7 +278,8 @@ export function CostProfileDetail({
                     onCancel={() => {
                       // Reset to last saved — parent re-fetches after successful update
                     }}
-                    isSubmitting={update.isPending}
+                    isSubmitting={update.isPending || editGateBusy || archiveGateBusy}
+                    footerNote={<CostProfileEditImpactNote orgId={orgId} profile={profile} />}
                   />
                 </div>
               )}
@@ -279,6 +314,7 @@ export function CostProfileDetail({
             <CardContent>
               <CostProfileAttachedVariants
                 orgId={orgId}
+                storeId={profile?.storeId ?? ''}
                 profileId={profileId}
                 variants={variants}
                 isLoading={variantsLoading}
@@ -288,17 +324,24 @@ export function CostProfileDetail({
         </TabsContent>
       </Tabs>
 
-      {/* Archive confirmation dialog */}
-      <ConfirmDialog
-        open={archiveConfirmOpen}
-        onOpenChange={setArchiveConfirmOpen}
+      {/* Archive confirmation dialog: how many of today's orders lose this cost */}
+      <TodayImpactConfirm
+        gate={archiveGate}
         title={tDetail('archiveConfirm.title')}
         description={tDetail('archiveConfirm.description')}
         tone="default"
         confirmLabel={tDetail('archiveConfirm.confirm')}
-        cancelLabel={tDetail('archiveConfirm.cancel')}
-        onConfirm={handleArchiveConfirm}
-        loading={archive.isPending}
+      />
+
+      {/* Shared-profile confirmation of a priced edit */}
+      <TodayImpactConfirm
+        gate={editGate}
+        title={editImpactUnknown ? tEditConfirm('unknownTitle') : tEditConfirm('title')}
+        description={
+          editImpactUnknown ? tEditConfirm('unknownDescription') : tEditConfirm('description')
+        }
+        confirmLabel={tEditConfirm('confirm')}
+        tone="default"
       />
     </div>
   );

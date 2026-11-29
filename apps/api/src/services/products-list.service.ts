@@ -33,11 +33,19 @@ type FacetsResponse = z.infer<typeof ProductFacetsResponseSchema>;
 
 // ─── Where-clause builders ─────────────────────────────────────────────
 
+/**
+ * A cost profile that is not archived; only such a profile prices an order. The
+ * missing-cost predicate below and the today-order impact preview both build on it.
+ */
+export const ACTIVE_COST_PROFILE_WHERE = {
+  archivedAt: null,
+} as const satisfies Prisma.CostProfileWhereInput;
+
 // A variant "misses cost" when no ACTIVE (non-archived) cost profile is
 // attached. One predicate for the overrideMissing=cost list, the facets
 // missingCost badge and the missing-cost stats, so the three always agree.
 const MISSING_COST_VARIANT_WHERE = {
-  costProfileLinks: { none: { profile: { archivedAt: null } } },
+  costProfileLinks: { none: { profile: ACTIVE_COST_PROFILE_WHERE } },
 } satisfies Prisma.ProductVariantWhereInput;
 
 // A variant "misses desi" per MISSING_DESI_VARIANT_WHERE (product.validator.ts):

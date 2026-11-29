@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { type ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ProductFacetsResponse } from '@/features/products/api/list-product-facets.api';
 import type { ListProductsResponse } from '@/features/products/api/list-products.api';
@@ -122,6 +122,27 @@ describe('useBulkUpdateVariantDimensionalWeight', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     await waitFor(() => expect(client.getQueryState(facetsKey)?.isInvalidated).toBe(true));
+  });
+
+  // The literal pins the live root's value: today's orders on the live page
+  // read the desi, so a bulk desi write refreshes them.
+  it('a saved desi refreshes live performance', async () => {
+    server.use(http.patch(BULK_URL, () => HttpResponse.json({ updated: 2 })));
+    const client = makeClient();
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+
+    const { result } = renderHook(() => useBulkUpdateVariantDimensionalWeight(), {
+      wrapper: wrap(client),
+    });
+    result.current.mutate({
+      orgId: ORG_ID,
+      storeId: STORE_ID,
+      variantIds: [V1, V2],
+      dimensionalWeight: '2.5',
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['live-performance'] });
   });
 
   it('optimistically patches the missing flag of every listed variant on clear', async () => {

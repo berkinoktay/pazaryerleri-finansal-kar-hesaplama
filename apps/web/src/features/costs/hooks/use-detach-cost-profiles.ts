@@ -2,6 +2,8 @@
 
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
+import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+
 import {
   detachCostProfiles,
   type DetachCostProfilesArgs,
@@ -27,7 +29,9 @@ interface MutationContext {
  * detached `profileIds` filtered out in onMutate so the popover updates
  * immediately. On error the snapshots are restored. On settled, both
  * the per-variant cache, the profile-side attached-variants cache, and
- * the products list are invalidated to reconcile.
+ * the products list are invalidated to reconcile. On success only, the live
+ * performance root is refreshed: today's orders lose the cost
+ * (refreshLivePerformance).
  *
  * No custom onError toast — the global QueryProvider pipeline handles toasting.
  *
@@ -57,7 +61,10 @@ export function useDetachCostProfiles(options?: {
       }
       return { snapshots };
     },
-    onSuccess: () => options?.onSuccess?.(),
+    onSuccess: () => {
+      refreshLivePerformance(queryClient);
+      options?.onSuccess?.();
+    },
     onError: (_err, _variables, context) => {
       if (context === undefined) return;
       for (const [key, value] of context.snapshots) {

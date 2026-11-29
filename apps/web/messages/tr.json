@@ -3115,7 +3115,12 @@
         "searchPlaceholder": "Profil ara veya seç…",
         "noResults": "Eşleşen profil yok",
         "newProfile": "Yeni profil oluştur",
-        "removeLabel": "{name} profilini kaldır"
+        "removeLabel": "{name} profilini kaldır",
+        "editAmountLabel": "{name} tutarını düzenle",
+        "amountInputLabel": "Tutar (KDV dahil)",
+        "saveAmount": "Kaydet",
+        "cancelEdit": "Vazgeç",
+        "amountInvalid": "Geçerli bir tutar gir, örneğin 12,50."
       }
     },
     "desiCell": {
@@ -3135,6 +3140,10 @@
           "INVALID_DIMENSIONAL_WEIGHT_TOO_SMALL": "Desi en az 1 olmalı.",
           "INVALID_DIMENSIONAL_WEIGHT_TOO_LARGE": "Desi en fazla 999,99 olabilir."
         }
+      },
+      "clearConfirm": {
+        "title": "Desi silinsin mi?",
+        "confirm": "Desiyi sil"
       }
     },
     "parentCostCell": {
@@ -3287,7 +3296,7 @@
     },
     "archive": {
       "confirmTitle": "Profili arşivle",
-      "confirmDescription": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Geçmiş siparişler etkilenmez. İstediğin zaman geri yükleyebilirsin.",
+      "confirmDescription": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Daha sonra geri yükleyebilirsin, ama günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır.",
       "confirm": "Arşivle",
       "cancel": "Vazgeç"
     },
@@ -3320,7 +3329,7 @@
       },
       "archiveConfirm": {
         "title": "Profili arşivle",
-        "description": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Geçmiş siparişler etkilenmez. İstediğin zaman geri yükleyebilirsin.",
+        "description": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Daha sonra geri yükleyebilirsin, ama günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır.",
         "confirm": "Arşivle",
         "cancel": "Vazgeç"
       },
@@ -3364,6 +3373,17 @@
         "title": "Profil detayları",
         "savedSuccess": "Profil güncellendi."
       }
+    },
+    "editConfirm": {
+      "title": "Bu maliyet başka ürünlerde de kullanılıyor",
+      "description": "Kaydedince aşağıdaki ürünlerin hepsinin maliyeti değişir.",
+      "confirm": "Tüm ürünler için kaydet",
+      "unknownTitle": "Maliyet değişikliği kaydedilsin mi?",
+      "unknownDescription": "Kaydedersen bu maliyeti kullanan bütün ürünlerin maliyeti değişir."
+    },
+    "detachConfirm": {
+      "title": "Maliyet üründen kaldırılsın mı?",
+      "confirm": "Maliyeti kaldır"
     }
   },
   "features": {
@@ -3856,7 +3876,10 @@
       "emptyTitle": "Bugün henüz sipariş yok",
       "noResultsTitle": "Sonuç bulunamadı",
       "noResultsDescription": "Arama veya filtreyle eşleşen ürün yok.",
-      "clearFilters": "Filtreleri temizle"
+      "clearFilters": "Filtreleri temizle",
+      "costEditAria": "{product} maliyetini düzenle",
+      "costMissingReadOnly": "Maliyet yok",
+      "desiMissingReadOnly": "Desi yok"
     },
     "orders": {
       "title": "Bugünün Siparişleri",
@@ -3933,5 +3956,16 @@
       "MISSING_COMMISSION_RATE": "Siparişin komisyon oranı bulunamadı.",
       "MISSING_COST": "Siparişteki bir ürünün maliyeti bulunamadı."
     }
+  },
+  "todayImpact": {
+    "note": "{count, plural, =0 {Kârı hesaplanmış bugünkü siparişlerden hiçbiri değişmiyor.} other {Bugünkü # siparişin kârı yeniden hesaplanacak.}}",
+    "changedOrders": "{count, plural, =0 {Kârı hesaplanmış bugünkü siparişlerden hiçbiri değişmiyor.} other {Bugünkü # siparişin kârı yeniden hesaplanacak.}}",
+    "uncalculableCost": "{count, plural, other {Bugünkü # sipariş maliyetsiz kalacak. Saat 00:00'a kadar maliyet eklenmezse bu siparişler kalıcı olarak kâr hesabının dışında kalır.}}",
+    "uncalculableDesi": "{count, plural, other {Bugünkü # sipariş desisiz kalacak. Saat 00:00'a kadar desi girilmezse bu siparişler kalıcı olarak kâr hesabının dışında kalır.}}",
+    "pastDaysUnchanged": "Önceki günlerin siparişleri değişmez.",
+    "productsHeading": "Bu maliyeti kullanan diğer ürünler",
+    "moreProducts": "{count, plural, other {ve # ürün daha}}",
+    "loading": "Bugünkü siparişler kontrol ediliyor",
+    "loadError": "Etkilenecek sipariş sayısı yüklenemedi. Yine de devam edebilirsin."
   }
 }

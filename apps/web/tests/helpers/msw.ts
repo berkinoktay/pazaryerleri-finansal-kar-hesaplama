@@ -31,6 +31,24 @@ export const defaultHandlers = [
   http.get(`${TEST_API_BASE}/v1/health`, () => {
     return HttpResponse.json({ status: 'ok' });
   }),
+
+  // Every archive, detach, desi clear and cost edit previews its reach among
+  // today's orders first; the zero impact keeps tests that do not care about
+  // the preview green (the server errors on unhandled requests).
+  http.post(
+    `${TEST_API_BASE}/v1/organizations/:orgId/stores/:storeId/live-performance/today-order-impact`,
+    () => {
+      return HttpResponse.json({
+        businessDate: '2026-01-01',
+        changedOrderCount: 0,
+        uncalculableOrderCount: 0,
+        linkedProductCount: 0,
+        otherProductCount: 0,
+        sharedAcrossProducts: false,
+        otherProducts: [],
+      });
+    },
+  ),
 ];
 
 export const server = setupServer(...defaultHandlers);
