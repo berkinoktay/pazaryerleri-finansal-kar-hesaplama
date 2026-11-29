@@ -1,5 +1,6 @@
 'use client';
 
+import { CAPABILITIES } from '@pazarsync/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { type ColumnDef, type Table as TanstackTable } from '@tanstack/react-table';
 import {
@@ -25,6 +26,7 @@ import { Button } from '@/components/ui/button';
 import { CostCellPopover } from '@/features/costs/components/cost-cell-popover';
 import { DesiCellPopover } from '@/features/products/components/desi-cell-popover';
 import { formatTrDecimal } from '@/lib/parse-tr-decimal';
+import { useCan } from '@/providers/current-scope';
 
 import type { TodayProductRow } from '../api/get-live-today-products.api';
 import { useLiveTodayProducts } from '../hooks/use-live-today-products';
@@ -51,6 +53,16 @@ function medalForRank(rank: number): React.ComponentType<{ className?: string }>
   }
 }
 
+/** A missing cost or desi shown to a member who cannot write: muted text, no action. */
+function MissingInputText({ label }: { label: string }): React.ReactElement {
+  return (
+    <span className="gap-2xs text-muted-foreground inline-flex items-center text-xs whitespace-nowrap">
+      <Alert02Icon aria-hidden className="size-icon-sm text-warning shrink-0" />
+      {label}
+    </span>
+  );
+}
+
 /**
  * "Bugün Sipariş Alan Ürünler" — one row per product variant that sold today,
  * merged over orders ∪ buffer. A single DataTable: client-side sort (default
@@ -58,11 +70,14 @@ function medalForRank(rank: number): React.ComponentType<{ className?: string }>
  * search, and pagination — the dataset is bounded to today's distinct products
  * so it loads fully. The Sıra column awards a neutral podium medal to the
  * current-sort top-3; the Maliyet column shows the product's current cost (the
- * backend's sum of its active cost profiles) when costed, display only,
- * else an inline "Maliyet Ekle" action (the existing variant-level
- * CostCellPopover). The Desi column shows the effective desi, else an inline
- * "Desi Gir" action (the products feature's DesiCellPopover) when the backend
- * flags it missing. No per-product profit. Realtime invalidation
+ * backend's sum of its active cost profiles) when costed, as the trigger of
+ * the variant-level CostCellPopover (edit an amount in place, attach,
+ * detach), else an inline "Maliyet Ekle" action that opens the same popover.
+ * The Desi column shows the effective desi, else an inline "Desi Gir" action
+ * (the products feature's DesiCellPopover) when the backend flags it missing.
+ * Both write controls need DATA_WRITE: a member who cannot write sees the
+ * amount, or a muted "no cost" / "no desi" line, as plain text and no button
+ * (UX only; the backend refuses the write). No per-product profit. Realtime invalidation
  * (liveKeys.all) refetches on order / buffer / cost changes; a cost or desi
  * saved here also refreshes the live queries directly, because an order that
  * still waits on the other input keeps its buffer row unchanged and so emits
@@ -72,6 +87,8 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
   const t = useTranslations('livePerformance.todayProducts');
   const query = useLiveTodayProducts(orgId, storeId);
   const queryClient = useQueryClient();
+  // Gates the cost and desi write controls (UX only; the backend refuses the write).
+  const canWrite = useCan(CAPABILITIES.DATA_WRITE);
   // Stable identity: it is a `columns` dependency, and a fresh function per
   // render would rebuild the cells (closing an open popover mid-save).
   // The cost and desi write hooks already refresh the live root before this
@@ -230,19 +247,50 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
         header: () => t('columns.cost'),
         enableSorting: false,
         meta: { label: t('columns.cost') },
+        // Both write branches root the cell in the same CostCellPopover, so a
+        // row that flips between costed and missing after a write keeps its
+        // open popover or impact dialog instead of remounting it.
         cell: ({ row }) => {
           const product = row.original;
           if (product.costStatus === 'costed') {
-            return product.currentCostTry !== null ? (
-              <Currency value={product.currentCostTry} className="text-muted-foreground" />
-            ) : (
-              <span className="text-muted-foreground">—</span>
+            if (product.currentCostTry === null) {
+              return <span className="text-muted-foreground">—</span>;
+            }
+            // Read only (no DATA_WRITE, or no variant to edit): the amount as text.
+            if (!canWrite || product.variantId === null) {
+              return <Currency value={product.currentCostTry} className="text-muted-foreground" />;
+            }
+            return (
+              <CostCellPopover
+                orgId={orgId}
+                storeId={storeId}
+                variantId={product.variantId}
+                onChanged={refreshLive}
+              >
+                {/* Ghost, not outline, on the white table surface. The negative
+                    inline margin cancels the padding, so the amount keeps the
+                    place and the width of the text it replaces. */}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t('costEditAria', {
+                    product: product.productName ?? product.barcode,
+                  })}
+                  className="-mx-sm cursor-pointer text-sm font-normal pointer-coarse:h-11"
+                >
+                  <Currency value={product.currentCostTry} />
+                </Button>
+              </CostCellPopover>
             );
           }
           // Çözülemeyen satıra maliyet bağlanamaz (variant yok) — attach CTA'sı
           // yerine nötr çizgi; kimlik rozetini ürün hücresi taşıyor.
           if (product.variantId === null) {
             return <span className="text-muted-foreground">—</span>;
+          }
+          if (!canWrite) {
+            return <MissingInputText label={t('costMissingReadOnly')} />;
           }
           return (
             <CostCellPopover
@@ -271,6 +319,9 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
             return <span className="text-muted-foreground">—</span>;
           }
           if (product.isDimensionalWeightMissing) {
+            if (!canWrite) {
+              return <MissingInputText label={t('desiMissingReadOnly')} />;
+            }
             return (
               <DesiCellPopover
                 orgId={orgId}
@@ -302,7 +353,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
         },
       },
     ],
-    [t, orgId, storeId, refreshLive],
+    [t, orgId, storeId, refreshLive, canWrite],
   );
 
   const toolbar = React.useCallback(

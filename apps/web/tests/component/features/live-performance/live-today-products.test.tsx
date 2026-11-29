@@ -1,10 +1,17 @@
 import { NuqsTestHarness } from '../../../helpers/nuqs';
-import { describe, expect, it } from 'vitest';
+import { createTranslator } from 'next-intl';
+import { describe, expect, it, vi } from 'vitest';
+
+// `CurrentScopeProvider` (mounted through `TestScope`) imports the router and two server actions.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
+vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
 
 import type { TodayProductRow } from '@/features/live-performance/api/get-live-today-products.api';
 import { LiveTodayProducts } from '@/features/live-performance/components/live-today-products';
 
 import trMessages from '../../../../messages/tr.json';
+import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
@@ -32,6 +39,35 @@ const PACKAGING_PROFILE = {
 };
 
 const desiPopover = trMessages.products.desiCell.popover;
+
+// Turkish copy comes from the catalog so the new tests stay ASCII.
+const tToday = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'livePerformance.todayProducts',
+});
+const tPopover = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell.popover',
+});
+const tDetach = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.detachConfirm',
+});
+const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
+const tCopy = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common.copy' });
+
+// The identifier copy buttons of the product cell read data; they are the only
+// buttons a member who cannot write may still see in a row.
+const READ_ONLY_ROW_BUTTONS = [
+  tCopy('copy', { label: tToday('stockCodeLabel') }),
+  tCopy('copy', { label: tToday('barcodeLabel') }),
+];
+
+const IMPACT_URL = `${API}/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/today-order-impact`;
+const PACKAGING_PROFILE_URL = `${API}/organizations/${ORG_ID}/cost-profiles/${PACKAGING_PROFILE.id}`;
 
 // Desi fixtures (the backend owns the missing flag; the web never derives it):
 //   v-top  -> marketplace desi 2.5 (shown as "2,5")
@@ -119,11 +155,14 @@ const response = {
   ] satisfies TodayProductRow[],
 };
 
-function renderTable() {
+// Every render mounts the real scope provider; the role drives the table's write gating.
+function renderTable(role: NonNullable<TestScopeProps['role']> = 'OWNER') {
   return render(
-    <NuqsTestHarness>
-      <LiveTodayProducts orgId={ORG_ID} storeId={STORE_ID} />
-    </NuqsTestHarness>,
+    <TestScope role={role} orgId={ORG_ID} storeId={STORE_ID}>
+      <NuqsTestHarness>
+        <LiveTodayProducts orgId={ORG_ID} storeId={STORE_ID} />
+      </NuqsTestHarness>
+    </TestScope>,
   );
 }
 
@@ -145,14 +184,58 @@ function cellUnder(row: HTMLElement, header: string): HTMLElement {
   return cell;
 }
 
+// The costed top seller (v-top) carries the packaging profile. Serves its
+// popover (attached and store profiles), counts the today-products reads, and
+// keeps the PATCH bodies and the detach count.
+function serveCostedRowPopover(): {
+  getCalls: () => number;
+  patchBodies: unknown[];
+  detachCalls: () => number;
+} {
+  let getCalls = 0;
+  let detachCalls = 0;
+  const patchBodies: unknown[] = [];
+  server.use(
+    http.get(URL, () => {
+      getCalls += 1;
+      return HttpResponse.json(response);
+    }),
+    http.get(`${API}/organizations/${ORG_ID}/variants/v-top/cost-profiles`, () =>
+      HttpResponse.json({ data: [PACKAGING_PROFILE] }),
+    ),
+    http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, () =>
+      HttpResponse.json({ data: [PACKAGING_PROFILE], meta: { nextCursor: null, hasMore: false } }),
+    ),
+    http.patch(PACKAGING_PROFILE_URL, async ({ request }) => {
+      const body: unknown = await request.json();
+      patchBodies.push(body);
+      return HttpResponse.json({ ...PACKAGING_PROFILE, amountGross: '12.50' });
+    }),
+    http.post(`${API}/organizations/${ORG_ID}/cost-profile-attachments/detach`, () => {
+      detachCalls += 1;
+      return HttpResponse.json({ detached: 1 });
+    }),
+  );
+  return { getCalls: () => getCalls, patchBodies, detachCalls: () => detachCalls };
+}
+
+// The costed top seller's cost trigger, named by the product.
+function costEditButtonName(): string {
+  const top = response.data[0];
+  if (top === undefined) throw new Error('fixture has no top seller');
+  return tToday('costEditAria', { product: top.productName });
+}
+
 describe('LiveTodayProducts', () => {
   it('renders one row per product with a podium medal on the top seller, copyable identifiers, costed current cost and a cost-missing CTA', async () => {
     server.use(http.get(URL, () => HttpResponse.json(response)));
 
     render(
-      <NuqsTestHarness>
-        <LiveTodayProducts orgId={ORG_ID} storeId={STORE_ID} />
-      </NuqsTestHarness>,
+      <TestScope orgId={ORG_ID} storeId={STORE_ID}>
+        <NuqsTestHarness>
+          <LiveTodayProducts orgId={ORG_ID} storeId={STORE_ID} />
+        </NuqsTestHarness>
+      </TestScope>,
     );
 
     await waitFor(() => expect(screen.getByText('En Çok Satan')).toBeInTheDocument());
@@ -182,8 +265,114 @@ describe('LiveTodayProducts', () => {
     const topRow = await findRow('8690000000001');
     const costCell = cellUnder(topRow, trMessages.livePerformance.todayProducts.columns.cost);
     expect(within(costCell).getByText(/42,00/)).toBeInTheDocument();
-    // Display only: a costed row offers no cost action in this table.
-    expect(within(costCell).queryByRole('button')).toBeNull();
+    // For a member who can write the amount is the cost popover's trigger: one
+    // button whose text is the formatted amount (its name is the edit label).
+    const buttons = within(costCell).getAllByRole('button');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toHaveTextContent(/42,00/);
+  });
+
+  it('a costed row opens the cost popover from its amount', async () => {
+    serveCostedRowPopover();
+    const { user } = renderTable();
+
+    const topRow = await findRow('8690000000001');
+    await user.click(within(topRow).getByRole('button', { name: costEditButtonName() }));
+
+    // The attached profile row of the popover, with its edit and remove actions.
+    expect(
+      await screen.findByRole('button', {
+        name: tPopover('editAmountLabel', { name: PACKAGING_PROFILE.name }),
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {
+        name: tPopover('removeLabel', { name: PACKAGING_PROFILE.name }),
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('editing the amount from the live cell refreshes the live data', async () => {
+    const { getCalls, patchBodies } = serveCostedRowPopover();
+    const { user } = renderTable();
+
+    const topRow = await findRow('8690000000001');
+    const readsBeforeSave = getCalls();
+    await user.click(within(topRow).getByRole('button', { name: costEditButtonName() }));
+    await user.click(
+      await screen.findByRole('button', {
+        name: tPopover('editAmountLabel', { name: PACKAGING_PROFILE.name }),
+      }),
+    );
+    const input = screen.getByLabelText(tPopover('amountInputLabel'));
+    await user.clear(input);
+    await user.type(input, '12,50{Enter}');
+
+    await waitFor(() => expect(patchBodies).toHaveLength(1));
+    expect(patchBodies[0]).toEqual({ amountGross: '12.50', vatRate: PACKAGING_PROFILE.vatRate });
+    await waitFor(() => expect(getCalls()).toBeGreaterThan(readsBeforeSave));
+  });
+
+  it('detaching the last cost from the live cell asks first', async () => {
+    const { detachCalls } = serveCostedRowPopover();
+    // Removing the only cost leaves one of today's orders without one.
+    server.use(
+      http.post(IMPACT_URL, () =>
+        HttpResponse.json({
+          businessDate: '2026-01-01',
+          changedOrderCount: 1,
+          uncalculableOrderCount: 1,
+          linkedProductCount: 0,
+          otherProductCount: 0,
+          sharedAcrossProducts: false,
+          otherProducts: [],
+        }),
+      ),
+    );
+    const { user } = renderTable();
+
+    const topRow = await findRow('8690000000001');
+    await user.click(within(topRow).getByRole('button', { name: costEditButtonName() }));
+    await user.click(
+      await screen.findByRole('button', {
+        name: tPopover('removeLabel', { name: PACKAGING_PROFILE.name }),
+      }),
+    );
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(tDetach('title'))).toBeInTheDocument();
+    expect(within(dialog).getByText(tImpact('uncalculableCost', { count: 1 }))).toBeInTheDocument();
+    expect(detachCalls()).toBe(0);
+  });
+
+  it('a VIEWER sees cost and desi as text and no button in any row', async () => {
+    server.use(http.get(URL, () => HttpResponse.json(response)));
+    renderTable('VIEWER');
+
+    // v-top: costed; v-mid: cost and desi missing; v-low1: cost missing.
+    const costedRow = await findRow('8690000000001');
+    const missingRow = await findRow('8690000000002');
+    const costMissingRow = await findRow('8690000000003');
+    for (const row of [costedRow, missingRow, costMissingRow]) {
+      // Only the identifier copy buttons remain: no cost or desi write control.
+      const names = within(row)
+        .queryAllByRole('button')
+        .map((button) => button.getAttribute('aria-label'));
+      expect(names).toEqual(READ_ONLY_ROW_BUTTONS);
+    }
+
+    const costColumn = trMessages.livePerformance.todayProducts.columns.cost;
+    const desiColumn = trMessages.livePerformance.todayProducts.columns.desi;
+    expect(within(cellUnder(costedRow, costColumn)).getByText(/42,00/)).toBeInTheDocument();
+    expect(
+      within(cellUnder(missingRow, costColumn)).getByText(tToday('costMissingReadOnly')),
+    ).toBeInTheDocument();
+    expect(
+      within(cellUnder(costMissingRow, costColumn)).getByText(tToday('costMissingReadOnly')),
+    ).toBeInTheDocument();
+    expect(
+      within(cellUnder(missingRow, desiColumn)).getByText(tToday('desiMissingReadOnly')),
+    ).toBeInTheDocument();
   });
 
   it('shows no stock code copy button when the stock code is an empty string', async () => {
@@ -228,9 +417,11 @@ describe('LiveTodayProducts', () => {
     server.use(http.get(URL, () => HttpResponse.json(unresolvedResponse)));
 
     render(
-      <NuqsTestHarness>
-        <LiveTodayProducts orgId={ORG_ID} storeId={STORE_ID} />
-      </NuqsTestHarness>,
+      <TestScope orgId={ORG_ID} storeId={STORE_ID}>
+        <NuqsTestHarness>
+          <LiveTodayProducts orgId={ORG_ID} storeId={STORE_ID} />
+        </NuqsTestHarness>
+      </TestScope>,
     );
 
     // Kimlik ham barkoda düşer + rozet — satır asla sessizce kaybolmaz
@@ -390,9 +581,11 @@ describe('LiveTodayProducts', () => {
     server.use(http.get(URL, () => HttpResponse.json(response)));
 
     const { user } = render(
-      <NuqsTestHarness>
-        <LiveTodayProducts orgId={ORG_ID} storeId={STORE_ID} />
-      </NuqsTestHarness>,
+      <TestScope orgId={ORG_ID} storeId={STORE_ID}>
+        <NuqsTestHarness>
+          <LiveTodayProducts orgId={ORG_ID} storeId={STORE_ID} />
+        </NuqsTestHarness>
+      </TestScope>,
     );
 
     await waitFor(() => expect(screen.getByText('En Çok Satan')).toBeInTheDocument());
