@@ -33,6 +33,18 @@ const DATABASE = 'pazarsync_target';
 const CREDENTIALS = `${SECRET_USER}:${SECRET_PASSWORD}`;
 const QUERY = `sslmode=require&application_name=${SECRET_QUERY_VALUE}`;
 const VALID_URL = `postgresql://${CREDENTIALS}@${HOST}:${PORT}/${DATABASE}?${QUERY}`;
+const OVERRIDE_VALUE = 'override-check-value';
+
+// Supabase shared session pooler: the user name is `<role>.<project-ref>`.
+const POOLER_HOST = 'aws-0-eu-central-1.pooler.supabase.com';
+const REF_A = 'abcdefghij0123456789';
+const REF_B = 'zyxwvutsrq9876543210';
+const BAD_REF_SHORT = 'abcdefghij012345678';
+const BAD_REF_SYMBOL = 'abcdefghij012345678-';
+
+function poolerUrl(host: string, user: string): string {
+  return `postgresql://${user}:${SECRET_PASSWORD}@${host}:${PORT}/${DATABASE}?${QUERY}`;
+}
 
 function grantArgs(...extra: string[]): string[] {
   return ['grant', '--email', EMAIL, '--reason', REASON, '--operator', OPERATOR, ...extra];
@@ -228,6 +240,9 @@ describe('readPlatformAdminTarget', () => {
       `postgresql:///${DATABASE}?${QUERY}`,
       `postgresql://${CREDENTIALS}@${HOST}/${DATABASE}?${QUERY}`,
       `postgresql://${CREDENTIALS}@:${PORT}/${DATABASE}?${QUERY}`,
+      // pg decodes %2E to a dot and dials the pooler; new URL keeps it, so a host
+      // suffix check would not see the pooler.
+      `postgresql://${CREDENTIALS}@aws-0-eu-central-1.pooler.supabase%2Ecom:${PORT}/${DATABASE}?${QUERY}`,
     ];
     for (const url of refused) {
       expect(() => readPlatformAdminTarget(targetEnv(url))).toThrow(OperatorDatabaseUrlError);
@@ -240,6 +255,100 @@ describe('readPlatformAdminTarget', () => {
       const url = `${VALID_URL}&${param}=elsewhere.example.test`;
       expect(() => readPlatformAdminTarget(targetEnv(url))).toThrow(OperatorDatabaseUrlError);
     }
+  });
+
+  it('refuses a user or password query parameter, in any letter case', () => {
+    // pg reads both in place of the URL's credentials: they would bypass the CLI's
+    // credential redaction and override the user name that names the project.
+    const base = `postgresql://${CREDENTIALS}@${HOST}:${PORT}/${DATABASE}`;
+    const cases = [
+      { url: `${base}?user=${OVERRIDE_VALUE}`, canonical: 'user' },
+      { url: `${base}?password=${OVERRIDE_VALUE}`, canonical: 'password' },
+      { url: `${base}?USER=${OVERRIDE_VALUE}`, canonical: 'user' },
+      { url: `${VALID_URL}&PassWord=${OVERRIDE_VALUE}`, canonical: 'password' },
+    ];
+    for (const { url, canonical } of cases) {
+      expect(() => readPlatformAdminTarget(targetEnv(url))).toThrow(OperatorDatabaseUrlError);
+      const message = thrownMessage(() => readPlatformAdminTarget(targetEnv(url)));
+      expect(message).toContain(PLATFORM_ADMIN_URL_VARIABLE);
+      expect(message).toContain(`"${canonical}"`);
+      expect(message).not.toContain(OVERRIDE_VALUE);
+      expect(message).not.toContain(SECRET_USER);
+      expect(message).not.toContain(SECRET_PASSWORD);
+    }
+  });
+
+  it('names the Supabase project on the session pooler', () => {
+    // On the shared pooler the project ref lives only in the user name, so the host
+    // line alone cannot tell two projects apart.
+    const targetA = readPlatformAdminTarget(
+      targetEnv(poolerUrl(POOLER_HOST, `${SECRET_USER}.${REF_A}`)),
+    );
+    const targetB = readPlatformAdminTarget(
+      targetEnv(poolerUrl(POOLER_HOST, `${SECRET_USER}.${REF_B}`)),
+    );
+
+    expect(targetA.display).toBe(`${POOLER_HOST}:${PORT}/${DATABASE} (project ${REF_A})`);
+    expect(targetB.display).toBe(`${POOLER_HOST}:${PORT}/${DATABASE} (project ${REF_B})`);
+    expect(targetA.display).not.toBe(targetB.display);
+
+    // DNS names are case-insensitive, and a trailing dot names the same host.
+    for (const host of [POOLER_HOST.toUpperCase(), `${POOLER_HOST}.`]) {
+      const target = readPlatformAdminTarget(targetEnv(poolerUrl(host, `${SECRET_USER}.${REF_A}`)));
+      expect(target.display).toBe(`${host}:${PORT}/${DATABASE} (project ${REF_A})`);
+    }
+
+    // A percent-encoded user name is read decoded, as pg sends it.
+    const encoded = readPlatformAdminTarget(
+      targetEnv(poolerUrl(POOLER_HOST, `${SECRET_USER}%2E${REF_B}`)),
+    );
+    expect(encoded.display).toBe(`${POOLER_HOST}:${PORT}/${DATABASE} (project ${REF_B})`);
+  });
+
+  it('keeps the host line of a host that already names the project', () => {
+    const direct = `postgresql://${SECRET_USER}:${SECRET_PASSWORD}@db.${REF_A}.supabase.co:${PORT}/${DATABASE}`;
+    expect(readPlatformAdminTarget(targetEnv(direct)).display).toBe(
+      `db.${REF_A}.supabase.co:${PORT}/${DATABASE}`,
+    );
+  });
+
+  it('refuses a session pooler URL whose user name carries no valid project ref', () => {
+    const refusedUsers = [
+      // No dot at all, also when the whole name looks like a ref.
+      SECRET_USER,
+      REF_A,
+      `${SECRET_USER}.`,
+      `${SECRET_USER}.${BAD_REF_SHORT}`,
+      `${SECRET_USER}.${REF_A}x`,
+      `${SECRET_USER}.${REF_A.toUpperCase()}`,
+      `${SECRET_USER}.${BAD_REF_SYMBOL}`,
+    ];
+    const hosts = [POOLER_HOST, POOLER_HOST.toUpperCase(), `${POOLER_HOST}.`];
+    for (const host of hosts) {
+      for (const user of refusedUsers) {
+        const url = poolerUrl(host, user);
+        expect(() => readPlatformAdminTarget(targetEnv(url))).toThrow(OperatorDatabaseUrlError);
+        const message = thrownMessage(() => readPlatformAdminTarget(targetEnv(url)));
+        expect(message).toContain(PLATFORM_ADMIN_URL_VARIABLE);
+        expect(message).toContain('postgres.<project-ref>');
+        expect(message).not.toContain(SECRET_USER);
+        expect(message).not.toContain(SECRET_PASSWORD);
+        expect(message).not.toContain(host);
+        for (const candidate of [REF_A, BAD_REF_SHORT, BAD_REF_SYMBOL]) {
+          expect(message).not.toContain(candidate);
+        }
+      }
+    }
+  });
+
+  it('the session pooler line never carries the password or the role', () => {
+    const user = `${SECRET_USER}.${REF_A}`;
+    const target = readPlatformAdminTarget(targetEnv(poolerUrl(POOLER_HOST, user)));
+
+    expect(target.display).not.toContain(SECRET_USER);
+    expect(target.display).not.toContain(user);
+    expect(target.display).not.toContain(SECRET_PASSWORD);
+    expect(target.display).not.toContain(SECRET_QUERY_VALUE);
   });
 
   it('refuses the transaction pooler', () => {

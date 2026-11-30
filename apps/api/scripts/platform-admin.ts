@@ -6,18 +6,21 @@
 // write to another database than the one the operator names for that one command.
 // Unset, empty or unparsable is a fatal error naming the variable. It refuses a URL
 // that is not postgres:// or postgresql://, one whose authority leaves out the host or
-// the port (pg would take them from PGHOST and PGPORT), one with a `host`, `hostaddr`
-// or `port` query parameter, one that names no database (pg would fall back to
-// PGDATABASE), and the transaction pooler (port 6543 or `pgbouncer=true`): grant and
-// revoke run an interactive transaction. Use the direct connection or the session
-// pooler. The checks live in src/lib/platform-admin-args.ts and
-// src/lib/operator-database-url.ts (shared with audit-stored-workbooks.ts).
+// the port (pg would take them from PGHOST and PGPORT), one with a `host`, `hostaddr`,
+// `port`, `user` or `password` query parameter, one that names no database (pg would
+// fall back to PGDATABASE), and the transaction pooler (port 6543 or `pgbouncer=true`):
+// grant and revoke run an interactive transaction. Use the direct connection or the
+// session pooler; on a Supabase shared pooler host (`*.pooler.supabase.com`) the user
+// name must be `<role>.<project-ref>`. The checks live in
+// src/lib/platform-admin-args.ts and src/lib/operator-database-url.ts (shared with
+// audit-stored-workbooks.ts).
 //
 // Load order. @pazarsync/db builds its pool from DATABASE_URL when it loads, so this
 // file statically imports only the pure parser module; it assigns DATABASE_URL from
 // the checked target and only then imports the service (and with it @pazarsync/db).
 //
-// Output. Every run starts with `target: <host>:<port>/<database>`, never the user,
+// Output. Every run starts with `target: <host>:<port>/<database>`, followed by
+// ` (project <ref>)` on a Supabase shared pooler host, never the user, its role,
 // the password, the query string or the URL. Then the resolved user id and email
 // (`email: (not looked up)` for a revoke by --user-id), the planned change, and
 // "DRY RUN - nothing written" or "APPLIED". A refused grant prints the reason and

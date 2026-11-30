@@ -1,6 +1,9 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { AuthRetryableFetchError } from '@supabase/supabase-js';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ADMIN_ACCESS_DETAILS } from '@/lib/errors';
+import { readVerifiedAssurance } from '@/lib/session-assurance';
+import { getSupabaseAdminClient } from '@/lib/supabase-admin-client';
 import { authMiddleware } from '@/middleware/auth.middleware';
 import {
   platformAdminMiddleware,
@@ -86,6 +89,10 @@ describe('platformAdminMiddleware', () => {
 
   beforeEach(async () => {
     await truncateAll();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('401 without a token', async () => {
@@ -189,6 +196,37 @@ describe('platformAdminMiddleware', () => {
     expect(throughGateOnly.status).toBe(401);
     const body: unknown = await throughGateOnly.json();
     expect(body).toMatchObject({ code: 'UNAUTHENTICATED' });
+  });
+
+  it('500, not 401, when GoTrue cannot answer the assurance check', async () => {
+    // A GoTrue outage must not read as an invalid session: a 401 signs the admin
+    // out in the web app. Only the SDK's assurance answer is stubbed (as the
+    // retryable fetch error auth-js returns for a 503); the token, authMiddleware's
+    // getUser and the platform_admins row are real.
+    const admin = await createAuthenticatedTestUser();
+    await createPlatformAdmin(admin.id);
+    const assurance = vi
+      .spyOn(getSupabaseAdminClient().auth.mfa, 'getAuthenticatorAssuranceLevel')
+      .mockResolvedValue({ data: null, error: new AuthRetryableFetchError('unavailable', 503) });
+
+    const res = await makeApp().request(ECHO_PATH, {
+      headers: { Authorization: bearer(admin.accessToken) },
+    });
+
+    expect(assurance).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(500);
+    const body: unknown = await res.json();
+    expect(body).toMatchObject({ code: 'INTERNAL_ERROR' });
+
+    // The thrown error names the check and the status, never the token.
+    const failure = await readVerifiedAssurance(admin.accessToken).then(
+      () => new Error('expected readVerifiedAssurance to throw'),
+      (err: unknown) => err,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    const message = failure instanceof Error ? failure.message : '';
+    expect(message).toContain('503');
+    expect(message).not.toContain(admin.accessToken);
   });
 
   it('500 when the gate runs without userId on context', async () => {

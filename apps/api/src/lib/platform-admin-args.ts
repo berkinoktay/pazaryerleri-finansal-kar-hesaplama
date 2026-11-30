@@ -50,7 +50,11 @@ export type PlatformAdminCommand =
 /** The database the CLI writes to: the connection string, and a credential-free label. */
 export interface PlatformAdminTarget {
   readonly url: string;
-  /** `<host>:<port>/<database>`; never the user, the password or the query string. */
+  /**
+   * `<host>:<port>/<database>`, plus ` (project <ref>)` on a Supabase shared pooler
+   * host, where only the user name names the project; never the user (or its role),
+   * the password or the query string.
+   */
   readonly display: string;
 }
 
@@ -199,6 +203,36 @@ export function redactTargetCredentials(message: string, target: PlatformAdminTa
   return redacted;
 }
 
+/** The host suffix of Supabase's shared poolers, compared in lower case. */
+const SUPABASE_POOLER_HOST_SUFFIX = '.pooler.supabase.com';
+/** A Supabase project ref: 20 lower-case letters and digits. */
+const SUPABASE_PROJECT_REF = /^[a-z0-9]{20}$/;
+
+/** Whether `hostname` is a Supabase shared pooler host, in any case, with or without a trailing dot. */
+function isSupabasePoolerHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  const withoutTrailingDot = host.endsWith('.') ? host.slice(0, -1) : host;
+  return withoutTrailingDot.endsWith(SUPABASE_POOLER_HOST_SUFFIX);
+}
+
+/**
+ * The project ref of a Supabase shared pooler URL: the part after the last dot of the
+ * decoded user name (`<role>.<project-ref>`), the only place the project is named on
+ * that host. Refuses a user name without one; the message never echoes the user name.
+ */
+function poolerProjectRef(url: URL): string {
+  const user = decodedOrNull(url.username) ?? '';
+  const dot = user.lastIndexOf('.');
+  const ref = dot === -1 ? '' : user.slice(dot + 1);
+  if (!SUPABASE_PROJECT_REF.test(ref)) {
+    throw new OperatorDatabaseUrlError(
+      `${PLATFORM_ADMIN_URL_VARIABLE} points at a Supabase shared pooler, but its user name ` +
+        'does not name the project; use the postgres.<project-ref> user name',
+    );
+  }
+  return ref;
+}
+
 /** The decoded database name of `url`; empty when the URL names none. */
 function databaseName(url: URL): string {
   try {
@@ -212,9 +246,10 @@ function databaseName(url: URL): string {
  * Reads the target database from `env[PLATFORM_ADMIN_DATABASE_URL]` and nothing else:
  * DATABASE_URL and DIRECT_URL never stand in. Throws `OperatorDatabaseUrlError`
  * (naming the variable, never the URL) when it is unset, empty, unparsable, not a
- * postgres URL, missing its host, port or database name, overrides its authority in
- * the query string, or points at the transaction pooler (the grant runs an
- * interactive transaction).
+ * postgres URL, missing its host, port or database name, overrides its authority or
+ * credentials in the query string, points at the transaction pooler (the grant runs
+ * an interactive transaction), or points at a Supabase shared pooler with a user name
+ * that does not end in a project ref.
  */
 export function readPlatformAdminTarget(
   env: Readonly<Record<string, string | undefined>>,
@@ -238,5 +273,10 @@ export function readPlatformAdminTarget(
   if (database === '') {
     throw new OperatorDatabaseUrlError(`${PLATFORM_ADMIN_URL_VARIABLE} must name its database`);
   }
-  return { url: url.toString(), display: `${url.hostname}:${url.port}/${database}` };
+  const hostLine = `${url.hostname}:${url.port}/${database}`;
+  // A shared pooler host is the same for every project; only the ref tells them apart.
+  const display = isSupabasePoolerHost(url.hostname)
+    ? `${hostLine} (project ${poolerProjectRef(url)})`
+    : hostLine;
+  return { url: url.toString(), display };
 }

@@ -6,7 +6,8 @@
  *   1. `userId` has a `platform_admins` row (read on every request, so a revoke
  *      takes effect on the next request), else 403 PLATFORM_ADMIN_REQUIRED;
  *   2. GoTrue reports the same Bearer token as an AAL2 session whose `amr` lists a
- *      `totp` method, else 403 MFA_REQUIRED (401 when GoTrue rejects the token).
+ *      `totp` method, else 403 MFA_REQUIRED (401 when GoTrue rejects the token,
+ *      500 when GoTrue cannot answer).
  *
  * The admin check runs first on purpose: a non-admin learns nothing about MFA
  * state and costs no GoTrue round trip. The assurance check verifies the token

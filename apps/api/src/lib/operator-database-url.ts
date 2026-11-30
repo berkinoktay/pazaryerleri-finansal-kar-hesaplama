@@ -11,10 +11,19 @@
 /** The URL schemes of a Postgres connection string. */
 const POSTGRES_PROTOCOLS: ReadonlySet<string> = new Set(['postgres:', 'postgresql:']);
 /**
- * Query parameters pg (or libpq) reads in place of the URL's host or port, compared on
- * the decoded name in any letter case.
+ * Query parameters pg (or libpq) reads in place of the URL's host, port, user or
+ * password, compared on the decoded name in any letter case. A `user` or `password`
+ * there would also slip past the credential redaction, which reads the URL's own.
  */
-const AUTHORITY_OVERRIDE_PARAMS: ReadonlySet<string> = new Set(['host', 'hostaddr', 'port']);
+const AUTHORITY_OVERRIDE_PARAMS: ReadonlySet<string> = new Set([
+  'host',
+  'hostaddr',
+  'port',
+  'user',
+  'password',
+]);
+/** Marks a percent-encoded character, which pg decodes in the host but `new URL` keeps. */
+const PERCENT_ENCODING_MARK = '%';
 /** The port of Supabase's transaction pooler. */
 export const TRANSACTION_POOLER_PORT = '6543';
 /** The query parameter that marks a pgbouncer (transaction pooler) URL, compared in any case. */
@@ -48,10 +57,13 @@ export function parseOperatorDatabaseUrl(variable: string, raw: string | undefin
 }
 
 /**
- * Refuses a URL whose server pg would not take from its authority: another scheme, an
- * empty host or port (pg falls back to PGHOST and PGPORT), or a `host`, `hostaddr` or
- * `port` query parameter in any letter case (pg reads those in place of the authority).
- * The error names the canonical parameter, never its value or the URL.
+ * Refuses a URL whose server or credentials pg would not take from its authority:
+ * another scheme, an empty host or port (pg falls back to PGHOST and PGPORT), a
+ * percent-encoded host (`new URL` keeps `%2E` in a postgresql: host while pg decodes
+ * it, so a host check here would read another name than the one pg dials), or a
+ * `host`, `hostaddr`, `port`, `user` or `password` query parameter in any letter case
+ * (pg reads those in place of the authority). The error names the canonical
+ * parameter, never its value or the URL.
  */
 export function assertAuthorityNamesTheServer(variable: string, url: URL): void {
   if (!POSTGRES_PROTOCOLS.has(url.protocol)) {
@@ -60,12 +72,15 @@ export function assertAuthorityNamesTheServer(variable: string, url: URL): void 
   if (url.hostname === '' || url.port === '') {
     throw new OperatorDatabaseUrlError(`${variable} must name both its host and its port`);
   }
+  if (url.hostname.includes(PERCENT_ENCODING_MARK)) {
+    throw new OperatorDatabaseUrlError(`${variable} must spell its host without percent-encoding`);
+  }
   for (const name of url.searchParams.keys()) {
     const canonical = name.toLowerCase();
     if (AUTHORITY_OVERRIDE_PARAMS.has(canonical)) {
       throw new OperatorDatabaseUrlError(
         `${variable} carries the "${canonical}" query parameter, which overrides ` +
-          'the host or port of the URL; remove it',
+          'the host, port, user or password of the URL; remove it',
       );
     }
   }

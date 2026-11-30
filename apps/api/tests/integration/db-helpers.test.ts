@@ -4,12 +4,6 @@ import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { ensureDbReachable, truncateAll, prisma } from '../helpers/db';
 import { createOrganization, createPlatformAdmin } from '../helpers/factories';
 
-// One user id shared by the two platform admin tests below: the first grants
-// it, the second (run next, same file) must find it gone. Pooled auth users
-// survive truncateAll, so a grant that leaked would make a later test's
-// "non-admin" an admin.
-const GRANTED_IN_PREVIOUS_TEST_USER_ID = randomUUID();
-
 describe('DB test helpers', () => {
   beforeAll(async () => {
     await ensureDbReachable();
@@ -58,18 +52,15 @@ describe('DB test helpers', () => {
     expect(await prisma.adminAuditLog.count()).toBe(0);
   });
 
-  it('grants a platform admin for the next test', async () => {
-    await createPlatformAdmin(GRANTED_IN_PREVIOUS_TEST_USER_ID);
-    const admin = await prisma.platformAdmin.findUnique({
-      where: { userId: GRANTED_IN_PREVIOUS_TEST_USER_ID },
-    });
-    expect(admin).not.toBeNull();
-  });
+  it('a granted user is not admin after truncateAll', async () => {
+    // Pooled auth users survive truncateAll, so a grant that leaked would make a
+    // later test's "non-admin" an admin.
+    const userId = randomUUID();
+    await createPlatformAdmin(userId);
+    expect(await prisma.platformAdmin.findUnique({ where: { userId } })).not.toBeNull();
 
-  it('a user granted in the previous test is not admin after truncateAll', async () => {
-    const admin = await prisma.platformAdmin.findUnique({
-      where: { userId: GRANTED_IN_PREVIOUS_TEST_USER_ID },
-    });
-    expect(admin).toBeNull();
+    await truncateAll();
+
+    expect(await prisma.platformAdmin.findUnique({ where: { userId } })).toBeNull();
   });
 });

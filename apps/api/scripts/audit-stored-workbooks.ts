@@ -51,9 +51,9 @@
 // database than the one the operator names. An unset or empty AUDIT_DATABASE_URL is a
 // fatal error that names the variable. Before connecting it refuses a URL that is not
 // postgres:// or postgresql://, a URL whose authority leaves out the host or the port
-// (pg would take them from PGHOST and PGPORT), a URL with a `host`, `hostaddr` or
-// `port` query parameter in any letter case (pg reads those in place of the
-// authority), and a URL to the transaction pooler (port 6543 in the authority, or
+// (pg would take them from PGHOST and PGPORT), a URL with a `host`, `hostaddr`,
+// `port`, `user` or `password` query parameter in any letter case (pg reads those in
+// place of the authority), and a URL to the transaction pooler (port 6543 in the authority, or
 // `pgbouncer=true` in any case): the read-only startup option is not guaranteed to
 // reach the server connections behind it. Use the direct connection or the session
 // pooler. It prints the `host:port` of the URL and the database name the server
