@@ -2520,6 +2520,8 @@ model PriceChangeLog {
 // version starts. Only the start is stored; the (carrierId, effectiveFrom) unique
 // key makes two overlapping versions impossible. Global reference data: RLS
 // authenticated SELECT open (USING true), writes only through the postgres role.
+// The admin who entered a version is recorded in admin_audit_logs, never on the
+// row: every signed-in seller can read every column here.
 model ShippingTariffVersion {
   id                               String   @id @default(uuid()) @db.Uuid
   carrierId                        String   @map("carrier_id") @db.Uuid
@@ -2531,8 +2533,6 @@ model ShippingTariffVersion {
   // priced at table 1. Off on every version: Trendyol's cargo invoices price such
   // returns at the desi tariff (checked November 2026); a switch for a future version.
   baremAppliesToReturns            Boolean  @default(false) @map("barem_applies_to_returns")
-  // The admin who entered the version (auth.users id). Reference only, no FK.
-  createdBy                        String?  @map("created_by") @db.Uuid
   createdAt                        DateTime @default(now()) @map("created_at")
   updatedAt                        DateTime @updatedAt @map("updated_at")
 
@@ -2547,12 +2547,11 @@ model ShippingTariffVersion {
 // A dated set of micro-export "Yurt Disi Iade Operasyon Bedeli" tiers. A version
 // applies from effectiveFrom (an instant) until the next version starts, so a band
 // dropped from a later set no longer applies after that set starts. Global
-// reference data with the same RLS contract as ShippingTariffVersion.
+// reference data with the same RLS contract (and the same admin_audit_logs rule
+// for who entered a version) as ShippingTariffVersion.
 model MicroExportReturnFeeTierVersion {
   id            String   @id @default(uuid()) @db.Uuid
   effectiveFrom DateTime @unique @map("effective_from")
-  // The admin who entered the version (auth.users id). Reference only, no FK.
-  createdBy     String?  @map("created_by") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
