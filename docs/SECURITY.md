@@ -438,6 +438,10 @@ USING (id = auth.uid())
 
 **RLS is never deferred to a later PR.** Every PR that adds or modifies a tenant table includes its RLS story.
 
+### Platform tables (not tenant-scoped)
+
+`platform_admins` and `admin_audit_logs` belong to the platform, not to an organization, so they are not in `TENANT_TABLES`. They have row level security enabled and **no policy at all**: every `authenticated` and `anon` read and write is denied. Client-role privileges are revoked below the regenerated grant baseline in `rls-policies.sql` (with a guard that fails `apply-policies` if a later line re-opens them); `service_role` has nothing on `platform_admins` and only `SELECT, INSERT` on `admin_audit_logs`. The API and the admin CLI reach them through the `postgres` connection only. Their CI-only RLS tests live next to the tenant ones.
+
 ### Connection security
 
 - Use connection pooling with SSL (`sslmode=require`) in production
@@ -486,14 +490,13 @@ logger.info('Store connected', {
 
 ### Audit Log Table
 
-For high-value operations, write to a dedicated `audit_logs` table (not yet in schema — add when auth features ship):
+Platform admin actions are recorded in `admin_audit_logs`:
 
-```
-audit_logs (
-  id, organization_id, user_id, action, resource_type, resource_id,
-  before_state, after_state, ip_address, user_agent, created_at
-)
-```
+- **Append-only.** A trigger refuses `UPDATE`, `DELETE` and `TRUNCATE`; client roles cannot write it at all. The table has no foreign keys, so deleting an organization or a user never deletes history.
+- **Same transaction.** Every admin write calls `recordAdminAction(tx, entry)` inside the transaction of the action itself, so the action and its audit row commit or roll back together.
+- **What a row holds:** the actor (admin user id, or a CLI operator label), the action (`AdminAuditAction`, extended only by migration), the target, a required reason, an optional payload or diff, and the request id for correlation with server logs. No IP address or user agent (owner decision).
+
+Tenant-level audit (store connection, member roles, bulk cost changes) is not in the schema yet.
 
 ---
 
@@ -520,6 +523,9 @@ Before merging any PR that touches user data, credentials, or cross-tenant code:
 - [ ] New routes are protected by `authMiddleware` + `orgContextMiddleware`
 - [ ] Role-gated actions use `requireRole()` middleware
 - [ ] Frontend role checks are duplicated in backend (never trust the client)
+- [ ] Platform admin routes live under the `/v1/admin` sub-app only; the gate (`platformAdminMiddleware`: platform admin row, then an AAL2 session with a TOTP factor re-verified by GoTrue) is mounted once on the parent app, never per route, and the admin gate coverage test still enumerates every admin route
+- [ ] Admin handlers read the caller through `requirePlatformAdminContext`, and every admin write records an audit row with `recordAdminAction` inside its own transaction
+- [ ] Nothing caches the admin or the assurance check across requests
 
 ### API Responses
 

@@ -141,6 +141,12 @@ export const orgContextMiddleware = createMiddleware(async (c, next) => {
 });
 ```
 
+### Platform admin routes (`/v1/admin`)
+
+`/v1/admin` routes run `cors → logger → auth → rateLimit → platformAdmin → handler`; there is no org context. `platformAdminMiddleware` is mounted ONCE on the parent app for `/admin/*`: it reads `platform_admins` on every request, then asks GoTrue to re-verify the bearer token and allows only an AAL2 session with a TOTP factor (`AdminAccessError` `PLATFORM_ADMIN_REQUIRED` / `MFA_REQUIRED`, both 403).
+
+A new admin route goes on the admin sub-app (`src/routes/admin/`), never on another router and never with its own copy of the gate. Its handler reads the caller through `requirePlatformAdminContext`, and every admin write calls `recordAdminAction` inside its own transaction. Admin rights are granted and revoked only with the `admin:platform` CLI.
+
 ## Multi-Tenancy Enforcement
 
 **Every database query MUST filter by `organization_id`.** This is enforced by the `orgContext` middleware injecting it into context.
