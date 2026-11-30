@@ -1340,6 +1340,17 @@ section "Versioning" for details.
 
 ### Added
 
+- **Platform admin identity** (`GET /v1/admin/me`), the first route of the new `/v1/admin`
+  surface and the new `Admin` tag. It answers 200 only when all three hold: a valid Bearer
+  token, a platform admin grant for that user (read on every request, so a revoke applies on the
+  next request), and a session verified with an authenticator code (AAL2 with a TOTP method). The
+  response is the new `AdminMeResponse` component schema: `userId`, `grantedAt` (when the grant
+  was made, ISO 8601 UTC) and `assuranceLevel` (always `aal2`); no email and no admin list.
+  Read-only, takes no organization and reads no tenant data. Every `/v1/admin` path, the bare
+  `/v1/admin` and unknown paths under it included, refuses with two new 403 codes:
+  `PLATFORM_ADMIN_REQUIRED` (the user is not a platform admin) and `MFA_REQUIRED` (an admin whose
+  session is not AAL2 with TOTP); a missing or invalid token stays 401 `UNAUTHENTICATED`.
+  Additive.
 - **Today's order impact preview**
   (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`). A
   read-only preview of how many of today's orders a cost or desi change reaches: an order's cost

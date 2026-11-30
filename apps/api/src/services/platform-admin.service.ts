@@ -86,6 +86,12 @@ export interface PlatformAdminListEntry {
   readonly createdAt: Date;
 }
 
+/** One admin's own grant, as `GET /v1/admin/me` reports it (no operator label). */
+export interface PlatformAdminGrant {
+  readonly userId: string;
+  readonly createdAt: Date;
+}
+
 interface ChangeFields {
   readonly reason: string;
   readonly operator: string;
@@ -178,6 +184,14 @@ export async function isPlatformAdmin(userId: string): Promise<boolean> {
     select: { userId: true },
   });
   return row !== null;
+}
+
+/** The `platform_admins` row of `userId` (when it was granted), or null for a non-admin. */
+export async function findPlatformAdminGrant(userId: string): Promise<PlatformAdminGrant | null> {
+  return prisma.platformAdmin.findUnique({
+    where: { userId },
+    select: { userId: true, createdAt: true },
+  });
 }
 
 /**
