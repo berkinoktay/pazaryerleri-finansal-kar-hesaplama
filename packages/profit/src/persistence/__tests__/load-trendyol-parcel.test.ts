@@ -2043,18 +2043,16 @@ describe('loadTrendyolParcel', () => {
     // OWN_CONTRACT tariffs are store-level and carrier-independent, so a not-recognized
     // carrier only means no Barem -- the own desi tariff still prices the shipment, never
     // a zero line.
+    //
+    // The order path reads no own tariff in PR-6a (the store's own tariff became
+    // versioned and orders keep an empty one until PR-6b prices them from the
+    // version in force at their business-day end), so the own row is put into the
+    // loaded input instead of the database. What stays proven: the loader's
+    // not-recognized carrier outcome does not block an own-contract store.
     const parcel = await seedMelontikParcel();
     await prisma.store.update({
       where: { id: parcel.storeId },
       data: { shippingTariffSource: 'OWN_CONTRACT' },
-    });
-    await prisma.ownShippingTariff.create({
-      data: {
-        organizationId: parcel.organizationId,
-        storeId: parcel.storeId,
-        desi: 2,
-        priceNet: '45.00',
-      },
     });
     await prisma.order.update({
       where: { id: parcel.orderId },
@@ -2065,8 +2063,19 @@ describe('loadTrendyolParcel', () => {
       organizationId: parcel.organizationId,
       orderId: parcel.orderId,
     });
+    const { reference } = loaded.estimateInput;
+    const withOwnTariff = {
+      ...loaded.estimateInput,
+      reference: {
+        ...reference,
+        shipping: {
+          ...reference.shipping,
+          ownTariffNet: new Map([['2', new Decimal('45.00')]]),
+        },
+      },
+    };
     const shipping = requireLine(
-      estimateTrendyolParcel(loaded.estimateInput).lines,
+      estimateTrendyolParcel(withOwnTariff).lines,
       ProfitLineType.SHIPPING,
       null,
     );

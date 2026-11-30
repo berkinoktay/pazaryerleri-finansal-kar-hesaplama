@@ -43,7 +43,7 @@
  *      the NO_DESI check, as the resolver checks the carrier first.
  *   2. NO_DESI     (effective desi NULL: no seller override and no desi from
  *      the marketplace). Any stored desi is priced (a seller desi is at least 1).
- *   3. OWN_CONTRACT_EMPTY (OWN_CONTRACT + no own_shipping_tariffs row).
+ *   3. OWN_CONTRACT_EMPTY (OWN_CONTRACT + no own tariff row for the desi).
  *   4. OK          (any tariff resolved).
  *   5. DESI_OVERFLOW (fall-through).
  * The resolver's OWN_CONTRACT branch evaluates NO_DESI BEFORE
@@ -112,10 +112,11 @@ estimates AS (
     -- ignores this column.
     vwc.eff_desi::text AS eff_desi
   FROM variant_with_carrier vwc
+  -- PR-6a T3: joins the row for CEIL(eff_desi) of the store's current own tariff
+  -- version. Until then no own row resolves, exactly what the dropped unversioned
+  -- table (never written) gave.
   LEFT JOIN LATERAL (
-    SELECT price_net FROM own_shipping_tariffs
-     WHERE store_id = vwc.store_id AND desi = CEIL(vwc.eff_desi)::int
-     LIMIT 1
+    SELECT NULL::numeric AS price_net WHERE false
   ) own_tariff ON vwc.shipping_tariff_source = 'OWN_CONTRACT'
   LEFT JOIN LATERAL (
     SELECT sbt.price_net FROM shipping_barem_tariffs sbt

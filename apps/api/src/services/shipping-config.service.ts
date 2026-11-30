@@ -170,10 +170,9 @@ export async function listOwnShippingTariff(
 ): Promise<Array<{ id: string; desi: number; priceNet: Prisma.Decimal }>> {
   const store = await tx.store.findFirst({ where: { id: storeId, organizationId: orgId } });
   if (!store) throw new NotFoundError('Store', storeId);
-  return tx.ownShippingTariff.findMany({
-    where: { storeId },
-    orderBy: { desi: 'asc' },
-  });
+  // PR-6a T3: replaced by the versioned own tariff service. Until then the list is
+  // empty, exactly what the dropped unversioned table (never written) gave.
+  return [];
 }
 
 /**

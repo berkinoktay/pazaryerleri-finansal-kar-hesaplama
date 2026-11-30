@@ -91,24 +91,14 @@ export async function resolveTariffForDesi(
   tx: Prisma.TransactionClient,
   input: ResolveTariffInput,
 ): Promise<EstimateOutcome> {
-  const { storeId, tariffSource, carrier, desi, grossTotalForBarem, baremTier } = input;
+  const { tariffSource, carrier, desi, grossTotalForBarem, baremTier } = input;
 
   if (tariffSource === 'OWN_CONTRACT') {
     if (desi === null) return { ok: false, reason: 'NO_DESI' };
-    const row = await tx.ownShippingTariff.findUnique({
-      where: { storeId_desi: { storeId, desi: desiTier(desi) } },
-    });
-    if (row === null) return { ok: false, reason: 'OWN_CONTRACT_EMPTY' };
-    return {
-      ok: true,
-      estimate: {
-        amount: new Decimal(row.priceNet.toString()),
-        carrierCode: 'OWN',
-        tariffApplied: 'OWN_CONTRACT',
-        sourceTariffId: row.id,
-        baseDesiAtEstimate: desi,
-      },
-    };
+    // PR-6a T3: reads the row for `desiTier(desi)` from the store's current own
+    // tariff version. Until then no own row is found, exactly what the dropped
+    // unversioned table (never written) gave.
+    return { ok: false, reason: 'OWN_CONTRACT_EMPTY' };
   }
 
   if (carrier === null) return { ok: false, reason: 'NO_CARRIER' };

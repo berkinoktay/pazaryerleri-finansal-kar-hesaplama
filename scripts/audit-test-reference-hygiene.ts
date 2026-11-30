@@ -16,8 +16,10 @@
  * found. Notes:
  *   - fee_definitions / marketplace_commission_rate are intentionally truncated
  *     + re-seeded per test (consistent empty-ground tables) — NOT covered here.
- *   - own_shipping_tariffs is tenant data, legitimately truncated — the exact
- *     word-boundary match never confuses it with shipping_*_tariffs.
+ *   - own_shipping_tariff_versions / own_shipping_tariff_rows are tenant data,
+ *     legitimately truncated — the exact word-boundary match never confuses
+ *     own_shipping_tariff_versions with shipping_tariff_versions (`_` is a word
+ *     character, so there is no boundary after `own_`).
  *   - Pruning test strays via DELETE (the fixture helper) is allowed; only
  *     TRUNCATE of the fixture is forbidden.
  *

@@ -561,7 +561,7 @@ export async function buildShippingTariff(
     readonly orderCarrierOutcome?: TrendyolOrderCarrierOutcome | null;
   },
 ): Promise<TrendyolShippingTariff> {
-  const { storeId, source, carrier, version } = params;
+  const { source, carrier, version } = params;
   const orderCarrierOutcome = params.orderCarrierOutcome ?? null;
 
   let carrierInput: TrendyolShippingCarrier | null = null;
@@ -592,11 +592,10 @@ export async function buildShippingTariff(
     }
   }
 
-  const ownRows = await tx.ownShippingTariff.findMany({ where: { storeId } });
+  // PR-6a T3: the store's own tariff is versioned now; this stays empty (what the
+  // dropped unversioned table always held) until T3 reads the current version in
+  // the order-less contexts. The order context keeps an empty own tariff in PR-6a.
   const ownTariffNet = new Map<string, Decimal>();
-  for (const row of ownRows) {
-    ownTariffNet.set(row.desi.toString(), dec(row.priceNet));
-  }
 
   return {
     source,
