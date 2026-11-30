@@ -18,6 +18,7 @@
     "test:watch": "vitest --config vitest.unit.config.ts",
     "openapi:dump": "tsx scripts/dump-openapi.ts",
     "audit:stored-workbooks": "tsx scripts/audit-stored-workbooks.ts",
+    "admin:platform": "tsx scripts/platform-admin.ts",
     "gen:encryption-key": "tsx scripts/gen-encryption-key.ts"
   },
   "dependencies": {

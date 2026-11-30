@@ -30,6 +30,9 @@ function templateInputFiles(): string[] {
   return [
     path.join(PACKAGE_DIR, 'prisma/schema.prisma'),
     path.join(PACKAGE_DIR, 'src/test-support.ts'),
+    // Builds the template's auth schema shim (auth.users, auth.mfa_factors), so a
+    // shim change must mark the template stale too.
+    path.join(PACKAGE_DIR, 'scripts/setup-test-db.ts'),
     path.join(PACKAGE_DIR, 'scripts/seed-reference.ts'),
     path.join(PACKAGE_DIR, 'scripts/seed-test-fixtures.ts'),
     ...sortedSqlFiles(REFERENCE_SEED_DIR),

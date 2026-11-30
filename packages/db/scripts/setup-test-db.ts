@@ -8,8 +8,8 @@
 // This script creates and prepares that DB idempotently:
 //   1. CREATE DATABASE <name> on the dev server (if missing).
 //   2. Apply a minimal Supabase shim the governance SQL + auth helpers need
-//      (auth schema, auth.uid(), a stub auth.users, the supabase_realtime
-//      publication) — the local Supabase services (PostgREST/GoTrue/Realtime)
+//      (auth schema, auth.uid(), a stub auth.users and auth.mfa_factors, the
+//      supabase_realtime publication) — the local Supabase services (PostgREST/GoTrue/Realtime)
 //      only ever attach to the "postgres" DB, so this DB has none of them.
 //   3. `prisma db push` → apply-policies → seed:reference → test fixtures, each
 //      with DATABASE_URL overridden to the test DB.
@@ -99,7 +99,8 @@ async function stampTemplate(devUrl: string, dbName: string): Promise<void> {
  * IF NOT EXISTS / CREATE OR REPLACE / a pg_publication guard, so re-runs are
  * clean. Intentionally NOT a faithful GoTrue schema — just enough for
  * triggers.sql (CREATE TRIGGER ON auth.users), rls-policies.sql (auth.uid()),
- * realtime-publications.sql (supabase_realtime), and the teardown auth purge.
+ * realtime-publications.sql (supabase_realtime), the teardown auth purge, and
+ * the platform admin service's factor check (auth.mfa_factors).
  */
 async function applySupabaseShim(testUrl: string): Promise<void> {
   const client = new Client({ connectionString: testUrl });
@@ -125,6 +126,19 @@ async function applySupabaseShim(testUrl: string): Promise<void> {
       `CREATE TABLE IF NOT EXISTS auth.users (
          id uuid PRIMARY KEY,
          email text
+       )`,
+    );
+    // Stub auth.mfa_factors: just enough for the platform admin service's
+    // verified-TOTP check (apps/api/src/services/platform-admin.service.ts),
+    // whose tests insert rows here. Column names match GoTrue; factor_type and
+    // status are enums there (auth.factor_type, auth.factor_status) and text
+    // here, which is why the service compares them as `::text`.
+    await client.query(
+      `CREATE TABLE IF NOT EXISTS auth.mfa_factors (
+         id uuid PRIMARY KEY,
+         user_id uuid NOT NULL,
+         factor_type text NOT NULL,
+         status text NOT NULL
        )`,
     );
     // CREATE PUBLICATION has no IF NOT EXISTS form — guard on pg_publication.

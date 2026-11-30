@@ -81,9 +81,10 @@ $$;
 -- authenticated without RLS" check covers them.
 --
 -- service_role (the secret key, BYPASSRLS) gets least privilege: nothing on
--- platform_admins, and on admin_audit_logs it keeps only reading and
--- appending. The append-only trigger in triggers.sql stops UPDATE and DELETE
--- for every role, postgres included.
+-- platform_admins, and on admin_audit_logs exactly SELECT and INSERT (REVOKE
+-- ALL, then a fresh GRANT, so the baseline's GRANT ALL leaves no REFERENCES,
+-- TRIGGER, UPDATE, DELETE or TRUNCATE behind). The append-only trigger in
+-- triggers.sql stops UPDATE and DELETE for every role, postgres included.
 --
 -- The migration that created the tables (20261129201610) already enables RLS
 -- and revokes the client roles, so the tables are closed between `prisma
@@ -94,7 +95,8 @@ ALTER TABLE platform_admins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE admin_audit_logs ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE platform_admins, admin_audit_logs FROM authenticated, anon;
 REVOKE ALL ON TABLE platform_admins FROM service_role;
-REVOKE UPDATE, DELETE, TRUNCATE ON TABLE admin_audit_logs FROM service_role;
+REVOKE ALL ON TABLE admin_audit_logs FROM service_role;
+GRANT SELECT, INSERT ON TABLE admin_audit_logs TO service_role;
 
 -- Check the EFFECTIVE privileges afterwards (they include grants this block
 -- cannot see: another grantor, PUBLIC, an inherited role), so a leftover grant
@@ -120,12 +122,12 @@ BEGIN
     END LOOP;
   END LOOP;
 
-  FOREACH _priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] LOOP
+  FOREACH _priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
     IF has_table_privilege('service_role', 'public.platform_admins', _priv) THEN
       RAISE EXCEPTION 'service_role still holds % on public.platform_admins after the platform table revoke', _priv;
     END IF;
   END LOOP;
-  FOREACH _priv IN ARRAY ARRAY['UPDATE', 'DELETE', 'TRUNCATE'] LOOP
+  FOREACH _priv IN ARRAY ARRAY['UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
     IF has_table_privilege('service_role', 'public.admin_audit_logs', _priv) THEN
       RAISE EXCEPTION 'service_role still holds % on public.admin_audit_logs after the platform table revoke', _priv;
     END IF;

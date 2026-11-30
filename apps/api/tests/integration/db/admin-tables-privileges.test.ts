@@ -8,7 +8,7 @@
  * every privilege from `authenticated` and `anon`, because the grant baseline at
  * the top of that file re-grants DML on every public table on each apply and RLS
  * does not cover TRUNCATE. Least privilege for `service_role` (owner answer Q4):
- * nothing on platform_admins, no UPDATE, DELETE or TRUNCATE on admin_audit_logs.
+ * nothing on platform_admins, exactly SELECT and INSERT on admin_audit_logs.
  *
  * This file reads the catalog through Prisma on the worker clone (the Supabase
  * roles are cluster-wide, so they exist there). The clone's template is built
@@ -36,7 +36,17 @@ const TABLE_PRIVILEGES = [
 ] as const;
 // Privileges that can also be granted per column.
 const COLUMN_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE', 'REFERENCES'] as const;
-const AUDIT_LOG_MUTATIONS = ['UPDATE', 'DELETE', 'TRUNCATE'] as const;
+// Everything service_role must not hold on admin_audit_logs: it may only read and
+// append. REFERENCES would let it build a foreign key that blocks the log's own
+// TRUNCATE, TRIGGER would let it attach a trigger to the history table.
+const SERVICE_ROLE_AUDIT_LOG_DENIED = [
+  'UPDATE',
+  'DELETE',
+  'TRUNCATE',
+  'REFERENCES',
+  'TRIGGER',
+] as const;
+const SERVICE_ROLE_AUDIT_LOG_DENIED_COLUMNS = ['UPDATE', 'REFERENCES'] as const;
 // An ordinary table the grant baseline opens to `authenticated`: the positive
 // control that the roles exist and the baseline ran on this database, so an
 // empty privilege list below is the revoke's doing.
@@ -128,7 +138,7 @@ describe('platform admin tables: RLS and privileges', () => {
     ]);
   });
 
-  it('service_role cannot write platform_admins and cannot update, delete or truncate admin_audit_logs', async () => {
+  it('service_role holds nothing on platform_admins and only SELECT and INSERT on admin_audit_logs', async () => {
     // platform_admins: REVOKE ALL, so service_role cannot read it either.
     expect(
       await heldTablePrivileges(['service_role'], 'platform_admins', TABLE_PRIVILEGES),
@@ -136,12 +146,24 @@ describe('platform admin tables: RLS and privileges', () => {
     expect(
       await heldColumnPrivileges(['service_role'], 'platform_admins', COLUMN_PRIVILEGES),
     ).toEqual([]);
+    // admin_audit_logs: REVOKE ALL, then GRANT SELECT, INSERT only.
     expect(
-      await heldTablePrivileges(['service_role'], 'admin_audit_logs', AUDIT_LOG_MUTATIONS),
+      await heldTablePrivileges(
+        ['service_role'],
+        'admin_audit_logs',
+        SERVICE_ROLE_AUDIT_LOG_DENIED,
+      ),
     ).toEqual([]);
-    // Control: only the mutations were taken away; reading and appending stay.
     expect(
-      await heldTablePrivileges(['service_role'], 'admin_audit_logs', ['SELECT', 'INSERT']),
+      await heldColumnPrivileges(
+        ['service_role'],
+        'admin_audit_logs',
+        SERVICE_ROLE_AUDIT_LOG_DENIED_COLUMNS,
+      ),
+    ).toEqual([]);
+    // Control: reading and appending stay, and nothing else is held.
+    expect(
+      await heldTablePrivileges(['service_role'], 'admin_audit_logs', TABLE_PRIVILEGES),
     ).toEqual(['service_role INSERT', 'service_role SELECT']);
   });
 });
