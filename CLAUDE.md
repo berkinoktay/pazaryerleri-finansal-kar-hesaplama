@@ -594,9 +594,9 @@ If you genuinely need a cross-feature edge (e.g. a `dashboard` feature that aggr
 - Prisma 7: Driver adapter required — use `@prisma/adapter-pg` for PostgreSQL
 - Prisma 7: ESM default — `"type": "module"` in package.json
 - Prisma schema uses `@@map` for snake_case table names
-- All tables with tenant data MUST have `organization_id` column with index
+- All tables with tenant data MUST have `organization_id` column with index (platform tables such as `platform_admins` and `admin_audit_logs` are not tenant data)
 - Soft delete not used — hard delete with cascading
-- `created_at` and `updated_at` on all tables
+- `created_at` and `updated_at` on all tables (an append-only table such as `admin_audit_logs` carries only `created_at`)
 - Credentials stored as encrypted JSON (encryption at application layer)
 - Use composite unique constraints for marketplace entity deduplication
 - `Decimal.js` for monetary calculations, never floating point

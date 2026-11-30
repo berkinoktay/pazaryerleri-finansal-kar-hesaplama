@@ -385,7 +385,7 @@ Every campaign page that imports a marketplace `.xlsx` and exports it back with 
 - Schema: `@@map` for snake_case table names
 - All tenant tables: `organization_id` with index
 - Hard delete with cascading (no soft delete)
-- `created_at` + `updated_at` on all tables
+- `created_at` + `updated_at` on all tables (append-only tables: `created_at` only)
 
 ```typescript
 // ❌ Bad — importing from old Prisma path
