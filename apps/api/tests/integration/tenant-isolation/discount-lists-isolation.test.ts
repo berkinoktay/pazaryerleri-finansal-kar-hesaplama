@@ -18,6 +18,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '@pazarsync/db';
 
 import { createApp } from '@/app';
+import { DiscountListDetailSchema } from '@/validators/discount-list.validator';
 
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
@@ -54,6 +55,15 @@ const VALID_IMPORT_CONFIG = {
 // The barcode Org A's discount item and Org B's commission band both use in the
 // cross-vertical proof — the collision that would leak if the read were not store-scoped.
 const SHARED_BARCODE = 'DISC-ISO-1';
+const DAY_MS = 86_400_000;
+// The cross-vertical proof's list has no start date, so the commission resolver anchors the
+// tariff week on `now`. A fixed week would quietly stop covering that anchor the day it
+// passed, and the proof would pass without any week resolving. The week is kept ±10 days
+// around the run instead (bounds are wall-clock-as-UTC, as in the discount anchor test), so
+// the resolver's ~3h normalization cannot move the anchor out of it.
+const TARIFF_WEEK_START = new Date(Date.now() - 10 * DAY_MS);
+const TARIFF_WEEK_END = new Date(Date.now() + 10 * DAY_MS);
+const TARIFF_PERIOD_LABEL = 'İndirimi kapsayan hafta';
 
 /** Seed a minimal discount list (one item) for a store. Returns the list id. */
 async function seedList(organizationId: string, storeId: string): Promise<string> {
@@ -491,16 +501,14 @@ describe('discount-lists: route-layer authorization', () => {
     });
     await ensureFeeDefinitions();
 
-    // Org A's OWN commission week (a period, but NO band item for this barcode).
-    const weekStart = new Date(Date.UTC(2026, 6, 8, 8, 0));
-    const weekEnd = new Date(Date.UTC(2026, 6, 15, 8, 0));
+    // Org A's OWN commission week, covering `now` (a period, but NO band item for this barcode).
     const commissionA = await prisma.commissionTariff.create({
       data: {
         organizationId: orgA.id,
         storeId: storeA.id,
         name: 'Org A Komisyon',
-        weekStartsAt: weekStart,
-        weekEndsAt: weekEnd,
+        weekStartsAt: TARIFF_WEEK_START,
+        weekEndsAt: TARIFF_WEEK_END,
       },
     });
     await prisma.commissionTariffPeriod.create({
@@ -508,10 +516,10 @@ describe('discount-lists: route-layer authorization', () => {
         organizationId: orgA.id,
         storeId: storeA.id,
         tariffId: commissionA.id,
-        dateRangeLabel: '8 Temmuz 08.00-15 Temmuz 07.59',
-        dayCount: 7,
-        startsAt: weekStart,
-        endsAt: weekEnd,
+        dateRangeLabel: TARIFF_PERIOD_LABEL,
+        dayCount: 20,
+        startsAt: TARIFF_WEEK_START,
+        endsAt: TARIFF_WEEK_END,
         sortOrder: 0,
       },
     });
@@ -550,8 +558,8 @@ describe('discount-lists: route-layer authorization', () => {
         organizationId: orgB.id,
         storeId: storeB.id,
         name: 'Org B Komisyon',
-        weekStartsAt: weekStart,
-        weekEndsAt: weekEnd,
+        weekStartsAt: TARIFF_WEEK_START,
+        weekEndsAt: TARIFF_WEEK_END,
       },
     });
     const periodB = await prisma.commissionTariffPeriod.create({
@@ -559,10 +567,10 @@ describe('discount-lists: route-layer authorization', () => {
         organizationId: orgB.id,
         storeId: storeB.id,
         tariffId: commissionB.id,
-        dateRangeLabel: '8 Temmuz 08.00-15 Temmuz 07.59',
-        dayCount: 7,
-        startsAt: weekStart,
-        endsAt: weekEnd,
+        dateRangeLabel: TARIFF_PERIOD_LABEL,
+        dayCount: 20,
+        startsAt: TARIFF_WEEK_START,
+        endsAt: TARIFF_WEEK_END,
         sortOrder: 0,
       },
     });
@@ -589,13 +597,14 @@ describe('discount-lists: route-layer authorization', () => {
       { headers: { Authorization: bearer(userA.accessToken) } },
     );
     expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      items: {
-        id: string;
-        current: { commissionSource: string | null };
-        discounted: { commissionSource: string | null };
-      }[];
-    };
+    // Parsed with the route's own response schema, so a renamed or dropped field fails as a
+    // schema error here rather than as a vague `undefined` in the guard below.
+    const body = DiscountListDetailSchema.parse(await res.json());
+
+    // The detail resolved against Org A's OWN week (vacuity guard: a week WAS resolved, so
+    // "no band" below is the barcode missing from Org A's tariff — not the anchor missing a
+    // covering week entirely).
+    expect(body.commissionTariffName).toBe('Org A Komisyon');
 
     // Org A's item resolves against Org A's OWN week (no band for this barcode) → the
     // synced product rate. Org B's matching band is invisible at BOTH the current and the
