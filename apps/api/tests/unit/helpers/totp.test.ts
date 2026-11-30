@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import { generateTotpCode } from '../../helpers/totp';
 
-// RFC 6238 appendix B: the SHA-1 seed is the ASCII string "12345678901234567890".
-const RFC_SECRET_BASE32 = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+// RFC 6238 appendix B: the SHA-1 seed is the ASCII string "12345678901234567890",
+// "1234567890" twice. Ten bytes are exactly sixteen base32 characters, so the seed's
+// base32 form is the base32 of "1234567890" twice. A public test vector, not a secret.
+const RFC_SEED_HALF_BASE32 = 'GEZDGNBVGY3TQOJQ';
+const RFC_SEED_BASE32 = RFC_SEED_HALF_BASE32.repeat(2);
 
 const SECOND_MS = 1000;
 
@@ -20,25 +23,25 @@ const RFC_SHA1_VECTORS: ReadonlyArray<{ seconds: number; rfcCode: string; code: 
 describe('generateTotpCode', () => {
   for (const vector of RFC_SHA1_VECTORS) {
     it(`matches the RFC 6238 SHA-1 vector at ${vector.seconds}s (${vector.rfcCode})`, () => {
-      expect(generateTotpCode(RFC_SECRET_BASE32, vector.seconds * SECOND_MS)).toBe(vector.code);
+      expect(generateTotpCode(RFC_SEED_BASE32, vector.seconds * SECOND_MS)).toBe(vector.code);
     });
   }
 
   it('pads a code with leading zeros', () => {
-    const code = generateTotpCode(RFC_SECRET_BASE32, 1234567890 * SECOND_MS);
+    const code = generateTotpCode(RFC_SEED_BASE32, 1234567890 * SECOND_MS);
     expect(code).toHaveLength(6);
     expect(code).toBe('005924');
   });
 
   it('gives the same code anywhere inside one 30 s step', () => {
     const stepStartMs = 1111111110 * SECOND_MS;
-    expect(generateTotpCode(RFC_SECRET_BASE32, stepStartMs)).toBe(
-      generateTotpCode(RFC_SECRET_BASE32, stepStartMs + 29 * SECOND_MS),
+    expect(generateTotpCode(RFC_SEED_BASE32, stepStartMs)).toBe(
+      generateTotpCode(RFC_SEED_BASE32, stepStartMs + 29 * SECOND_MS),
     );
   });
 
   it('accepts a lower-case secret', () => {
-    expect(generateTotpCode(RFC_SECRET_BASE32.toLowerCase(), 59 * SECOND_MS)).toBe('287082');
+    expect(generateTotpCode(RFC_SEED_BASE32.toLowerCase(), 59 * SECOND_MS)).toBe('287082');
   });
 
   it('rejects a secret that is not base32', () => {

@@ -1,0 +1,4 @@
+# Reviewed false positives, one exact fingerprint each (commit:file:rule:line).
+# The RFC 6238 appendix B TOTP test vector seed (public, not a secret) as first
+# committed on the A PR-4 branch; the file no longer holds it as a literal.
+f6a1ce547236bfb13c53a6dbf17efad53be814f5:apps/api/tests/unit/helpers/totp.test.ts:generic-api-key:6
