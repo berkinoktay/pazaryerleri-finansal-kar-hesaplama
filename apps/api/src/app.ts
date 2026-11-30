@@ -5,11 +5,13 @@ import { logger } from 'hono/logger';
 
 import { RATE_LIMITS } from './config/rate-limits';
 import { authMiddleware } from './middleware/auth.middleware';
+import { platformAdminMiddleware } from './middleware/platform-admin.middleware';
 import { rateLimit } from './middleware/rate-limit.middleware';
 import { requestIdMiddleware } from './middleware/request-id.middleware';
 import { createSubApp } from './lib/create-hono-app';
 import { problemDetailsResponse } from './lib/problem-details';
 import { bearerAuthScheme } from './openapi';
+import adminRoutes from './routes/admin/index';
 import claimRoutes from './routes/claims/index';
 import commissionRateRoutes from './routes/commission-rates/index';
 import commissionTariffRoutes from './routes/commission-tariffs/index';
@@ -141,6 +143,15 @@ export function createApp(): OpenAPIHono {
   // limits (e.g. POST /stores) layer on top via the `middleware` option
   // on createRoute inside each sub-app.
   app.use('*', rateLimit(RATE_LIMITS.GLOBAL));
+
+  // ─── Platform admin gate ───────────────────────────────────────────
+  // Every /v1/admin route answers only to a platform admin on an AAL2 (TOTP)
+  // session. The gate lives on this PARENT app, never inside the admin sub-app,
+  // so no admin route can be registered around it. `/admin/*` also matches the
+  // bare `/v1/admin` and `/v1/admin/`, and the gate runs once per request.
+  // Pinned by tests/integration/routes/admin/admin-gate-coverage.test.ts.
+  app.use('/admin/*', platformAdminMiddleware);
+  app.route('/', adminRoutes);
 
   // ─── Authenticated routes ──────────────────────────────────────────
   app.route('/', meRoutes);

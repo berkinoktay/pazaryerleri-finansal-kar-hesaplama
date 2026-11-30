@@ -225,7 +225,9 @@
       "ROW_NOT_FOUND": "Yazılması gereken bir satır saklanan dosyada bulunamadı. Dosyayı yeniden yükle.",
       "EXPORT_FILENAME_COLLISION": "Gün sayısı aynı olan iki dönemde farklı seçimler var; dışa aktarılan iki dosya aynı adı alırdı. Bu seçimleri aynı yapıp tekrar dışa aktar.",
       "SELECTION_PRICE_UNKNOWN": "Seçtiğin ürünlerden birinin dosyaya yazılacak fiyatı bilinmiyor, bu yüzden dosya oluşturulmadı. Tarifeyi açıp o ürün için başka bir seçenek seç ya da özel fiyat gir, sonra tekrar dışa aktar.",
-      "SELECTION_COMMISSION_UNKNOWN": "Plus'a kattığın ürünlerden birinin Plus komisyon teklifi bilinmiyor, bu yüzden dosya oluşturulmadı. Tarifeyi açıp o ürünü Plus'tan çıkar, sonra tekrar dışa aktar."
+      "SELECTION_COMMISSION_UNKNOWN": "Plus'a kattığın ürünlerden birinin Plus komisyon teklifi bilinmiyor, bu yüzden dosya oluşturulmadı. Tarifeyi açıp o ürünü Plus'tan çıkar, sonra tekrar dışa aktar.",
+      "PLATFORM_ADMIN_REQUIRED": "Bu bölüm yalnız platform yöneticilerine açık.",
+      "MFA_REQUIRED": "Bu bölüm için iki aşamalı doğrulama gerekiyor. Doğrulama uygulamandaki kodla yeniden giriş yap."
     },
     "unmatchedBadge": "Eşleşme bekliyor",
     "vendorMissingBadge": "Trendyol kataloğunda yok",

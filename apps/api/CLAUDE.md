@@ -141,6 +141,12 @@ export const orgContextMiddleware = createMiddleware(async (c, next) => {
 });
 ```
 
+### Platform admin routes (`/v1/admin`)
+
+`/v1/admin` routes run `cors → logger → auth → rateLimit → platformAdmin → handler`; there is no org context. `platformAdminMiddleware` is mounted ONCE on the parent app for `/admin/*`: it reads `platform_admins` on every request, then asks GoTrue to re-verify the bearer token and allows only an AAL2 session with a TOTP factor (`AdminAccessError` `PLATFORM_ADMIN_REQUIRED` / `MFA_REQUIRED`, both 403).
+
+A new admin route goes on the admin sub-app (`src/routes/admin/`), never on another router and never with its own copy of the gate. Its handler reads the caller through `requirePlatformAdminContext`, and every admin write calls `recordAdminAction` inside its own transaction. Admin rights are granted and revoked only with the `admin:platform` CLI.
+
 ## Multi-Tenancy Enforcement
 
 **Every database query MUST filter by `organization_id`.** This is enforced by the `orgContext` middleware injecting it into context.
@@ -200,6 +206,7 @@ Domain error vocabulary (`apps/api/src/lib/errors.ts`) — every error thrown in
 | `InvalidReferenceError` | 422  | `INVALID_REFERENCE` | FK target doesn't exist (e.g. posting an order under a non-member store)              |
 | `RateLimitedError`      | 429  | `RATE_LIMITED`      | Our own rate limit hit — paired with `Retry-After` header                             |
 | `WorkbookConflictError` | 409  | its reason          | A campaign workbook conflict; its codes are the literal table in `problem-details.ts` |
+| `AdminAccessError`      | 403  | its reason          | The `/v1/admin` gate refuses: no platform admin row, or the session is not AAL2       |
 
 `WorkbookConflictError` keeps `err.code` `CONFLICT` for `instanceof ConflictError` readers, but the wire `code` is its reason, taken from the literal `WORKBOOK_CONFLICT_PROBLEMS` table so `pnpm audit:errors` sees every code. A new reason needs, in the same commit, its literal there, its `tr`/`en` translation under `common.errors` and its `KNOWN_CODES` entry in `apps/web/src/providers/query-provider.tsx`.
 
@@ -378,7 +385,7 @@ Every campaign page that imports a marketplace `.xlsx` and exports it back with 
 - Schema: `@@map` for snake_case table names
 - All tenant tables: `organization_id` with index
 - Hard delete with cascading (no soft delete)
-- `created_at` + `updated_at` on all tables
+- `created_at` + `updated_at` on all tables (append-only tables: `created_at` only)
 
 ```typescript
 // ❌ Bad — importing from old Prisma path

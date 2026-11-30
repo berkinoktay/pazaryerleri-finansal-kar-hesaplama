@@ -125,6 +125,34 @@
           "requestId"
         ]
       },
+      "AdminMeResponse": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "00000000-0000-0000-0000-000000000000"
+          },
+          "grantedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-04-20T10:30:00Z"
+          },
+          "assuranceLevel": {
+            "type": "string",
+            "enum": [
+              "aal2"
+            ],
+            "example": "aal2"
+          }
+        },
+        "required": [
+          "userId",
+          "grantedAt",
+          "assuranceLevel"
+        ],
+        "description": "The calling platform administrator: their user id, when the platform admin capability was granted, and the assurance level of the session (always aal2, the gate admits nothing else). Never carries an email, the grant operator or the list of admins."
+      },
       "MeResponse": {
         "type": "object",
         "properties": {
@@ -9111,6 +9139,98 @@
           },
           "404": {
             "description": "Store not found or webhook disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/me": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Get the calling platform admin",
+        "description": "Returns the calling platform administrator: their user id and when the platform admin capability was granted. Answers only when all three hold: a valid Bearer token, a platform admin grant for that user (read on every request, so a revoke applies at once), and a session verified with an authenticator code (AAL2 with a TOTP method). Read-only; takes no organization and reads no tenant data.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The calling platform admin",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired auth token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "PLATFORM_ADMIN_REQUIRED when the user is not a platform admin; MFA_REQUIRED when the admin session is not verified with an authenticator code (not AAL2 with TOTP)",
             "content": {
               "application/json": {
                 "schema": {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  AdminAccessError,
   ConflictError,
   ForbiddenError,
   InvalidReferenceError,
@@ -33,6 +34,24 @@ describe('ForbiddenError', () => {
     expect(err.code).toBe('FORBIDDEN');
     expect(err.message).toBe('not a member');
     expect(err).toBeInstanceOf(Error);
+  });
+});
+
+describe('AdminAccessError', () => {
+  it('AdminAccessError is a ForbiddenError and keeps its reason', () => {
+    const err = new AdminAccessError('MFA_REQUIRED');
+    expect(err).toBeInstanceOf(ForbiddenError);
+    expect(err.status).toBe(403);
+    // `code` stays FORBIDDEN for `instanceof ForbiddenError` readers; the wire
+    // code is the reason (problem-details.ts).
+    expect(err.code).toBe('FORBIDDEN');
+    expect(err.reason).toBe('MFA_REQUIRED');
+    expect(err.name).toBe('AdminAccessError');
+    expect(err.message).toBe('This area requires a session verified with an authenticator code');
+
+    const notAdmin = new AdminAccessError('PLATFORM_ADMIN_REQUIRED');
+    expect(notAdmin.reason).toBe('PLATFORM_ADMIN_REQUIRED');
+    expect(notAdmin.message).toBe('This area is available to platform administrators only');
   });
 });
 

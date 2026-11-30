@@ -64,6 +64,8 @@ type KnownErrorKey =
   | 'EXPORT_FILENAME_COLLISION'
   | 'SELECTION_PRICE_UNKNOWN'
   | 'SELECTION_COMMISSION_UNKNOWN'
+  | 'PLATFORM_ADMIN_REQUIRED'
+  | 'MFA_REQUIRED'
   | 'generic';
 
 const KNOWN_CODES: ReadonlySet<string> = new Set<KnownErrorKey>([
@@ -102,6 +104,8 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<KnownErrorKey>([
   'EXPORT_FILENAME_COLLISION',
   'SELECTION_PRICE_UNKNOWN',
   'SELECTION_COMMISSION_UNKNOWN',
+  'PLATFORM_ADMIN_REQUIRED',
+  'MFA_REQUIRED',
 ]);
 
 /**

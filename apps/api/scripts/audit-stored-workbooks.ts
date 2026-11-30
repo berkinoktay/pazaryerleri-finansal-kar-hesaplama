@@ -51,9 +51,9 @@
 // database than the one the operator names. An unset or empty AUDIT_DATABASE_URL is a
 // fatal error that names the variable. Before connecting it refuses a URL that is not
 // postgres:// or postgresql://, a URL whose authority leaves out the host or the port
-// (pg would take them from PGHOST and PGPORT), a URL with a `host`, `hostaddr` or
-// `port` query parameter in any letter case (pg reads those in place of the
-// authority), and a URL to the transaction pooler (port 6543 in the authority, or
+// (pg would take them from PGHOST and PGPORT), a URL with a `host`, `hostaddr`,
+// `port`, `user` or `password` query parameter in any letter case (pg reads those in
+// place of the authority), and a URL to the transaction pooler (port 6543 in the authority, or
 // `pgbouncer=true` in any case): the read-only startup option is not guaranteed to
 // reach the server connections behind it. Use the direct connection or the session
 // pooler. It prints the `host:port` of the URL and the database name the server
@@ -146,13 +146,22 @@ import {
 } from '@pazarsync/spreadsheet';
 import { UPLOAD_NAME_MAX_LENGTH, WORKBOOK_PAGES, type WorkbookPage } from '@pazarsync/utils';
 
-// The value imports from src/: the limits module imports nothing, the form rules
+// The value imports from src/: the limits module and the operator URL checks
+// (operator-database-url.ts) import nothing, the form rules
 // (form.ts) import zod, @pazarsync/utils and, through column-range.ts,
 // @pazarsync/spreadsheet, and the shared Trendyol labels (labels.ts) and the census
 // tally (package-census.ts) have only type imports. Neither package loads
 // @pazarsync/db at runtime, so loading them cannot build the @pazarsync/db pool before
 // main() makes DATABASE_URL read-only.
 import { MAX_LISTS_PER_STORE_PAGE, STORE_UPLOAD_QUOTA_BYTES } from '../src/config/workbook-limits';
+import {
+  assertAuthorityNamesTheServer,
+  isTransactionPoolerUrl,
+  parseOperatorDatabaseUrl,
+  PGBOUNCER_ON,
+  PGBOUNCER_PARAM,
+  TRANSACTION_POOLER_PORT,
+} from '../src/lib/operator-database-url';
 import { NAME_INVALID_CHARACTERS, NameSchema } from '../src/workbooks/form';
 import { TRENDYOL_SHEET_NAMES } from '../src/workbooks/formats/trendyol/labels';
 import {
@@ -180,18 +189,6 @@ import type { buildRehearsal, rehearsalTargets } from '../src/workbooks/rehearsa
 const AUDIT_URL_VARIABLE = 'AUDIT_DATABASE_URL';
 /** The variable @pazarsync/db builds its pool from. */
 const DATABASE_URL_VARIABLE = 'DATABASE_URL';
-/** The URL schemes of a Postgres connection string. */
-const POSTGRES_PROTOCOLS: ReadonlySet<string> = new Set(['postgres:', 'postgresql:']);
-/**
- * Query parameters pg (or libpq) reads in place of the URL's host or port, compared on
- * the decoded name in any letter case.
- */
-const AUTHORITY_OVERRIDE_PARAMS: ReadonlySet<string> = new Set(['host', 'hostaddr', 'port']);
-/** The port of Supabase's transaction pooler. */
-const TRANSACTION_POOLER_PORT = '6543';
-/** The query parameter that marks a pgbouncer (transaction pooler) URL, compared in any case. */
-const PGBOUNCER_PARAM = 'pgbouncer';
-const PGBOUNCER_ON = 'true';
 
 /** The libpq startup parameter that carries server settings for the session. */
 const PG_OPTIONS_PARAM = 'options';
@@ -321,56 +318,6 @@ function recordsOf(rows: readonly StoredRecordRow[]): StoredRecord[] {
     storeId: row.storeId,
     platform: row.store.platform,
   }));
-}
-
-/** The parsed AUDIT_DATABASE_URL; unset, empty or unparsable is fatal, naming the variable only. */
-function readAuditUrl(): URL {
-  const raw = process.env[AUDIT_URL_VARIABLE];
-  if (raw === undefined || raw === '') {
-    throw new Error(
-      `${AUDIT_URL_VARIABLE} is not set; pass the direct or session connection string in it`,
-    );
-  }
-  try {
-    return new URL(raw);
-  } catch (err) {
-    throw new Error(`${AUDIT_URL_VARIABLE} is not a valid URL`, { cause: err });
-  }
-}
-
-/**
- * Refuses a URL whose server pg would not take from its authority: another scheme, an
- * empty host or port (pg falls back to PGHOST and PGPORT), or a `host`, `hostaddr` or
- * `port` query parameter in any letter case (pg reads those in place of the authority).
- * The error names the canonical parameter, never its value or the URL.
- */
-function assertAuthorityNamesTheServer(url: URL): void {
-  if (!POSTGRES_PROTOCOLS.has(url.protocol)) {
-    throw new Error(`${AUDIT_URL_VARIABLE} is not a postgres:// or postgresql:// URL`);
-  }
-  if (url.hostname === '' || url.port === '') {
-    throw new Error(`${AUDIT_URL_VARIABLE} must name both its host and its port`);
-  }
-  for (const name of url.searchParams.keys()) {
-    const canonical = name.toLowerCase();
-    if (AUTHORITY_OVERRIDE_PARAMS.has(canonical)) {
-      throw new Error(
-        `${AUDIT_URL_VARIABLE} carries the "${canonical}" query parameter, which overrides ` +
-          'the host or port of the URL; remove it',
-      );
-    }
-  }
-}
-
-/** Whether `url` goes through the transaction pooler: port 6543, or `pgbouncer=true` in any case. */
-function isTransactionPoolerUrl(url: URL): boolean {
-  if (url.port === TRANSACTION_POOLER_PORT) return true;
-  for (const [name, value] of url.searchParams) {
-    if (name.toLowerCase() === PGBOUNCER_PARAM && value.toLowerCase() === PGBOUNCER_ON) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** `url` with the read-only session option added to the startup options it may carry. */
@@ -1295,8 +1242,8 @@ async function auditTableFullMode(auditor: RecordAuditor, gate: GateResult): Pro
 
 async function main(): Promise<void> {
   // Every check runs on this one parsed URL, and the pool's URL is built from it.
-  const url = readAuditUrl();
-  assertAuthorityNamesTheServer(url);
+  const url = parseOperatorDatabaseUrl(AUDIT_URL_VARIABLE, process.env[AUDIT_URL_VARIABLE]);
+  assertAuthorityNamesTheServer(AUDIT_URL_VARIABLE, url);
   if (isTransactionPoolerUrl(url)) {
     throw new Error(
       `${AUDIT_URL_VARIABLE} points at the transaction pooler (port ${TRANSACTION_POOLER_PORT} ` +

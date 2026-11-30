@@ -1,3 +1,4 @@
+import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 
 import { UnauthorizedError } from '../lib/errors';
@@ -32,17 +33,14 @@ const PUBLIC_PATH_PREFIXES = [
   '/v1/webhooks/', // Trendyol (and future marketplace) order webhooks
 ];
 
-export const authMiddleware = createMiddleware<{
-  Variables: { userId: string; email: string | undefined };
-}>(async (c, next) => {
-  const path = c.req.path;
-  for (const prefix of PUBLIC_PATH_PREFIXES) {
-    if (path.startsWith(prefix)) {
-      await next();
-      return;
-    }
-  }
-
+/**
+ * The Bearer token from the request's Authorization header (scheme matched
+ * case-insensitively, RFC 6750 2.1). Throws UnauthorizedError when the header is
+ * missing, uses another scheme, or carries no token. Parsing only: the token is
+ * NOT verified here. Shared with `platformAdminMiddleware`, which re-reads the
+ * same token to ask Supabase for its assurance level.
+ */
+export function readBearerToken(c: Context): string {
   const header = c.req.header('Authorization');
   if (header === undefined) {
     throw new UnauthorizedError('Missing Authorization header');
@@ -55,6 +53,21 @@ export const authMiddleware = createMiddleware<{
   if (token === undefined || token.length === 0) {
     throw new UnauthorizedError('Authorization header must use Bearer scheme');
   }
+  return token;
+}
+
+export const authMiddleware = createMiddleware<{
+  Variables: { userId: string; email: string | undefined };
+}>(async (c, next) => {
+  const path = c.req.path;
+  for (const prefix of PUBLIC_PATH_PREFIXES) {
+    if (path.startsWith(prefix)) {
+      await next();
+      return;
+    }
+  }
+
+  const token = readBearerToken(c);
 
   const { data, error } = await getSupabaseAdminClient().auth.getUser(token);
   if (error !== null || data.user === null) {

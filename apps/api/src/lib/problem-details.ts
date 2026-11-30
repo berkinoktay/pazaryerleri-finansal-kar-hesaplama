@@ -6,6 +6,9 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
 import { REQUEST_ID_HEADER } from './constants';
 import {
+  ADMIN_ACCESS_DETAILS,
+  AdminAccessError,
+  type AdminAccessReason,
   ConflictError,
   CostProfileArchivedCannotAttachError,
   CostProfileNameTakenError,
@@ -108,6 +111,21 @@ const WORKBOOK_CONFLICT_PROBLEMS: { readonly [R in WorkbookConflictReason]: { re
     SELECTION_COMMISSION_UNKNOWN: { code: 'SELECTION_COMMISSION_UNKNOWN' },
   };
 
+/**
+ * Each admin gate refusal's wire code, written out so the error-code audit sees
+ * both literals; the mapped type makes a missing or misspelt reason a compile error.
+ */
+const ADMIN_ACCESS_PROBLEMS: { readonly [R in AdminAccessReason]: { readonly code: R } } = {
+  PLATFORM_ADMIN_REQUIRED: { code: 'PLATFORM_ADMIN_REQUIRED' },
+  MFA_REQUIRED: { code: 'MFA_REQUIRED' },
+};
+
+/** The problem `type` of each admin gate refusal. */
+const ADMIN_ACCESS_PROBLEM_TYPES: Readonly<Record<AdminAccessReason, string>> = {
+  PLATFORM_ADMIN_REQUIRED: `${TYPE_BASE}/platform-admin-required`,
+  MFA_REQUIRED: `${TYPE_BASE}/mfa-required`,
+};
+
 export function problemDetailsForError(
   err: unknown,
   options: ProblemDetailsOptions = {},
@@ -131,6 +149,21 @@ function classify(err: unknown): ProblemDetailsResult {
         status: 401,
         code: 'UNAUTHENTICATED',
         detail: err.message,
+      },
+    };
+  }
+  // The admin gate's refusals extend ForbiddenError, so they are checked first to
+  // keep their reason as the wire code. The detail comes from the fixed table,
+  // never from the error message.
+  if (err instanceof AdminAccessError) {
+    return {
+      status: 403,
+      body: {
+        type: ADMIN_ACCESS_PROBLEM_TYPES[err.reason],
+        title: 'Access denied',
+        status: 403,
+        code: ADMIN_ACCESS_PROBLEMS[err.reason].code,
+        detail: ADMIN_ACCESS_DETAILS[err.reason],
       },
     };
   }

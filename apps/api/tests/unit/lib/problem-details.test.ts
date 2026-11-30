@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { EncryptionKeyError } from '@pazarsync/sync-core';
 import {
+  AdminAccessError,
   ConflictError,
   ForbiddenError,
   ImportBusyError,
@@ -253,6 +254,53 @@ describe('problemDetailsForError — marketplace errors', () => {
       detail: 'Marketplace rejected the price update for TRENDYOL: PRICE_ALREADY_UPDATED_TODAY',
       meta: { platform: 'TRENDYOL', errorCode: 'PRICE_ALREADY_UPDATED_TODAY' },
     });
+  });
+});
+
+describe('problemDetailsForError — admin access', () => {
+  const PLATFORM_ADMIN_REQUIRED_DETAIL = 'This area is available to platform administrators only';
+  const MFA_REQUIRED_DETAIL = 'This area requires a session verified with an authenticator code';
+
+  it('maps AdminAccessError(PLATFORM_ADMIN_REQUIRED) to 403 with that code', () => {
+    const { body, status } = problemDetailsForError(
+      new AdminAccessError('PLATFORM_ADMIN_REQUIRED'),
+    );
+    expect(status).toBe(403);
+    expect(body.status).toBe(403);
+    expect(body.code).toBe('PLATFORM_ADMIN_REQUIRED');
+    expect(body.type.endsWith('/platform-admin-required')).toBe(true);
+  });
+
+  it('maps AdminAccessError(MFA_REQUIRED) to 403 with that code', () => {
+    const { body, status } = problemDetailsForError(new AdminAccessError('MFA_REQUIRED'));
+    expect(status).toBe(403);
+    expect(body.status).toBe(403);
+    expect(body.code).toBe('MFA_REQUIRED');
+    expect(body.type.endsWith('/mfa-required')).toBe(true);
+  });
+
+  it('a plain ForbiddenError still maps to FORBIDDEN', () => {
+    const { body, status } = problemDetailsForError(new ForbiddenError('not a member'));
+    expect(status).toBe(403);
+    expect(body.code).toBe('FORBIDDEN');
+    expect(body.type).toBe('https://api.pazarsync.com/errors/forbidden');
+  });
+
+  it('detail is the fixed sentence and carries no caller data', () => {
+    const cases = [
+      { reason: 'PLATFORM_ADMIN_REQUIRED', detail: PLATFORM_ADMIN_REQUIRED_DETAIL },
+      { reason: 'MFA_REQUIRED', detail: MFA_REQUIRED_DETAIL },
+    ] as const;
+    for (const { reason, detail } of cases) {
+      const err = new AdminAccessError(reason);
+      // A message rewritten after construction must not reach the wire: the
+      // detail comes from the fixed table, never from the error instance.
+      err.message = 'owner@example.com is not an admin';
+      const { body } = problemDetailsForError(err);
+      expect(body.detail).toBe(detail);
+      expect(Object.keys(body).sort()).toEqual(['code', 'detail', 'status', 'title', 'type']);
+      expect(JSON.stringify(body)).not.toContain('example.com');
+    }
   });
 });
 

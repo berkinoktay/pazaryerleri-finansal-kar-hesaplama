@@ -392,6 +392,12 @@ enum ProfitRecomputeReason {
   DAY_CLOSE
 }
 
+// What a row of admin_audit_logs records. A new admin action adds its value by migration.
+enum AdminAuditAction {
+  PLATFORM_ADMIN_GRANTED
+  PLATFORM_ADMIN_REVOKED
+}
+
 // ─── Models ──────────────────────────────────────────
 
 model UserProfile {
@@ -2514,6 +2520,8 @@ model PriceChangeLog {
 // version starts. Only the start is stored; the (carrierId, effectiveFrom) unique
 // key makes two overlapping versions impossible. Global reference data: RLS
 // authenticated SELECT open (USING true), writes only through the postgres role.
+// The admin who entered a version is recorded in admin_audit_logs, never on the
+// row: every signed-in seller can read every column here.
 model ShippingTariffVersion {
   id                               String   @id @default(uuid()) @db.Uuid
   carrierId                        String   @map("carrier_id") @db.Uuid
@@ -2525,8 +2533,6 @@ model ShippingTariffVersion {
   // priced at table 1. Off on every version: Trendyol's cargo invoices price such
   // returns at the desi tariff (checked November 2026); a switch for a future version.
   baremAppliesToReturns            Boolean  @default(false) @map("barem_applies_to_returns")
-  // The admin who entered the version (auth.users id). Reference only, no FK.
-  createdBy                        String?  @map("created_by") @db.Uuid
   createdAt                        DateTime @default(now()) @map("created_at")
   updatedAt                        DateTime @updatedAt @map("updated_at")
 
@@ -2541,16 +2547,65 @@ model ShippingTariffVersion {
 // A dated set of micro-export "Yurt Disi Iade Operasyon Bedeli" tiers. A version
 // applies from effectiveFrom (an instant) until the next version starts, so a band
 // dropped from a later set no longer applies after that set starts. Global
-// reference data with the same RLS contract as ShippingTariffVersion.
+// reference data with the same RLS contract (and the same admin_audit_logs rule
+// for who entered a version) as ShippingTariffVersion.
 model MicroExportReturnFeeTierVersion {
   id            String   @id @default(uuid()) @db.Uuid
   effectiveFrom DateTime @unique @map("effective_from")
-  // The admin who entered the version (auth.users id). Reference only, no FK.
-  createdBy     String?  @map("created_by") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
   tiers MicroExportReturnFeeTier[]
 
   @@map("micro_export_return_fee_tier_versions")
+}
+
+// ─── Platform administration ─────────────────────────
+// Platform tables, not tenant tables: no client role (anon, authenticated) may
+// read or write them. The migration enables RLS with no policy and revokes the
+// client roles' privileges; the backend and the operator CLI write through the
+// postgres connection.
+
+// A user who holds the platform admin capability. Granted and revoked only by
+// the operator CLI, never through the API. userId is an auth.users id: reference
+// only, no FK (Prisma cannot model the auth schema, and a deleted user's uuid is
+// never reused). grantedBy is the operator label given to the CLI, never a secret.
+model PlatformAdmin {
+  userId    String   @id @map("user_id") @db.Uuid
+  grantedBy String   @map("granted_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_admins")
+}
+
+// One row per admin action, written in the same transaction as the action.
+// Append-only: there is deliberately no updated_at (an exception to the
+// created_at + updated_at convention), because a row never changes. No FK on
+// any column: a row outlives the admin user it names (actorUserId, an
+// auth.users id, as in PriceChangeLog.userId) and the organization it concerns
+// (an organization FK would either cascade-delete history or make the row block
+// deleting the organization). actorUserId is null only for operator CLI
+// actions, which carry actorLabel instead. targetType is the @@map table name of
+// the target. beforeState and afterState never hold credentials, tokens or
+// customer PII. requestId is the X-Request-Id of the request, for correlation
+// with the server logs.
+model AdminAuditLog {
+  id             String           @id @default(uuid()) @db.Uuid
+  actorUserId    String?          @map("actor_user_id") @db.Uuid
+  actorLabel     String?          @map("actor_label")
+  action         AdminAuditAction
+  targetType     String           @map("target_type")
+  targetId       String           @map("target_id") @db.Uuid
+  organizationId String?          @map("organization_id") @db.Uuid
+  beforeState    Json?            @map("before_state")
+  afterState     Json?            @map("after_state")
+  reason         String
+  requestId      String?          @map("request_id")
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  @@index([targetType, targetId, createdAt(sort: Desc)])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("admin_audit_logs")
 }

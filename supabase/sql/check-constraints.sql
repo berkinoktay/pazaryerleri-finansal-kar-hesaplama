@@ -155,3 +155,21 @@ ALTER TABLE product_variants DROP CONSTRAINT IF EXISTS product_variants_dimensio
 ALTER TABLE product_variants DROP CONSTRAINT IF EXISTS product_variants_dimensional_weight_override_nonneg_check;
 ALTER TABLE product_variants ADD CONSTRAINT product_variants_dimensional_weight_override_nonneg_check
   CHECK (synced_dimensional_weight >= 0 AND (dimensional_weight_override IS NULL OR dimensional_weight_override >= 0));
+
+-- ─── admin_audit_logs: every row is attributable (plan A PR-4) ──────────
+-- The audit service trims the reason and refuses a blank one before the
+-- insert; these CHECKs are the backstop for any other writer. "Blank" means no
+-- non-whitespace character at all, matching the service's trim (tabs and line
+-- breaks included), not only spaces. An actor is a user id (an admin acting
+-- through the API) or a non-blank operator label (the CLI); a blank label
+-- names nobody. The COALESCE matters: a CHECK passes when its expression is
+-- NULL, and `NULL ~ '...'` is NULL, so without it a row with neither actor
+-- would slip through. Adding them takes a short lock and scans the table, which
+-- is small and append-only.
+ALTER TABLE admin_audit_logs DROP CONSTRAINT IF EXISTS admin_audit_logs_reason_not_blank;
+ALTER TABLE admin_audit_logs ADD CONSTRAINT admin_audit_logs_reason_not_blank
+  CHECK (reason ~ '[^[:space:]]');
+
+ALTER TABLE admin_audit_logs DROP CONSTRAINT IF EXISTS admin_audit_logs_actor_present;
+ALTER TABLE admin_audit_logs ADD CONSTRAINT admin_audit_logs_actor_present
+  CHECK (actor_user_id IS NOT NULL OR COALESCE(actor_label, '') ~ '[^[:space:]]');
