@@ -20,18 +20,30 @@
  *      left to the database (the transaction's start instant), never passed;
  *   4. insert its rows, the tenant columns copied from the inserted version.
  * Clear is a version with no rows, rename a version copying the current rows under the
- * new title; each is a no-op when it would change nothing.
+ * new title; each is a no-op when it would change nothing. A replace given
+ * `KEEP_CURRENT_TITLE` copies the title of the version read under the lock.
+ * A failed transaction goes through `mapTransactionError`, like the campaign imports: a
+ * transaction or pool timeout is a retryable 503 IMPORT_BUSY, every other Prisma error
+ * is mapped by `mapPrismaError`, and a domain error passes through untouched.
  *
  * The input rows are already validated (T4 parses the Excel file). Money stays
  * `Prisma.Decimal`; nothing here converts a price to a JavaScript number.
  */
 
-import { mapPrismaError } from '@pazarsync/sync-core';
+import { Decimal } from 'decimal.js';
 
-import type { Prisma, PrismaClient } from '@pazarsync/db';
-import { loadCurrentOwnShippingTariff, type CurrentOwnShippingTariff } from '@pazarsync/profit';
+import type { Platform, Prisma, PrismaClient } from '@pazarsync/db';
+import { OrderFeeType } from '@pazarsync/db/enums';
+import {
+  findFeeDefinition,
+  grossFromNet,
+  loadCurrentOwnShippingTariff,
+  type CurrentOwnShippingTariff,
+} from '@pazarsync/profit';
 
 import { NotFoundError } from '../lib/errors';
+import { mapTransactionError } from '../lib/map-transaction-error';
+import type { OwnShippingTariffResponse } from '../validators/shipping-config.validator';
 
 export interface OwnTariffScope {
   readonly organizationId: string;
@@ -42,6 +54,15 @@ export interface OwnTariffRowInput {
   readonly desi: number;
   readonly priceNet: Prisma.Decimal;
 }
+
+/**
+ * The title a replace gives its version when the caller sent none: the current
+ * version's title, read under the store row lock (null when the store has no version).
+ */
+export const KEEP_CURRENT_TITLE: unique symbol = Symbol('keep-current-title');
+
+/** A replace's title: the text to store, null to clear it, or `KEEP_CURRENT_TITLE`. */
+export type OwnTariffReplaceTitle = string | null | typeof KEEP_CURRENT_TITLE;
 
 /** The new version a writer appends: its title, its rows and who wrote it. */
 interface OwnTariffVersionDraft {
@@ -109,7 +130,8 @@ async function appendVersion(
 
 /**
  * Runs `work` in one transaction after locking the store row and reading the current
- * tariff under the lock. Prisma errors are mapped to domain errors.
+ * tariff under the lock. A failure goes through `mapTransactionError`: a transaction or
+ * pool timeout is a 503 IMPORT_BUSY, other Prisma errors are mapped to domain errors.
  */
 async function withLockedCurrent<T>(
   db: PrismaClient,
@@ -123,26 +145,27 @@ async function withLockedCurrent<T>(
       return work(tx, current);
     });
   } catch (err) {
-    mapPrismaError(err);
+    mapTransactionError(err);
   }
 }
 
 /**
- * Replaces the store's own tariff: a new version holding exactly `rows` under `title`.
+ * Replaces the store's own tariff: a new version holding exactly `rows` under `title`
+ * (`KEEP_CURRENT_TITLE`: the current version's title, null when there is none).
  * Returns the new current tariff.
  */
 export async function replaceOwnTariff(
   db: PrismaClient,
   input: OwnTariffScope & {
     readonly userId: string;
-    readonly title: string | null;
+    readonly title: OwnTariffReplaceTitle;
     readonly rows: ReadonlyArray<OwnTariffRowInput>;
   },
 ): Promise<CurrentOwnShippingTariff> {
   const scope = { organizationId: input.organizationId, storeId: input.storeId };
   return withLockedCurrent(db, scope, (tx, current) =>
     appendVersion(tx, scope, current, {
-      title: input.title,
+      title: input.title === KEEP_CURRENT_TITLE ? (current.version?.title ?? null) : input.title,
       rows: input.rows,
       userId: input.userId,
     }),
@@ -193,4 +216,66 @@ export async function renameOwnTariff(
       userId: input.userId,
     });
   });
+}
+
+/** A title as stored: the trimmed text, or null when it is absent or empty. */
+export function ownTariffTitle(title: string | null | undefined): string | null {
+  const trimmed = title?.trim() ?? '';
+  return trimmed === '' ? null : trimmed;
+}
+
+/**
+ * The VAT rate (percent) of the SHIPPING fee definition in force at `at` for the
+ * platform (a marketplace-specific or an `ALL` definition), or null when none is.
+ */
+async function shippingVatRatePct(
+  db: Prisma.TransactionClient,
+  platform: Platform,
+  at: Date,
+): Promise<Decimal | null> {
+  const definition = await findFeeDefinition(db, {
+    platform,
+    feeType: OrderFeeType.SHIPPING,
+    at,
+  });
+  return definition === null ? null : new Decimal(definition.defaultVatRate.toString());
+}
+
+/**
+ * The wire shape of a store's own tariff: its current version, the SHIPPING VAT rate in
+ * force at `at` for the store's platform, and each row's VAT-excluded price with its
+ * VAT-included price at that rate (both null when no rate is in force). Amounts are
+ * decimal strings; the gross comes from the profit engine's one net-to-gross helper.
+ */
+export async function presentOwnTariff(
+  db: Prisma.TransactionClient,
+  input: {
+    readonly platform: Platform;
+    readonly current: CurrentOwnShippingTariff;
+    readonly at: Date;
+  },
+): Promise<OwnShippingTariffResponse> {
+  const vatRatePct = await shippingVatRatePct(db, input.platform, input.at);
+  const { version, rows } = input.current;
+  return {
+    version:
+      version === null
+        ? null
+        : {
+            id: version.id,
+            version: version.version,
+            title: version.title,
+            effectiveFrom: version.effectiveFrom.toISOString(),
+            createdAt: version.createdAt.toISOString(),
+          },
+    vatRate: vatRatePct === null ? null : vatRatePct.toString(),
+    rows: rows.map((row) => ({
+      desi: row.desi,
+      priceNet: row.priceNet.toString(),
+      priceGross:
+        vatRatePct === null
+          ? null
+          : grossFromNet(new Decimal(row.priceNet.toString()), vatRatePct).toString(),
+    })),
+  };
 }

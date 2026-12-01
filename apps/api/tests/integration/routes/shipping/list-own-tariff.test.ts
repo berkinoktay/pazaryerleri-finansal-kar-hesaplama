@@ -1,12 +1,10 @@
 /**
  * Integration test — GET /v1/organizations/:orgId/stores/:storeId/own-shipping-tariff
  *
- * Per spec §6.2 / plan Task 3.11. The OWN_CONTRACT tariff list is V1-empty
- * by design — Excel/CSV upload ships later. The route exists so the frontend
- * can render the "yakında" empty state and pre-wire the data path. This test
- * locks in the empty-array contract so a future drift (e.g. someone seeding
- * rows in a migration) trips an assertion instead of silently changing the
- * UI's empty state.
+ * The seller's own shipping tariff (A project PR-6a) is versioned; the route answers the
+ * store's current version, its VAT rate and its rows. A store that never had a tariff
+ * answers no version, no VAT rate and no rows. The writes and the VAT-included prices
+ * are covered by own-tariff.test.ts.
  */
 
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -15,11 +13,12 @@ import { createApp } from '@/app';
 
 import { bearer, createAuthenticatedTestUser } from '../../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../../helpers/db';
-import { createMembership, createOrganization, createStore } from '../../../helpers/factories';
-
-interface OwnTariffResponse {
-  data: { id: string; desi: number; priceNet: string }[];
-}
+import {
+  createMembership,
+  createOrganization,
+  createOwnShippingTariffVersion,
+  createStore,
+} from '../../../helpers/factories';
 
 describe('GET /v1/organizations/:orgId/stores/:storeId/own-shipping-tariff', () => {
   const app = createApp();
@@ -32,7 +31,7 @@ describe('GET /v1/organizations/:orgId/stores/:storeId/own-shipping-tariff', () 
     await truncateAll();
   });
 
-  it('returns empty data array in V1', async () => {
+  it('answers no version and no rows for a store without a tariff', async () => {
     const user = await createAuthenticatedTestUser();
     const org = await createOrganization();
     await createMembership(org.id, user.id);
@@ -44,7 +43,44 @@ describe('GET /v1/organizations/:orgId/stores/:storeId/own-shipping-tariff', () 
     );
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as OwnTariffResponse;
-    expect(body.data).toEqual([]);
+    expect(await res.json()).toEqual({
+      version: null,
+      vatRate: null,
+      rows: [],
+    });
+  });
+
+  it("answers the store's highest version with its rows and ISO 8601 dates", async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+    await createOwnShippingTariffVersion(org.id, store.id, {
+      version: 1,
+      rows: [{ desi: 5, priceNet: '50.00' }],
+    });
+    const current = await createOwnShippingTariffVersion(org.id, store.id, {
+      version: 2,
+      title: 'Current',
+      rows: [{ desi: 2, priceNet: '20.50' }],
+    });
+
+    const res = await app.request(
+      `/v1/organizations/${org.id}/stores/${store.id}/own-shipping-tariff`,
+      { headers: { Authorization: bearer(user.accessToken) } },
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      version: {
+        id: current.id,
+        version: 2,
+        title: 'Current',
+        effectiveFrom: current.effectiveFrom.toISOString(),
+        createdAt: current.createdAt.toISOString(),
+      },
+      vatRate: null,
+      rows: [{ desi: 2, priceNet: '20.5', priceGross: null }],
+    });
   });
 });

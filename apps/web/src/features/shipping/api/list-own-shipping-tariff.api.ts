@@ -18,5 +18,5 @@ export async function listOwnShippingTariff(
     { params: { path: { orgId, storeId } } },
   );
   if (error !== undefined) throwApiError(error, response);
-  return data.data;
+  return data.rows;
 }

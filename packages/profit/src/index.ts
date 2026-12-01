@@ -1,6 +1,7 @@
 export { inferShippedSameDay, type OrderForShipTiming } from './infer-shipped-same-day';
 export {
   FeeDefinitionNotFoundError,
+  findFeeDefinition,
   IncompleteFeeDefinitionError,
   resolveFeeDefinition,
   type FeeDefinitionAmountField,

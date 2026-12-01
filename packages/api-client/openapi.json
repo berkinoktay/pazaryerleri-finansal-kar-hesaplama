@@ -8947,24 +8947,120 @@
           "defaultShippingCarrierId"
         ]
       },
-      "OwnShippingTariffRow": {
+      "OwnShippingTariff": {
         "type": "object",
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/OwnShippingTariffVersion"
+          },
+          "vatRate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "VAT rate (percent) of the SHIPPING fee definition in force now for the store's platform; null when none is in force.",
+            "example": "20"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnShippingTariffRow"
+            },
+            "description": "Ascending by `desi`."
+          }
+        },
+        "required": [
+          "version",
+          "vatRate",
+          "rows"
+        ]
+      },
+      "OwnShippingTariffVersion": {
+        "type": [
+          "object",
+          "null"
+        ],
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
           },
-          "desi": {
-            "type": "integer"
+          "version": {
+            "type": "integer",
+            "description": "Per-store version number, from 1.",
+            "example": 2
           },
-          "priceNet": {
-            "type": "string"
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Contract rates"
+          },
+          "effectiveFrom": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the version took effect (its write instant), ISO 8601 UTC.",
+            "example": "2026-11-30T09:15:00.000Z"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-11-30T09:15:00.000Z"
           }
         },
         "required": [
           "id",
+          "version",
+          "title",
+          "effectiveFrom",
+          "createdAt"
+        ],
+        "description": "The store's current version; null when the store never had a tariff."
+      },
+      "OwnShippingTariffRow": {
+        "type": "object",
+        "properties": {
+          "desi": {
+            "type": "integer",
+            "example": 3
+          },
+          "priceNet": {
+            "type": "string",
+            "description": "Price excluding VAT (TRY), a decimal string.",
+            "example": "45.5"
+          },
+          "priceGross": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Price including VAT at `vatRate` (rounded to 2 decimals); null when `vatRate` is null.",
+            "example": "54.6"
+          }
+        },
+        "required": [
           "desi",
-          "priceNet"
+          "priceNet",
+          "priceGross"
+        ]
+      },
+      "UpdateOwnShippingTariffInput": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120,
+            "pattern": "^[^\\p{Cc}\\p{Cf}]*$",
+            "description": "The new tariff title; null or empty after trimming clears it.",
+            "example": "Contract rates"
+          }
+        },
+        "required": [
+          "title"
         ]
       },
       "ProfitSettings": {
@@ -24042,8 +24138,8 @@
         "tags": [
           "Shipping"
         ],
-        "summary": "List own contract shipping tariff rows",
-        "description": "Returns the tenant-private shipping price table used when the store is on OWN_CONTRACT. V1: this list is always empty because Excel/CSV upload is not yet shipped; the endpoint exists so the frontend can render the \"yakında\" empty state and pre-wire the data path for V2.",
+        "summary": "Get the store's own shipping tariff",
+        "description": "Returns the store's current own shipping tariff: the desi -> price table used when the store is on OWN_CONTRACT, maintained by the seller through the Excel template. The table is versioned: every upload, clear or rename appends a version, and the store's highest version is the current one (`version` is null when the store never had one). Each row carries its VAT-excluded price and its VAT-included price at `vatRate`, the VAT rate of the SHIPPING fee definition in force now for the store's platform; both are null when no such definition is in force. Rows are ascending by desi. Needs DATA_READ on the store.",
         "security": [
           {
             "bearerAuth": []
@@ -24071,7 +24167,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Tariff rows ordered by `desi` ascending (empty in V1)",
+            "description": "The store's current own shipping tariff",
             "headers": {
               "X-RateLimit-Limit": {
                 "schema": {
@@ -24101,18 +24197,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/OwnShippingTariffRow"
-                      }
-                    }
-                  },
-                  "required": [
-                    "data"
-                  ]
+                  "$ref": "#/components/schemas/OwnShippingTariff"
                 }
               }
             }
@@ -24128,7 +24213,7 @@
             }
           },
           "403": {
-            "description": "Not a member of this organization",
+            "description": "Not a member of this organization, or no access to the store",
             "content": {
               "application/json": {
                 "schema": {
@@ -24149,6 +24234,657 @@
           },
           "429": {
             "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Shipping"
+        ],
+        "summary": "Clear the store's own shipping tariff",
+        "description": "Empties the store's own shipping tariff by appending a version with no rows that keeps the current title; earlier versions stay as they are. Answers 204 and writes nothing when the store has no tariff or its current version is already empty. Needs STORES_CONFIGURE on the store.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "storeId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The store's new current own shipping tariff (no rows)",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnShippingTariff"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The tariff was already empty or never existed; nothing was written",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid auth token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this organization, or a role without STORES_CONFIGURE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Store not found or belongs to a different organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The write could not run right now: its transaction timed out or no database connection was free in time (IMPORT_BUSY)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Shipping"
+        ],
+        "summary": "Rename the store's own shipping tariff",
+        "description": "Sets the title of the store's own shipping tariff by appending a version that copies the current rows under the new title (an empty version carrying the title when the store has none yet); earlier versions stay as they are. A null title, or one empty after trimming, clears it. Writes nothing when the title is already the current one. Needs STORES_CONFIGURE on the store; without it the request is refused before the body is read.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "storeId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOwnShippingTariffInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The store's current own shipping tariff after the rename",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnShippingTariff"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid auth token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this organization, or a role without STORES_CONFIGURE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Store not found or belongs to a different organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR on `title`: NAME_TOO_LONG or NAME_INVALID_CHARACTERS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The write could not run right now: its transaction timed out or no database connection was free in time (IMPORT_BUSY)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/organizations/{orgId}/stores/{storeId}/own-shipping-tariff/template": {
+      "get": {
+        "tags": [
+          "Shipping"
+        ],
+        "summary": "Download the own shipping tariff Excel template",
+        "description": "Returns the own shipping tariff as an .xlsx template: one sheet with a desi column and a VAT-excluded price column (sheet name and headers are the Turkish labels the upload reads). It lists every desi from 1 to 500, then every desi above 500 the current version holds, ascending; a price cell holds the current price, or is empty when the current version has none for that desi. Uploading the file unchanged writes the same rows. Needs DATA_READ on the store.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "storeId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The template workbook, sent as an attachment",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            },
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid auth token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this organization, or no access to the store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Store not found or belongs to a different organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/organizations/{orgId}/stores/{storeId}/own-shipping-tariff/import": {
+      "post": {
+        "tags": [
+          "Shipping"
+        ],
+        "summary": "Upload the own shipping tariff Excel file",
+        "description": "Replaces the store's own shipping tariff with the rows of the uploaded .xlsx (the template from the template route, filled in) by appending a new version under the optional `title` (without a `title` field the current title is kept; a title empty after trimming clears it); earlier versions stay as they are. A row with an empty price is skipped. The desi must be an integer from 1 to 1000 and appear once; the price must be a decimal >= 0 with at most 2 fraction digits (a number cell is read at 15 significant digits, so float noise is ignored; a text cell takes `12,50` or `12.50`). Any invalid row refuses the whole file with nothing written. Needs STORES_CONFIGURE on the store; without it the request is refused before the body is read.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "storeId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "The own shipping tariff .xlsx (the downloaded template, filled in)."
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "pattern": "^[^\\p{Cc}\\p{Cf}]*$",
+                    "description": "Optional tariff title; without this field the current title is kept, and a title empty after trimming is stored as null.",
+                    "example": "Contract rates"
+                  }
+                },
+                "required": [
+                  "file"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The store's new current own shipping tariff",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnShippingTariff"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid auth token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this organization, or a role without STORES_CONFIGURE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Store not found or belongs to a different organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds the upload size limit (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Request body is not multipart/form-data (UNSUPPORTED_MEDIA_TYPE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR. On `file`: FILE_REQUIRED (no file part), OWN_TARIFF_FILE_INVALID (not an xlsx, no tariff sheet, or a header row without both headers) or OWN_TARIFF_FILE_EMPTY (no priced row). On `rows.<row>.desi` (the 1-based spreadsheet row): OWN_TARIFF_DESI_INVALID (meta.row, meta.max) or OWN_TARIFF_DESI_DUPLICATE (meta.row, the later row). On `rows.<row>.price`: OWN_TARIFF_PRICE_INVALID (meta.row). At most 20 row issues, in row order. On `title`: NAME_TOO_LONG or NAME_INVALID_CHARACTERS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server is too busy to run the import right now: the parse queue is full or waited too long, the parse hit its time limit, or the import transaction timed out (IMPORT_BUSY)",
             "headers": {
               "Retry-After": {
                 "schema": {
