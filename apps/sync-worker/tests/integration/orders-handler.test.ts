@@ -745,6 +745,41 @@ describe('processOrdersChunk — stream endpoint (BUG #9)', () => {
     expect(await prisma.orderItem.count()).toBe(1);
   });
 
+  it('a newer package without whoPays keeps the stored seller agreement flag (sticky flag)', async () => {
+    const { store, log } = await setupStoreAndSyncLog(['EAN13-ORD-001']);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse(
+        makeStreamResponse({
+          hasMore: false,
+          nextCursor: null,
+          content: [makeShipmentPackage({ whoPays: 1 })],
+        }),
+      ),
+    );
+    await processOrdersChunk({ syncLog: log, cursor: null });
+    vi.restoreAllMocks();
+
+    const created = await prisma.order.findFirstOrThrow({ where: { storeId: store.id } });
+    expect(created.usesSellerCargoAgreement).toBe(true);
+
+    // A later event of the same package that omits whoPays (sparse payload).
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse(
+        makeStreamResponse({
+          hasMore: false,
+          nextCursor: null,
+          content: [makeShipmentPackage({ lastModifiedDate: LAST_MODIFIED_MS + MS_HOUR })],
+        }),
+      ),
+    );
+    await processOrdersChunk({ syncLog: log, cursor: null });
+
+    const updated = await prisma.order.findUniqueOrThrow({ where: { id: created.id } });
+    expect(updated.platformLastModifiedAt?.getTime()).toBe(LAST_MODIFIED_MS + MS_HOUR);
+    expect(updated.usesSellerCargoAgreement).toBe(true);
+  });
+
   it('raw commission rate: a line without commission stays null, a line with one stores it', async () => {
     const { store, log } = await setupStoreAndSyncLog(['EAN13-RATE-YES', 'EAN13-RATE-NO']);
 
@@ -1708,6 +1743,113 @@ describe('upsertOrderWithSnapshot — standalone (direct call)', () => {
     expect(order.originShipmentDate?.toISOString()).toBe('2026-05-19T09:00:00.000Z');
     // actualShipDate ilk sync'te null'dı; ikinci sync'te (Shipped event) yazıldı.
     expect(order.actualShipDate?.toISOString()).toBe('2026-05-19T13:00:00.000Z');
+  });
+
+  // Sticky seller-agreement flag (plan PR-6b, D10): a payload without whoPays carries
+  // no information about the agreement, so it never clears a stored flag; a real
+  // change is recomputed even when lastModifiedDate did not move.
+
+  it('creates the order with a false seller agreement flag when the payload carries no whoPays', async () => {
+    const { org, store } = await setupStoreAndSyncLog(['EAN13-FLAG-CREATE']);
+
+    await upsertOrderWithSnapshot(store.id, org.id, {
+      ...buildDirectMapped({
+        platformOrderId: 'flag-create',
+        barcode: 'EAN13-FLAG-CREATE',
+        lastModifiedDate: new Date('2026-05-19T11:00:00Z'),
+      }),
+      usesSellerCargoAgreement: null,
+    });
+
+    const order = await prisma.order.findFirstOrThrow({
+      where: { storeId: store.id, platformOrderId: 'flag-create' },
+    });
+    expect(order.usesSellerCargoAgreement).toBe(false);
+  });
+
+  it('keeps a stored seller agreement flag when an update carries no whoPays', async () => {
+    const { org, store } = await setupStoreAndSyncLog(['EAN13-FLAG-SPARSE']);
+    const lmd = new Date('2026-05-19T11:00:00Z');
+    const mapped: MappedOrder = {
+      ...buildDirectMapped({
+        platformOrderId: 'flag-sparse',
+        barcode: 'EAN13-FLAG-SPARSE',
+        lastModifiedDate: lmd,
+      }),
+      usesSellerCargoAgreement: true,
+    };
+
+    await upsertOrderWithSnapshot(store.id, org.id, mapped);
+    const order = await prisma.order.findFirstOrThrow({
+      where: { storeId: store.id, platformOrderId: 'flag-sparse' },
+    });
+    await drainProfitRecomputeQueue(prisma, { batchSize: 10 });
+
+    // The same event again without whoPays: no change, so nothing is queued.
+    await upsertOrderWithSnapshot(store.id, org.id, { ...mapped, usesSellerCargoAgreement: null });
+    expect(await prisma.profitRecomputeRequest.count({ where: { orderId: order.id } })).toBe(0);
+
+    // A newer sparse event: applied, but the stored flag survives.
+    await upsertOrderWithSnapshot(store.id, org.id, {
+      ...mapped,
+      status: 'SHIPPED',
+      lastModifiedDate: new Date(lmd.getTime() + MS_HOUR),
+      usesSellerCargoAgreement: null,
+    });
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+    expect(stored.status).toBe('SHIPPED');
+    expect(stored.usesSellerCargoAgreement).toBe(true);
+  });
+
+  it('requeues and stores the flag when whoPays turns the seller agreement on with the same lastModifiedDate', async () => {
+    const { org, store } = await setupStoreAndSyncLog(['EAN13-FLAG-ON']);
+    const mapped = buildDirectMapped({
+      platformOrderId: 'flag-on',
+      barcode: 'EAN13-FLAG-ON',
+      lastModifiedDate: new Date('2026-05-19T11:00:00Z'),
+    });
+
+    await upsertOrderWithSnapshot(store.id, org.id, mapped);
+    const order = await prisma.order.findFirstOrThrow({
+      where: { storeId: store.id, platformOrderId: 'flag-on' },
+    });
+    await drainProfitRecomputeQueue(prisma, { batchSize: 10 });
+    expect(await prisma.profitRecomputeRequest.count({ where: { orderId: order.id } })).toBe(0);
+
+    // whoPays 1 arrives later without moving lastModifiedDate: the order is priced from
+    // another tariff now, so it must be recomputed.
+    await upsertOrderWithSnapshot(store.id, org.id, { ...mapped, usesSellerCargoAgreement: true });
+
+    const queued = await prisma.profitRecomputeRequest.findUnique({ where: { orderId: order.id } });
+    expect(queued?.reason).toBe(ProfitRecomputeReason.ORDER_CHANGED);
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+    expect(stored.usesSellerCargoAgreement).toBe(true);
+  });
+
+  it('requeues and stores the flag when an explicit whoPays turns the seller agreement off with the same lastModifiedDate', async () => {
+    const { org, store } = await setupStoreAndSyncLog(['EAN13-FLAG-OFF']);
+    const mapped: MappedOrder = {
+      ...buildDirectMapped({
+        platformOrderId: 'flag-off',
+        barcode: 'EAN13-FLAG-OFF',
+        lastModifiedDate: new Date('2026-05-19T11:00:00Z'),
+      }),
+      usesSellerCargoAgreement: true,
+    };
+
+    await upsertOrderWithSnapshot(store.id, org.id, mapped);
+    const order = await prisma.order.findFirstOrThrow({
+      where: { storeId: store.id, platformOrderId: 'flag-off' },
+    });
+    await drainProfitRecomputeQueue(prisma, { batchSize: 10 });
+    expect(await prisma.profitRecomputeRequest.count({ where: { orderId: order.id } })).toBe(0);
+
+    await upsertOrderWithSnapshot(store.id, org.id, { ...mapped, usesSellerCargoAgreement: false });
+
+    const queued = await prisma.profitRecomputeRequest.findUnique({ where: { orderId: order.id } });
+    expect(queued?.reason).toBe(ProfitRecomputeReason.ORDER_CHANGED);
+    const stored = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+    expect(stored.usesSellerCargoAgreement).toBe(false);
   });
 });
 

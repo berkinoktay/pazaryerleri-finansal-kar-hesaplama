@@ -684,15 +684,30 @@ describe('mapTrendyolShipmentPackage — cargo fields', () => {
     expect(mapped.cargoProviderName).toBeNull();
     expect(mapped.cargoTrackingNumber).toBeNull();
     expect(mapped.cargoDeci).toBeNull();
-    // whoPays absent == Trendyol cargo agreement (Berkin-confirmed semantics).
-    expect(mapped.usesSellerCargoAgreement).toBe(false);
+    // whoPays absent: the payload says nothing about the agreement (a sparse event can
+    // omit it), so the flag is unknown. Create stores false, an update keeps the stored flag.
+    expect(mapped.usesSellerCargoAgreement).toBeNull();
     expect(mapped.platformCreatedBy).toBeNull();
     expect(mapped.originShipmentDate).toBeNull();
   });
 
+  it('whoPays 1 flags a seller agreement', () => {
+    const mapped = mapTrendyolShipmentPackage({ ...buildPackage(), whoPays: 1 });
+    expect(mapped.usesSellerCargoAgreement).toBe(true);
+  });
+
   it('whoPays values other than 1 do not flag a seller agreement', () => {
-    const mapped = mapTrendyolShipmentPackage({ ...buildPackage(), whoPays: 0 });
-    expect(mapped.usesSellerCargoAgreement).toBe(false);
+    expect(
+      mapTrendyolShipmentPackage({ ...buildPackage(), whoPays: 0 }).usesSellerCargoAgreement,
+    ).toBe(false);
+    expect(
+      mapTrendyolShipmentPackage({ ...buildPackage(), whoPays: 2 }).usesSellerCargoAgreement,
+    ).toBe(false);
+  });
+
+  it('maps an explicit null whoPays to an unknown flag', () => {
+    const mapped = mapTrendyolShipmentPackage({ ...buildPackage(), whoPays: null });
+    expect(mapped.usesSellerCargoAgreement).toBeNull();
   });
 
   it('carries the Trendyol line id onto each mapped line', () => {

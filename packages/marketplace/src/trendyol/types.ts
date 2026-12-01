@@ -393,7 +393,7 @@ export interface TrendyolShipmentPackage {
   cargoDeci?: number;
   /** 1 = satıcının kendi kargo anlaşması (Trendyol kargo faturası kesmez);
    * alan yoksa Trendyol anlaşması (research 2026-06-09 + Berkin teyidi). */
-  whoPays?: number;
+  whoPays?: number | null;
   /** Paket kaynağı: "order-creation" | "split" | "transfer" | … */
   createdBy?: string;
   /** Split soy ağacı — bölünerek oluşan paketlerde kaynak paket id'leri. */
@@ -561,8 +561,14 @@ export interface MappedOrder {
   cargoTrackingNumber: string | null;
   /** Trendyol'un ölçtüğü desi (decimal string) — prod-only. */
   cargoDeci: string | null;
-  /** whoPays==1 → satıcının kendi kargo anlaşması. */
-  usesSellerCargoAgreement: boolean;
+  /**
+   * Seller's own cargo agreement (Trendyol `whoPays`): true for whoPays 1, false for any
+   * other number, null when the payload carried no whoPays (unknown). Trendyol sends the
+   * field only for a seller agreement, so its absence cannot tell a Trendyol agreement
+   * from a sparse event: create stores null as false, an update keeps the stored flag.
+   * Buffer JSONB written before this field existed can carry it as undefined.
+   */
+  usesSellerCargoAgreement: boolean | null;
   /** Paket kaynağı ("order-creation" | "split" | …). */
   platformCreatedBy: string | null;
   /** Kargoya-hazır anı (true UTC, RAW — normalize edilmez). */

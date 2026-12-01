@@ -279,10 +279,24 @@ export async function intakeOrder(args: IntakeOrderArgs): Promise<OrderIntakeOut
   // order itself (audit + ledger visibility); revenue aggregates exclude
   // status=CANCELLED at the query layer.
   if (mapped.status === 'CANCELLED') {
-    await prisma.livePerformanceBuffer.deleteMany({
-      where: { organizationId, storeId, platformOrderId: mapped.platformOrderId },
+    await prisma.$transaction(async (tx) => {
+      // Sticky seller-agreement flag (plan PR-6b, D10): a cancel event without whoPays
+      // keeps the flag the buffered snapshot already knows, read before the delete
+      // (same carry as persistWithBufferGraduation).
+      const buffered =
+        mapped.usesSellerCargoAgreement == null
+          ? await tx.livePerformanceBuffer.findFirst({
+              where: { organizationId, storeId, platformOrderId: mapped.platformOrderId },
+              select: { mappedOrder: true },
+            })
+          : null;
+      await tx.livePerformanceBuffer.deleteMany({
+        where: { organizationId, storeId, platformOrderId: mapped.platformOrderId },
+      });
+      const toPersist =
+        buffered === null ? mapped : withBufferedSellerAgreement(mapped, buffered.mappedOrder);
+      await upsertOrderWithSnapshot(storeId, organizationId, toPersist, tx);
     });
-    await upsertOrderWithSnapshot(storeId, organizationId, mapped);
     return { kind: 'persisted', reason: 'cancelled_audit' };
   }
 
@@ -455,6 +469,16 @@ async function persistWithBufferGraduation(
 ): Promise<void> {
   const pastDayGap = opts?.pastDayGap;
   await prisma.$transaction(async (tx) => {
+    // Sticky seller-agreement flag (plan PR-6b, D10): an event without whoPays that
+    // graduates a buffer row takes the flag the buffered snapshot already knows. Read
+    // before the delete, and only when the event's own flag is unknown.
+    const buffered =
+      mapped.usesSellerCargoAgreement == null
+        ? await tx.livePerformanceBuffer.findFirst({
+            where: { organizationId, storeId, platformOrderId: mapped.platformOrderId },
+            select: { mappedOrder: true },
+          })
+        : null;
     const removed = await tx.livePerformanceBuffer.deleteMany({
       where: { organizationId, storeId, platformOrderId: mapped.platformOrderId },
     });
@@ -463,7 +487,9 @@ async function persistWithBufferGraduation(
       pastDayGap === undefined
         ? undefined
         : { reason: pastDayGapReason(pastDayGap, graduated ? 'graduated' : 'direct') };
-    await upsertOrderWithSnapshot(storeId, organizationId, mapped, tx, {
+    const toPersist =
+      buffered === null ? mapped : withBufferedSellerAgreement(mapped, buffered.mappedOrder);
+    await upsertOrderWithSnapshot(storeId, organizationId, toPersist, tx, {
       promotedFromBuffer: graduated,
       profitExclusion,
       sellerInputsFinalAt: opts?.sellerInputsFinalAt,
@@ -589,11 +615,15 @@ async function refreshBufferSnapshot(args: {
 
   // orderDate + status are intentionally left untouched — only the mapped/raw
   // snapshot is replaced. Status-guarded so a concurrent flip to PROMOTING wins.
+  // The replacement keeps the seller-agreement flag the buffered snapshot already
+  // knows when this event carries no whoPays (sticky flag, plan PR-6b, D10), so the
+  // eventual promote creates the order with it.
+  const snapshot = withBufferedSellerAgreement(mapped, existing.mappedOrder);
   const updated = await prisma.livePerformanceBuffer.updateMany({
     where: { id: existing.id, organizationId, storeId, status: 'PENDING' },
     data: {
-      mappedOrder: mapped as unknown as Prisma.InputJsonValue,
-      rawPayload: args.rawPayload ?? (mapped as unknown as Prisma.InputJsonValue),
+      mappedOrder: snapshot as unknown as Prisma.InputJsonValue,
+      rawPayload: args.rawPayload ?? (snapshot as unknown as Prisma.InputJsonValue),
     },
   });
 
@@ -618,6 +648,36 @@ function parseBufferLastModified(mappedOrder: Prisma.JsonValue): Date | null {
   }
   const parsed = new Date(raw);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Sticky seller-agreement flag (plan PR-6b, D10). An incoming event whose
+ * `usesSellerCargoAgreement` is null carried no whoPays, which says nothing about the
+ * agreement (Trendyol omits the field for a Trendyol agreement and a sparse event
+ * alike), so the flag a buffered snapshot already holds is kept. An explicit incoming
+ * flag always wins; a snapshot without a boolean flag leaves the event unchanged.
+ */
+function withBufferedSellerAgreement(
+  mapped: MappedOrder,
+  bufferedMappedOrder: Prisma.JsonValue,
+): MappedOrder {
+  if (mapped.usesSellerCargoAgreement != null) {
+    return mapped;
+  }
+  const stored = parseBufferSellerAgreement(bufferedMappedOrder);
+  return stored === null ? mapped : { ...mapped, usesSellerCargoAgreement: stored };
+}
+
+/**
+ * Defensively read `usesSellerCargoAgreement` out of a buffer row's `mappedOrder`
+ * JSONB: the stored boolean, or null when it is absent, null or not a boolean.
+ */
+function parseBufferSellerAgreement(mappedOrder: Prisma.JsonValue): boolean | null {
+  if (typeof mappedOrder !== 'object' || mappedOrder === null || Array.isArray(mappedOrder)) {
+    return null;
+  }
+  const raw = mappedOrder['usesSellerCargoAgreement'];
+  return typeof raw === 'boolean' ? raw : null;
 }
 
 interface BufferResolvableLine {

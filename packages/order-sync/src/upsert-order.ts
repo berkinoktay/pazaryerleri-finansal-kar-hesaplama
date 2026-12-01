@@ -149,10 +149,15 @@ export async function upsertOrderWithSnapshot(
       where: {
         storeId_platformOrderId: { storeId, platformOrderId: order.platformOrderId },
       },
-      // actualShipDate / agreedDeliveryDate: read so a ship date or ship-by deadline
-      // that arrives with an unchanged lastModifiedDate still enqueues a recompute
-      // (see step 4 below).
-      select: { platformLastModifiedAt: true, actualShipDate: true, agreedDeliveryDate: true },
+      // actualShipDate / agreedDeliveryDate / usesSellerCargoAgreement: read so a ship
+      // date, a ship-by deadline or a seller-agreement flag change that arrives with an
+      // unchanged lastModifiedDate still enqueues a recompute (see step 4 below).
+      select: {
+        platformLastModifiedAt: true,
+        actualShipDate: true,
+        agreedDeliveryDate: true,
+        usesSellerCargoAgreement: true,
+      },
     });
     // Normalize a corrupt lastModifiedDate (e.g. a malformed string from a
     // replayed JSONB snapshot) to null: an Invalid Date must neither drive the
@@ -328,8 +333,10 @@ export async function upsertOrderWithSnapshot(
         // SONRA dolar, tracking no nadiren rotasyonla değişir — dolu gelen değer
         // yazılır, null/undefined gelen mevcut dolu değeri EZMEZ (eski/webhook
         // feed'leri ve buffer JSONB'si alanları taşımayabilir).
-        // usesSellerCargoAgreement dolu geldiğinde yazılır (mapper her zaman
-        // boolean üretir; yalnız eski buffer JSONB'sinde undefined olabilir).
+        // usesSellerCargoAgreement is sticky (plan PR-6b, D10): the mapper yields null
+        // when the payload carried no whoPays, which Trendyol omits for a Trendyol
+        // agreement and a sparse event alike, so an unknown flag never overwrites the
+        // stored one; only an explicit whoPays (true/false) is written.
         ...(order.cargoProviderName != null && { cargoProviderName: order.cargoProviderName }),
         ...(order.cargoTrackingNumber != null && {
           cargoTrackingNumber: BigInt(order.cargoTrackingNumber),
@@ -554,6 +561,11 @@ export async function upsertOrderWithSnapshot(
     //    optimistic table 1 figure. The same holds for a moved ship-by deadline
     //    (agreedDeliveryDate). An incoming null or invalid date is never a change: the
     //    update branch above does not write it either.
+    //
+    //    Same exception for the seller-agreement flag (plan PR-6b, D10): it decides which
+    //    shipping tariff prices the order, and a whoPays that arrives or flips without
+    //    moving lastModifiedDate must still recompute. Only an explicit incoming flag that
+    //    differs from the stored one counts; an unknown (null) flag is never written above.
     const sameLastModified =
       existingOrder !== null &&
       existingOrder.platformLastModifiedAt !== null &&
@@ -563,7 +575,11 @@ export async function upsertOrderWithSnapshot(
       existingOrder !== null &&
       (isNewInstant(existingOrder.actualShipDate, incomingShipDate) ||
         isNewInstant(existingOrder.agreedDeliveryDate, incomingDeadline));
-    if (!sameLastModified || baremTimingChanged) {
+    const sellerAgreementChanged =
+      existingOrder !== null &&
+      order.usesSellerCargoAgreement != null &&
+      order.usesSellerCargoAgreement !== existingOrder.usesSellerCargoAgreement;
+    if (!sameLastModified || baremTimingChanged || sellerAgreementChanged) {
       await enqueueProfitRecompute(tx, {
         organizationId,
         storeId,
