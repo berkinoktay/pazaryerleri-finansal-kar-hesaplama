@@ -15,6 +15,7 @@ import {
   type CostProfileType,
   Platform,
   ProfitIssueCode,
+  ShippingTariffSource,
 } from '@pazarsync/db/enums';
 
 import { type ProfitIssue } from '../core/profit-issue';
@@ -22,6 +23,7 @@ import {
   type CostProfileVersionInput,
   type ItemCostProfileInput,
 } from '../core/seller-costs/build-seller-cost-lines';
+import { type OwnTariffVersionInput } from '../core/shipping/own-tariff-version';
 import {
   TRENDYOL_SAME_DAY_SHIPPING_TYPE,
   trendyolCategoryBrandKey,
@@ -41,7 +43,10 @@ import {
   IncompleteFeeDefinitionError,
   type FeeDefinitionAmountField,
 } from '../resolve-fee-definition';
-import { loadCurrentOwnShippingTariff } from '../shipping/own-tariff-version';
+import {
+  loadCurrentOwnShippingTariff,
+  loadOwnTariffCandidatesAt,
+} from '../shipping/own-tariff-version';
 import {
   loadShippingTariffVersion,
   type ShippingTariffVersionRows,
@@ -513,20 +518,21 @@ async function loadOverseasReturnTiers(
 // --- Shipping ----------------------------------------------------------------
 
 /**
- * Which of the store's own tariff the shipping tariff carries:
- * - `order`: none. In PR-6a the order path never reads the store's own tariff
- *   versions, so an OWN_CONTRACT order stays unpriced exactly as before the table
- *   became versioned (PR-6b prices an order from the version in force at the end of
- *   its business day).
- * - `current`: the store's current version (`loadCurrentOwnShippingTariff`), for the
- *   order-less screens (products estimate, pricing, campaign scenarios).
+ * Which of the store's own tariff versions the shipping tariff carries as candidates:
+ * - `order`: the version in force at the order's business-day end (`dayEnd`, the cost
+ *   and desi decision time) and every later version (`loadOwnTariffCandidatesAt`), so a
+ *   leg the day-end version cannot price takes the first later version holding its desi.
+ * - `current`: the store's current version alone (`loadCurrentOwnShippingTariff`), for
+ *   the order-less screens (products estimate, pricing, campaign scenarios).
  */
-export type OwnTariffContext = 'order' | 'current';
+export type OwnTariffContext =
+  | { readonly kind: 'order'; readonly dayEnd: Date }
+  | { readonly kind: 'current' };
 
 /**
  * The shipping tariff mirror of resolve-tariff.ts: the carrier's tariff version in
- * force at `at` (desi prices, Barem bands, Barem attributes) and the store's own rows
- * for the given context. Loads the version, then builds the tariff from it
+ * force at `at` (desi prices, Barem bands, Barem attributes) and the store's own tariff
+ * candidate versions for the given context. Loads the version, then builds the tariff from it
  * (`buildShippingTariff`).
  */
 export async function loadShippingTariff(
@@ -558,21 +564,27 @@ export async function loadShippingTariff(
   });
 }
 
-/** The store's own rows (VAT-excluded, keyed by integer desi) for the context. */
-async function loadOwnTariffNet(
+/** The store's own tariff candidate versions for the context, scoped to organization and store. */
+async function loadOwnTariffCandidates(
   tx: Prisma.TransactionClient,
   params: {
     readonly organizationId: string;
     readonly storeId: string;
     readonly ownTariff: OwnTariffContext;
   },
-): Promise<ReadonlyMap<string, Decimal>> {
+): Promise<readonly OwnTariffVersionInput[]> {
   const { organizationId, storeId, ownTariff } = params;
-  switch (ownTariff) {
+  switch (ownTariff.kind) {
     case 'order':
-      return new Map<string, Decimal>();
-    case 'current':
-      return (await loadCurrentOwnShippingTariff(tx, { organizationId, storeId })).rowsNet;
+      return loadOwnTariffCandidatesAt(tx, { organizationId, storeId, dayEnd: ownTariff.dayEnd });
+    case 'current': {
+      const current = await loadCurrentOwnShippingTariff(tx, { organizationId, storeId });
+      if (current.version === null) {
+        return [];
+      }
+      const { id, version, effectiveFrom } = current.version;
+      return [{ id, version, effectiveFrom, rowsNet: current.rowsNet }];
+    }
     default: {
       const exhaustive: never = ownTariff;
       throw new Error(`Unhandled own tariff context: ${String(exhaustive)}`);
@@ -582,8 +594,9 @@ async function loadOwnTariffNet(
 
 /**
  * Builds the shipping tariff from an already loaded carrier tariff version and the
- * store's own rows for the context (`ownTariff`: none for an order, the current
- * version for an order-less screen; read here, scoped to organization and store). A
+ * store's own tariff candidate versions for the context (`ownTariff`: the business-day-end
+ * version and the later ones for an order, the current version for an order-less screen;
+ * read here, scoped to organization and store). A
  * caller that also needs the version's Barem window loads the version once and passes
  * the same object to both, so the prices and the window always come from one version.
  */
@@ -634,14 +647,18 @@ export async function buildShippingTariff(
     }
   }
 
-  const ownTariffNet = await loadOwnTariffNet(tx, params);
+  // The engine reads the own tariff only on the OWN_CONTRACT branch (the shipping and
+  // return legs and their allocation weights), so a Trendyol-contract tariff skips the
+  // version query: most orders price from the Trendyol tariff.
+  const candidates =
+    source === ShippingTariffSource.OWN_CONTRACT ? await loadOwnTariffCandidates(tx, params) : [];
 
   return {
     source,
     carrier: carrierInput,
     desiTariffNet,
     baremBands,
-    ownTariffNet,
+    ownTariff: { candidates },
     orderCarrierOutcome,
     tariffVersionMissing: carrier !== null && version === null,
   };

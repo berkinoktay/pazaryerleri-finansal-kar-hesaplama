@@ -39,7 +39,18 @@ export interface EstimateResult {
   // The commission rate resolved for each active item (null when nothing applied). It
   // is the single source for the scenario's reported rate; the order path ignores it.
   readonly commissionByItem: ReadonlyMap<string, ResolvedTrendyolCommissionRate | null>;
+  // Per shipping leg: true when the seller's own tariff priced it (its line records the
+  // version, decision D4). The outbound leg is SHIPPING, the return leg RETURN_SHIPPING.
+  readonly pricedFromOwnTariff: OwnTariffLegs;
 }
+
+/** Whether the seller's own tariff priced each shipping leg. */
+export interface OwnTariffLegs {
+  readonly shipping: boolean;
+  readonly returnShipping: boolean;
+}
+
+const NO_OWN_TARIFF_LEG: OwnTariffLegs = { shipping: false, returnShipping: false };
 
 /**
  * The Trendyol parcel estimate orchestrator. It validates the snapshot and the
@@ -72,6 +83,7 @@ export function estimateTrendyolParcel(input: TrendyolEstimateInput): EstimateRe
       issues: [],
       allocation: { activeItems: [], returnedItems: [], allItems },
       commissionByItem: new Map(),
+      pricedFromOwnTariff: NO_OWN_TARIFF_LEG,
     };
   }
 
@@ -126,6 +138,7 @@ export function estimateTrendyolParcel(input: TrendyolEstimateInput): EstimateRe
   // 8. Return legs (only when a return is accepted).
   let returnIssues: readonly ProfitIssue[] = [];
   let returnedItems: readonly AllocationItem[] = [];
+  let returnShippingFromOwnTariff = false;
   if (acceptedReturns.length > 0) {
     const returns = estimateReturnLines({
       snapshot,
@@ -140,6 +153,7 @@ export function estimateTrendyolParcel(input: TrendyolEstimateInput): EstimateRe
     lines.push(...returns.lines);
     returnIssues = returns.issues;
     returnedItems = returns.returnedItems;
+    returnShippingFromOwnTariff = returns.pricedFromOwnTariff;
   }
 
   const issues: ProfitIssue[] = [...commission.issues, ...sellerCost.issues];
@@ -157,5 +171,9 @@ export function estimateTrendyolParcel(input: TrendyolEstimateInput): EstimateRe
     issues,
     allocation: { activeItems: allocationActiveItems, returnedItems, allItems },
     commissionByItem: commission.commissionByItem,
+    pricedFromOwnTariff: {
+      shipping: shipping.pricedFromOwnTariff,
+      returnShipping: returnShippingFromOwnTariff,
+    },
   };
 }

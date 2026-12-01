@@ -7,12 +7,18 @@
  *
  * Read-only, one query, filtered by organization AND store. Used by the API (the own
  * tariff screen and its writers) and by the order-less engine contexts (products
- * estimate, pricing, campaign scenarios). The order path does not read it in PR-6a.
+ * estimate, pricing, campaign scenarios). An order reads its candidate versions instead
+ * (`loadOwnTariffCandidatesAt`).
  */
 
 import { Decimal } from 'decimal.js';
 
 import type { Prisma } from '@pazarsync/db';
+
+import {
+  ownTariffCandidates,
+  type OwnTariffVersionInput,
+} from '../core/shipping/own-tariff-version';
 
 export interface OwnShippingTariffVersionInfo {
   readonly id: string;
@@ -31,7 +37,7 @@ export interface CurrentOwnShippingTariff {
     readonly desi: number;
     readonly priceNet: Prisma.Decimal;
   }>;
-  /** The same rows keyed by the desi as an integer string, the engine's `ownTariffNet` key. */
+  /** The same rows keyed by the desi as an integer string (an engine candidate's `rowsNet`). */
   readonly rowsNet: ReadonlyMap<string, Decimal>;
 }
 
@@ -69,4 +75,55 @@ export async function loadCurrentOwnShippingTariff(
     rowsNet.set(row.desi.toString(), new Decimal(row.priceNet.toString()));
   }
   return { version, rows, rowsNet };
+}
+
+/**
+ * The own tariff versions an order may be priced from, in the order they are tried
+ * (`ownTariffCandidates`): the version in force at the order's business-day end
+ * (`dayEnd`), then every later version; every version when none is in force at `dayEnd`.
+ * The choice is made here in code by version number, never by SQL ordering on
+ * `effective_from`.
+ *
+ * At most two queries, both filtered by organization AND store: the version history
+ * (headers only), then the rows of the candidate versions alone. Deterministic order:
+ * versions by number, rows by desi.
+ */
+export async function loadOwnTariffCandidatesAt(
+  db: Prisma.TransactionClient,
+  params: { readonly organizationId: string; readonly storeId: string; readonly dayEnd: Date },
+): Promise<OwnTariffVersionInput[]> {
+  const { organizationId, storeId, dayEnd } = params;
+  const history = await db.ownShippingTariffVersion.findMany({
+    where: { organizationId, storeId },
+    orderBy: { version: 'asc' },
+    select: { id: true, version: true, effectiveFrom: true },
+  });
+  const candidates = ownTariffCandidates(history, dayEnd);
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  const rows = await db.ownShippingTariffRow.findMany({
+    where: {
+      organizationId,
+      storeId,
+      versionId: { in: candidates.map((candidate) => candidate.id) },
+    },
+    orderBy: [{ versionId: 'asc' }, { desi: 'asc' }],
+    select: { versionId: true, desi: true, priceNet: true },
+  });
+  const rowsByVersion = new Map<string, Map<string, Decimal>>();
+  for (const row of rows) {
+    let rowsNet = rowsByVersion.get(row.versionId);
+    if (rowsNet === undefined) {
+      rowsNet = new Map<string, Decimal>();
+      rowsByVersion.set(row.versionId, rowsNet);
+    }
+    rowsNet.set(row.desi.toString(), new Decimal(row.priceNet.toString()));
+  }
+
+  return candidates.map((candidate) => ({
+    ...candidate,
+    rowsNet: rowsByVersion.get(candidate.id) ?? new Map<string, Decimal>(),
+  }));
 }

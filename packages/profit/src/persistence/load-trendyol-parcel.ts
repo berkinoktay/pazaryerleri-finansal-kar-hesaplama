@@ -326,9 +326,10 @@ export async function loadTrendyolParcel(
     carrier: orderCarrier,
     at: orderDate,
     orderCarrierOutcome,
-    // PR-6a: an order never reads the store's own tariff versions (none, as before
-    // the table became versioned); PR-6b prices it from its business-day-end version.
-    ownTariff: 'order',
+    // An own-contract leg is priced from the own tariff version in force at the order's
+    // business-day end (the cost and desi decision time), else the first later version
+    // holding its desi.
+    ownTariff: { kind: 'order', dayEnd },
   });
   // Live rules only for the uncaptured items; a captured item carries its own rates.
   const commission = await loadCommissionRules(tx, uncapturedItems);

@@ -194,7 +194,7 @@ export async function loadTrendyolScenarioBases(
     carrier,
     version,
     // An order-less screen prices with the store's current own tariff version.
-    ownTariff: 'current',
+    ownTariff: { kind: 'current' },
   });
   const carrierMaxBaremDurationDays = version?.maxBaremEligibleDeliveryDuration ?? null;
   const commission = await loadCommissionRulesForCategories(tx, {

@@ -1,6 +1,7 @@
 import { type Decimal } from 'decimal.js';
 import { type ShippingTariffSource } from '@pazarsync/db/enums';
 
+import { type OwnTariffVersionInput } from '../../core/shipping/own-tariff-version';
 import { type TrendyolBaremTier } from './barem-tier';
 
 /** The `fastDeliveryType` value that marks a same-day shipment. */
@@ -127,7 +128,10 @@ export interface TrendyolShippingTariff {
   readonly carrier: TrendyolShippingCarrier | null;
   readonly desiTariffNet: ReadonlyMap<string, Decimal>; // key = ceil(desi) as an integer string
   readonly baremBands: readonly TrendyolBaremBand[];
-  readonly ownTariffNet: ReadonlyMap<string, Decimal>;
+  // The store's own tariff versions an OWN_CONTRACT leg may be priced from, in the order
+  // they are tried (`ownTariffCandidates`): for an order, its business-day-end version and
+  // the later ones; for an order-less screen, the current version alone. Empty = no table.
+  readonly ownTariff: { readonly candidates: readonly OwnTariffVersionInput[] };
   // How the order's carrier resolved (null = non-order context: scenario / store default).
   readonly orderCarrierOutcome: TrendyolOrderCarrierOutcome | null;
   // True when a carrier is set but none of its tariff versions is in force at the instant

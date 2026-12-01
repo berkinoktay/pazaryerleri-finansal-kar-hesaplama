@@ -48,6 +48,13 @@ const V1_START = new Date('2000-01-01T00:00:00.000Z');
 /** v2 starts on 1 December 2026 at 00:00 in Istanbul (UTC+3). */
 const V2_START = new Date('2026-11-30T21:00:00.000Z');
 
+/**
+ * The own tariff decision time passed with the order context. These tests read the
+ * carrier tariff only (random organization and store ids own no own tariff version), so
+ * any instant serves.
+ */
+const ORDER_PATH_DAY_END = new Date('2026-06-01T21:00:00.000Z');
+
 /** A micro-export tier set far in the future with a single band that retires both seeded bands. */
 const MICRO_2099_START = new Date('2099-01-01T00:00:00.000Z');
 
@@ -247,7 +254,7 @@ describe('dated shipping tariff and micro-export tier reads', () => {
       source: 'TRENDYOL_CONTRACT',
       carrier,
       at: new Date('2026-06-01T00:00:00Z'),
-      ownTariff: 'order',
+      ownTariff: { kind: 'order', dayEnd: ORDER_PATH_DAY_END },
     });
     expect(inV1.desiTariffNet.get('1')?.toString()).toBe('100');
     expect(inV1.baremBands).toHaveLength(1);
@@ -258,7 +265,7 @@ describe('dated shipping tariff and micro-export tier reads', () => {
       source: 'TRENDYOL_CONTRACT',
       carrier,
       at: new Date('2026-12-15T00:00:00Z'),
-      ownTariff: 'order',
+      ownTariff: { kind: 'order', dayEnd: ORDER_PATH_DAY_END },
     });
     expect(inV2.desiTariffNet.get('1')?.toString()).toBe('120');
     expect(inV2.carrier?.supportsBarem).toBe(false);
@@ -273,7 +280,7 @@ describe('dated shipping tariff and micro-export tier reads', () => {
       source: 'TRENDYOL_CONTRACT',
       carrier: { id: twoTierCarrierId, code: TWO_TIER_CARRIER_CODE },
       at: new Date('2026-09-01T00:00:00Z'),
-      ownTariff: 'order',
+      ownTariff: { kind: 'order', dayEnd: ORDER_PATH_DAY_END },
     });
 
     expect(tariff.carrier?.baremAppliesToReturns).toBe(true);
@@ -295,7 +302,7 @@ describe('dated shipping tariff and micro-export tier reads', () => {
       source: 'TRENDYOL_CONTRACT',
       carrier: { id: carrierId, code: CARRIER_CODE },
       at: new Date('2026-06-01T00:00:00Z'),
-      ownTariff: 'order',
+      ownTariff: { kind: 'order', dayEnd: ORDER_PATH_DAY_END },
     });
     expect(singleTier.carrier?.baremAppliesToReturns).toBe(false);
     expect(singleTier.baremBands.map((band) => band.tier)).toEqual([BaremTier.TABLE_1]);
@@ -308,7 +315,7 @@ describe('dated shipping tariff and micro-export tier reads', () => {
       source: 'TRENDYOL_CONTRACT',
       carrier: { id: carrierId, code: CARRIER_CODE },
       at: new Date('1999-06-01T00:00:00Z'),
-      ownTariff: 'order',
+      ownTariff: { kind: 'order', dayEnd: ORDER_PATH_DAY_END },
     });
 
     expect(tariff.desiTariffNet.size).toBe(0);
@@ -327,7 +334,7 @@ describe('dated shipping tariff and micro-export tier reads', () => {
       source: 'TRENDYOL_CONTRACT',
       carrier: null,
       at: new Date('1999-06-01T00:00:00Z'),
-      ownTariff: 'order',
+      ownTariff: { kind: 'order', dayEnd: ORDER_PATH_DAY_END },
     });
 
     expect(tariff.carrier).toBeNull();

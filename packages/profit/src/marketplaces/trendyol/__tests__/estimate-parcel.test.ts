@@ -5,11 +5,13 @@ import {
   ProfitIssueCode,
   ProfitLineType,
   ProfitStatus,
+  ShippingTariffSource,
 } from '@pazarsync/db/enums';
 import { describe, expect, it } from 'vitest';
 
 import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builders';
 import {
+  makeOwnTariffVersion,
   makeTrendyolAttributes,
   makeTrendyolItemAttributes,
   trendyolReference,
@@ -513,5 +515,107 @@ describe('estimateTrendyolParcel', () => {
       (line) => line.type === ProfitLineType.INTERNATIONAL_SERVICE_FEE,
     );
     expect(intl?.amount.gross.toFixed(2)).toBe('60.00'); // 6% of 1000.00
+  });
+});
+
+describe('estimateTrendyolParcel own tariff legs', () => {
+  function parcelInput(
+    reference: ReturnType<typeof trendyolReference>,
+  ): Parameters<typeof estimateTrendyolParcel>[0] {
+    return {
+      snapshot: makeParcel({
+        items: [makeItem({ orderItemId: 'a', listGross: '200.00', unitDesi: '1', quantity: 2 })],
+      }),
+      attributes: makeTrendyolAttributes({
+        items: [makeTrendyolItemAttributes({ orderItemId: 'a' })],
+      }),
+      reference,
+      costs: [],
+      acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+    };
+  }
+
+  it('says per leg whether the own tariff priced it', () => {
+    const own = estimateTrendyolParcel(
+      parcelInput(
+        trendyolReference({
+          shipping: {
+            source: ShippingTariffSource.OWN_CONTRACT,
+            ownTariff: {
+              candidates: [makeOwnTariffVersion({ version: 1, rows: { '2': '45.00' } })],
+            },
+          },
+        }),
+      ),
+    );
+    // The outbound key '2' is priced; the return key '1' is not in the table.
+    expect(own.pricedFromOwnTariff).toEqual({ shipping: true, returnShipping: false });
+
+    const trendyol = estimateTrendyolParcel(parcelInput(trendyolReference()));
+    expect(trendyol.pricedFromOwnTariff).toEqual({ shipping: false, returnShipping: false });
+  });
+});
+
+describe('estimateTrendyolParcel own tariff pinning', () => {
+  it('keeps a priced order identical when a later version clears or replaces the table', () => {
+    // Review focus 1 at the pure level: two items, a partial return. Version 1 (in force
+    // at the day end) prices every key the order needs, so a later version, cleared or
+    // with other prices and extra rows, moves neither the amounts nor the allocation basis.
+    const pricing = makeOwnTariffVersion({
+      version: 1,
+      rows: { '1': '30.00', '2': '40.00', '3': '55.00' },
+    });
+    const run = (
+      candidates: readonly ReturnType<typeof makeOwnTariffVersion>[],
+    ): ReturnType<typeof estimateTrendyolParcel> =>
+      estimateTrendyolParcel({
+        snapshot: makeParcel({
+          items: [
+            makeItem({ orderItemId: 'a', listGross: '200.00', unitDesi: '1', quantity: 2 }),
+            makeItem({ orderItemId: 'b', listGross: '150.00', unitDesi: '1' }),
+          ],
+        }),
+        attributes: makeTrendyolAttributes({
+          items: [
+            makeTrendyolItemAttributes({ orderItemId: 'a' }),
+            makeTrendyolItemAttributes({ orderItemId: 'b' }),
+          ],
+        }),
+        reference: trendyolReference({
+          shipping: { source: ShippingTariffSource.OWN_CONTRACT, ownTariff: { candidates } },
+        }),
+        costs: [],
+        acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      });
+
+    const alone = run([pricing]);
+    const cleared = run([pricing, makeOwnTariffVersion({ version: 2, rows: {} })]);
+    const replaced = run([
+      pricing,
+      makeOwnTariffVersion({
+        version: 2,
+        rows: { '1': '10.00', '2': '20.00', '3': '25.00', '4': '99.00' },
+      }),
+    ]);
+
+    expect(alone.pricedFromOwnTariff).toEqual({ shipping: true, returnShipping: true });
+    // Outbound key '3' -> 55.00 net -> 66.00 gross; return key '1' -> 30.00 -> 36.00.
+    expect(
+      alone.lines.find((line) => line.type === ProfitLineType.SHIPPING)?.amount.gross.toFixed(2),
+    ).toBe('66.00');
+    expect(
+      alone.lines
+        .find((line) => line.type === ProfitLineType.RETURN_SHIPPING)
+        ?.amount.gross.toFixed(2),
+    ).toBe('36.00');
+    expect(alone.allocation.activeItems.map((item) => item.standaloneAmount?.toFixed(2))).toEqual([
+      '48.00',
+      '36.00',
+    ]);
+    for (const other of [cleared, replaced]) {
+      expect(other.lines).toEqual(alone.lines);
+      expect(other.allocation).toEqual(alone.allocation);
+      expect(other.issues).toEqual(alone.issues);
+    }
   });
 });
