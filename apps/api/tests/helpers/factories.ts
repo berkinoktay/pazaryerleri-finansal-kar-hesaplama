@@ -769,6 +769,50 @@ export async function createTestCarrierWithVersions(
   return carrier.id;
 }
 
+// ─── Seller's own shipping tariff ──────────────────────────────────────
+
+export interface CreateOwnShippingTariffVersionSpec {
+  version: number;
+  title?: string | null;
+  /** Omitted: the database default (the writing transaction's start instant). */
+  effectiveFrom?: Date;
+  rows: readonly { desi: number; priceNet: string }[];
+}
+
+/**
+ * Writes one own shipping tariff version and its rows directly, bypassing the
+ * service's lock and numbering, so a test can set the version number (and, to forge
+ * a cross-tenant row, an organization that does not own the store). The rows copy
+ * the version's organization and store, as the composite foreign key requires.
+ */
+export async function createOwnShippingTariffVersion(
+  organizationId: string,
+  storeId: string,
+  spec: CreateOwnShippingTariffVersionSpec,
+) {
+  const version = await prisma.ownShippingTariffVersion.create({
+    data: {
+      organizationId,
+      storeId,
+      version: spec.version,
+      title: spec.title ?? null,
+      ...(spec.effectiveFrom === undefined ? {} : { effectiveFrom: spec.effectiveFrom }),
+    },
+  });
+  if (spec.rows.length > 0) {
+    await prisma.ownShippingTariffRow.createMany({
+      data: spec.rows.map((row) => ({
+        organizationId: version.organizationId,
+        storeId: version.storeId,
+        versionId: version.id,
+        desi: row.desi,
+        priceNet: row.priceNet,
+      })),
+    });
+  }
+  return version;
+}
+
 // ─── Platform admins ───────────────────────────────────────────────────
 // platform_admins is truncated between tests (tests/helpers/db.ts), so a user
 // granted here is never a later test's admin, even when the auth user is pooled.

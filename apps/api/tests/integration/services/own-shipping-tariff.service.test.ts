@@ -1,0 +1,395 @@
+/**
+ * Integration tests for the seller's own shipping tariff writers (A project PR-6a, T3).
+ *
+ * Every write appends a version: the store row is locked `FOR NO KEY UPDATE`, the
+ * version number is the store's highest + 1 (1 when none), the version and then its
+ * rows are inserted, all in one transaction. Clear is a version with no rows, rename a
+ * version that copies the current rows under the new title; both are no-ops when they
+ * would change nothing.
+ *
+ * Requires: `supabase start` + `pnpm db:test-setup` before running.
+ */
+
+import { randomUUID } from 'node:crypto';
+
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { prisma, Prisma } from '@pazarsync/db';
+
+import { NotFoundError } from '@/lib/errors';
+import {
+  clearOwnTariff,
+  getCurrentOwnTariff,
+  renameOwnTariff,
+  replaceOwnTariff,
+} from '@/services/own-shipping-tariff.service';
+
+import { ensureDbReachable, truncateAll } from '../../helpers/db';
+import {
+  createOrganization,
+  createOwnShippingTariffVersion,
+  createStore,
+} from '../../helpers/factories';
+
+/** A writer that has not committed by then is waiting on the held store row lock. */
+const WRITER_WAIT_MS = 1_000;
+/**
+ * Generous bound for a writer that must NOT wait: a correct writer commits in well
+ * under a second, while one blocked by the held lock would still be waiting when the
+ * bound passes (the lock is released only after the assertion), so a loaded machine
+ * cannot turn a correct run red.
+ */
+const WRITER_SETTLE_MS = 10_000;
+/** The holder transaction's own timeout: well past every wait in the test. */
+const HOLDER_TIMEOUT_MS = 30_000;
+
+interface Scope {
+  readonly organizationId: string;
+  readonly storeId: string;
+}
+
+async function createScope(): Promise<Scope> {
+  const org = await createOrganization();
+  const store = await createStore(org.id);
+  return { organizationId: org.id, storeId: store.id };
+}
+
+function rowsOf(entries: ReadonlyArray<readonly [number, string]>) {
+  return entries.map(([desi, priceNet]) => ({ desi, priceNet: new Prisma.Decimal(priceNet) }));
+}
+
+/** The store's versions, oldest first, with their rows as `desi:price` strings. */
+async function versionsOf(scope: Scope) {
+  const versions = await prisma.ownShippingTariffVersion.findMany({
+    where: { organizationId: scope.organizationId, storeId: scope.storeId },
+    orderBy: { version: 'asc' },
+    include: { rows: { orderBy: { desi: 'asc' } } },
+  });
+  return versions.map((version) => ({
+    version: version.version,
+    title: version.title,
+    createdBy: version.createdBy,
+    rows: version.rows.map((row) => `${row.desi}:${row.priceNet.toString()}`),
+    rowTenants: version.rows.map((row) => `${row.organizationId}/${row.storeId}`),
+  }));
+}
+
+interface HeldStoreLock {
+  readonly release: () => Promise<void>;
+}
+
+/**
+ * Takes `lockClause` on the store row in another transaction and keeps that
+ * transaction open until `release`.
+ */
+async function holdStoreRowLock(
+  scope: Scope,
+  lockClause: 'FOR NO KEY UPDATE' | 'FOR KEY SHARE',
+): Promise<HeldStoreLock> {
+  let signalLocked: () => void = () => undefined;
+  const locked = new Promise<void>((resolve) => {
+    signalLocked = resolve;
+  });
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const holder = prisma.$transaction(
+    async (tx) => {
+      const rows = await tx.$queryRawUnsafe<unknown[]>(
+        `SELECT id FROM stores WHERE id = $1::uuid AND organization_id = $2::uuid ${lockClause}`,
+        scope.storeId,
+        scope.organizationId,
+      );
+      if (rows.length !== 1) {
+        throw new Error('the store to lock was not found');
+      }
+      signalLocked();
+      await released;
+    },
+    { timeout: HOLDER_TIMEOUT_MS },
+  );
+  try {
+    await Promise.race([
+      locked,
+      holder.then(() => {
+        throw new Error('the lock holder ended before it took the row lock');
+      }),
+    ]);
+    return {
+      release: async () => {
+        release();
+        await holder;
+      },
+    };
+  } catch (err) {
+    release();
+    await holder.catch(() => undefined);
+    throw err;
+  }
+}
+
+/** True when `work` settles within `ms`; false when it is still pending then. */
+async function settlesWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([
+      work.then(
+        () => true,
+        () => true,
+      ),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+describe('own shipping tariff writers', () => {
+  beforeAll(ensureDbReachable);
+  beforeEach(truncateAll);
+
+  it('numbers versions 1, 2, 3 and stores each upload as a full copy', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+
+    await replaceOwnTariff(prisma, {
+      ...scope,
+      userId,
+      title: 'First',
+      rows: rowsOf([
+        [1, '30.00'],
+        [2, '40.50'],
+      ]),
+    });
+    await replaceOwnTariff(prisma, {
+      ...scope,
+      userId,
+      title: null,
+      rows: rowsOf([[3, '60.00']]),
+    });
+    const third = await replaceOwnTariff(prisma, {
+      ...scope,
+      userId,
+      title: 'Third',
+      rows: rowsOf([
+        [2, '42.00'],
+        [5, '0.00'],
+      ]),
+    });
+
+    const tenant = `${scope.organizationId}/${scope.storeId}`;
+    expect(await versionsOf(scope)).toEqual([
+      {
+        version: 1,
+        title: 'First',
+        createdBy: userId,
+        rows: ['1:30', '2:40.5'],
+        rowTenants: [tenant, tenant],
+      },
+      { version: 2, title: null, createdBy: userId, rows: ['3:60'], rowTenants: [tenant] },
+      {
+        version: 3,
+        title: 'Third',
+        createdBy: userId,
+        rows: ['2:42', '5:0'],
+        rowTenants: [tenant, tenant],
+      },
+    ]);
+    // The writer returns the new current tariff, the same the reader gives.
+    expect(third.version?.version).toBe(3);
+    expect(third.version?.title).toBe('Third');
+    expect(third.version?.effectiveFrom).toBeInstanceOf(Date);
+    expect(third.rows.map((row) => `${row.desi}:${row.priceNet.toString()}`)).toEqual([
+      '2:42',
+      '5:0',
+    ]);
+    expect([...third.rowsNet].map(([key, net]) => `${key}:${net.toString()}`)).toEqual([
+      '2:42',
+      '5:0',
+    ]);
+    const current = await getCurrentOwnTariff(prisma, scope);
+    expect(current.version?.id).toBe(third.version?.id);
+  });
+
+  it('clear writes an empty version that keeps the title, and is a no-op when already empty', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+    await replaceOwnTariff(prisma, {
+      ...scope,
+      userId,
+      title: 'Kept',
+      rows: rowsOf([[1, '30.00']]),
+    });
+
+    const cleared = await clearOwnTariff(prisma, { ...scope, userId });
+    expect(cleared?.version?.version).toBe(2);
+    expect(cleared?.version?.title).toBe('Kept');
+    expect(cleared?.rows).toEqual([]);
+
+    // Already empty: nothing is written, null tells the caller nothing changed.
+    expect(await clearOwnTariff(prisma, { ...scope, userId })).toBeNull();
+    expect((await versionsOf(scope)).map((version) => [version.version, version.rows])).toEqual([
+      [1, ['1:30']],
+      [2, []],
+    ]);
+  });
+
+  it('clear is a no-op on a store with no version', async () => {
+    const scope = await createScope();
+
+    expect(await clearOwnTariff(prisma, { ...scope, userId: randomUUID() })).toBeNull();
+    expect(await versionsOf(scope)).toEqual([]);
+  });
+
+  it('rename copies the current rows under the new title, and is a no-op on the same title', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+    const renamer = randomUUID();
+    await replaceOwnTariff(prisma, {
+      ...scope,
+      userId,
+      title: 'Old',
+      rows: rowsOf([
+        [1, '30.00'],
+        [4, '55.25'],
+      ]),
+    });
+
+    const renamed = await renameOwnTariff(prisma, { ...scope, userId: renamer, title: 'New' });
+    expect(renamed.version?.version).toBe(2);
+    expect(renamed.version?.title).toBe('New');
+
+    const same = await renameOwnTariff(prisma, { ...scope, userId: renamer, title: 'New' });
+    expect(same.version?.id).toBe(renamed.version?.id);
+
+    const tenant = `${scope.organizationId}/${scope.storeId}`;
+    expect(await versionsOf(scope)).toEqual([
+      {
+        version: 1,
+        title: 'Old',
+        createdBy: userId,
+        rows: ['1:30', '4:55.25'],
+        rowTenants: [tenant, tenant],
+      },
+      {
+        version: 2,
+        title: 'New',
+        createdBy: renamer,
+        rows: ['1:30', '4:55.25'],
+        rowTenants: [tenant, tenant],
+      },
+    ]);
+  });
+
+  it('rename on a store with no version writes an empty version with the title; a null title writes nothing', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+
+    const untitled = await renameOwnTariff(prisma, { ...scope, userId, title: null });
+    expect(untitled.version).toBeNull();
+    expect(await versionsOf(scope)).toEqual([]);
+
+    const titled = await renameOwnTariff(prisma, { ...scope, userId, title: 'Named' });
+    expect(titled.version?.version).toBe(1);
+    expect(titled.version?.title).toBe('Named');
+    expect(titled.rows).toEqual([]);
+    expect((await versionsOf(scope)).map((version) => [version.version, version.rows])).toEqual([
+      [1, []],
+    ]);
+  });
+
+  it('refuses a store of another organization with NotFoundError and writes nothing', async () => {
+    const owner = await createScope();
+    const other = await createOrganization();
+    const foreign = { organizationId: other.id, storeId: owner.storeId };
+    const userId = randomUUID();
+
+    await expect(
+      replaceOwnTariff(prisma, { ...foreign, userId, title: null, rows: rowsOf([[1, '30.00']]) }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(clearOwnTariff(prisma, { ...foreign, userId })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(
+      renameOwnTariff(prisma, { ...foreign, userId, title: 'Taken' }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(await prisma.ownShippingTariffVersion.count()).toBe(0);
+  });
+
+  it('serializes concurrent uploads on the store row: distinct consecutive versions', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+    const held = await holdStoreRowLock(scope, 'FOR NO KEY UPDATE');
+
+    let first: Promise<unknown> = Promise.resolve();
+    let second: Promise<unknown> = Promise.resolve();
+    try {
+      first = replaceOwnTariff(prisma, {
+        ...scope,
+        userId,
+        title: 'A',
+        rows: rowsOf([[1, '10.00']]),
+      });
+      second = replaceOwnTariff(prisma, {
+        ...scope,
+        userId,
+        title: 'B',
+        rows: rowsOf([[1, '20.00']]),
+      });
+      // Both writers wait on the held store row lock before they number a version.
+      expect(await settlesWithin(Promise.race([first, second]), WRITER_WAIT_MS)).toBe(false);
+    } finally {
+      await held.release();
+    }
+    await Promise.all([first, second]);
+
+    const versions = await versionsOf(scope);
+    expect(versions.map((version) => version.version)).toEqual([1, 2]);
+    expect(versions.map((version) => version.title).sort()).toEqual(['A', 'B']);
+  });
+
+  it('does not wait on a key-share lock of the store row (an order insert foreign-key check)', async () => {
+    const scope = await createScope();
+    const held = await holdStoreRowLock(scope, 'FOR KEY SHARE');
+
+    let write: Promise<unknown> = Promise.resolve();
+    try {
+      write = replaceOwnTariff(prisma, {
+        ...scope,
+        userId: randomUUID(),
+        title: null,
+        rows: rowsOf([[1, '10.00']]),
+      });
+      // FOR NO KEY UPDATE does not conflict with FOR KEY SHARE; FOR UPDATE would wait.
+      expect(await settlesWithin(write, WRITER_SETTLE_MS)).toBe(true);
+    } finally {
+      await held.release();
+    }
+    await write;
+    expect((await versionsOf(scope)).map((version) => version.version)).toEqual([1]);
+  });
+
+  it('reads the highest version as current (factory-written versions)', async () => {
+    const scope = await createScope();
+    await createOwnShippingTariffVersion(scope.organizationId, scope.storeId, {
+      version: 1,
+      rows: [{ desi: 1, priceNet: '30.00' }],
+    });
+    await createOwnShippingTariffVersion(scope.organizationId, scope.storeId, {
+      version: 2,
+      title: 'Current',
+      rows: [{ desi: 2, priceNet: '45.50' }],
+    });
+
+    const current = await getCurrentOwnTariff(prisma, scope);
+    expect(current.version?.version).toBe(2);
+    expect(current.version?.title).toBe('Current');
+    expect([...current.rowsNet].map(([key, net]) => `${key}:${net.toString()}`)).toEqual([
+      '2:45.5',
+    ]);
+  });
+});

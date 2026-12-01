@@ -8,8 +8,9 @@
  *
  * Read-only. The TRENDYOL_CONTRACT branch picks its desi and Barem rows from the
  * carrier's tariff version the caller loaded (`loadShippingTariffVersion`) and
- * never queries; only the OWN_CONTRACT branch reads the store's own tariff through
- * `tx`. Never writes. decimal.js.
+ * never queries; only the OWN_CONTRACT branch reads, through `tx`: the store's
+ * current own tariff version (`loadCurrentOwnShippingTariff`, scoped to the
+ * organization and store). Never writes. decimal.js.
  */
 
 import { Decimal } from 'decimal.js';
@@ -17,6 +18,7 @@ import { Decimal } from 'decimal.js';
 import type { Prisma } from '@pazarsync/db';
 import type { BaremTier } from '@pazarsync/db/enums';
 
+import { loadCurrentOwnShippingTariff } from './own-tariff-version';
 import type { ShippingTariffVersionRows } from './tariff-version';
 
 export interface ShippingEstimate {
@@ -45,6 +47,8 @@ export type EstimateOutcome =
   | { ok: false; reason: EstimateUnavailableReason };
 
 export interface ResolveTariffInput {
+  /** The store's organization; scopes the own tariff read with the store id. */
+  organizationId: string;
   storeId: string;
   tariffSource: 'TRENDYOL_CONTRACT' | 'OWN_CONTRACT';
   /**
@@ -80,7 +84,9 @@ function desiTier(desi: Decimal): number {
 
 /**
  * Barem-vs-desi tariff resolution. OWN_CONTRACT: no desi is NO_DESI, otherwise the
- * store's own tariff. Otherwise (TRENDYOL_CONTRACT): no carrier is NO_CARRIER; no
+ * row for the desi in the store's current own tariff version, and no such row (no
+ * version, a cleared table, or a desi only an older version holds) is
+ * OWN_CONTRACT_EMPTY. Otherwise (TRENDYOL_CONTRACT): no carrier is NO_CARRIER; no
  * desi is NO_DESI; no version in force is DESI_OVERFLOW; inside the Barem limits
  * (the version supports Barem, desi <= its maxBaremDesi) a band of the `baremTier`
  * table holding the gross amount is BAREM; otherwise (no band of that table holds
@@ -91,14 +97,25 @@ export async function resolveTariffForDesi(
   tx: Prisma.TransactionClient,
   input: ResolveTariffInput,
 ): Promise<EstimateOutcome> {
-  const { tariffSource, carrier, desi, grossTotalForBarem, baremTier } = input;
+  const { organizationId, storeId, tariffSource, carrier, desi, grossTotalForBarem, baremTier } =
+    input;
 
   if (tariffSource === 'OWN_CONTRACT') {
     if (desi === null) return { ok: false, reason: 'NO_DESI' };
-    // PR-6a T3: reads the row for `desiTier(desi)` from the store's current own
-    // tariff version. Until then no own row is found, exactly what the dropped
-    // unversioned table (never written) gave.
-    return { ok: false, reason: 'OWN_CONTRACT_EMPTY' };
+    const own = await loadCurrentOwnShippingTariff(tx, { organizationId, storeId });
+    const ownDesi = desiTier(desi);
+    const ownRow = own.rows.find((row) => row.desi === ownDesi);
+    if (ownRow === undefined) return { ok: false, reason: 'OWN_CONTRACT_EMPTY' };
+    return {
+      ok: true,
+      estimate: {
+        amount: new Decimal(ownRow.priceNet.toString()),
+        carrierCode: 'OWN',
+        tariffApplied: 'OWN_CONTRACT',
+        sourceTariffId: ownRow.id,
+        baseDesiAtEstimate: desi,
+      },
+    };
   }
 
   if (carrier === null) return { ok: false, reason: 'NO_CARRIER' };

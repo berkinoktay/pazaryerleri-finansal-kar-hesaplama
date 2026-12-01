@@ -188,10 +188,13 @@ export async function loadTrendyolScenarioBases(
       ? null
       : await loadShippingTariffVersion(tx, { carrierId: carrier.id, at: scenarioDate });
   const shipping = await buildShippingTariff(tx, {
+    organizationId,
     storeId,
     source: store.shippingTariffSource,
     carrier,
     version,
+    // An order-less screen prices with the store's current own tariff version.
+    ownTariff: 'current',
   });
   const carrierMaxBaremDurationDays = version?.maxBaremEligibleDeliveryDuration ?? null;
   const commission = await loadCommissionRulesForCategories(tx, {

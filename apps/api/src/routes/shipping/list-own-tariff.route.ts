@@ -5,7 +5,7 @@ import { prisma } from '@pazarsync/db';
 import { createSubApp } from '../../lib/create-hono-app';
 import { requireStoreAccess } from '../../lib/require-store-access';
 import { Common429Response, ProblemDetailsSchema, RateLimitHeaders } from '../../openapi';
-import { listOwnShippingTariff } from '../../services/shipping-config.service';
+import { getCurrentOwnTariff } from '../../services/own-shipping-tariff.service';
 import { OwnShippingTariffRowSchema } from '../../validators/shipping-config.validator';
 
 const app = createSubApp<{ Variables: { userId: string } }>();
@@ -62,11 +62,11 @@ app.openapi(listOwnTariffRoute, async (c) => {
   const { orgId, storeId } = c.req.valid('param');
   await requireStoreAccess(userId, orgId, storeId);
 
-  const rows = await prisma.$transaction((tx) => listOwnShippingTariff(orgId, storeId, tx));
+  const current = await getCurrentOwnTariff(prisma, { organizationId: orgId, storeId });
 
   return c.json(
     {
-      data: rows.map((r) => ({
+      data: current.rows.map((r) => ({
         id: r.id,
         desi: r.desi,
         priceNet: r.priceNet.toString(),

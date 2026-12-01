@@ -319,12 +319,16 @@ export async function loadTrendyolParcel(
       ? { kind: 'not-recognized', providerName: reportedProviderName(order.cargoProviderName) }
       : { kind: 'matched' };
   const shipping = await loadShippingTariff(tx, {
+    organizationId,
     storeId,
     // A captured order keeps the store's tariff source of its capture moment.
     source: order.snapshotShippingTariffSource ?? store.shippingTariffSource,
     carrier: orderCarrier,
     at: orderDate,
     orderCarrierOutcome,
+    // PR-6a: an order never reads the store's own tariff versions (none, as before
+    // the table became versioned); PR-6b prices it from its business-day-end version.
+    ownTariff: 'order',
   });
   // Live rules only for the uncaptured items; a captured item carries its own rates.
   const commission = await loadCommissionRules(tx, uncapturedItems);

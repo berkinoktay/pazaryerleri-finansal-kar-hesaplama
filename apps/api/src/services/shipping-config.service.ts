@@ -3,8 +3,8 @@
  *
  * Per spec §6.2 / §6.5 (docs/superpowers/specs/2026-05-17-shipping-cost-estimation-design.md):
  * read + update the per-store shipping configuration (tariff source + default
- * carrier), list global carriers (read-only, optionally filtered by platform),
- * and list the org-private OWN_CONTRACT tariff rows (V1: always empty).
+ * carrier) and list global carriers (read-only, optionally filtered by platform).
+ * The store's own OWN_CONTRACT tariff lives in `own-shipping-tariff.service.ts`.
  *
  * Tenant isolation: every store-scoped lookup includes `organizationId` in
  * the WHERE clause so a member of org A cannot reach a store owned by org B.
@@ -143,8 +143,10 @@ export async function updateShippingConfig(
       },
       include: { defaultShippingCarrier: { include: tariffVersionInForceInclude(now) } },
     });
-    // A stored order keeps the tariff source captured at intake, so the change
-    // reaches only new orders and the catalog estimate; no stored order is queued.
+    // An order keeps the tariff source copied when it first enters the profit
+    // computation (its profit snapshot), so the change reaches only orders not yet
+    // computed and the order-less screens (products estimate, pricing, campaign
+    // scenarios); no stored order is queued.
     return updated;
   } catch (err) {
     mapPrismaError(err);
@@ -161,18 +163,6 @@ export async function listShippingCarriers(
     orderBy: { sortOrder: 'asc' },
     include: tariffVersionInForceInclude(now),
   });
-}
-
-export async function listOwnShippingTariff(
-  orgId: string,
-  storeId: string,
-  tx: Prisma.TransactionClient,
-): Promise<Array<{ id: string; desi: number; priceNet: Prisma.Decimal }>> {
-  const store = await tx.store.findFirst({ where: { id: storeId, organizationId: orgId } });
-  if (!store) throw new NotFoundError('Store', storeId);
-  // PR-6a T3: replaced by the versioned own tariff service. Until then the list is
-  // empty, exactly what the dropped unversioned table (never written) gave.
-  return [];
 }
 
 /**

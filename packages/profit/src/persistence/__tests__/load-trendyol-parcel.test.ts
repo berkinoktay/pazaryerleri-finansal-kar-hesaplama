@@ -43,6 +43,7 @@ import {
   clearSellerInputHistory,
   COST_FIXTURE_EPOCH,
   createAdditionalStore,
+  createOwnTariffVersion,
   ensureDbReachable,
   MELONTIK,
   melontikCargoInvoiceInput,
@@ -2083,6 +2084,42 @@ describe('loadTrendyolParcel', () => {
     expect(shipping.amount.gross.toFixed(2)).toBe('54.00');
     expect(shipping.inputs.tariffKind).toBe('OWN');
     expect(shipping.inputs.reason).toBeUndefined();
+  });
+
+  it('computes an own-contract order the same before and after an own tariff version is written', async () => {
+    // PR-6a review focus 1: the order path never reads the store's own tariff versions
+    // (PR-6b prices an order from the version in force at its business-day end). The
+    // version below prices the order's own desi key '2' (the outbound key the test
+    // above uses), so a leak into the order path would price the shipment.
+    const parcel = await seedMelontikParcel();
+    await prisma.store.update({
+      where: { id: parcel.storeId },
+      data: { shippingTariffSource: 'OWN_CONTRACT' },
+    });
+    const scope = { organizationId: parcel.organizationId, orderId: parcel.orderId };
+
+    const before = await computeParcelProfit(prisma, scope);
+    expect(before.estimate.issues).toContainEqual(
+      expect.objectContaining({ detail: 'OWN_CONTRACT_EMPTY' }),
+    );
+
+    await createOwnTariffVersion({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      version: 1,
+      rows: [
+        { desi: 1, priceNet: '30.00' },
+        { desi: 2, priceNet: '45.00' },
+        { desi: 3, priceNet: '60.00' },
+      ],
+    });
+
+    const after = await computeParcelProfit(prisma, scope);
+    expect(after.lines).toEqual(before.lines);
+    expect(after.estimate).toEqual(before.estimate);
+    expect(after.bestKnown).toEqual(before.bestKnown);
+    const loaded = await loadTrendyolParcel(prisma, scope);
+    expect(loaded.estimateInput.reference.shipping.ownTariffNet.size).toBe(0);
   });
 
   it('keeps seller-cargo shipping an estimate yet settles the rest on a Trendyol-contract store', async () => {

@@ -17,9 +17,12 @@
  *                           either contract; with no carrier as well, the
  *                           TRENDYOL_CONTRACT path reports NO_CARRIER first
  *   - NO_CARRIER          - TRENDYOL_CONTRACT but no defaultShippingCarrierId
- *   - OWN_CONTRACT_EMPTY  - OWN_CONTRACT but no own_shipping_tariffs rows, once
- *                           with an override desi and once with a synced desi
- *                           of 0
+ *   - OWN_CONTRACT_EMPTY  - OWN_CONTRACT but no own tariff version, once with an
+ *                           override desi and once with a synced desi of 0
+ *   - Own tariff versions - both paths price from the store's current own tariff
+ *                           version (highest number) only: a desi only an older
+ *                           version holds, or a cleared current version, is
+ *                           OWN_CONTRACT_EMPTY
  *   - DESI_OVERFLOW       - desi exceeds the carrier's tariff coverage
  *   - Barem eligibility   - deliveryDuration 0 (ships today) is eligible; a null
  *                           deliveryDuration and one above the carrier window
@@ -52,6 +55,7 @@ import {
 } from '../../src/services/shipping-estimator.sql';
 import { ensureDbReachable, truncateAll } from '../helpers/db';
 import {
+  createOwnShippingTariffVersion,
   createTestCarrierWithVersions,
   type TestCarrierTariffVersionSpec,
 } from '../helpers/factories';
@@ -322,7 +326,7 @@ describe('Equivalence: service fn vs raw SQL CTE', () => {
     expect(row.shipping_carrier_code).toBeNull();
   });
 
-  it('OWN_CONTRACT_EMPTY — OWN_CONTRACT store with no own_shipping_tariffs rows (V1 always)', async () => {
+  it('OWN_CONTRACT_EMPTY - OWN_CONTRACT store with no own tariff version', async () => {
     const fixture = await createVariantFixture({
       barcode: 'eq5',
       shippingTariffSource: 'OWN_CONTRACT',
@@ -356,8 +360,8 @@ describe('Equivalence: service fn vs raw SQL CTE', () => {
   });
 
   // OWN_CONTRACT with a synced desi of 0 and no override: 0 is a real desi, so
-  // ceil(0) = 0 resolves an own_shipping_tariffs lookup that finds nothing (none
-  // seeded) → OWN_CONTRACT_EMPTY, not NO_DESI. Distinct from eq5 (which sets an
+  // ceil(0) = 0 resolves an own tariff lookup that finds nothing (no version here, and
+  // an own tariff row's desi is at least 1) → OWN_CONTRACT_EMPTY, not NO_DESI. Distinct from eq5 (which sets an
   // override desi of 1.0): this pins the synced-0 path. Service and CTE must agree.
   it('OWN_CONTRACT + synced desi 0 → OWN_CONTRACT_EMPTY', async () => {
     const fixture = await createVariantFixture({
@@ -368,6 +372,115 @@ describe('Equivalence: service fn vs raw SQL CTE', () => {
       syncedDimensionalWeight: '0',
       salePrice: '100.00',
     });
+
+    const { fnResult, row } = await runBothPaths(fixture);
+
+    expect(row.shipping_estimate_status).toBe('OWN_CONTRACT_EMPTY');
+    expect(fnResult).toEqual({ ok: false, reason: 'OWN_CONTRACT_EMPTY' });
+    expect(row.shipping_tariff_applied).toBeNull();
+    expect(row.estimated_shipping_net).toBeNull();
+  });
+
+  // The store's own tariff is versioned; the current version is the highest number.
+  // Version 1 prices desi 2 at 40.00 and desi 3 at 60.00, the current version 2
+  // prices desi 2 at 45.50 only. Neither path ever reads version 1.
+  async function ownContractFixtureWithTwoVersions(
+    barcode: string,
+    dimensionalWeightOverride: string,
+  ): Promise<VariantFixture> {
+    const fixture = await createVariantFixture({
+      barcode,
+      shippingTariffSource: 'OWN_CONTRACT',
+      dimensionalWeightOverride,
+    });
+    await createOwnShippingTariffVersion(fixture.orgId, fixture.storeId, {
+      version: 1,
+      rows: [
+        { desi: 2, priceNet: '40.00' },
+        { desi: 3, priceNet: '60.00' },
+      ],
+    });
+    await createOwnShippingTariffVersion(fixture.orgId, fixture.storeId, {
+      version: 2,
+      rows: [{ desi: 2, priceNet: '45.50' }],
+    });
+    return fixture;
+  }
+
+  it('OWN_CONTRACT / OK - both paths price from the current own tariff version, not an older one', async () => {
+    // CEIL(1.5) = 2: version 2 holds 45.50; version 1's 40.00 for the same desi is never read.
+    const fixture = await ownContractFixtureWithTwoVersions('eq-own-ok', '1.5');
+    const currentRow = await prisma.ownShippingTariffRow.findFirst({
+      where: {
+        organizationId: fixture.orgId,
+        storeId: fixture.storeId,
+        desi: 2,
+        priceNet: '45.50',
+      },
+      select: { id: true },
+    });
+
+    const { fnResult, row } = await runBothPaths(fixture);
+
+    expect(row.shipping_estimate_status).toBe('OK');
+    expect(row.shipping_tariff_applied).toBe('OWN_CONTRACT');
+    expect(row.estimated_shipping_net).toBe('45.50');
+    // Both paths report the literal 'OWN', not a carrier code.
+    expect(row.shipping_carrier_code).toBe('OWN');
+    expect(fnResult.ok).toBe(true);
+    if (!fnResult.ok) throw new Error('unreachable: fnResult.ok asserted true above');
+    expect(fnResult.estimate.tariffApplied).toBe('OWN_CONTRACT');
+    expect(fnResult.estimate.carrierCode).toBe(row.shipping_carrier_code);
+    expect(fnResult.estimate.amount.toString()).toBe('45.5');
+    expect(fnResult.estimate.sourceTariffId).toBe(currentRow?.id);
+  });
+
+  it("OWN_CONTRACT / OK - a store that keeps a default carrier still reports 'OWN' on both paths", async () => {
+    const carrier = await getSendeomp();
+    const fixture = await createVariantFixture({
+      barcode: 'eq-own-carrier',
+      shippingTariffSource: 'OWN_CONTRACT',
+      defaultShippingCarrierId: carrier.id,
+      dimensionalWeightOverride: '2',
+    });
+    await createOwnShippingTariffVersion(fixture.orgId, fixture.storeId, {
+      version: 1,
+      rows: [{ desi: 2, priceNet: '45.50' }],
+    });
+
+    const { fnResult, row } = await runBothPaths(fixture);
+
+    expect(row.shipping_estimate_status).toBe('OK');
+    expect(row.shipping_carrier_code).toBe('OWN');
+    expect(fnResult.ok).toBe(true);
+    if (!fnResult.ok) throw new Error('unreachable: fnResult.ok asserted true above');
+    expect(fnResult.estimate.carrierCode).toBe(row.shipping_carrier_code);
+  });
+
+  it('OWN_CONTRACT_EMPTY - a desi only an older own tariff version holds', async () => {
+    // CEIL(3) = 3: only version 1 has desi 3, so the current version cannot price it.
+    const fixture = await ownContractFixtureWithTwoVersions('eq-own-old', '3');
+
+    const { fnResult, row } = await runBothPaths(fixture);
+
+    expect(row.shipping_estimate_status).toBe('OWN_CONTRACT_EMPTY');
+    expect(fnResult).toEqual({ ok: false, reason: 'OWN_CONTRACT_EMPTY' });
+    expect(row.shipping_tariff_applied).toBeNull();
+    expect(row.estimated_shipping_net).toBeNull();
+  });
+
+  it('OWN_CONTRACT_EMPTY - a cleared current own tariff version', async () => {
+    // Version 1 prices desi 2; version 2 is a cleared table (no rows) and is current.
+    const fixture = await createVariantFixture({
+      barcode: 'eq-own-cleared',
+      shippingTariffSource: 'OWN_CONTRACT',
+      dimensionalWeightOverride: '2',
+    });
+    await createOwnShippingTariffVersion(fixture.orgId, fixture.storeId, {
+      version: 1,
+      rows: [{ desi: 2, priceNet: '40.00' }],
+    });
+    await createOwnShippingTariffVersion(fixture.orgId, fixture.storeId, { version: 2, rows: [] });
 
     const { fnResult, row } = await runBothPaths(fixture);
 

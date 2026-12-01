@@ -24,6 +24,11 @@ export {
   loadShippingTariffVersion,
   type ShippingTariffVersionRows,
 } from './shipping/tariff-version';
+export {
+  loadCurrentOwnShippingTariff,
+  type CurrentOwnShippingTariff,
+  type OwnShippingTariffVersionInfo,
+} from './shipping/own-tariff-version';
 export { grossToVat } from './money';
 
 // Profit line core (rebuild, phase 1) -- docs/plans/2026-10-29-profit-engine-design.md

@@ -13,8 +13,9 @@
  * `ShippingEstimate` (NORMAL / BAREM / OWN_CONTRACT). All money via `decimal.js`;
  * the desi and Barem rows and the Barem thresholds come from the default carrier's
  * tariff version in force now (`loadShippingTariffVersion`); a carrier with no
- * version in force is DESI_OVERFLOW. Called from the products-list endpoint via a
- * Prisma transaction client.
+ * version in force is DESI_OVERFLOW. An OWN_CONTRACT store prices from its current
+ * own tariff version, read with the store's own organization id. Called from the
+ * products-list endpoint via a Prisma transaction client.
  */
 
 import { Decimal } from 'decimal.js';
@@ -96,6 +97,7 @@ export async function estimateShippingCostForVariant(
   // estimator is its only caller). grossTotalForBarem = the variant salePrice
   // (products-list display estimate).
   return resolveTariffForDesi(tx, {
+    organizationId: variant.store.organizationId,
     storeId: variant.store.id,
     tariffSource: variant.store.shippingTariffSource,
     carrier: carrier === null ? null : { code: carrier.code, version },

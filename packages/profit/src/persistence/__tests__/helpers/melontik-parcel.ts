@@ -800,6 +800,38 @@ export async function createAdditionalStore(params: {
 }
 
 /**
+ * Writes one own shipping tariff version and its rows directly (the test sets the
+ * version number). The rows copy the version's organization and store, as the
+ * composite foreign key requires.
+ */
+export async function createOwnTariffVersion(params: {
+  readonly organizationId: string;
+  readonly storeId: string;
+  readonly version: number;
+  readonly rows: ReadonlyArray<{ readonly desi: number; readonly priceNet: string }>;
+}): Promise<void> {
+  const version = await prisma.ownShippingTariffVersion.create({
+    data: {
+      organizationId: params.organizationId,
+      storeId: params.storeId,
+      version: params.version,
+    },
+  });
+  if (params.rows.length === 0) {
+    return;
+  }
+  await prisma.ownShippingTariffRow.createMany({
+    data: params.rows.map((row) => ({
+      organizationId: version.organizationId,
+      storeId: version.storeId,
+      versionId: version.id,
+      desi: row.desi,
+      priceNet: row.priceNet,
+    })),
+  });
+}
+
+/**
  * Creates a bare order (no items) in an existing org + store with a given order
  * date. Enough for the queue tests, which read the orders table only: the store-
  * and sweep-scope cases need several orders, dated apart, in one store without the
