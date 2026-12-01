@@ -67,18 +67,37 @@ function problemResponse(error: ApiError): HttpResponse<ProblemDetails> {
   });
 }
 
-/** Seeds one query under each key a tariff write must invalidate. */
+/**
+ * The cached tariff before a write: differs from every answer the write handlers return, so a
+ * cache equal to the answer proves the write put it there.
+ */
+const CACHED_TARIFF = {
+  version: { ...TARIFF.version, version: 1, title: 'Old rates' },
+  vatRate: '20',
+  rows: [{ desi: 1, priceNet: '40', priceGross: '48' }],
+};
+
+/** Seeds the own tariff, the shipping config and one query under each shipping-dependent root. */
 function seedWriteDependents(client: QueryClient): void {
-  client.setQueryData(shippingKeys.ownTariff(STORE_ID), TARIFF);
+  client.setQueryData(shippingKeys.ownTariff(STORE_ID), CACHED_TARIFF);
   client.setQueryData(shippingKeys.config(STORE_ID), {});
   for (const root of SHIPPING_DEPENDENT_QUERY_ROOTS) client.setQueryData([...root], []);
 }
 
-function expectWriteDependentsInvalidated(client: QueryClient): void {
-  expect(client.getQueryState(shippingKeys.ownTariff(STORE_ID))?.isInvalidated).toBe(true);
-  expect(client.getQueryState(shippingKeys.config(STORE_ID))?.isInvalidated).toBe(true);
+/** The write's answer is the cached tariff, written into the cache rather than refetched. */
+function expectTariffCached(client: QueryClient, answer: unknown): void {
+  expect(client.getQueryData(shippingKeys.ownTariff(STORE_ID))).toEqual(answer);
+  expect(client.getQueryState(shippingKeys.ownTariff(STORE_ID))?.isInvalidated).toBe(false);
+}
+
+/** No own tariff write changes the store's shipping config. */
+function expectConfigNotInvalidated(client: QueryClient): void {
+  expect(client.getQueryState(shippingKeys.config(STORE_ID))?.isInvalidated).toBe(false);
+}
+
+function expectDependentRootsInvalidated(client: QueryClient, invalidated: boolean): void {
   for (const root of SHIPPING_DEPENDENT_QUERY_ROOTS) {
-    expect(client.getQueryState([...root])?.isInvalidated, root[0]).toBe(true);
+    expect(client.getQueryState([...root])?.isInvalidated, root[0]).toBe(invalidated);
   }
 }
 
@@ -162,7 +181,7 @@ describe('useImportOwnShippingTariff', () => {
     expect(rawBodies[1]).toContain('name="title"');
   });
 
-  it('invalidates the own tariff, the shipping config and every shipping-dependent root on success', async () => {
+  it('caches the answered tariff, invalidates every shipping-dependent root and leaves the shipping config alone', async () => {
     server.use(http.post(`${TARIFF_URL}/import`, () => HttpResponse.json(TARIFF, { status: 201 })));
     const client = makeQueryClient();
     seedWriteDependents(client);
@@ -173,7 +192,9 @@ describe('useImportOwnShippingTariff', () => {
     result.current.mutate({ file: xlsxFile() });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expectWriteDependentsInvalidated(client);
+    expectTariffCached(client, TARIFF);
+    expectDependentRootsInvalidated(client, true);
+    expectConfigNotInvalidated(client);
   });
 
   it('rejects a 422 as an ApiError carrying the row issues, and leaves the global toast on', async () => {
@@ -206,7 +227,7 @@ describe('useImportOwnShippingTariff', () => {
 });
 
 describe('useClearOwnShippingTariff', () => {
-  it('DELETEs, resolves the new (empty) tariff and invalidates the dependents', async () => {
+  it('DELETEs, resolves and caches the new (empty) tariff and invalidates the dependent roots', async () => {
     const cleared = { ...TARIFF, rows: [] };
     let requests = 0;
     server.use(
@@ -226,7 +247,9 @@ describe('useClearOwnShippingTariff', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(requests).toBe(1);
     expect(result.current.data).toEqual(cleared);
-    expectWriteDependentsInvalidated(client);
+    expectTariffCached(client, cleared);
+    expectDependentRootsInvalidated(client, true);
+    expectConfigNotInvalidated(client);
   });
 
   it('resolves null on a 204 (nothing to clear) as a success', async () => {
@@ -239,6 +262,24 @@ describe('useClearOwnShippingTariff', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toBeNull();
+  });
+
+  it('on a 204 never caches null: it invalidates the cached tariff and the dependent roots', async () => {
+    server.use(http.delete(TARIFF_URL, () => new HttpResponse(null, { status: 204 })));
+    const client = makeQueryClient();
+    seedWriteDependents(client);
+
+    const { result } = renderHook(() => useClearOwnShippingTariff(ORG_ID, STORE_ID), {
+      wrapper: makeWrapper(client),
+    });
+    result.current.mutate();
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    // No body to cache: the cached tariff stays as it was and is marked stale for a refetch.
+    expect(client.getQueryData(shippingKeys.ownTariff(STORE_ID))).toEqual(CACHED_TARIFF);
+    expect(client.getQueryState(shippingKeys.ownTariff(STORE_ID))?.isInvalidated).toBe(true);
+    expectDependentRootsInvalidated(client, true);
+    expectConfigNotInvalidated(client);
   });
 
   it('rejects a 403 problem as an ApiError', async () => {
@@ -257,7 +298,7 @@ describe('useClearOwnShippingTariff', () => {
 });
 
 describe('useRenameOwnShippingTariff', () => {
-  it('PATCHes the title as JSON, resolves the tariff and invalidates the dependents', async () => {
+  it('PATCHes the title as JSON, resolves and caches the tariff, and invalidates nothing else', async () => {
     const bodies: unknown[] = [];
     server.use(
       http.patch(TARIFF_URL, async ({ request }) => {
@@ -276,7 +317,10 @@ describe('useRenameOwnShippingTariff', () => {
 
     expect(bodies).toEqual([{ title: 'Contract rates' }, { title: null }]);
     await waitFor(() => expect(result.current.data).toEqual(TARIFF));
-    expectWriteDependentsInvalidated(client);
+    expectTariffCached(client, TARIFF);
+    // A rename changes no price: nothing that prices shipping goes stale.
+    expectDependentRootsInvalidated(client, false);
+    expectConfigNotInvalidated(client);
   });
 
   it('rejects a 422 title issue as an ApiError', async () => {

@@ -239,7 +239,12 @@ function OwnTariffBody({ isPending, tariff }: OwnTariffBodyProps): React.ReactEl
     <div className="gap-xs flex flex-col">
       {/* One row per desi tier, so up to the API upload bound OWN_SHIPPING_TARIFF_MAX_DESI rows:
           the frame caps its height and, as a flex column, shrinks the table's own scroll area
-          (the sticky header's scroller, both axes) instead of growing the page. */}
+          (the sticky header's scroller, both axes) instead of growing the page.
+          Not virtualized on purpose: the stored table holds only the tiers with a price (an
+          upload skips rows whose price is blank), and a real tariff is usually a few dozen
+          rows. The worst case is OWN_SHIPPING_TARIFF_MAX_DESI rows inside the
+          max-h-table-scroll frame, and the plan allows no new dependency, so
+          @tanstack/react-virtual is not added. */}
       <div className="border-border bg-card max-h-table-scroll flex flex-col overflow-hidden rounded-md border">
         <Table>
           <TableHeader>

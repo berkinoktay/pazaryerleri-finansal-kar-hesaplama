@@ -5,11 +5,13 @@ import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/r
 import { clearOwnShippingTariff } from '../api/clear-own-shipping-tariff.api';
 import type { OwnShippingTariff } from '../types/shipping.types';
 
-import { invalidateAfterOwnTariffWrite } from './invalidate-own-tariff-write';
+import { applyOwnTariffPriceWrite } from './invalidate-own-tariff-write';
 
 /**
  * Mutation hook for clearing the own shipping tariff (a new, empty version). Resolves `null`
- * when the table was already empty and nothing was written. Errors go to the global toast.
+ * when the table was already empty and nothing was written. On success it caches the answered
+ * tariff (refetches it after a `null`) and marks every shipping-dependent query stale. Errors
+ * go to the global toast.
  */
 export function useClearOwnShippingTariff(
   orgId: string,
@@ -18,6 +20,6 @@ export function useClearOwnShippingTariff(
   const queryClient = useQueryClient();
   return useMutation<OwnShippingTariff | null, Error, void>({
     mutationFn: () => clearOwnShippingTariff(orgId, storeId),
-    onSuccess: () => invalidateAfterOwnTariffWrite(queryClient, storeId),
+    onSuccess: (tariff) => applyOwnTariffPriceWrite(queryClient, storeId, tariff),
   });
 }

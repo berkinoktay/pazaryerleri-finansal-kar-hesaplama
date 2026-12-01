@@ -25,7 +25,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ApiError } from '@/lib/api-error';
+import { ApiError, PAYLOAD_TOO_LARGE } from '@/lib/api-error';
 
 import { useImportOwnShippingTariff } from '../hooks/use-import-own-shipping-tariff';
 import { useOwnTariffIssueMessage } from '../hooks/use-own-tariff-issue-message';
@@ -41,8 +41,6 @@ export interface OwnShippingTariffUploadDialogProps {
   currentTitle: string | null;
 }
 
-/** The size refusal's code: globally silent, so the dialog shows it at the file input. */
-const PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE';
 const TITLE_INPUT_ID = 'own-tariff-upload-title';
 
 /**

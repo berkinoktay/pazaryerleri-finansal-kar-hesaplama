@@ -1,6 +1,6 @@
 import { UPLOAD_QUOTA_LIMITS } from '@pazarsync/utils';
 
-import { ApiError, type ProblemDetails } from '@/lib/api-error';
+import { ApiError, PAYLOAD_TOO_LARGE, type ProblemDetails } from '@/lib/api-error';
 
 /** One field issue of a backend `422 VALIDATION_ERROR`. */
 export type ValidationFieldIssue = NonNullable<ProblemDetails['errors']>[number];
@@ -49,12 +49,6 @@ export function hasInvalidCommissionSource(error: unknown): boolean {
     (issue) => issue.field === COMMISSION_SOURCE_FIELD && issue.code === INVALID_COMMISSION_SOURCE,
   );
 }
-
-/**
- * Code of the `413` the API answers when an upload body exceeds its size limit, and of the
- * engine's size refusal on `file`.
- */
-export const PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE';
 
 /** A limit the API sent in an error's meta: a positive finite number. */
 export function isPositiveLimit(value: unknown): value is number {

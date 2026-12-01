@@ -3592,7 +3592,7 @@
         },
         "OWN_CONTRACT_EMPTY": {
           "title": "Awaiting tariff",
-          "reason": "Own contract is selected, but your shipping tariff hasn't been uploaded yet.",
+          "reason": "Your own shipping tariff has no price for this desi.",
           "cta": "Enter your shipping tariff"
         },
         "DESI_OVERFLOW": {

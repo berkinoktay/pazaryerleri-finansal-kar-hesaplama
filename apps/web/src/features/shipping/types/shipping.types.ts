@@ -26,10 +26,6 @@ export type UpdateShippingConfigInput = components['schemas']['UpdateShippingCon
 /** The store's current own shipping tariff (GET body; also the body of every write). */
 export type OwnShippingTariff = components['schemas']['OwnShippingTariff'];
 export type OwnShippingTariffRow = components['schemas']['OwnShippingTariffRow'];
-/** The current version's metadata; the wire value is null when the store never had a tariff. */
-export type OwnShippingTariffVersion = NonNullable<
-  components['schemas']['OwnShippingTariffVersion']
->;
 
 /**
  * One own tariff upload. `title` undefined leaves the `title` form field out, which keeps the

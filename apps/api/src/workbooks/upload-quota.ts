@@ -21,7 +21,7 @@ import {
   STORE_UPLOAD_QUOTA_BYTES,
 } from '../config/workbook-limits';
 import { ImportBusyError, WorkbookConflictError } from '../lib/errors';
-import { postgresSqlState } from '../lib/postgres-sql-state';
+import { LOCK_NOT_AVAILABLE_SQLSTATE, postgresSqlState } from '../lib/postgres-sql-state';
 import type { StoreScope } from './adapter';
 
 /** The parent tables that store an uploaded source file (the list `rls-policies.sql` holds). */
@@ -94,9 +94,6 @@ export const WORKBOOK_QUOTA_LOCK_SEED = 4_202_612;
 export function quotaLockKey(scope: StoreScope): string {
   return scope.storeId;
 }
-
-/** Postgres' SQLSTATE for a lock wait that passed `lock_timeout` (lock_not_available). */
-const LOCK_NOT_AVAILABLE_SQLSTATE = '55P03';
 
 /**
  * Takes the transaction-level advisory lock of the whole store and WAITS for it;

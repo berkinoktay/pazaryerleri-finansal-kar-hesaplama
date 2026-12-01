@@ -5,11 +5,11 @@ import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/r
 import { importOwnShippingTariff } from '../api/import-own-shipping-tariff.api';
 import type { ImportOwnShippingTariffInput, OwnShippingTariff } from '../types/shipping.types';
 
-import { invalidateAfterOwnTariffWrite } from './invalidate-own-tariff-write';
+import { applyOwnTariffPriceWrite } from './invalidate-own-tariff-write';
 
 /**
- * Mutation hook for uploading the own shipping tariff workbook. On success it marks the
- * tariff, the shipping config and every shipping-dependent query stale.
+ * Mutation hook for uploading the own shipping tariff workbook. On success it caches the
+ * answered tariff and marks every shipping-dependent query stale.
  *
  * No `meta.silent`: the upload dialog renders the `422 VALIDATION_ERROR` row issues and the
  * `413` inline, and the global pipeline already leaves both codes alone (`SILENT_CODES`). A
@@ -23,6 +23,6 @@ export function useImportOwnShippingTariff(
   const queryClient = useQueryClient();
   return useMutation<OwnShippingTariff, Error, ImportOwnShippingTariffInput>({
     mutationFn: (input) => importOwnShippingTariff(orgId, storeId, input),
-    onSuccess: () => invalidateAfterOwnTariffWrite(queryClient, storeId),
+    onSuccess: (tariff) => applyOwnTariffPriceWrite(queryClient, storeId, tariff),
   });
 }

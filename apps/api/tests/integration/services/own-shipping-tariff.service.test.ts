@@ -16,7 +16,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma, Prisma } from '@pazarsync/db';
 
-import { NotFoundError } from '@/lib/errors';
+import { ImportBusyError, NotFoundError } from '@/lib/errors';
 import {
   clearOwnTariff,
   getCurrentOwnTariff,
@@ -42,6 +42,11 @@ const WRITER_WAIT_MS = 1_000;
 const WRITER_SETTLE_MS = 10_000;
 /** The holder transaction's own timeout: well past every wait in the test. */
 const HOLDER_TIMEOUT_MS = 30_000;
+/**
+ * A store row lock wait bound short enough that a writer gives up while the holder still
+ * holds the lock.
+ */
+const SHORT_LOCK_TIMEOUT_MS = 300;
 
 interface Scope {
   readonly organizationId: string;
@@ -146,6 +151,14 @@ async function settlesWithin(work: Promise<unknown>, ms: number): Promise<boolea
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** What `work` rejected with, or null when it resolved; never an unhandled rejection. */
+async function rejectionOf(work: Promise<unknown>): Promise<unknown> {
+  return work.then(
+    (): unknown => null,
+    (err: unknown) => err,
+  );
 }
 
 describe('own shipping tariff writers', () => {
@@ -371,6 +384,40 @@ describe('own shipping tariff writers', () => {
     }
     await write;
     expect((await versionsOf(scope)).map((version) => version.version)).toEqual([1]);
+  });
+
+  // Prisma's transaction timeout cancels no running statement, so the wait is bounded on the
+  // server: past lock_timeout every writer answers the retryable IMPORT_BUSY at once, while
+  // the holder still holds the store row lock, and writes nothing.
+  it('answers IMPORT_BUSY past its store row lock wait bound while the holder still holds the lock', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+    const held = await holdStoreRowLock(scope, 'FOR NO KEY UPDATE');
+
+    try {
+      const outcomes = await Promise.all([
+        rejectionOf(
+          replaceOwnTariff(
+            prisma,
+            { ...scope, userId, title: null, rows: rowsOf([[1, '10.00']]) },
+            SHORT_LOCK_TIMEOUT_MS,
+          ),
+        ),
+        rejectionOf(clearOwnTariff(prisma, { ...scope, userId }, SHORT_LOCK_TIMEOUT_MS)),
+        rejectionOf(
+          renameOwnTariff(prisma, { ...scope, userId, title: 'Renamed' }, SHORT_LOCK_TIMEOUT_MS),
+        ),
+      ]);
+
+      // Awaited while the holder still holds the lock: the bound fired, not the release.
+      expect(outcomes).toHaveLength(3);
+      for (const outcome of outcomes) {
+        expect(outcome).toBeInstanceOf(ImportBusyError);
+      }
+    } finally {
+      await held.release();
+    }
+    expect(await versionsOf(scope)).toEqual([]);
   });
 
   it('reads the highest version as current (factory-written versions)', async () => {

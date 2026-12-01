@@ -4,7 +4,9 @@ import {
   type WorkbookUploadFileCode,
 } from '@pazarsync/utils';
 
-import { isPositiveLimit, PAYLOAD_TOO_LARGE } from './upload-error';
+import { PAYLOAD_TOO_LARGE } from '@/lib/api-error';
+
+import { isPositiveLimit } from './upload-error';
 
 /**
  * The sentence group a refused workbook upload is shown with. Several file codes share one

@@ -133,7 +133,8 @@ function RenameForm({
           aria-describedby={titleError !== '' ? `${TITLE_INPUT_ID}-error` : undefined}
           onChange={(event) => {
             setTitle(event.target.value);
-            onResetError();
+            // Only a shown title issue is cleared by typing; any other error stays as it is.
+            if (titleError !== '') onResetError();
           }}
         />
         {titleError !== '' ? (

@@ -9,11 +9,13 @@
  * creation); the reader is `loadCurrentOwnShippingTariff` in `@pazarsync/profit`,
  * shared with the order-less engine contexts.
  *
- * Every writer runs in its own transaction:
+ * Every writer runs in its own transaction (`IMPORT_TX_OPTIONS`, like the workbook imports):
  *   1. lock the store row `FOR NO KEY UPDATE`, filtered by organization and store (no
  *      row: `NotFoundError`). Not `FOR UPDATE`: an order insert takes `FOR KEY SHARE`
  *      on its store for the foreign key check, which `FOR UPDATE` would block;
- *      `FOR NO KEY UPDATE` still serializes two writers of the same store.
+ *      `FOR NO KEY UPDATE` still serializes two writers of the same store. The wait is
+ *      bounded on the server (`lock_timeout`, `STORE_QUOTA_LOCK_TIMEOUT_MS` by default);
+ *      past it the writer answers the retryable 503 IMPORT_BUSY;
  *   2. read the current version under the lock (number, title, rows), so a rename
  *      copies the rows a concurrent upload committed, never the ones it replaced;
  *   3. insert the version numbered current + 1 (1 when none); `effective_from` is
@@ -40,9 +42,16 @@ import {
   loadCurrentOwnShippingTariff,
   type CurrentOwnShippingTariff,
 } from '@pazarsync/profit';
+import { syncLog } from '@pazarsync/sync-core';
 
-import { NotFoundError } from '../lib/errors';
+import {
+  IMPORT_BUSY_RETRY_AFTER_SECONDS,
+  IMPORT_TX_OPTIONS,
+  STORE_QUOTA_LOCK_TIMEOUT_MS,
+} from '../config/workbook-limits';
+import { ImportBusyError, NotFoundError } from '../lib/errors';
 import { mapTransactionError } from '../lib/map-transaction-error';
+import { LOCK_NOT_AVAILABLE_SQLSTATE, postgresSqlState } from '../lib/postgres-sql-state';
 import type { OwnShippingTariffResponse } from '../validators/shipping-config.validator';
 
 export interface OwnTariffScope {
@@ -82,13 +91,34 @@ export async function getCurrentOwnTariff(
 /**
  * Locks the store row `FOR NO KEY UPDATE` for the rest of the transaction, or throws
  * `NotFoundError` when the organization has no such store.
+ *
+ * The wait is bounded on the server, like the workbook import's store quota lock
+ * (`acquireStoreQuotaLock`): `lock_timeout` is `lockTimeoutMs` for the lock statement only
+ * (`set_config(..., true)`, local to the transaction), then back to its default, so the
+ * writes that follow keep their own lock waits. Prisma's transaction timeout could not bound
+ * it: it cancels no statement already running, so a waiter would hold its pooled connection
+ * until the holder ended. A wait past the bound answers the retryable 503 `IMPORT_BUSY`.
  */
-async function lockStoreRow(tx: Prisma.TransactionClient, scope: OwnTariffScope): Promise<void> {
-  const locked = await tx.$queryRaw<unknown[]>`
-    SELECT id FROM stores
-     WHERE id = ${scope.storeId}::uuid
-       AND organization_id = ${scope.organizationId}::uuid
-     FOR NO KEY UPDATE`;
+async function lockStoreRow(
+  tx: Prisma.TransactionClient,
+  scope: OwnTariffScope,
+  lockTimeoutMs: number,
+): Promise<void> {
+  // A unitless lock_timeout is milliseconds.
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${String(lockTimeoutMs)}, true)`;
+  let locked: unknown[];
+  try {
+    locked = await tx.$queryRaw<unknown[]>`
+      SELECT id FROM stores
+       WHERE id = ${scope.storeId}::uuid
+         AND organization_id = ${scope.organizationId}::uuid
+       FOR NO KEY UPDATE`;
+  } catch (err) {
+    if (postgresSqlState(err) !== LOCK_NOT_AVAILABLE_SQLSTATE) throw err;
+    syncLog.warn('own-shipping-tariff.store-lock-timeout', { lockTimeoutMs });
+    throw new ImportBusyError(IMPORT_BUSY_RETRY_AFTER_SECONDS);
+  }
+  await tx.$executeRaw`SET LOCAL lock_timeout TO DEFAULT`;
   if (locked.length === 0) {
     throw new NotFoundError('Store', scope.storeId);
   }
@@ -129,21 +159,24 @@ async function appendVersion(
 }
 
 /**
- * Runs `work` in one transaction after locking the store row and reading the current
- * tariff under the lock. A failure goes through `mapTransactionError`: a transaction or
- * pool timeout is a 503 IMPORT_BUSY, other Prisma errors are mapped to domain errors.
+ * Runs `work` in one transaction (`IMPORT_TX_OPTIONS`) after locking the store row (a wait
+ * bounded by `lockTimeoutMs`) and reading the current tariff under the lock. A failure goes
+ * through `mapTransactionError`: a transaction or pool timeout is a 503 IMPORT_BUSY, other
+ * Prisma errors are mapped to domain errors, and a domain error (the lock wait's
+ * `ImportBusyError`, a `NotFoundError`) passes through untouched.
  */
 async function withLockedCurrent<T>(
   db: PrismaClient,
   scope: OwnTariffScope,
+  lockTimeoutMs: number,
   work: (tx: Prisma.TransactionClient, current: CurrentOwnShippingTariff) => Promise<T>,
 ): Promise<T> {
   try {
     return await db.$transaction(async (tx) => {
-      await lockStoreRow(tx, scope);
+      await lockStoreRow(tx, scope, lockTimeoutMs);
       const current = await loadCurrentOwnShippingTariff(tx, scope);
       return work(tx, current);
-    });
+    }, IMPORT_TX_OPTIONS);
   } catch (err) {
     mapTransactionError(err);
   }
@@ -152,7 +185,7 @@ async function withLockedCurrent<T>(
 /**
  * Replaces the store's own tariff: a new version holding exactly `rows` under `title`
  * (`KEEP_CURRENT_TITLE`: the current version's title, null when there is none).
- * Returns the new current tariff.
+ * Returns the new current tariff. `lockTimeoutMs` bounds the store row lock wait.
  */
 export async function replaceOwnTariff(
   db: PrismaClient,
@@ -161,9 +194,10 @@ export async function replaceOwnTariff(
     readonly title: OwnTariffReplaceTitle;
     readonly rows: ReadonlyArray<OwnTariffRowInput>;
   },
+  lockTimeoutMs: number = STORE_QUOTA_LOCK_TIMEOUT_MS,
 ): Promise<CurrentOwnShippingTariff> {
   const scope = { organizationId: input.organizationId, storeId: input.storeId };
-  return withLockedCurrent(db, scope, (tx, current) =>
+  return withLockedCurrent(db, scope, lockTimeoutMs, (tx, current) =>
     appendVersion(tx, scope, current, {
       title: input.title === KEEP_CURRENT_TITLE ? (current.version?.title ?? null) : input.title,
       rows: input.rows,
@@ -175,14 +209,16 @@ export async function replaceOwnTariff(
 /**
  * Clears the store's own tariff: a new version with no rows that keeps the current
  * title. Returns the new current tariff, or null (nothing written) when the store has
- * no version or its current version is already empty.
+ * no version or its current version is already empty. `lockTimeoutMs` bounds the store
+ * row lock wait.
  */
 export async function clearOwnTariff(
   db: PrismaClient,
   input: OwnTariffScope & { readonly userId: string },
+  lockTimeoutMs: number = STORE_QUOTA_LOCK_TIMEOUT_MS,
 ): Promise<CurrentOwnShippingTariff | null> {
   const scope = { organizationId: input.organizationId, storeId: input.storeId };
-  return withLockedCurrent(db, scope, async (tx, current) => {
+  return withLockedCurrent(db, scope, lockTimeoutMs, async (tx, current) => {
     if (current.version === null || current.rows.length === 0) {
       return null;
     }
@@ -198,14 +234,15 @@ export async function clearOwnTariff(
  * Renames the store's own tariff: a new version copying the current rows under
  * `title`; with no version yet, an empty version carrying the title. Writes nothing
  * when the title is the current one (with no version, when it is null). Returns the
- * current tariff after the call.
+ * current tariff after the call. `lockTimeoutMs` bounds the store row lock wait.
  */
 export async function renameOwnTariff(
   db: PrismaClient,
   input: OwnTariffScope & { readonly userId: string; readonly title: string | null },
+  lockTimeoutMs: number = STORE_QUOTA_LOCK_TIMEOUT_MS,
 ): Promise<CurrentOwnShippingTariff> {
   const scope = { organizationId: input.organizationId, storeId: input.storeId };
-  return withLockedCurrent(db, scope, async (tx, current) => {
+  return withLockedCurrent(db, scope, lockTimeoutMs, async (tx, current) => {
     const currentTitle = current.version?.title ?? null;
     if (input.title === currentTitle) {
       return current;

@@ -3653,7 +3653,7 @@
         },
         "OWN_CONTRACT_EMPTY": {
           "title": "Tarife bekleniyor",
-          "reason": "Kendi anlaşmanız seçili, fakat kargo tarifeniz henüz yüklenmedi.",
+          "reason": "Kendi kargo tarifende bu desinin fiyatı yok.",
           "cta": "Kargo tarifeni gir"
         },
         "DESI_OVERFLOW": {
