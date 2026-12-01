@@ -781,20 +781,20 @@ model Order {
   // ─── Order profit snapshot (inputs frozen at intake) ─────────────────
   // Written when the order first enters the profit computation
   // (captureOrderProfitSnapshot, packages/profit): the carrier recognised from the
-  // order's cargo name, the cargo name used for that match and the store's shipping
-  // tariff source. Afterwards the order is priced with these values, not the live
-  // ones, so later carrier-mapping or store-setting edits only reach new orders.
-  // The only event that changes them: the order's own cargoProviderName differs
-  // from snapshotCargoProviderName (the carrier is recognised again), or the carrier
-  // is still null and the name is now recognised (gap fill). The tariff source never
-  // changes once written. Dated shared values (tariff versions, fee definitions,
-  // micro-export tiers) are not copied; they keep being read by the order date.
+  // order's cargo name and the cargo name used for that match. Afterwards the order is
+  // priced with these values, not the live ones, so later carrier-mapping edits only
+  // reach new orders. The only event that changes them: the order's own
+  // cargoProviderName differs from snapshotCargoProviderName (the carrier is
+  // recognised again), or the carrier is still null and the name is now recognised
+  // (gap fill). The shipping tariff source is not captured: the order's own
+  // usesSellerCargoAgreement flag decides it (PR-6b), never the store setting. Dated
+  // shared values (tariff versions, fee definitions, micro-export tiers) are not
+  // copied; they keep being read by the order date.
   // profitSnapshotAt marks the first capture; null = not captured yet. It never
   // changes afterwards: a carrier re-recognition or gap fill does not move it.
-  snapshotCarrierId            String?               @map("snapshot_carrier_id") @db.Uuid
-  snapshotCargoProviderName    String?               @map("snapshot_cargo_provider_name")
-  snapshotShippingTariffSource ShippingTariffSource? @map("snapshot_shipping_tariff_source")
-  profitSnapshotAt             DateTime?             @map("profit_snapshot_at")
+  snapshotCarrierId         String?   @map("snapshot_carrier_id") @db.Uuid
+  snapshotCargoProviderName String?   @map("snapshot_cargo_provider_name")
+  profitSnapshotAt          DateTime? @map("profit_snapshot_at")
 
   // ─── Profit exclusion (design 2026-10-29 profit-engine §8.3) ─────────
   // Stamped automatically when an order's cost misses its business day (owner
@@ -1358,8 +1358,9 @@ model ShippingBaremTariff {
 }
 
 // ─── Seller's own shipping tariff (versioned) ──────────────────────────
-// A store's own desi -> VAT-excluded price table, kept for a store whose shipping
-// tariff source is OWN_CONTRACT. Every change (upload, clear, rename) writes a new
+// A store's own desi -> VAT-excluded price table. It prices every order shipped under
+// the seller's own cargo agreement (the order's flag, plan PR-6b) and, on a store whose
+// tariff source is OWN_CONTRACT, the order-less screens. Every change (upload, clear, rename) writes a new
 // version with a full copy of its rows; nothing is updated in place, so both
 // tables are append-only (created_at only) and go only by cascade when the store
 // is deleted. The current version is the store's highest `version`. Versions let

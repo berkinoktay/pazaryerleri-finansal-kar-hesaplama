@@ -1488,7 +1488,6 @@ describe('upsertOrderWithSnapshot — standalone (direct call)', () => {
       where: { storeId: store.id, platformOrderId: 'capture-1' },
     });
     expect(order.profitSnapshotAt).not.toBeNull();
-    expect(order.snapshotShippingTariffSource).not.toBeNull();
     // Captured before the drain: the recompute request is still queued.
     expect(await prisma.profitRecomputeRequest.count({ where: { orderId: order.id } })).toBe(1);
 

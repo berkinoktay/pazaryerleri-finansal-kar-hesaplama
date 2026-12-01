@@ -34,7 +34,6 @@ import {
   ProfitLineType,
   ProfitStatementView,
   ProfitStatus,
-  ShippingTariffSource,
 } from '@pazarsync/db/enums';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -487,13 +486,8 @@ const LIVE_INPUT_CHANGES = {
       data: { brandId: TEST_OTHER_BRAND_ID },
     });
   },
-  // Seller setting: the store moves to its own shipping contract.
-  storeTariffSource: async (parcel) => {
-    await prisma.store.update({
-      where: { id: parcel.storeId },
-      data: { shippingTariffSource: ShippingTariffSource.OWN_CONTRACT },
-    });
-  },
+  // The store's shipping tariff source is no live input of an order (PR-6b D1: the
+  // order's own seller-agreement flag decides it), so it moves no order and is not here.
   // Carrier mapping: the order's cargo name is no longer on the carrier's list.
   carrierMapping: async () => {
     await upsertSnapshotCarrier([]);

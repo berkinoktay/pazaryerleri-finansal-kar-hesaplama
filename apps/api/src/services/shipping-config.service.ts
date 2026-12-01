@@ -143,10 +143,9 @@ export async function updateShippingConfig(
       },
       include: { defaultShippingCarrier: { include: tariffVersionInForceInclude(now) } },
     });
-    // An order keeps the tariff source copied when it first enters the profit
-    // computation (its profit snapshot), so the change reaches only orders not yet
-    // computed and the order-less screens (products estimate, pricing, campaign
-    // scenarios); no stored order is queued.
+    // The store setting decides only the order-less screens (products estimate,
+    // pricing, campaign scenarios). An order's shipping source is its own seller cargo
+    // agreement flag (plan PR-6b), so no order is affected and none is queued.
     return updated;
   } catch (err) {
     mapPrismaError(err);

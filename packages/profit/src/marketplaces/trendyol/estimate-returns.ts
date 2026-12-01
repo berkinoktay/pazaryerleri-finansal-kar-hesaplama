@@ -406,6 +406,8 @@ function buildReturnShippingLine(params: {
     // A seller-cargo-agreement order is exempt (design 6.13): until the seller's own tariff
     // prices it (PR-6) it keeps a zero line recording why, and no issue. With the return
     // shipping VAT unknown (see below) even the zero line is left out.
+    // PR-6b T5: unreachable for an order since T3 (a flagged order is OWN_CONTRACT and
+    // never enters this TRENDYOL_CONTRACT branch); T5 removes the exemption.
     if (vatRatePct === null) {
       return { line: null, issue: null, ownTariff: null };
     }

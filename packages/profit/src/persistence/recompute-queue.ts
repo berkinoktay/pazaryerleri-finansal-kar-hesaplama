@@ -5,7 +5,6 @@ import {
   ProfitIssueCode,
   ProfitRecomputeReason,
   ProfitStatementView,
-  ShippingTariffSource,
 } from '@pazarsync/db/enums';
 
 import { PROFIT_ENGINE_VERSION } from '../core/engine-version';
@@ -299,17 +298,17 @@ export function enqueueStaleProfitStatements(
 
 /**
  * An order whose capture holds a cargo name no carrier was recognised from, and whose
- * shipping is priced from that carrier (alias `c`): captured on the Trendyol-contract
- * tariff source (an own-contract capture is priced from the store's own desi tariff and
- * never consults the carrier or Barem), no carrier, not shipped under the seller's own
- * cargo agreement (that order is exempt from the carrier rule), not excluded from profit
- * and not cancelled. Only Trendyol stores: the carriers are Trendyol's and only a
- * Trendyol order is captured. An order that already has a queue row is left to that
- * row: re-enqueuing it would reset a failing request's backoff on every sweep (and an
- * order queued after this read is kept by `enqueueGapFillOrders`).
+ * shipping is priced from that carrier (alias `c`): captured, no carrier, not shipped
+ * under the seller's own cargo agreement (PR-6b D1/D9: the order's own flag decides its
+ * tariff source, so such an order is priced from the store's own tariff and never
+ * consults the carrier; every other order is priced from the Trendyol tariff, whatever
+ * the store setting), not excluded from profit and not cancelled. Only Trendyol stores:
+ * the carriers are Trendyol's and only a Trendyol order is captured. An order that
+ * already has a queue row is left to that row: re-enqueuing it would reset a failing
+ * request's backoff on every sweep (and an order queued after this read is kept by
+ * `enqueueGapFillOrders`).
  */
 const CARRIER_GAP_ORDER = Prisma.sql`c.profit_snapshot_at IS NOT NULL
-  AND c.snapshot_shipping_tariff_source = ${ShippingTariffSource.TRENDYOL_CONTRACT}::"ShippingTariffSource"
   AND c.snapshot_carrier_id IS NULL
   AND c.uses_seller_cargo_agreement = false
   AND c.profit_excluded_at IS NULL

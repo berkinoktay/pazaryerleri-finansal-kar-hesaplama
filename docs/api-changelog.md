@@ -26,6 +26,12 @@ section "Versioning" for details.
 
 ### Changed
 
+- **The store's shipping tariff source no longer decides an order**
+  (`PATCH /v1/organizations/{orgId}/stores/{storeId}/shipping-config`, description only). An
+  order's shipping is priced by its own seller cargo agreement flag (Trendyol `whoPays`): a
+  seller-agreement order from the store's own shipping tariff, every other order from the
+  Trendyol tariff. The store setting now decides only the screens without an order (products,
+  pricing, campaign scenarios). No request or response shape changes.
 - **The own shipping tariff is versioned and answers its current version**
   (`GET /v1/organizations/{orgId}/stores/{storeId}/own-shipping-tariff`). The response is now the
   new `OwnShippingTariff` component schema instead of `{ data: OwnShippingTariffRow[] }`:

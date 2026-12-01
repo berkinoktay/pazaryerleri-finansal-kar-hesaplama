@@ -1,6 +1,12 @@
 import { Decimal } from 'decimal.js';
 import type { Prisma } from '@pazarsync/db';
-import { FinanceRecordFamily, OrderStatus, Platform, ProfitIssueCode } from '@pazarsync/db/enums';
+import {
+  FinanceRecordFamily,
+  OrderStatus,
+  Platform,
+  ProfitIssueCode,
+  ShippingTariffSource,
+} from '@pazarsync/db/enums';
 import { CLAIM_ITEM_STATUS_ACCEPTED } from '@pazarsync/marketplace';
 import {
   getBusinessDate,
@@ -180,14 +186,15 @@ export async function loadActiveTrendyolCarriers(
  * `UnsupportedPlatformError` when the store is not a Trendyol store.
  *
  * Order profit snapshot (plan PR-2, decision 5): a captured order reads its carrier
- * and shipping tariff source from its capture, and a captured item reads its desi,
- * digital flag, category, brand, synced rate, category rule rates and pinned cost
- * versions from its capture, whatever its variant is today. An uncaptured order or
- * item reads the live values, except its seller inputs: an uncaptured item's cost
- * links and desi are the ones in force at the end of the order's business day
- * (`loadSellerInputsAt`, same-day edit window plan PR-1), the state a capture would
- * take. Writes nothing: an uncaptured order stays live here until a recompute
- * captures it. The query count does not depend on the item count.
+ * from its capture, and a captured item reads its desi, digital flag, category, brand,
+ * synced rate, category rule rates and pinned cost versions from its capture, whatever
+ * its variant is today. An uncaptured order or item reads the live values, except its
+ * seller inputs: an uncaptured item's cost links and desi are the ones in force at the
+ * end of the order's business day (`loadSellerInputsAt`, same-day edit window plan
+ * PR-1), the state a capture would take. The shipping tariff source is never captured:
+ * the order's own seller-agreement flag decides it (PR-6b D1). Writes nothing: an
+ * uncaptured order stays live here until a recompute captures it. The query count does
+ * not depend on the item count.
  */
 export async function loadTrendyolParcel(
   tx: Prisma.TransactionClient,
@@ -311,8 +318,9 @@ export async function loadTrendyolParcel(
   });
   // The order's own carrier (the one Trendyol assigned, named by cargoProviderName)
   // drives the shipping estimate; the store default is never used on an order. When the
-  // name is not recognized the carrier is null and the estimate records why. A captured
-  // order uses the carrier recognized at its capture.
+  // name is not recognized the carrier is null and a Trendyol-contract estimate records
+  // why (an own-contract order is priced without it). A captured order uses the carrier
+  // recognized at its capture.
   const orderCarrier = await loadOrderCarrier(tx, order);
   const orderCarrierOutcome: TrendyolOrderCarrierOutcome =
     orderCarrier === null
@@ -321,8 +329,14 @@ export async function loadTrendyolParcel(
   const shipping = await loadShippingTariff(tx, {
     organizationId,
     storeId,
-    // A captured order keeps the store's tariff source of its capture moment.
-    source: order.snapshotShippingTariffSource ?? store.shippingTariffSource,
+    // The order's own Trendyol flag decides its tariff source (PR-6b D1), never the store
+    // setting: an order the seller ships under their own cargo agreement (Alternative
+    // Delivery included) is priced from the seller's own tariff and never consults the
+    // carrier; every other order from the Trendyol tariff with its carrier and Barem. The
+    // store setting decides only order-less screens (scenario, products).
+    source: order.usesSellerCargoAgreement
+      ? ShippingTariffSource.OWN_CONTRACT
+      : ShippingTariffSource.TRENDYOL_CONTRACT,
     carrier: orderCarrier,
     at: orderDate,
     orderCarrierOutcome,

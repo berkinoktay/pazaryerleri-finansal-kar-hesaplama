@@ -1439,29 +1439,33 @@ describe('gap-fill sweeps', () => {
     expect(await enqueueReferenceDataGapRecomputes(prisma, { limit: 10 })).toBe(0);
   });
 
-  it('does not take an own-contract capture whose cargo name a carrier now claims', async () => {
+  it('takes an unflagged order of an own-contract store whose cargo name a carrier now claims', async () => {
+    // PR-6b D1/D9: the store setting no longer decides an order. An order shipped under
+    // Trendyol's agreement is priced from the Trendyol tariff even on an own-contract
+    // store, so it waits on its carrier like any other and the sweep takes it.
     const trendyolContract = await seedParcelWithCargoName({ cargoProviderName: NEW_CARGO_NAME });
-    const ownContract = await seedParcelWithCargoName({ cargoProviderName: NEW_CARGO_NAME });
+    const ownContractStore = await seedParcelWithCargoName({ cargoProviderName: NEW_CARGO_NAME });
     await prisma.store.update({
-      where: { id: ownContract.storeId },
+      where: { id: ownContractStore.storeId },
       data: { shippingTariffSource: ShippingTariffSource.OWN_CONTRACT },
     });
-    await computeParcels([trendyolContract, ownContract]);
+    await computeParcels([trendyolContract, ownContractStore]);
 
     const captured = await prisma.order.findUniqueOrThrow({
-      where: { id: ownContract.orderId },
-      select: { snapshotShippingTariffSource: true, snapshotCarrierId: true },
+      where: { id: ownContractStore.orderId },
+      select: { snapshotCarrierId: true, profitSnapshotAt: true },
     });
-    expect(captured).toEqual({
-      snapshotShippingTariffSource: ShippingTariffSource.OWN_CONTRACT,
-      snapshotCarrierId: null,
-    });
+    expect(captured.snapshotCarrierId).toBeNull();
+    expect(captured.profitSnapshotAt).not.toBeNull();
+    expect(await bestKnownIssueCodes(ownContractStore.orderId)).toContain(
+      ProfitIssueCode.CARRIER_NOT_RECOGNIZED,
+    );
 
-    // Only the Trendyol-contract capture is taken: an own-contract order is priced from
-    // the store's own tariff and never consults the carrier.
     await upsertGapFillCarrier([NEW_CARGO_NAME]);
-    expect(await enqueueCarrierGapRecomputes(prisma, { limit: 10 })).toBe(1);
-    expect(await queueRows()).toEqual([expectedGapRow(trendyolContract)]);
+    expect(await enqueueCarrierGapRecomputes(prisma, { limit: 10 })).toBe(2);
+    expect(await queueRows()).toEqual(
+      [expectedGapRow(trendyolContract), expectedGapRow(ownContractStore)].sort(byOrderId),
+    );
   });
 
   it('does not take a waiting order of a store whose platform is not Trendyol', async () => {

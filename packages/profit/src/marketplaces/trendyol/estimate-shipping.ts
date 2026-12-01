@@ -454,6 +454,9 @@ function estimateParcelShippingLeg(params: {
   // it stays an estimate (owner decision 2026-11-10). It rides along every outcome below,
   // after that outcome's own issue; an own-contract store is already priced from the
   // seller's own tariff and needs no warning.
+  // PR-6b T5: unreachable for an order since T3 (the loader sends a flagged order to
+  // OWN_CONTRACT, and a scenario is never flagged); kept until T5 retires
+  // SELLER_CARGO_AGREEMENT_ESTIMATE.
   const sellerCargoIssues: readonly ProfitIssue[] =
     tariff.source === ShippingTariffSource.TRENDYOL_CONTRACT && attributes.usesSellerCargoAgreement
       ? [
@@ -499,6 +502,8 @@ function estimateParcelShippingLeg(params: {
     // (PR-6) it keeps a zero SHIPPING line recording why, with only the non-blocking
     // seller-cargo warning and never CARRIER_NOT_RECOGNIZED. With the shipping VAT unknown
     // (see below) even the zero line is left out.
+    // PR-6b T5: unreachable for an order since T3 (a flagged order is OWN_CONTRACT and
+    // never enters this TRENDYOL_CONTRACT branch); T5 removes the exemption.
     if (shippingVatRatePct === null) {
       return { line: null, issues: sellerCargoIssues, outboundBaremTier: null, ownTariff: null };
     }
@@ -570,6 +575,8 @@ function estimateParcelShippingLeg(params: {
   // A seller-cargo-agreement order goes out under the seller's own carrier contract, not
   // Trendyol's Barem, so its return is never priced at Barem: the return reads no outbound
   // table. The forward estimate itself (and its recorded table) is unchanged.
+  // PR-6b T5: redundant for an order since T3 (a flagged order is priced OWN, whose priced
+  // Barem table is already null); T5 drops the flag check.
   const outboundBaremTier = attributes.usesSellerCargoAgreement ? null : pricedBaremTier;
   const ownTariff = ownTariffPriceOf(resolved);
   const gross = resolved.gross;
