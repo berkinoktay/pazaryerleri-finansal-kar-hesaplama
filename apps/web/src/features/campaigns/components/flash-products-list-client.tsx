@@ -19,7 +19,7 @@ import { useResolvedCampaignAccess } from '../hooks/use-resolved-campaign-access
 import { useUnknownPriceWarning } from '../hooks/use-unknown-price-warning';
 import { UPLOAD_GATES } from '../lib/campaign-access';
 import { CampaignAccessProvider } from '../lib/campaign-access-context';
-import { downloadBlob } from '../lib/download-blob';
+import { downloadBlob } from '@/lib/download-blob';
 import { WORKBOOK_VERTICALS } from '../lib/workbook-verticals';
 import { FlashProductsListView } from './flash-products-list-view';
 import { WorkbookUploadDialog } from './workbook-upload-dialog';

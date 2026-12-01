@@ -33,7 +33,7 @@ import {
 } from '../lib/advantage-bulk-actions';
 import { summarizeAdvantageSelection } from '../lib/advantage-tariff-summary';
 import { CampaignAccessProvider } from '../lib/campaign-access-context';
-import { downloadBlob } from '../lib/download-blob';
+import { downloadBlob } from '@/lib/download-blob';
 import { seedAdvantageSelection } from '../lib/seed-advantage-selection';
 import { TariffScopeProvider } from '../lib/tariff-scope';
 import type { ExportPreviewFile } from '../lib/export-preview';

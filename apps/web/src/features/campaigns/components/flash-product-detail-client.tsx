@@ -37,7 +37,7 @@ import {
 } from '../lib/flash-bulk-actions';
 import { summarizeFlashSelection } from '../lib/flash-product-summary';
 import { CampaignAccessProvider } from '../lib/campaign-access-context';
-import { downloadBlob } from '../lib/download-blob';
+import { downloadBlob } from '@/lib/download-blob';
 import { seedFlashSelection } from '../lib/seed-flash-selection';
 import { TariffScopeProvider } from '../lib/tariff-scope';
 import type { ExportPreviewFile } from '../lib/export-preview';

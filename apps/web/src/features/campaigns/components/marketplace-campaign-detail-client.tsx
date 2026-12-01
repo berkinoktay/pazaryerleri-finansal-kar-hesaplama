@@ -28,7 +28,7 @@ import {
   type MarketplaceCampaignRow,
 } from '../lib/adapt-marketplace-campaign';
 import { CampaignAccessProvider } from '../lib/campaign-access-context';
-import { downloadBlob } from '../lib/download-blob';
+import { downloadBlob } from '@/lib/download-blob';
 import {
   applyCustomPrice,
   applyTargetMarginSuggestions,

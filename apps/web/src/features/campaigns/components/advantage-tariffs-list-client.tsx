@@ -18,7 +18,7 @@ import { usePrefilledWarning } from '../hooks/use-prefilled-warning';
 import { useResolvedCampaignAccess } from '../hooks/use-resolved-campaign-access';
 import { UPLOAD_GATES } from '../lib/campaign-access';
 import { CampaignAccessProvider } from '../lib/campaign-access-context';
-import { downloadBlob } from '../lib/download-blob';
+import { downloadBlob } from '@/lib/download-blob';
 import { WORKBOOK_VERTICALS } from '../lib/workbook-verticals';
 import { AdvantageTariffsListView } from './advantage-tariffs-list-view';
 import { WorkbookUploadDialog } from './workbook-upload-dialog';

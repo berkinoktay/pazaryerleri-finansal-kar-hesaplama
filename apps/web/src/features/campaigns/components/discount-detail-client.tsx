@@ -30,7 +30,7 @@ import {
   profitableSelections,
   type DiscountFilterState,
 } from '../lib/discount-selection';
-import { downloadBlob } from '../lib/download-blob';
+import { downloadBlob } from '@/lib/download-blob';
 import { CampaignReadOnlyNotice } from './campaign-read-only-notice';
 import { DiscountBreakdown } from './discount-breakdown';
 import { DiscountConfigCard } from './discount-config-card';
