@@ -5,7 +5,6 @@ import {
   ProfitLineLevel,
   ProfitLineSource,
   ProfitLineType,
-  ShippingTariffSource,
 } from '@pazarsync/db/enums';
 
 import { compareText } from '../../core/compare-text';
@@ -24,6 +23,7 @@ import {
 } from '../../core/profit-line';
 import { saleVatRatePct } from '../../tax/tr/sale-vat';
 import { vatFromGross } from '../../tax/tr/vat';
+import { type OwnTariffLegs } from './estimate-parcel';
 import {
   recordKind,
   TRENDYOL_CARGO_OUTBOUND_ITEM_TYPE,
@@ -43,7 +43,9 @@ export interface TrendyolMappingInput {
   readonly snapshot: ParcelSnapshot;
   readonly attributes: TrendyolParcelAttributes;
   readonly fees: TrendyolFeeParams;
-  readonly shippingTariffSource: ShippingTariffSource; // the store's tariff, for seller-cargo confirmation
+  // Per shipping leg, whether the seller's own tariff priced its estimate (the estimate
+  // result's `pricedFromOwnTariff`): such a leg is confirmed by its cycle's payment order.
+  readonly pricedFromOwnTariff: OwnTariffLegs;
   readonly records: readonly TrendyolSettlementRecord[]; // records the loader associated with this parcel
   readonly cargoItems: readonly TrendyolCargoInvoiceItem[];
   readonly estimateLines: readonly ProfitLine[]; // current estimates, for payment confirmation
@@ -107,7 +109,7 @@ function buildRecordReference(params: {
 }
 
 export function mapTrendyolRecords(input: TrendyolMappingInput): MappingResult {
-  const { snapshot, attributes, fees, records, cargoItems, estimateLines } = input;
+  const { snapshot, fees, pricedFromOwnTariff, records, cargoItems, estimateLines } = input;
 
   const active = activeItems(snapshot);
 
@@ -556,23 +558,21 @@ export function mapTrendyolRecords(input: TrendyolMappingInput): MappingResult {
     }
   }
 
-  // A seller-cargo-agreement order gets no cargo invoice, so its payment order confirms
-  // the shipping estimates -- but only on an own-contract store, whose estimate comes from
-  // the seller's own tariff. On a Trendyol-contract store the engine does not know the
-  // seller's real cargo price, so the estimate is never confirmed and stays an estimate
-  // (owner decision 2026-11-10; the estimate carries SELLER_CARGO_AGREEMENT_ESTIMATE).
-  const confirmsSellerCargoShipping =
-    attributes.usesSellerCargoAgreement &&
-    input.shippingTariffSource === ShippingTariffSource.OWN_CONTRACT;
-
+  // A shipping leg priced from the seller's own tariff (a seller-cargo-agreement order,
+  // PR-6b D5) gets no Trendyol cargo invoice: the seller's own price is the leg's real
+  // cost, so the payment order of the leg's cycle confirms its estimate -- the sale
+  // payment order the outbound SHIPPING, the return payment order the RETURN_SHIPPING.
+  // Each leg is decided on its own. A Trendyol cargo invoice line for the leg still wins:
+  // the estimate is then not confirmed. A leg the own tariff did not price is never
+  // confirmed by this rule.
   const saleConfirmedTypes = new Set<ProfitLineType>(TRENDYOL_SALE_CYCLE_CONFIRMED_TYPES);
-  if (confirmsSellerCargoShipping && !cargoShippingProduced) {
+  if (pricedFromOwnTariff.shipping && !cargoShippingProduced) {
     saleConfirmedTypes.add(ProfitLineType.SHIPPING);
   }
   confirmCycle(saleCyclePaymentOrderIds, saleConfirmedTypes);
 
   const returnConfirmedTypes = new Set<ProfitLineType>(TRENDYOL_RETURN_CYCLE_CONFIRMED_TYPES);
-  if (confirmsSellerCargoShipping && !cargoReturnShippingProduced) {
+  if (pricedFromOwnTariff.returnShipping && !cargoReturnShippingProduced) {
     returnConfirmedTypes.add(ProfitLineType.RETURN_SHIPPING);
   }
   confirmCycle(returnCyclePaymentOrderIds, returnConfirmedTypes);

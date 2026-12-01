@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { Decimal } from 'decimal.js';
 import { prisma, type Prisma } from '@pazarsync/db';
 import {
+  ProfitAllocationBasis,
   ProfitIssueCode,
   ProfitLineCertainty,
   ProfitLineLevel,
@@ -23,6 +24,7 @@ import {
 } from '@pazarsync/db/enums';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { costDecisionTime } from '../../core/seller-costs/cost-profile-in-force';
 import { estimateTrendyolParcel } from '../../marketplaces/trendyol/estimate-parcel';
 import { TRENDYOL_CARGO_RETURN_ITEM_TYPE } from '../../marketplaces/trendyol/settlement-records';
 import { ParcelNotFoundError } from '../errors';
@@ -36,6 +38,7 @@ import { deferred, delay } from './helpers/concurrency';
 import {
   attachCostProfile,
   clearSellerInputHistory,
+  createOwnTariffVersion,
   ensureDbReachable,
   insertFinanceRecord,
   MELONTIK,
@@ -89,6 +92,110 @@ function issueCodesOf(value: Prisma.JsonValue): string[] {
     }
   }
   return codes;
+}
+
+/** One persisted allocation share, its money as text. */
+interface PersistedAllocation {
+  readonly orderItemId: string;
+  readonly amountGross: string;
+  readonly amountVat: string;
+  readonly basis: ProfitAllocationBasis;
+}
+
+/** One persisted profit line with its allocation shares, its money as text. */
+interface PersistedLine {
+  readonly type: ProfitLineType;
+  readonly certainty: ProfitLineCertainty;
+  readonly source: ProfitLineSource;
+  readonly orderItemId: string | null;
+  readonly amountGross: string;
+  readonly amountVat: string;
+  readonly inputs: Prisma.JsonValue;
+  readonly externalRecordId: string | null;
+  readonly allocations: readonly PersistedAllocation[];
+}
+
+/** One persisted statement view, its money as text. */
+interface PersistedStatement {
+  readonly view: ProfitStatementView;
+  readonly status: ProfitStatus;
+  readonly reconciliationStatus: ReconciliationStatus;
+  readonly netProfit: string | null;
+  readonly vatNet: string;
+  readonly issues: Prisma.JsonValue;
+  readonly contentHash: string;
+}
+
+function compareKeys(a: string, b: string): number {
+  if (a < b) {
+    return -1;
+  }
+  return a > b ? 1 : 0;
+}
+
+/**
+ * A parcel's persisted lines (each with its allocation shares and their basis) and both
+ * statement views, without row ids or timestamps and in a stable order: what a recompute
+ * of a priced, settled order must leave unchanged.
+ */
+async function readPersistedProfit(orderId: string): Promise<{
+  readonly lines: readonly PersistedLine[];
+  readonly statements: readonly PersistedStatement[];
+}> {
+  const lineRows = await prisma.profitLine.findMany({
+    where: { orderId },
+    include: { allocations: true },
+  });
+  const lines: PersistedLine[] = lineRows.map((row) => ({
+    type: row.type,
+    certainty: row.certainty,
+    source: row.source,
+    orderItemId: row.orderItemId,
+    amountGross: row.amountGross.toFixed(2),
+    amountVat: row.amountVat.toFixed(2),
+    inputs: row.inputs,
+    externalRecordId: row.externalRecordId,
+    allocations: row.allocations
+      .map((share) => ({
+        orderItemId: share.orderItemId,
+        amountGross: share.amountGross.toFixed(2),
+        amountVat: share.amountVat.toFixed(2),
+        basis: share.basis,
+      }))
+      .sort((a, b) => compareKeys(a.orderItemId, b.orderItemId)),
+  }));
+  const lineKey = (line: PersistedLine): string =>
+    [line.type, line.certainty, line.source, line.orderItemId ?? ''].join('|');
+  lines.sort((a, b) => compareKeys(lineKey(a), lineKey(b)));
+
+  const statementRows = await prisma.orderProfitStatement.findMany({
+    where: { orderId },
+    orderBy: { view: 'asc' },
+  });
+  const statements: PersistedStatement[] = statementRows.map((row) => ({
+    view: row.view,
+    status: row.status,
+    reconciliationStatus: row.reconciliationStatus,
+    netProfit: row.netProfit === null ? null : row.netProfit.toFixed(2),
+    vatNet: row.vatNet.toFixed(2),
+    issues: row.issues,
+    contentHash: row.contentHash,
+  }));
+  return { lines, statements };
+}
+
+/** The single persisted line of a type and certainty, failing when absent or repeated. */
+function requirePersistedLine(
+  lines: readonly PersistedLine[],
+  type: ProfitLineType,
+  certainty: ProfitLineCertainty,
+): PersistedLine {
+  const matches = lines.filter((line) => line.type === type && line.certainty === certainty);
+  const line = matches[0];
+  if (matches.length !== 1 || line === undefined) {
+    throw new Error(`expected exactly one ${certainty} ${type} line, got ${matches.length}`);
+  }
+  return line;
 }
 
 describe('recomputeParcelProfit', () => {
@@ -684,6 +791,191 @@ describe('recomputeParcelProfit', () => {
     const estimateRow = computed.find((row) => row.view === ProfitStatementView.ESTIMATE);
     expect(estimateRow?.status).toBe(ProfitStatus.NOT_COMPUTABLE);
     expect(estimateRow?.issues).toContainEqual(returnCause);
+  });
+
+  it('never moves a settled own-tariff order when the own table is cleared or replaced', async () => {
+    // PR-6b review focus 1, at the database level. A seller-agreement order of a past,
+    // closed business day, priced from own version 1 (in force at its day end) and settled
+    // by both payment orders: item A (desi 1) and item B (desi 2) ship together at desi 3,
+    // the outbound line is split by their standalone own-tariff prices, and item A is
+    // returned (a partial return). Clearing the table (a new empty version) and then
+    // replacing it with other prices (another later version, the item prices in another
+    // ratio) must leave every persisted amount, allocation share and basis and both
+    // statements as they were: the writer finds the same content hash and writes nothing.
+    const dayEnd = costDecisionTime(MELONTIK.orderDate);
+    const hourMs = 60 * 60 * 1000;
+    const returnPackageId = 'pinned-return-pkg';
+    const returnPaymentOrderId = 'pinned-return-pay';
+    const parcel = await seedMelontikParcel({ sellerInputsFinalAt: dayEnd });
+    const base = { storeId: parcel.storeId, organizationId: parcel.organizationId } as const;
+    await prisma.order.update({
+      where: { id: parcel.orderId },
+      data: { usesSellerCargoAgreement: true },
+    });
+    // Item B weighs 2 desi, so the two items' standalone prices differ. The update is
+    // fixture setup, not history (the trigger stamps it now, after the order's day end).
+    await prisma.productVariant.update({
+      where: { id: parcel.variantB },
+      data: { syncedDimensionalWeight: '2' },
+    });
+    await clearSellerInputHistory(parcel.organizationId);
+    await createOwnTariffVersion({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      version: 1,
+      effectiveFrom: new Date(dayEnd.getTime() - hourMs),
+      rows: [
+        { desi: 1, priceNet: '20.00' },
+        { desi: 2, priceNet: '30.00' },
+        { desi: 3, priceNet: '45.00' },
+      ],
+    });
+    const claim = await prisma.orderClaim.create({
+      data: {
+        organizationId: parcel.organizationId,
+        storeId: parcel.storeId,
+        orderId: parcel.orderId,
+        marketplaceClaimId: 'claim-pinned-a',
+        claimDate: new Date(),
+        resolved: false,
+        orderShipmentPackageId: returnPackageId,
+      },
+    });
+    await prisma.orderClaimItem.create({
+      data: {
+        claimId: claim.id,
+        orderItemId: parcel.itemA,
+        marketplaceClaimItemId: 'claim-item-pinned-a',
+        reasonCode: 'DAMAGEDITEM',
+        reasonName: 'reason',
+        status: 'Accepted',
+        acceptedBySeller: true,
+        resolved: true,
+      },
+    });
+    for (const record of melontikSaleCycleRecordInputs(parcel)) {
+      await insertFinanceRecord(record);
+    }
+    await insertFinanceRecord({
+      ...base,
+      family: 'SETTLEMENT',
+      transactionType: 'Return',
+      recordId: 'pinned-return-a',
+      shipmentPackageId: returnPackageId,
+      barcode: MELONTIK.items.a.barcode,
+      debt: MELONTIK.items.a.saleGross,
+      commissionAmount: '93.34',
+      paymentOrderId: returnPaymentOrderId,
+    });
+    await insertFinanceRecord({
+      ...base,
+      family: 'OTHER_FINANCIAL',
+      transactionType: 'PaymentOrder',
+      recordId: 'pinned-return-po',
+      paymentOrderId: returnPaymentOrderId,
+    });
+
+    const first = await recompute(parcel.organizationId, parcel.orderId);
+    expect(first.changed).toBe(true);
+    expect(first.bestKnown.status).toBe(ProfitStatus.SETTLED);
+    const before = await readPersistedProfit(parcel.orderId);
+
+    // The before state is the priced, settled order the rest of the test pins.
+    const outboundEstimate = requirePersistedLine(
+      before.lines,
+      ProfitLineType.SHIPPING,
+      ProfitLineCertainty.ESTIMATE,
+    );
+    // Desi 3 -> 45.00 net x 1.20 VAT = 54.00 gross, from own version 1.
+    expect(outboundEstimate.amountGross).toBe('54.00');
+    expect(outboundEstimate.inputs).toMatchObject({
+      tariffKind: 'OWN',
+      ownTariffVersion: '1',
+      desiKey: '3',
+      priceNet: '45.00',
+    });
+    // Standalone weights 24.00 (A, desi 1) and 36.00 (B, desi 2): 21.60 / 32.40, never
+    // the sale share (about 30.43 / 23.57).
+    expect(outboundEstimate.allocations).toEqual(
+      [
+        {
+          orderItemId: parcel.itemA,
+          amountGross: '21.60',
+          amountVat: '3.60',
+          basis: ProfitAllocationBasis.STANDALONE_AMOUNT,
+        },
+        {
+          orderItemId: parcel.itemB,
+          amountGross: '32.40',
+          amountVat: '5.40',
+          basis: ProfitAllocationBasis.STANDALONE_AMOUNT,
+        },
+      ].sort((a, b) => compareKeys(a.orderItemId, b.orderItemId)),
+    );
+    const outboundActual = requirePersistedLine(
+      before.lines,
+      ProfitLineType.SHIPPING,
+      ProfitLineCertainty.ACTUAL,
+    );
+    expect(outboundActual.source).toBe(ProfitLineSource.MARKETPLACE_RECORD);
+    expect(outboundActual.amountGross).toBe('54.00');
+    expect(outboundActual.inputs).toMatchObject({
+      ownTariffVersion: '1',
+      confirmedBy: `payment-order:${MELONTIK.paymentOrderId}`,
+    });
+    const returnEstimate = requirePersistedLine(
+      before.lines,
+      ProfitLineType.RETURN_SHIPPING,
+      ProfitLineCertainty.ESTIMATE,
+    );
+    // Item A's desi 1 -> 20.00 net x 1.20 VAT = 24.00 gross, from own version 1.
+    expect(returnEstimate.amountGross).toBe('24.00');
+    expect(returnEstimate.inputs).toMatchObject({ ownTariffVersion: '1', desiKey: '1' });
+    const returnActual = requirePersistedLine(
+      before.lines,
+      ProfitLineType.RETURN_SHIPPING,
+      ProfitLineCertainty.ACTUAL,
+    );
+    expect(returnActual.source).toBe(ProfitLineSource.MARKETPLACE_RECORD);
+    expect(returnActual.amountGross).toBe('24.00');
+    expect(returnActual.inputs).toMatchObject({
+      confirmedBy: `payment-order:${returnPaymentOrderId}`,
+    });
+    const bestKnownBefore = before.statements.find(
+      (statement) => statement.view === ProfitStatementView.BEST_KNOWN,
+    );
+    expect(bestKnownBefore?.status).toBe(ProfitStatus.SETTLED);
+    expect(bestKnownBefore?.reconciliationStatus).toBe(ReconciliationStatus.FULLY_SETTLED);
+    expect(bestKnownBefore?.issues).toEqual([]);
+    expect(before.statements).toHaveLength(2);
+
+    // The seller clears the table: a later, empty version.
+    await createOwnTariffVersion({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      version: 2,
+      effectiveFrom: new Date(dayEnd.getTime() + hourMs),
+      rows: [],
+    });
+    const afterClear = await recompute(parcel.organizationId, parcel.orderId);
+    expect(afterClear.changed).toBe(false);
+    expect(await readPersistedProfit(parcel.orderId)).toEqual(before);
+
+    // The seller uploads other prices: every desi priced, item A now dearer than item B.
+    await createOwnTariffVersion({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      version: 3,
+      effectiveFrom: new Date(dayEnd.getTime() + 2 * hourMs),
+      rows: [
+        { desi: 1, priceNet: '50.00' },
+        { desi: 2, priceNet: '10.00' },
+        { desi: 3, priceNet: '99.00' },
+      ],
+    });
+    const afterReplace = await recompute(parcel.organizationId, parcel.orderId);
+    expect(afterReplace.changed).toBe(false);
+    expect(await readPersistedProfit(parcel.orderId)).toEqual(before);
   });
 
   it('computes the best-known view of a shipping leg past the tariff once its cargo invoice lands', async () => {

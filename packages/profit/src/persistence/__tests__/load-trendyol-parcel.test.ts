@@ -16,6 +16,7 @@ import {
   Platform,
   ProfitIssueCode,
   ProfitLineCertainty,
+  ProfitLineSource,
   ProfitLineType,
   ProfitStatus,
   ReconciliationStatus,
@@ -1151,7 +1152,7 @@ describe('loadTrendyolParcel', () => {
       snapshot: loaded.estimateInput.snapshot,
       attributes: loaded.estimateInput.attributes,
       fees: loaded.estimateInput.reference.fees,
-      shippingTariffSource: loaded.estimateInput.reference.shipping.source,
+      pricedFromOwnTariff: estimate.pricedFromOwnTariff,
       records: loaded.records,
       cargoItems: loaded.cargoItems,
       estimateLines: estimate.lines,
@@ -2304,5 +2305,159 @@ describe('loadTrendyolParcel', () => {
       expect(statement.status).toBe(ProfitStatus.NOT_COMPUTABLE);
       expect(statement.netProfit).toBeNull();
     }
+  });
+
+  it('settles a seller-agreement order on a Trendyol-contract store once the sale payment order confirms its own-tariff shipping', async () => {
+    // PR-6b D5: the own tariff prices the outbound leg of a seller-agreement order, so no
+    // Trendyol cargo invoice comes and the sale payment order confirms the SHIPPING
+    // estimate. With the sale cycle landed the best-known view settles fully; the confirmed
+    // amounts are the estimates, so settling does not move the profit.
+    const parcel = await seedMelontikParcel();
+    await prisma.order.update({
+      where: { id: parcel.orderId },
+      data: { usesSellerCargoAgreement: true },
+    });
+    await createOwnTariffVersion({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      version: 1,
+      effectiveFrom: new Date(MELONTIK_DAY_END.getTime() - ONE_HOUR_MS),
+      rows: [
+        { desi: 1, priceNet: '20.00' },
+        { desi: 2, priceNet: '45.00' },
+      ],
+    });
+    const scope = { organizationId: parcel.organizationId, orderId: parcel.orderId };
+
+    const unpaid = await computeParcelProfit(prisma, scope);
+    expect(
+      unpaid.lines
+        .filter((line) => line.type === ProfitLineType.SHIPPING)
+        .map((line) => line.certainty),
+    ).toEqual([ProfitLineCertainty.ESTIMATE]);
+    expect(unpaid.bestKnown.status).toBe(ProfitStatus.ESTIMATED);
+
+    for (const record of melontikSaleCycleRecordInputs(parcel)) {
+      await insertFinanceRecord(record);
+    }
+    const computed = await computeParcelProfit(prisma, scope);
+
+    const shippingLines = computed.lines.filter((line) => line.type === ProfitLineType.SHIPPING);
+    expect(shippingLines.map((line) => [line.certainty, line.source])).toEqual([
+      [ProfitLineCertainty.ESTIMATE, ProfitLineSource.RULE],
+      [ProfitLineCertainty.ACTUAL, ProfitLineSource.MARKETPLACE_RECORD],
+    ]);
+    // 45.00 net x 1.20 VAT = 54.00 gross from own version 1, confirmed as is.
+    expect(shippingLines[1]?.amount.gross.toFixed(2)).toBe('54.00');
+    expect(shippingLines[1]?.inputs).toMatchObject({
+      tariffKind: 'OWN',
+      ownTariffVersion: '1',
+      desiKey: '2',
+      priceNet: '45.00',
+      confirmedBy: `payment-order:${MELONTIK.paymentOrderId}`,
+    });
+    expect(computed.bestKnown.issues).toEqual([]);
+    expect(computed.bestKnown.reconciliationStatus).toBe(ReconciliationStatus.FULLY_SETTLED);
+    expect(computed.bestKnown.status).toBe(ProfitStatus.SETTLED);
+    expect(computed.bestKnown.netProfit).not.toBeNull();
+    expect(computed.bestKnown.netProfit?.toFixed(2)).toBe(computed.estimate.netProfit?.toFixed(2));
+  });
+
+  it('confirms the own-tariff return leg of a seller-agreement order with the return payment order', async () => {
+    // PR-6b D5: an accepted return of item A is priced from the own tariff (item A's desi
+    // 1 -> key '1'); its estimate stays an estimate until the return cycle's payment order
+    // lands, then that payment order confirms it and the order settles fully.
+    const returnPackageId = 'own-return-pkg';
+    const returnPaymentOrderId = 'own-return-pay';
+    const parcel = await seedMelontikParcel();
+    const base = { storeId: parcel.storeId, organizationId: parcel.organizationId } as const;
+    await prisma.order.update({
+      where: { id: parcel.orderId },
+      data: { usesSellerCargoAgreement: true },
+    });
+    await createOwnTariffVersion({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      version: 1,
+      effectiveFrom: new Date(MELONTIK_DAY_END.getTime() - ONE_HOUR_MS),
+      rows: [
+        { desi: 1, priceNet: '20.00' },
+        { desi: 2, priceNet: '45.00' },
+      ],
+    });
+    const claim = await prisma.orderClaim.create({
+      data: {
+        organizationId: parcel.organizationId,
+        storeId: parcel.storeId,
+        orderId: parcel.orderId,
+        marketplaceClaimId: `claim-${randomUUID().slice(0, 8)}`,
+        claimDate: new Date(),
+        resolved: false,
+        orderShipmentPackageId: returnPackageId,
+      },
+    });
+    await prisma.orderClaimItem.create({
+      data: {
+        claimId: claim.id,
+        orderItemId: parcel.itemA,
+        marketplaceClaimItemId: `acc-${randomUUID()}`,
+        reasonCode: 'DAMAGEDITEM',
+        reasonName: 'reason',
+        status: 'Accepted',
+        acceptedBySeller: true,
+        resolved: true,
+      },
+    });
+    for (const record of melontikSaleCycleRecordInputs(parcel)) {
+      await insertFinanceRecord(record);
+    }
+    await insertFinanceRecord({
+      ...base,
+      family: 'SETTLEMENT',
+      transactionType: 'Return',
+      recordId: 'own-return-a',
+      shipmentPackageId: returnPackageId,
+      barcode: MELONTIK.items.a.barcode,
+      debt: MELONTIK.items.a.saleGross,
+      commissionAmount: '93.34',
+      paymentOrderId: returnPaymentOrderId,
+    });
+    const scope = { organizationId: parcel.organizationId, orderId: parcel.orderId };
+
+    const unpaid = await computeParcelProfit(prisma, scope);
+    expect(
+      unpaid.lines
+        .filter((line) => line.type === ProfitLineType.RETURN_SHIPPING)
+        .map((line) => line.certainty),
+    ).toEqual([ProfitLineCertainty.ESTIMATE]);
+    expect(unpaid.bestKnown.reconciliationStatus).toBe(ReconciliationStatus.PARTIALLY_SETTLED);
+
+    await insertFinanceRecord({
+      ...base,
+      family: 'OTHER_FINANCIAL',
+      transactionType: 'PaymentOrder',
+      recordId: 'own-return-po',
+      paymentOrderId: returnPaymentOrderId,
+    });
+    const computed = await computeParcelProfit(prisma, scope);
+
+    const returnLines = computed.lines.filter(
+      (line) => line.type === ProfitLineType.RETURN_SHIPPING,
+    );
+    expect(returnLines.map((line) => [line.certainty, line.source])).toEqual([
+      [ProfitLineCertainty.ESTIMATE, ProfitLineSource.RULE],
+      [ProfitLineCertainty.ACTUAL, ProfitLineSource.MARKETPLACE_RECORD],
+    ]);
+    // 20.00 net x 1.20 VAT = 24.00 gross from own version 1, confirmed as is.
+    expect(returnLines[1]?.amount.gross.toFixed(2)).toBe('24.00');
+    expect(returnLines[1]?.inputs).toMatchObject({
+      ownTariffVersion: '1',
+      desiKey: '1',
+      priceNet: '20.00',
+      confirmedBy: `payment-order:${returnPaymentOrderId}`,
+    });
+    expect(computed.bestKnown.issues).toEqual([]);
+    expect(computed.bestKnown.reconciliationStatus).toBe(ReconciliationStatus.FULLY_SETTLED);
+    expect(computed.bestKnown.status).toBe(ProfitStatus.SETTLED);
   });
 });
