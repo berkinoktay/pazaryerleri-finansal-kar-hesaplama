@@ -7,8 +7,9 @@
  * The tariff and tier tables are platform-global reference data. The suite never
  * truncates them: it creates its own TEST_-prefixed carrier (two versions) and a 2099
  * micro-export tier version, and deletes exactly those afterwards (their rows
- * cascade). No tenant data is needed: loadShippingTariff takes the storeId only for
- * the store's own tariff read, so an unknown store id simply has no own rows.
+ * cascade). No tenant data is needed: loadShippingTariff takes the organization and
+ * store ids only for the store's own tariff, which the order context used here never
+ * reads.
  *
  * Requires: `supabase start` + `pnpm db:test-setup` before running.
  */
@@ -236,23 +237,28 @@ describe('dated shipping tariff and micro-export tier reads', () => {
   });
 
   it('loadShippingTariff uses the version in force at the order date', async () => {
+    const organizationId = randomUUID();
     const storeId = randomUUID();
     const carrier = { id: carrierId, code: CARRIER_CODE };
 
     const inV1 = await loadShippingTariff(prisma, {
+      organizationId,
       storeId,
       source: 'TRENDYOL_CONTRACT',
       carrier,
       at: new Date('2026-06-01T00:00:00Z'),
+      ownTariff: 'order',
     });
     expect(inV1.desiTariffNet.get('1')?.toString()).toBe('100');
     expect(inV1.baremBands).toHaveLength(1);
 
     const inV2 = await loadShippingTariff(prisma, {
+      organizationId,
       storeId,
       source: 'TRENDYOL_CONTRACT',
       carrier,
       at: new Date('2026-12-15T00:00:00Z'),
+      ownTariff: 'order',
     });
     expect(inV2.desiTariffNet.get('1')?.toString()).toBe('120');
     expect(inV2.carrier?.supportsBarem).toBe(false);
@@ -262,10 +268,12 @@ describe('dated shipping tariff and micro-export tier reads', () => {
 
   it('loadShippingTariff reads the Barem table of every band and the returns flag', async () => {
     const tariff = await loadShippingTariff(prisma, {
+      organizationId: randomUUID(),
       storeId: randomUUID(),
       source: 'TRENDYOL_CONTRACT',
       carrier: { id: twoTierCarrierId, code: TWO_TIER_CARRIER_CODE },
       at: new Date('2026-09-01T00:00:00Z'),
+      ownTariff: 'order',
     });
 
     expect(tariff.carrier?.baremAppliesToReturns).toBe(true);
@@ -282,10 +290,12 @@ describe('dated shipping tariff and micro-export tier reads', () => {
 
     // A version written without the flag keeps the column default.
     const singleTier = await loadShippingTariff(prisma, {
+      organizationId: randomUUID(),
       storeId: randomUUID(),
       source: 'TRENDYOL_CONTRACT',
       carrier: { id: carrierId, code: CARRIER_CODE },
       at: new Date('2026-06-01T00:00:00Z'),
+      ownTariff: 'order',
     });
     expect(singleTier.carrier?.baremAppliesToReturns).toBe(false);
     expect(singleTier.baremBands.map((band) => band.tier)).toEqual([BaremTier.TABLE_1]);
@@ -293,10 +303,12 @@ describe('dated shipping tariff and micro-export tier reads', () => {
 
   it('loadShippingTariff with no version in force yields empty tariffs', async () => {
     const tariff = await loadShippingTariff(prisma, {
+      organizationId: randomUUID(),
       storeId: randomUUID(),
       source: 'TRENDYOL_CONTRACT',
       carrier: { id: carrierId, code: CARRIER_CODE },
       at: new Date('1999-06-01T00:00:00Z'),
+      ownTariff: 'order',
     });
 
     expect(tariff.desiTariffNet.size).toBe(0);
@@ -310,10 +322,12 @@ describe('dated shipping tariff and micro-export tier reads', () => {
 
   it('loadShippingTariff without a carrier does not flag a missing version', async () => {
     const tariff = await loadShippingTariff(prisma, {
+      organizationId: randomUUID(),
       storeId: randomUUID(),
       source: 'TRENDYOL_CONTRACT',
       carrier: null,
       at: new Date('1999-06-01T00:00:00Z'),
+      ownTariff: 'order',
     });
 
     expect(tariff.carrier).toBeNull();

@@ -502,7 +502,7 @@ model Store {
   syncLogs               SyncLog[]
   webhookEvents          WebhookEvent[]
   defaultShippingCarrier ShippingCarrier?        @relation(fields: [defaultShippingCarrierId], references: [id], onDelete: SetNull)
-  ownShippingTariffs     OwnShippingTariff[]
+  ownShippingTariffVersions OwnShippingTariffVersion[]
   commissionTariffs      CommissionTariff[]
   plusCommissionTariffs  PlusCommissionTariff[]
   advantageTariffs       AdvantageTariff[]
@@ -1357,21 +1357,60 @@ model ShippingBaremTariff {
   @@map("shipping_barem_tariffs")
 }
 
-model OwnShippingTariff {
+// ─── Seller's own shipping tariff (versioned) ──────────────────────────
+// A store's own desi -> VAT-excluded price table, kept for a store whose shipping
+// tariff source is OWN_CONTRACT. Every change (upload, clear, rename) writes a new
+// version with a full copy of its rows; nothing is updated in place, so both
+// tables are append-only (created_at only) and go only by cascade when the store
+// is deleted. The current version is the store's highest `version`. Versions let
+// an order be priced from the version in force at the end of its business day,
+// so a priced order never moves when the seller edits the table. CHECKs (desi >= 1,
+// price_net >= 0) live in supabase/sql/check-constraints.sql, mirrored into the
+// introducing migration.
+model OwnShippingTariffVersion {
   id             String   @id @default(uuid()) @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
   storeId        String   @map("store_id") @db.Uuid
+  // 1 for the store's first version, then max + 1; written under a lock on the store row.
+  version        Int
+  title          String?
+  // When this version starts to apply. The database writes it: the default is the
+  // start instant of the transaction that created the version, as a UTC wall
+  // clock (same convention as CostProfileVersion.effectiveFrom). Writers pass no
+  // value; test factories may pass one to backdate a version.
+  effectiveFrom  DateTime @default(dbgenerated("timezone('utc'::text, now())")) @map("effective_from")
+  createdBy      String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  store Store                  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  rows  OwnShippingTariffRow[]
+
+  // Also serves the current-version lookup (store_id, version DESC) and the store FK.
+  @@unique([storeId, version])
+  // Target of the rows' composite FK: a row's tenant columns must equal its version's.
+  @@unique([id, organizationId, storeId])
+  @@index([organizationId])
+  @@map("own_shipping_tariff_versions")
+}
+
+model OwnShippingTariffRow {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  // Denormalized from the version for flat RLS (can_access_store(store_id)); the
+  // composite FK below binds both tenant columns to the version's, so a writer bug
+  // cannot file a row under another store or organization.
+  storeId        String   @map("store_id") @db.Uuid
+  versionId      String   @map("version_id") @db.Uuid
   desi           Int
   priceNet       Decimal  @map("price_net") @db.Decimal(10, 2)
   createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
-  createdBy      String?  @map("created_by") @db.Uuid
 
-  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  version OwnShippingTariffVersion @relation(fields: [versionId, organizationId, storeId], references: [id, organizationId, storeId], onDelete: Cascade)
 
-  @@unique([storeId, desi])
+  // Also serves reading a version's rows and the version FK.
+  @@unique([versionId, desi])
   @@index([organizationId])
-  @@map("own_shipping_tariffs")
+  @@map("own_shipping_tariff_rows")
 }
 
 // ─── Saved Commission Tariffs (campaign price-band tariff) ─────────────

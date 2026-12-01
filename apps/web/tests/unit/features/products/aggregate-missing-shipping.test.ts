@@ -32,6 +32,7 @@ describe('aggregateMissingShipping', () => {
       total: 0,
       noDesi: 0,
       noCarrier: 0,
+      ownTariffMissing: 0,
       overflow: 0,
     });
   });
@@ -41,6 +42,7 @@ describe('aggregateMissingShipping', () => {
       total: 0,
       noDesi: 0,
       noCarrier: 0,
+      ownTariffMissing: 0,
       overflow: 0,
     });
   });
@@ -56,22 +58,41 @@ describe('aggregateMissingShipping', () => {
       total: 2,
       noDesi: 2,
       noCarrier: 0,
+      ownTariffMissing: 0,
       overflow: 0,
     });
   });
 
-  it('counts NO_CARRIER and OWN_CONTRACT_EMPTY into the same noCarrier bucket (V1 policy)', () => {
+  it('counts NO_CARRIER into the store-level noCarrier bucket', () => {
     const products = [
       makeProduct([
         makeVariant({ shippingEstimateStatus: 'NO_CARRIER' }),
-        makeVariant({ shippingEstimateStatus: 'OWN_CONTRACT_EMPTY' }),
-        makeVariant({ shippingEstimateStatus: 'OWN_CONTRACT_EMPTY' }),
+        makeVariant({ shippingEstimateStatus: 'NO_CARRIER' }),
       ]),
     ];
     expect(aggregateMissingShipping(products)).toEqual({
-      total: 3,
+      total: 2,
       noDesi: 0,
-      noCarrier: 3,
+      noCarrier: 2,
+      ownTariffMissing: 0,
+      overflow: 0,
+    });
+  });
+
+  it('counts OWN_CONTRACT_EMPTY per variant into ownTariffMissing, never into noCarrier', () => {
+    // A partly filled own tariff: one variant's desi tier has no row, the others are priced.
+    const products = [
+      makeProduct([
+        makeVariant({ shippingEstimateStatus: 'OK' }),
+        makeVariant({ shippingEstimateStatus: 'OWN_CONTRACT_EMPTY' }),
+      ]),
+      makeProduct([makeVariant({ shippingEstimateStatus: 'OK' })]),
+    ];
+    expect(aggregateMissingShipping(products)).toEqual({
+      total: 1,
+      noDesi: 0,
+      noCarrier: 0,
+      ownTariffMissing: 1,
       overflow: 0,
     });
   });
@@ -82,6 +103,7 @@ describe('aggregateMissingShipping', () => {
       total: 1,
       noDesi: 0,
       noCarrier: 0,
+      ownTariffMissing: 0,
       overflow: 1,
     });
   });
@@ -105,7 +127,8 @@ describe('aggregateMissingShipping', () => {
     expect(aggregateMissingShipping(products)).toEqual({
       total: 5,
       noDesi: 2,
-      noCarrier: 2,
+      noCarrier: 1,
+      ownTariffMissing: 1,
       overflow: 1,
     });
   });

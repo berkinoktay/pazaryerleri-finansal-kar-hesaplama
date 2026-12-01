@@ -51,6 +51,14 @@ export function isWritableText(text: string): boolean {
   return true;
 }
 
+/**
+ * A plain decimal (see PLAIN_DECIMAL_RE): the only shape a number cell's `<v>` is
+ * written in, by this path and by the single-sheet writer (write/write-sheet.ts).
+ */
+export function isPlainDecimal(value: string): boolean {
+  return PLAIN_DECIMAL_RE.test(value);
+}
+
 function fractionDigits(value: string): number {
   const point = value.indexOf(DECIMAL_POINT);
   return point === -1 ? 0 : value.length - point - 1;
@@ -62,7 +70,7 @@ function assertWritableNumber(value: string, scale: number | undefined): void {
       `number value is ${value.length} characters long, above ${MAX_PATCH_NUMBER_LENGTH}`,
     );
   }
-  if (!PLAIN_DECIMAL_RE.test(value)) {
+  if (!isPlainDecimal(value)) {
     throw invalidPatchRequest('number value is not a plain decimal');
   }
   if (scale === undefined) return;

@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { ApiError } from '@/lib/api-error';
+import { ApiError, PAYLOAD_TOO_LARGE } from '@/lib/api-error';
 
 const DEFAULT_STALE_TIME_MS = 30_000;
 
@@ -19,7 +19,7 @@ const DEFAULT_STALE_TIME_MS = 30_000;
 const SILENT_CODES: ReadonlySet<string> = new Set([
   'UNAUTHENTICATED',
   'VALIDATION_ERROR',
-  'PAYLOAD_TOO_LARGE',
+  PAYLOAD_TOO_LARGE,
   'UPLOAD_QUOTA_EXCEEDED',
 ]);
 

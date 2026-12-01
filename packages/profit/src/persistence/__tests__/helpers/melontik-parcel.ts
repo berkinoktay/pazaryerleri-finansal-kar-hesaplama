@@ -88,7 +88,8 @@ export async function truncateAll(): Promise<void> {
        commission_tariff_items,
        commission_tariff_periods,
        commission_tariffs,
-       own_shipping_tariffs,
+       own_shipping_tariff_rows,
+       own_shipping_tariff_versions,
        marketplace_commission_rate,
        fee_definitions,
        member_store_access,
@@ -796,6 +797,38 @@ export async function createAdditionalStore(params: {
     },
   });
   return store.id;
+}
+
+/**
+ * Writes one own shipping tariff version and its rows directly (the test sets the
+ * version number). The rows copy the version's organization and store, as the
+ * composite foreign key requires.
+ */
+export async function createOwnTariffVersion(params: {
+  readonly organizationId: string;
+  readonly storeId: string;
+  readonly version: number;
+  readonly rows: ReadonlyArray<{ readonly desi: number; readonly priceNet: string }>;
+}): Promise<void> {
+  const version = await prisma.ownShippingTariffVersion.create({
+    data: {
+      organizationId: params.organizationId,
+      storeId: params.storeId,
+      version: params.version,
+    },
+  });
+  if (params.rows.length === 0) {
+    return;
+  }
+  await prisma.ownShippingTariffRow.createMany({
+    data: params.rows.map((row) => ({
+      organizationId: version.organizationId,
+      storeId: version.storeId,
+      versionId: version.id,
+      desi: row.desi,
+      priceNet: row.priceNet,
+    })),
+  });
 }
 
 /**

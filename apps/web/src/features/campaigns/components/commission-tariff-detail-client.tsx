@@ -36,7 +36,7 @@ import {
 import { toDetailTemplate } from '../lib/adapt-tariff';
 import { CampaignAccessProvider } from '../lib/campaign-access-context';
 import { summarizeSelection } from '../lib/commission-tariff-summary';
-import { downloadBlob } from '../lib/download-blob';
+import { downloadBlob } from '@/lib/download-blob';
 import { seedCommissionSelection } from '../lib/seed-commission-selection';
 import { TariffScopeProvider } from '../lib/tariff-scope';
 import { computeExportPreview, resolveCommissionExportPrice } from '../lib/export-preview';

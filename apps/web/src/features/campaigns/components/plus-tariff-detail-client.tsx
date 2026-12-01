@@ -23,7 +23,7 @@ import { useUpdatePlusSelections } from '../hooks/use-update-plus-selections';
 import { useSelectionSaveErrorToast } from '../hooks/use-selection-save-error-toast';
 import { toPlusTariffView } from '../lib/adapt-plus-tariff';
 import { CampaignAccessProvider } from '../lib/campaign-access-context';
-import { downloadBlob } from '../lib/download-blob';
+import { downloadBlob } from '@/lib/download-blob';
 import {
   clearJoins,
   filterPlusRows,

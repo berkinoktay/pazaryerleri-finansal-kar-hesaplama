@@ -20,7 +20,6 @@ import {
 
 import { CarrierSelect } from './carrier-select';
 import { CarrierTariffTable } from './carrier-tariff-table';
-import { ShippingConfigEmptyState } from './shipping-config-empty-state';
 import { ShippingTariffSourceSegment } from './shipping-tariff-source-segment';
 
 export interface ShippingConfigFormProps {
@@ -91,8 +90,9 @@ function resolveDraft(
  *
  *   1. Segment control toggles `TRENDYOL_CONTRACT` ↔ `OWN_CONTRACT`.
  *   2. TRENDYOL_CONTRACT shows a carrier dropdown + help text + save.
- *   3. OWN_CONTRACT shows the "yakında" empty state (V1: Excel upload
- *      not yet shipped) and hides the dropdown.
+ *   3. OWN_CONTRACT hides the dropdown. The own tariff table itself is a
+ *      separate section of the page (`OwnShippingTariffSection`), shown
+ *      whatever the segment.
  *
  * State strategy: a nullable `pendingDraft` holds user edits;
  * everything else is derived during render from the React Query
@@ -212,9 +212,7 @@ export function ShippingConfigForm({
           )}
           {carrierId !== null ? <CarrierTariffTable orgId={orgId} carrierId={carrierId} /> : null}
         </div>
-      ) : (
-        <ShippingConfigEmptyState />
-      )}
+      ) : null}
 
       <div className="flex justify-end">
         <Button

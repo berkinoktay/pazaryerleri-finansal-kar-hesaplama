@@ -263,7 +263,7 @@ describe('estimateShippingCostForVariant', () => {
     expect(outcome).toEqual({ ok: false, reason: 'DESI_OVERFLOW' });
   });
 
-  it('returns OWN_CONTRACT_EMPTY when shippingTariffSource is OWN_CONTRACT and no own tariff rows exist', async () => {
+  it('returns OWN_CONTRACT_EMPTY when shippingTariffSource is OWN_CONTRACT and the store has no own tariff version', async () => {
     const { variant } = await createVariantFixture({
       shippingTariffSource: 'OWN_CONTRACT',
       dimensionalWeightOverride: '1.0',
@@ -275,9 +275,9 @@ describe('estimateShippingCostForVariant', () => {
     expect(outcome).toEqual({ ok: false, reason: 'OWN_CONTRACT_EMPTY' });
   });
 
-  it('returns OWN_CONTRACT_EMPTY for an OWN_CONTRACT store when desi is 0 and no own_shipping_tariffs row exists', async () => {
-    // Desi 0 resolves a tariff lookup (ceil(0) = 0); with no own-contract row
-    // seeded for desi 0 the outcome is OWN_CONTRACT_EMPTY, not NO_DESI.
+  it('returns OWN_CONTRACT_EMPTY for an OWN_CONTRACT store when desi is 0 and no own tariff row exists', async () => {
+    // Desi 0 resolves a tariff lookup (ceil(0) = 0); with no own tariff row for
+    // desi 0 the outcome is OWN_CONTRACT_EMPTY, not NO_DESI.
     const { variant } = await createVariantFixture({
       shippingTariffSource: 'OWN_CONTRACT',
       dimensionalWeightOverride: null,

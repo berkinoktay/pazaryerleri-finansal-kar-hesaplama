@@ -196,7 +196,7 @@
       "MALFORMED_REQUEST": "The request body could not be parsed. Please try again.",
       "PAYLOAD_TOO_LARGE": "The file exceeds the allowed size. Upload a smaller file.",
       "UNSUPPORTED_MEDIA_TYPE": "The request format is not supported. Refresh the page and try again.",
-      "IMPORT_BUSY": "The server is busy and could not process the file. Try again shortly.",
+      "IMPORT_BUSY": "The server is busy and could not complete the request. Try again shortly.",
       "INTERNAL_ERROR": "An unexpected error occurred. Please try again.",
       "SERVER_CONFIG_ERROR": "Server configuration error. Please contact our support team.",
       "NETWORK_ERROR": "Network error. Check your connection.",
@@ -3501,10 +3501,62 @@
       "carrierHelp": "This carrier must be approved on your Trendyol contract.",
       "carrierClear": "Clear",
       "barem": "(no Barem support)",
-      "ownContract": {
-        "title": "Upload Your Tariff",
-        "description": "You'll soon be able to upload your own shipping tariff via Excel.",
-        "uploadDisabled": "Upload Excel (coming soon)"
+      "ownTariff": {
+        "title": "Your own shipping tariff",
+        "description": "The shipping cost of the orders Trendyol marks as seller-contracted (sent with your own carrier contract or by alternative delivery) is calculated from this table. Enter prices excluding VAT.",
+        "tariffName": "Tariff name",
+        "lastUpdated": "Last updated: {date}",
+        "columns": {
+          "desi": "Desi",
+          "priceNet": "Price (excl. VAT)",
+          "priceGross": "Price (incl. VAT)"
+        },
+        "vatNote": "Prices including VAT are calculated with {rate}% VAT.",
+        "empty": "You haven't entered your own shipping tariff yet. Download the Excel template, fill in the prices and upload it.",
+        "loading": "Loading your shipping tariff...",
+        "loadError": "Couldn't load your shipping tariff.",
+        "actions": {
+          "download": "Download Excel",
+          "upload": "Upload Excel",
+          "rename": "Rename",
+          "clear": "Clear table"
+        },
+        "uploadDialog": {
+          "title": "Upload your shipping tariff",
+          "description": "The file you upload replaces the current table. Desi rows left without a price are not added to the table.",
+          "titleLabel": "Tariff name (optional)",
+          "titlePlaceholder": "For example, XYZ Logistics",
+          "submit": "Upload",
+          "cancel": "Cancel",
+          "errorsTitle": "The file has rows to fix:",
+          "errorsTruncated": "Only the first {count} errors are shown; fix them and upload again to see any others."
+        },
+        "renameDialog": {
+          "title": "Rename the tariff",
+          "submit": "Save",
+          "cancel": "Cancel"
+        },
+        "clearDialog": {
+          "title": "Clear the table?",
+          "description": "Orders whose profit is already final are not affected. Today's seller-contracted orders and the orders waiting for a table stay as \"profit could not be calculated\" until a new table is entered.",
+          "confirm": "Clear",
+          "cancel": "Cancel"
+        },
+        "toasts": {
+          "saved": "Your shipping tariff was saved.",
+          "cleared": "Your shipping tariff was cleared.",
+          "renamed": "Tariff name updated."
+        },
+        "errors": {
+          "OWN_TARIFF_FILE_INVALID": "The file couldn't be read. Use the template you downloaded and try again.",
+          "OWN_TARIFF_FILE_EMPTY": "The file has no desi with a price. To empty the table, use \"Clear table\".",
+          "OWN_TARIFF_DESI_INVALID": "The desi in row {row} is invalid. Desi must be a whole number from 1 to {max}.",
+          "OWN_TARIFF_DESI_DUPLICATE": "The desi in row {row} appears more than once in the file.",
+          "OWN_TARIFF_PRICE_INVALID": "The price in row {row} is invalid. The price must be 0 or more, with at most two decimals.",
+          "NAME_TOO_LONG": "The tariff name is too long.",
+          "NAME_INVALID_CHARACTERS": "The tariff name contains characters that can't be used.",
+          "fallback": "The file couldn't be uploaded. Please try again."
+        }
       },
       "saveSuccess": "Shipping settings updated.",
       "saveError": "Couldn't update shipping settings.",
@@ -3540,8 +3592,8 @@
         },
         "OWN_CONTRACT_EMPTY": {
           "title": "Awaiting tariff",
-          "reason": "Own contract is selected, but your shipping tariff hasn't been uploaded yet.",
-          "cta": "Upload Excel (coming soon)"
+          "reason": "Your own shipping tariff has no price for this desi.",
+          "cta": "Enter your shipping tariff"
         },
         "DESI_OVERFLOW": {
           "title": "High desi, out of tariff",
@@ -3553,9 +3605,11 @@
         "title": "{count, plural, one {# variant} other {# variants}} on this page can't compute estimated profit",
         "reasonNoDesi": "missing desi ({count})",
         "reasonOverflow": "high desi ({count})",
+        "reasonOwnTariffMissing": "no price in your own tariff ({count})",
+        "ownTariffCta": "Enter your shipping tariff",
         "storeSetup": {
           "title": "Shipping setup is incomplete",
-          "description": "No carrier is selected for this store, or your own contract tariff is empty, so shipping cost and estimated profit can't be calculated for its products.",
+          "description": "No carrier is selected for this store, so shipping cost and estimated profit can't be calculated for its products.",
           "cta": "Open shipping settings"
         }
       }

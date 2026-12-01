@@ -26,6 +26,24 @@ section "Versioning" for details.
 
 ### Changed
 
+- **The own shipping tariff is versioned and answers its current version**
+  (`GET /v1/organizations/{orgId}/stores/{storeId}/own-shipping-tariff`). The response is now the
+  new `OwnShippingTariff` component schema instead of `{ data: OwnShippingTariffRow[] }`:
+  `version` (the store's current version: `id`, `version`, `title`, `effectiveFrom`, `createdAt`;
+  null when the store never had a tariff), `vatRate` (the VAT percent of the SHIPPING fee
+  definition in force now for the store's platform, a decimal string; null when none is in
+  force, e.g. a Hepsiburada store) and `rows`, ascending by desi. Each row (`OwnShippingTariffRow`)
+  drops `id` and carries `desi`, `priceNet` (VAT excluded) and `priceGross` (VAT included at
+  `vatRate`, rounded to two decimals; null when `vatRate` is null); amounts are decimal strings.
+  The route now needs DATA_READ on the store (every role has it). Breaking; the web client's only
+  reader of the old shape (an unused API function) reads `rows` in the same PR.
+- **Products of an own-contract store can be priced from the seller's tariff**
+  (`GET /v1/organizations/{orgId}/stores/{storeId}/products`). For a store on `OWN_CONTRACT` whose
+  current own tariff has the variant's desi tier, `shippingEstimateStatus` is now `OK` with
+  `shippingTariffApplied: OWN_CONTRACT` (before: always `OWN_CONTRACT_EMPTY`), and
+  `shippingCarrierCode` is the literal `'OWN'` on such a variant (the price comes from no carrier,
+  so the store's default carrier is not reported for it). Orders are not priced from this table
+  yet. Same request and response shape. Not breaking.
 - **Today's order impact counts waiting orders left without a cost or a desi**
   (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`).
   `uncalculableOrderCount` now also counts today's live performance buffer entries of the store
@@ -1339,6 +1357,42 @@ section "Versioning" for details.
   idempotency tuple to key one against.
 
 ### Added
+
+- **Own shipping tariff Excel and writes**, four store-scoped routes under the `Shipping` tag. Each
+  write appends a new version of the store's own shipping tariff (earlier versions are never
+  changed) and answers the `OwnShippingTariff` body of the GET route.
+  - `GET /v1/organizations/{orgId}/stores/{storeId}/own-shipping-tariff/template`: the tariff as
+    an .xlsx attachment (one sheet with a desi column and a VAT-excluded price column) listing
+    desi 1 to 500 and every higher desi the current version holds, with the current prices
+    filled in. Needs DATA_READ; rate limited like a file export.
+  - `POST /v1/organizations/{orgId}/stores/{storeId}/own-shipping-tariff/import` (multipart
+    `file` and optional `title`): 201 with the new version. Without a `title` field the new
+    version keeps the current title (none when the store has no version); a sent `title` empty
+    after trimming clears it. A row with an empty price is skipped;
+    any invalid row refuses the file with nothing written: 422 `VALIDATION_ERROR` with issues on
+    `rows.<row>.desi` (`OWN_TARIFF_DESI_INVALID` with `meta.row` and `meta.max`,
+    `OWN_TARIFF_DESI_DUPLICATE` with `meta.row`) and `rows.<row>.price`
+    (`OWN_TARIFF_PRICE_INVALID` with `meta.row`), at most 20, `<row>` being the 1-based
+    spreadsheet row; on `file`, `OWN_TARIFF_FILE_INVALID` (not an xlsx, no tariff sheet or a
+    header row without both headers) or `OWN_TARIFF_FILE_EMPTY` (no priced row). The desi must be
+    an integer from 1 to 1000; the price a decimal >= 0 with at most two fraction digits (a number
+    cell is read at 15 significant digits; a text cell takes `12,50` or `12.50` but neither
+    `12,50 TL` nor three written fraction digits such as `1.250`). Also 413, 415 and 503
+    `IMPORT_BUSY` like the campaign imports.
+  - `DELETE /v1/organizations/{orgId}/stores/{storeId}/own-shipping-tariff`: 200 with a new empty
+    version keeping the title, or 204 with nothing written when the tariff is already empty or
+    never existed.
+  - `PATCH /v1/organizations/{orgId}/stores/{storeId}/own-shipping-tariff` (JSON `{ title }`, the
+    new `UpdateOwnShippingTariffInput` schema): 200 with a version copying the current rows under
+    the new title (an empty version when there is none); the same title writes nothing; null or a
+    blank title clears it.
+
+  The three writes need STORES_CONFIGURE (OWNER, ADMIN) and refuse any other caller with 403
+  before the request body is read. The import is rate limited like a file import; DELETE and
+  PATCH share one bucket of 20 requests per minute per user (`429` beyond it, checked before the
+  capability). Each answers 503 `IMPORT_BUSY` with a `Retry-After` when its
+  write transaction times out or no database connection is free in time. New component schemas:
+  `OwnShippingTariff`, `OwnShippingTariffVersion`, `UpdateOwnShippingTariffInput`.
 
 - **Platform admin identity** (`GET /v1/admin/me`), the first route of the new `/v1/admin`
   surface and the new `Admin` tag. It answers 200 only when all three hold: a valid Bearer

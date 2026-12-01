@@ -43,6 +43,7 @@ import {
   clearSellerInputHistory,
   COST_FIXTURE_EPOCH,
   createAdditionalStore,
+  createOwnTariffVersion,
   ensureDbReachable,
   MELONTIK,
   melontikCargoInvoiceInput,
@@ -2043,18 +2044,16 @@ describe('loadTrendyolParcel', () => {
     // OWN_CONTRACT tariffs are store-level and carrier-independent, so a not-recognized
     // carrier only means no Barem -- the own desi tariff still prices the shipment, never
     // a zero line.
+    //
+    // The order path reads no own tariff in PR-6a (the store's own tariff became
+    // versioned and orders keep an empty one until PR-6b prices them from the
+    // version in force at their business-day end), so the own row is put into the
+    // loaded input instead of the database. What stays proven: the loader's
+    // not-recognized carrier outcome does not block an own-contract store.
     const parcel = await seedMelontikParcel();
     await prisma.store.update({
       where: { id: parcel.storeId },
       data: { shippingTariffSource: 'OWN_CONTRACT' },
-    });
-    await prisma.ownShippingTariff.create({
-      data: {
-        organizationId: parcel.organizationId,
-        storeId: parcel.storeId,
-        desi: 2,
-        priceNet: '45.00',
-      },
     });
     await prisma.order.update({
       where: { id: parcel.orderId },
@@ -2065,8 +2064,19 @@ describe('loadTrendyolParcel', () => {
       organizationId: parcel.organizationId,
       orderId: parcel.orderId,
     });
+    const { reference } = loaded.estimateInput;
+    const withOwnTariff = {
+      ...loaded.estimateInput,
+      reference: {
+        ...reference,
+        shipping: {
+          ...reference.shipping,
+          ownTariffNet: new Map([['2', new Decimal('45.00')]]),
+        },
+      },
+    };
     const shipping = requireLine(
-      estimateTrendyolParcel(loaded.estimateInput).lines,
+      estimateTrendyolParcel(withOwnTariff).lines,
       ProfitLineType.SHIPPING,
       null,
     );
@@ -2074,6 +2084,42 @@ describe('loadTrendyolParcel', () => {
     expect(shipping.amount.gross.toFixed(2)).toBe('54.00');
     expect(shipping.inputs.tariffKind).toBe('OWN');
     expect(shipping.inputs.reason).toBeUndefined();
+  });
+
+  it('computes an own-contract order the same before and after an own tariff version is written', async () => {
+    // PR-6a review focus 1: the order path never reads the store's own tariff versions
+    // (PR-6b prices an order from the version in force at its business-day end). The
+    // version below prices the order's own desi key '2' (the outbound key the test
+    // above uses), so a leak into the order path would price the shipment.
+    const parcel = await seedMelontikParcel();
+    await prisma.store.update({
+      where: { id: parcel.storeId },
+      data: { shippingTariffSource: 'OWN_CONTRACT' },
+    });
+    const scope = { organizationId: parcel.organizationId, orderId: parcel.orderId };
+
+    const before = await computeParcelProfit(prisma, scope);
+    expect(before.estimate.issues).toContainEqual(
+      expect.objectContaining({ detail: 'OWN_CONTRACT_EMPTY' }),
+    );
+
+    await createOwnTariffVersion({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      version: 1,
+      rows: [
+        { desi: 1, priceNet: '30.00' },
+        { desi: 2, priceNet: '45.00' },
+        { desi: 3, priceNet: '60.00' },
+      ],
+    });
+
+    const after = await computeParcelProfit(prisma, scope);
+    expect(after.lines).toEqual(before.lines);
+    expect(after.estimate).toEqual(before.estimate);
+    expect(after.bestKnown).toEqual(before.bestKnown);
+    const loaded = await loadTrendyolParcel(prisma, scope);
+    expect(loaded.estimateInput.reference.shipping.ownTariffNet.size).toBe(0);
   });
 
   it('keeps seller-cargo shipping an estimate yet settles the rest on a Trendyol-contract store', async () => {

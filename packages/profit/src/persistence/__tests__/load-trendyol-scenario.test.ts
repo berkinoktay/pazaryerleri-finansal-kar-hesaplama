@@ -25,6 +25,7 @@ import { loadTrendyolScenarioBases } from '../load-trendyol-scenario';
 import {
   attachCostProfile,
   createAdditionalStore,
+  createOwnTariffVersion,
   createTrendyolOrg,
   ensureDbReachable,
   MELONTIK,
@@ -306,6 +307,55 @@ describe('loadTrendyolScenarioBases', () => {
     expect(evaluated.estimate.issues).not.toContainEqual(
       expect.objectContaining({ detail: 'UNKNOWN_DESI' }),
     );
+  });
+
+  it("prices an own-contract store from its current own tariff version, never an older or another organization's", async () => {
+    const parcel = await seedMelontikParcel();
+    await prisma.store.update({
+      where: { id: parcel.storeId },
+      data: { shippingTariffSource: 'OWN_CONTRACT' },
+    });
+    await createOwnTariffVersion({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      version: 1,
+      rows: [
+        { desi: 1, priceNet: '30.00' },
+        { desi: 2, priceNet: '40.00' },
+      ],
+    });
+    await createOwnTariffVersion({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      version: 2,
+      rows: [{ desi: 2, priceNet: '45.50' }],
+    });
+    // Filed under this store id by another organization, with a higher number.
+    const otherOrg = await prisma.organization.create({
+      data: { name: 'Other Org', slug: `other-${parcel.storeId.slice(0, 8)}` },
+    });
+    await createOwnTariffVersion({
+      organizationId: otherOrg.id,
+      storeId: parcel.storeId,
+      version: 3,
+      rows: [{ desi: 2, priceNet: '99.00' }],
+    });
+
+    const bases = await loadTrendyolScenarioBases(prisma, {
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      scenarioDate: MELONTIK.orderDate,
+      variants: [{ variantId: parcel.variantA }],
+    });
+    const result = bases.get(parcel.variantA);
+    if (result?.kind !== 'ready') {
+      throw new Error('expected variant A scenario base to be ready');
+    }
+    const { shipping } = result.base.reference;
+    expect(shipping.source).toBe('OWN_CONTRACT');
+    expect([...shipping.ownTariffNet].map(([key, net]) => `${key}:${net.toString()}`)).toEqual([
+      '2:45.5',
+    ]);
   });
 
   it("ignores another organization's cost profiles", async () => {

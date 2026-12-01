@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { shippingKeys } from '@/features/shipping/hooks/use-shipping-carriers';
 import { useUpdateShippingConfig } from '@/features/shipping/hooks/use-update-shipping-config';
+import { SHIPPING_DEPENDENT_QUERY_ROOTS } from '@/lib/shipping-dependent-query-roots';
 
 import { HttpResponse, http, server } from '../../../helpers/msw';
 
@@ -91,5 +92,32 @@ describe('useUpdateShippingConfig', () => {
 
     expect(queryClient.getQueryState(shippingKeys.config(STORE_ID))?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(['products'])?.isInvalidated).toBe(true);
+  });
+
+  it('invalidates every shipping-dependent query root (product pricing and the campaign families)', async () => {
+    server.use(
+      http.patch(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/stores/${STORE_ID}/shipping-config`,
+        () => HttpResponse.json(UPDATED_CONFIG),
+      ),
+    );
+
+    const queryClient = makeQueryClient();
+    for (const root of SHIPPING_DEPENDENT_QUERY_ROOTS) queryClient.setQueryData([...root], []);
+
+    const { result } = renderHook(() => useUpdateShippingConfig(ORG_ID, STORE_ID), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    result.current.mutate({
+      shippingTariffSource: 'OWN_CONTRACT',
+      defaultShippingCarrierId: null,
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    for (const root of SHIPPING_DEPENDENT_QUERY_ROOTS) {
+      expect(queryClient.getQueryState([...root])?.isInvalidated, root[0]).toBe(true);
+    }
   });
 });

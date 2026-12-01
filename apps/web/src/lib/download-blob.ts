@@ -6,9 +6,10 @@
 const OBJECT_URL_REVOKE_DELAY_MS = 40_000;
 
 /**
- * Triggers a browser download of a Blob under `filename`. Used for the exported
- * tariff `.xlsx` — the backend returns the file body, this hands it to the
- * browser via a transient object URL + `<a download>`. The URL is revoked after
+ * Triggers a browser download of a Blob under `filename`. Used for every file the
+ * backend sends (the campaign exports, the own shipping tariff workbook): the
+ * backend returns the file body, this hands it to the browser via a transient
+ * object URL + `<a download>`. The URL is revoked after
  * {@link OBJECT_URL_REVOKE_DELAY_MS}, not right after the click: a URL revoked
  * while the browser still reads the blob can cancel the download.
  */

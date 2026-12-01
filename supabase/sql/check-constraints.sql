@@ -173,3 +173,17 @@ ALTER TABLE admin_audit_logs ADD CONSTRAINT admin_audit_logs_reason_not_blank
 ALTER TABLE admin_audit_logs DROP CONSTRAINT IF EXISTS admin_audit_logs_actor_present;
 ALTER TABLE admin_audit_logs ADD CONSTRAINT admin_audit_logs_actor_present
   CHECK (actor_user_id IS NOT NULL OR COALESCE(actor_label, '') ~ '[^[:space:]]');
+
+-- ─── own_shipping_tariff_rows: desi and price bounds (A project PR-6a) ──
+-- A row of a seller's own shipping tariff prices one integer desi tier, and the
+-- lowest tier is 1 (a seller desi is at least 1, so tier 0 is never looked up).
+-- The VAT-excluded price may be 0 (a free tier) but never negative. The API
+-- refuses both before the insert; these CHECKs are the backstop for any other
+-- writer. Mirror: prisma/migrations/20261130210328_own_shipping_tariff_versions.
+ALTER TABLE own_shipping_tariff_rows DROP CONSTRAINT IF EXISTS own_shipping_tariff_rows_desi_positive_check;
+ALTER TABLE own_shipping_tariff_rows ADD CONSTRAINT own_shipping_tariff_rows_desi_positive_check
+  CHECK (desi >= 1);
+
+ALTER TABLE own_shipping_tariff_rows DROP CONSTRAINT IF EXISTS own_shipping_tariff_rows_price_net_nonneg_check;
+ALTER TABLE own_shipping_tariff_rows ADD CONSTRAINT own_shipping_tariff_rows_price_net_nonneg_check
+  CHECK (price_net >= 0);

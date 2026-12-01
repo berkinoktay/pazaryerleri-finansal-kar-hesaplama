@@ -22,7 +22,20 @@ export interface ShippingConfig {
 }
 
 export type UpdateShippingConfigInput = components['schemas']['UpdateShippingConfigInput'];
+
+/** The store's current own shipping tariff (GET body; also the body of every write). */
+export type OwnShippingTariff = components['schemas']['OwnShippingTariff'];
 export type OwnShippingTariffRow = components['schemas']['OwnShippingTariffRow'];
+
+/**
+ * One own tariff upload. `title` undefined leaves the `title` form field out, which keeps the
+ * current version's title; a string (an empty one too) is sent and replaces it (empty after
+ * trimming clears it).
+ */
+export interface ImportOwnShippingTariffInput {
+  readonly file: File;
+  readonly title?: string;
+}
 
 export type CarrierDesiTariffRow = components['schemas']['CarrierDesiTariffRow'];
 export type CarrierBaremTariffRow = components['schemas']['CarrierBaremTariffRow'];

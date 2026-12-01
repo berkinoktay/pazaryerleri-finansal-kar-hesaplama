@@ -34,7 +34,9 @@ export const IMPORT_TX_OPTIONS = { maxWait: 5_000, timeout: 30_000 } as const;
  * Prisma's transaction `timeout` cancels no statement already running on the server: a
  * peer stuck while it holds the lock would otherwise keep every waiter, and its pooled
  * connection, waiting. Half of `IMPORT_TX_OPTIONS.timeout`, so a waiter that gets the lock
- * late still has half its transaction for its own writes.
+ * late still has half its transaction for its own writes. The own shipping tariff writers
+ * bound their store row lock wait with the same value, for the same reasons (their
+ * transactions also run with `IMPORT_TX_OPTIONS`).
  */
 export const STORE_QUOTA_LOCK_TIMEOUT_MS = 15_000;
 

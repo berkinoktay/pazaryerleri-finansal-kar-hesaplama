@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { downloadBlob } from '@/features/campaigns/lib/download-blob';
+import { downloadBlob } from '@/lib/download-blob';
 
 const OBJECT_URL = 'blob:mock-download';
 const FILENAME = 'indirim-listesi.xlsx';

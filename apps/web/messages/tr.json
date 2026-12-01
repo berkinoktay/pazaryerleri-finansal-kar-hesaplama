@@ -196,7 +196,7 @@
       "MALFORMED_REQUEST": "İstek gövdesi çözümlenemedi. Lütfen tekrar deneyin.",
       "PAYLOAD_TOO_LARGE": "Dosya izin verilen boyutu aşıyor. Daha küçük bir dosya yükle.",
       "UNSUPPORTED_MEDIA_TYPE": "İstek biçimi desteklenmiyor. Sayfayı yenileyip tekrar dene.",
-      "IMPORT_BUSY": "Sunucu şu an yoğun, dosya işlenemedi. Biraz sonra tekrar dene.",
+      "IMPORT_BUSY": "Sunucu şu an yoğun, işlem tamamlanamadı. Biraz sonra tekrar dene.",
       "INTERNAL_ERROR": "Beklenmeyen bir hata oluştu. Lütfen tekrar dene.",
       "SERVER_CONFIG_ERROR": "Sunucu yapılandırma hatası. Lütfen destek ekibimize ulaş.",
       "NETWORK_ERROR": "Bağlantı hatası. İnternetini kontrol et.",
@@ -3562,10 +3562,62 @@
       "carrierHelp": "Bu firma sizin Trendyol sözleşmenizde onaylanmış olmalıdır.",
       "carrierClear": "Temizle",
       "barem": "(Barem desteği dışı)",
-      "ownContract": {
-        "title": "Kendi Tarifenizi Yükleyin",
-        "description": "Excel ile kendi kargo tarifenizi yakında yükleyebileceksiniz.",
-        "uploadDisabled": "Excel ile yükle (yakında)"
+      "ownTariff": {
+        "title": "Kendi kargo tarifen",
+        "description": "Trendyol'un satıcı anlaşmalı diye işaretlediği siparişlerin (kendi kargo anlaşmanla ya da alternatif teslimatla gönderilenler) kargo gideri bu tablodan hesaplanır. Fiyatları KDV hariç gir.",
+        "tariffName": "Tarife adı",
+        "lastUpdated": "Son güncelleme: {date}",
+        "columns": {
+          "desi": "Desi",
+          "priceNet": "Fiyat (KDV hariç)",
+          "priceGross": "Fiyat (KDV dahil)"
+        },
+        "vatNote": "KDV dahil fiyat %{rate} KDV ile hesaplanır.",
+        "empty": "Henüz kendi kargo tarifeni girmedin. Excel şablonunu indir, fiyatları doldur ve yükle.",
+        "loading": "Kargo tarifen yükleniyor...",
+        "loadError": "Kargo tarifen alınamadı.",
+        "actions": {
+          "download": "Excel indir",
+          "upload": "Excel yükle",
+          "rename": "Adı değiştir",
+          "clear": "Tabloyu temizle"
+        },
+        "uploadDialog": {
+          "title": "Kargo tarifeni yükle",
+          "description": "Yüklediğin dosya mevcut tablonun yerine geçer. Fiyatı boş bırakılan desiler tabloya alınmaz.",
+          "titleLabel": "Tarife adı (isteğe bağlı)",
+          "titlePlaceholder": "Örneğin XYZ Lojistik",
+          "submit": "Yükle",
+          "cancel": "Vazgeç",
+          "errorsTitle": "Dosyada düzeltilmesi gereken satırlar var:",
+          "errorsTruncated": "Yalnız ilk {count} hata gösteriliyor; bunları düzeltip yeniden yükleyince varsa diğerleri görünür."
+        },
+        "renameDialog": {
+          "title": "Tarife adını değiştir",
+          "submit": "Kaydet",
+          "cancel": "Vazgeç"
+        },
+        "clearDialog": {
+          "title": "Tabloyu temizlemek istiyor musun?",
+          "description": "Kâr hesabı kesinleşmiş siparişler etkilenmez. Bugünün satıcı anlaşmalı siparişleri ve tablo bekleyen siparişler, yeni tablo girilene kadar \"kâr hesaplanamadı\" olarak bekler.",
+          "confirm": "Temizle",
+          "cancel": "Vazgeç"
+        },
+        "toasts": {
+          "saved": "Kargo tarifen kaydedildi.",
+          "cleared": "Kargo tarifen temizlendi.",
+          "renamed": "Tarife adı güncellendi."
+        },
+        "errors": {
+          "OWN_TARIFF_FILE_INVALID": "Dosya okunamadı. İndirdiğin şablonu kullanıp yeniden dene.",
+          "OWN_TARIFF_FILE_EMPTY": "Dosyada fiyatı girilmiş desi yok. Tabloyu boşaltmak için \"Tabloyu temizle\"yi kullan.",
+          "OWN_TARIFF_DESI_INVALID": "{row}. satırdaki desi geçersiz. Desi 1 ile {max} arasında tam sayı olmalı.",
+          "OWN_TARIFF_DESI_DUPLICATE": "{row}. satırdaki desi dosyada birden fazla kez var.",
+          "OWN_TARIFF_PRICE_INVALID": "{row}. satırdaki fiyat geçersiz. Fiyat 0 ya da daha büyük, en fazla iki ondalıklı bir tutar olmalı.",
+          "NAME_TOO_LONG": "Tarife adı çok uzun.",
+          "NAME_INVALID_CHARACTERS": "Tarife adında kullanılamayan karakterler var.",
+          "fallback": "Dosya yüklenemedi. Lütfen yeniden dene."
+        }
       },
       "saveSuccess": "Kargo ayarları güncellendi.",
       "saveError": "Kargo ayarları güncellenemedi.",
@@ -3601,8 +3653,8 @@
         },
         "OWN_CONTRACT_EMPTY": {
           "title": "Tarife bekleniyor",
-          "reason": "Kendi anlaşmanız seçili, fakat kargo tarifeniz henüz yüklenmedi.",
-          "cta": "Excel ile yükle (yakında)"
+          "reason": "Kendi kargo tarifende bu desinin fiyatı yok.",
+          "cta": "Kargo tarifeni gir"
         },
         "DESI_OVERFLOW": {
           "title": "Yüksek desi, tarife dışı",
@@ -3614,9 +3666,11 @@
         "title": "Bu sayfadaki {count} varyantta tahmini kâr hesaplanamıyor",
         "reasonNoDesi": "desi eksik ({count})",
         "reasonOverflow": "yüksek desi ({count})",
+        "reasonOwnTariffMissing": "kendi kargo tarifende fiyatı yok ({count})",
+        "ownTariffCta": "Kargo tarifeni gir",
         "storeSetup": {
           "title": "Kargo ayarı eksik",
-          "description": "Bu mağaza için kargo firması seçilmemiş ya da kendi anlaşma tarifen boş. Bu yüzden ürünlerde kargo maliyeti ve tahmini kâr hesaplanamıyor.",
+          "description": "Bu mağaza için kargo firması seçilmemiş. Bu yüzden ürünlerde kargo maliyeti ve tahmini kâr hesaplanamıyor.",
           "cta": "Kargo ayarlarını aç"
         }
       }

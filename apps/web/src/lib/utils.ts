@@ -58,6 +58,8 @@ const twMerge = extendTailwindMerge({
         'tile-min',
         'tile-min-sm',
         'table-row-h',
+        'table-empty',
+        'table-scroll',
         'content-max',
         'prose-max',
         'shell-demo',

@@ -4,6 +4,7 @@ import { getTranslations } from 'next-intl/server';
 
 import { EmptyState } from '@/components/patterns/empty-state';
 import { SettingsAsideCard } from '@/components/patterns/settings-section';
+import { OwnShippingTariffSection } from '@/features/shipping/components/own-shipping-tariff-section';
 import { ShippingConfigForm } from '@/features/shipping/components/shipping-config-form';
 import { routing } from '@/i18n/routing';
 import { resolveActiveOrgId } from '@/lib/active-org';
@@ -32,8 +33,9 @@ interface StoreOption {
 
 /**
  * Kargo (Mağaza > Kargo) — store-scoped. Operates on the active store from the
- * dashboard rail's global switcher, renders the wired `ShippingConfigForm` in a
- * main column with a "how shipping is calculated" aside. With no connected
+ * dashboard rail's global switcher, renders the wired `ShippingConfigForm` and the
+ * `OwnShippingTariffSection` in a main column with a "how shipping is calculated"
+ * aside. With no connected
  * store, shows a "connect a store first" empty state.
  */
 export default async function ShippingSettingsPage({
@@ -76,11 +78,15 @@ export default async function ShippingSettingsPage({
       aside={activeOrgId !== undefined && selectedStore !== undefined ? aside : undefined}
     >
       {activeOrgId !== undefined && selectedStore !== undefined ? (
-        <ShippingConfigForm
-          orgId={activeOrgId}
-          storeId={selectedStore.id}
-          platform={selectedStore.platform}
-        />
+        <>
+          <ShippingConfigForm
+            orgId={activeOrgId}
+            storeId={selectedStore.id}
+            platform={selectedStore.platform}
+          />
+          {/* Always shown (any tariff source): the seller can prepare the table first. */}
+          <OwnShippingTariffSection orgId={activeOrgId} storeId={selectedStore.id} />
+        </>
       ) : (
         <EmptyState
           title={tNav('storePicker.empty')}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { filenameFromDisposition } from '@/features/campaigns/api/binary-download';
+import { filenameFromDisposition } from '@/lib/binary-download';
 
 /**
  * `filenameFromDisposition` reads the download name from a `Content-Disposition`

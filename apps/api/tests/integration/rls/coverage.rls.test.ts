@@ -20,7 +20,9 @@ const TENANT_TABLES = [
   'order_items',
   'expenses',
   'sync_logs',
-  'own_shipping_tariffs',
+  // Seller's own shipping tariff (versioned; store-scoped)
+  'own_shipping_tariff_versions',
+  'own_shipping_tariff_rows',
   // Seller cost profiles and their variant attachments (org-scoped cost intelligence)
   'cost_profiles',
   'cost_profile_versions',

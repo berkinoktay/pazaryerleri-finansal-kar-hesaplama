@@ -41,6 +41,7 @@ import {
   IncompleteFeeDefinitionError,
   type FeeDefinitionAmountField,
 } from '../resolve-fee-definition';
+import { loadCurrentOwnShippingTariff } from '../shipping/own-tariff-version';
 import {
   loadShippingTariffVersion,
   type ShippingTariffVersionRows,
@@ -512,13 +513,26 @@ async function loadOverseasReturnTiers(
 // --- Shipping ----------------------------------------------------------------
 
 /**
+ * Which of the store's own tariff the shipping tariff carries:
+ * - `order`: none. In PR-6a the order path never reads the store's own tariff
+ *   versions, so an OWN_CONTRACT order stays unpriced exactly as before the table
+ *   became versioned (PR-6b prices an order from the version in force at the end of
+ *   its business day).
+ * - `current`: the store's current version (`loadCurrentOwnShippingTariff`), for the
+ *   order-less screens (products estimate, pricing, campaign scenarios).
+ */
+export type OwnTariffContext = 'order' | 'current';
+
+/**
  * The shipping tariff mirror of resolve-tariff.ts: the carrier's tariff version in
- * force at `at` (desi prices, Barem bands, Barem attributes) and the store's own rows.
- * Loads the version, then builds the tariff from it (`buildShippingTariff`).
+ * force at `at` (desi prices, Barem bands, Barem attributes) and the store's own rows
+ * for the given context. Loads the version, then builds the tariff from it
+ * (`buildShippingTariff`).
  */
 export async function loadShippingTariff(
   tx: Prisma.TransactionClient,
   params: {
+    readonly organizationId: string;
     readonly storeId: string;
     readonly source: TrendyolShippingTariff['source'];
     readonly carrier: { readonly id: string; readonly code: string } | null;
@@ -527,29 +541,56 @@ export async function loadShippingTariff(
     // How the order's carrier resolved; omitted (null) for the scenario / store-default
     // context, where the carrier field alone decides.
     readonly orderCarrierOutcome?: TrendyolOrderCarrierOutcome | null;
+    readonly ownTariff: OwnTariffContext;
   },
 ): Promise<TrendyolShippingTariff> {
-  const { storeId, source, carrier, at } = params;
+  const { organizationId, storeId, source, carrier, at, ownTariff } = params;
   const version =
     carrier === null ? null : await loadShippingTariffVersion(tx, { carrierId: carrier.id, at });
   return buildShippingTariff(tx, {
+    organizationId,
     storeId,
     source,
     carrier,
     version,
     orderCarrierOutcome: params.orderCarrierOutcome,
+    ownTariff,
   });
+}
+
+/** The store's own rows (VAT-excluded, keyed by integer desi) for the context. */
+async function loadOwnTariffNet(
+  tx: Prisma.TransactionClient,
+  params: {
+    readonly organizationId: string;
+    readonly storeId: string;
+    readonly ownTariff: OwnTariffContext;
+  },
+): Promise<ReadonlyMap<string, Decimal>> {
+  const { organizationId, storeId, ownTariff } = params;
+  switch (ownTariff) {
+    case 'order':
+      return new Map<string, Decimal>();
+    case 'current':
+      return (await loadCurrentOwnShippingTariff(tx, { organizationId, storeId })).rowsNet;
+    default: {
+      const exhaustive: never = ownTariff;
+      throw new Error(`Unhandled own tariff context: ${String(exhaustive)}`);
+    }
+  }
 }
 
 /**
  * Builds the shipping tariff from an already loaded carrier tariff version and the
- * store's own rows (read here). A caller that also needs the version's Barem window
- * loads the version once and passes the same object to both, so the prices and the
- * window always come from one version.
+ * store's own rows for the context (`ownTariff`: none for an order, the current
+ * version for an order-less screen; read here, scoped to organization and store). A
+ * caller that also needs the version's Barem window loads the version once and passes
+ * the same object to both, so the prices and the window always come from one version.
  */
 export async function buildShippingTariff(
   tx: Prisma.TransactionClient,
   params: {
+    readonly organizationId: string;
     readonly storeId: string;
     readonly source: TrendyolShippingTariff['source'];
     readonly carrier: { readonly code: string } | null;
@@ -559,9 +600,10 @@ export async function buildShippingTariff(
     // How the order's carrier resolved; omitted (null) for the scenario / store-default
     // context, where the carrier field alone decides.
     readonly orderCarrierOutcome?: TrendyolOrderCarrierOutcome | null;
+    readonly ownTariff: OwnTariffContext;
   },
 ): Promise<TrendyolShippingTariff> {
-  const { storeId, source, carrier, version } = params;
+  const { source, carrier, version } = params;
   const orderCarrierOutcome = params.orderCarrierOutcome ?? null;
 
   let carrierInput: TrendyolShippingCarrier | null = null;
@@ -592,11 +634,7 @@ export async function buildShippingTariff(
     }
   }
 
-  const ownRows = await tx.ownShippingTariff.findMany({ where: { storeId } });
-  const ownTariffNet = new Map<string, Decimal>();
-  for (const row of ownRows) {
-    ownTariffNet.set(row.desi.toString(), dec(row.priceNet));
-  }
+  const ownTariffNet = await loadOwnTariffNet(tx, params);
 
   return {
     source,

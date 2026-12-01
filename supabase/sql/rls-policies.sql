@@ -461,12 +461,21 @@ CREATE POLICY shipping_tariff_versions_authenticated_read ON shipping_tariff_ver
   FOR SELECT TO authenticated
   USING (true);
 
--- ─── own_shipping_tariffs — store-scoped, org-private ──────────────────
--- A seller's negotiated carrier rates for a specific store. Commercial cost
--- intelligence — gated on store access via store_id, same as stores / orders.
-ALTER TABLE own_shipping_tariffs ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS own_shipping_tariffs_org_member_read ON own_shipping_tariffs;
-CREATE POLICY own_shipping_tariffs_org_member_read ON own_shipping_tariffs
+-- ─── own_shipping_tariff_versions / _rows — store-scoped, org-private ──
+-- A seller's own desi -> price shipping table for a specific store, versioned:
+-- every change writes a new version with a full copy of its rows. Commercial
+-- cost intelligence — both tables carry store_id and gate on store access, same
+-- as stores / orders. Writes are API-only (no client write policy; the service
+-- role bypasses RLS).
+ALTER TABLE own_shipping_tariff_versions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS own_shipping_tariff_versions_store_read ON own_shipping_tariff_versions;
+CREATE POLICY own_shipping_tariff_versions_store_read ON own_shipping_tariff_versions
+  FOR SELECT TO authenticated
+  USING (can_access_store(store_id));
+
+ALTER TABLE own_shipping_tariff_rows ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS own_shipping_tariff_rows_store_read ON own_shipping_tariff_rows;
+CREATE POLICY own_shipping_tariff_rows_store_read ON own_shipping_tariff_rows
   FOR SELECT TO authenticated
   USING (can_access_store(store_id));
 

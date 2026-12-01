@@ -70,6 +70,10 @@
    * the region never looks cramped and never jumps height as it transitions
    * between those four states (320px). */
   --size-table-empty: 20rem;
+  /* Max height of a static (unpaginated) table's frame, about 20 rows tall: past it the
+   * rows scroll inside the table's own scroll area under its sticky header instead of
+   * stretching the page (880px at the 44px row rhythm). */
+  --size-table-scroll: calc(var(--size-table-row-h) * 20);
 
   /* Default plot height for a ChartFrame. Charts get a FIXED height (width is
    * responsive) — an aspect-ratio would balloon to 700px+ on a wide card. A

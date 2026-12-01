@@ -1,9 +1,11 @@
 import type { WorkbookPage } from '@pazarsync/utils';
 
 import { throwApiError } from '@/lib/api-error';
+import { filenameFromDisposition } from '@/lib/binary-download';
+import { toMultipartFormData } from '@/lib/multipart-form-data';
 
 import { UPLOAD_FILE_FIELD } from '../lib/upload-error';
-import { filenameFromDisposition, type WorkbookExportFile } from './binary-download';
+import type { WorkbookExportFile } from './binary-download';
 import {
   WORKBOOK_ENDPOINTS,
   type WorkbookImportInput,
@@ -11,17 +13,15 @@ import {
 } from './workbook-endpoints';
 
 /**
- * The multipart body of an upload: the file, then every field whose value is neither
- * `undefined` nor `''`. Returning `FormData` from openapi-fetch's `bodySerializer` makes it omit
- * `Content-Type`, so the browser sets it with the right multipart boundary.
+ * The multipart body of a campaign upload: the file, then every field whose value is neither
+ * `undefined` nor `''` (a campaign form never sends an empty field, so an empty value is left
+ * out like an undefined one before the shared serializer runs).
  */
 function toFormData(input: WorkbookImportInput): FormData {
-  const formData = new FormData();
-  formData.append(UPLOAD_FILE_FIELD, input.file);
-  for (const [key, value] of Object.entries(input.fields)) {
-    if (value !== undefined && value !== '') formData.append(key, value);
-  }
-  return formData;
+  const sentFields = Object.fromEntries(
+    Object.entries(input.fields).filter(([, value]) => value !== ''),
+  );
+  return toMultipartFormData(UPLOAD_FILE_FIELD, input.file, sentFields);
 }
 
 /**

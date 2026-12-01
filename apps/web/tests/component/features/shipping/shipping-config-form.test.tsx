@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import { ShippingConfigForm } from '@/features/shipping/components/shipping-config-form';
 
+import trMessages from '../../../../messages/tr.json';
+
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { render, screen, waitFor } from '../../../helpers/render';
 
@@ -100,11 +102,11 @@ describe('ShippingConfigForm', () => {
     await waitFor(() => {
       expect(screen.getByText('Varsayılan Kargo Firması')).toBeInTheDocument();
     });
-    // The dropdown is in the document, not the empty state CTA
-    expect(screen.queryByText(/Excel ile yükle/)).not.toBeInTheDocument();
+    // The form renders no upload control: the own tariff is its own page section.
+    expect(screen.queryByRole('button', { name: /Excel/ })).not.toBeInTheDocument();
   });
 
-  it('switches to the OWN_CONTRACT empty state when the second segment is clicked', async () => {
+  it('switches to OWN_CONTRACT: the dropdown goes away and no (disabled) upload button is left', async () => {
     setupHandlers(CONFIG_TRENDYOL_WITH_CARRIER);
 
     const { user } = render(
@@ -120,9 +122,11 @@ describe('ShippingConfigForm', () => {
     const ownContractTab = screen.getByRole('tab', { name: 'Kendi Anlaşmam' });
     await user.click(ownContractTab);
 
-    expect(await screen.findByText('Kendi Tarifenizi Yükleyin')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Excel ile yükle/ })).toBeDisabled();
-    expect(screen.queryByText('Varsayılan Kargo Firması')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText(trMessages.shipping.settings.carrierLabel)).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /Excel/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: trMessages.common.save })).toBeEnabled();
   });
 
   it('submits the carrier choice to the PATCH endpoint when Kaydet is clicked', async () => {

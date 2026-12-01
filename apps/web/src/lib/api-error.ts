@@ -17,6 +17,13 @@ export interface ProblemDetailsMeta {
   requestId: string;
 }
 
+/**
+ * Code of the `413` the API answers when an upload body exceeds its size limit, and of the
+ * workbook engine's size refusal on `file`. Silent in the global toast pipeline: the upload
+ * dialogs show it inline.
+ */
+export const PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE';
+
 export interface ProblemDetails {
   type: string;
   title: string;

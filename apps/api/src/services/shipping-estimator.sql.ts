@@ -27,12 +27,15 @@
  * is dominated by the `(organization_id, store_id)` filter (indexed) plus
  * four LATERAL lookups: the tariff version in force (unique index
  * (carrier_id, effective_from), read backwards with LIMIT 1), then the own,
- * Barem and desi rows (unique indexes (store_id, desi) /
- * (version_id, tier, min_order_amount, max_order_amount) / (version_id, desi)).
- * The version table is global reference data and carries no tenant column;
- * the tenant scope stays on $1 / $2. A carrier with no version in force has a
- * NULL version_id, so neither Barem nor desi resolves and the status falls
- * through to DESI_OVERFLOW; NO_CARRIER is only a missing default carrier.
+ * Barem and desi rows (own: the store's current own tariff version through the
+ * unique index (store_id, version) read backwards, then its row through
+ * (version_id, desi); Barem: (version_id, tier, min_order_amount,
+ * max_order_amount); desi: (version_id, desi)). The carrier tariff version table
+ * is global reference data and carries no tenant column; the own tariff tables are
+ * tenant data, filtered by $1 / $2 like the variants. A carrier with no version
+ * in force has a NULL version_id, so neither Barem nor desi resolves and the
+ * status falls through to DESI_OVERFLOW; NO_CARRIER is only a missing default
+ * carrier.
  * Barem parity: the lookup reads only the variant's Barem table (table 1 or 2);
  * when several bands of that table contain the price it takes the one with the
  * lowest min_order_amount, as the service does.
@@ -43,7 +46,8 @@
  *      the NO_DESI check, as the resolver checks the carrier first.
  *   2. NO_DESI     (effective desi NULL: no seller override and no desi from
  *      the marketplace). Any stored desi is priced (a seller desi is at least 1).
- *   3. OWN_CONTRACT_EMPTY (OWN_CONTRACT + no own_shipping_tariffs row).
+ *   3. OWN_CONTRACT_EMPTY (OWN_CONTRACT + no row for the desi in the store's
+ *      current own tariff version).
  *   4. OK          (any tariff resolved).
  *   5. DESI_OVERFLOW (fall-through).
  * The resolver's OWN_CONTRACT branch evaluates NO_DESI BEFORE
@@ -103,18 +107,41 @@ estimates AS (
       WHEN vwc.eff_desi IS NULL THEN 'NO_DESI'
       WHEN vwc.shipping_tariff_source = 'OWN_CONTRACT'
            AND own_tariff.price_net IS NULL THEN 'OWN_CONTRACT_EMPTY'
-      WHEN barem.price_net IS NOT NULL OR desi_tariff.price_net IS NOT NULL THEN 'OK'
+      -- own_tariff joins only on OWN_CONTRACT, barem and desi_tariff only on
+      -- TRENDYOL_CONTRACT, so any resolved price is the store's own source.
+      WHEN own_tariff.price_net IS NOT NULL
+           OR barem.price_net IS NOT NULL
+           OR desi_tariff.price_net IS NOT NULL THEN 'OK'
       ELSE 'DESI_OVERFLOW'
     END AS shipping_estimate_status,
-    vwc.carrier_code AS shipping_carrier_code,
+    -- An own-tariff price is not sourced from a carrier: report 'OWN', the literal the
+    -- TypeScript estimator (resolveTariffForDesi) returns, never the store's default
+    -- carrier an OWN_CONTRACT store may still keep.
+    CASE
+      WHEN own_tariff.price_net IS NOT NULL THEN 'OWN'
+      ELSE vwc.carrier_code
+    END AS shipping_carrier_code,
     -- Effective desi (override ?? synced), text-cast like estimated_shipping_net.
     -- Carried for callers that persist ShippingEstimate.baseDesiAtEstimate; products-list
     -- ignores this column.
     vwc.eff_desi::text AS eff_desi
   FROM variant_with_carrier vwc
+  -- The row for CEIL(eff_desi) of the store's current own tariff version: the
+  -- version is chosen first (the highest number of this organization's store), then
+  -- its row for the desi, so a desi only an older version holds, or a cleared current
+  -- version, never resolves. The version subquery is uncorrelated (evaluated once).
   LEFT JOIN LATERAL (
-    SELECT price_net FROM own_shipping_tariffs
-     WHERE store_id = vwc.store_id AND desi = CEIL(vwc.eff_desi)::int
+    SELECT otr.price_net FROM own_shipping_tariff_rows otr
+     WHERE otr.version_id = (
+             SELECT otv.id FROM own_shipping_tariff_versions otv
+              WHERE otv.organization_id = $1::uuid
+                AND otv.store_id = $2::uuid
+              ORDER BY otv.version DESC
+              LIMIT 1
+           )
+       AND otr.organization_id = $1::uuid
+       AND otr.store_id = $2::uuid
+       AND otr.desi = CEIL(vwc.eff_desi)::int
      LIMIT 1
   ) own_tariff ON vwc.shipping_tariff_source = 'OWN_CONTRACT'
   LEFT JOIN LATERAL (

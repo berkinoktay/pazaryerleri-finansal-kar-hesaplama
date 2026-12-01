@@ -461,7 +461,7 @@ const ShippingEstimateStatusSchema = z.enum(SHIPPING_ESTIMATE_STATUSES).openapi(
     'no desi (no seller override and no desi from the marketplace), so there is no ' +
     'tariff row to price from; any stored desi is priced (a seller desi is at least 1). ' +
     'OWN_CONTRACT_EMPTY = ' +
-    'OWN_CONTRACT store with no own_shipping_tariffs row for this desi (V1 always). ' +
+    'OWN_CONTRACT store whose current own shipping tariff version has no row for this desi. ' +
     'DESI_OVERFLOW = variant desi exceeds the carrier tariff coverage.',
   example: 'OK',
 });
@@ -583,7 +583,10 @@ const VariantSummarySchema = z
           'Code of the carrier the estimate was sourced against (SENDEOMP, ARASMP, YKMP, ...). ' +
           'Returned even when shippingEstimateStatus is NO_DESI / DESI_OVERFLOW (the CTE still ' +
           'resolves the configured carrier so the UI can show "no shipping available for SENDEOMP, ' +
-          'try CEVA"). Null when the store has no defaultShippingCarrierId (NO_CARRIER).',
+          'try CEVA"). Null when the store has no defaultShippingCarrierId (NO_CARRIER). The ' +
+          "literal 'OWN' when the estimate is priced from the store's own shipping tariff " +
+          '(shippingTariffApplied OWN_CONTRACT, status OK): that price comes from no carrier, so ' +
+          'the store default carrier an OWN_CONTRACT store may keep is not reported for it.',
         example: 'SENDEOMP',
       }),
     shippingTariffApplied: ShippingTariffAppliedSchema,
