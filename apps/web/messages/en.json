@@ -3804,12 +3804,6 @@
     "returnBanner": {
       "title": "This order has a return",
       "description": "{count, plural, one {# return claim} other {# return claims}} processed; the amounts in the profit breakdown are shown net of returns."
-    },
-    "profitIssues": {
-      "SELLER_CARGO_AGREEMENT_ESTIMATE": {
-        "title": "Shipping amount will stay an estimate",
-        "description": "This order was shipped under your own cargo agreement; Trendyol does not issue a cargo invoice for it. Enter your own tariff in the shipping settings to see the actual amount."
-      }
     }
   },
   "livePerformance": {

@@ -93,7 +93,6 @@ export function profitBlockerMessage(
       return { key: 'reasons.MISSING_COST' };
     case 'UNMAPPED_MARKETPLACE_RECORD':
     case 'AMBIGUOUS_RECORD_MATCH':
-    case 'SELLER_CARGO_AGREEMENT_ESTIMATE':
       return null;
     default: {
       // A code newer than this build must not crash the page: no sentence, no throw.

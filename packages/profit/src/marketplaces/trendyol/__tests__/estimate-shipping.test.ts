@@ -18,11 +18,7 @@ import {
   trendyolReference,
   twoTierBaremBands,
 } from '../../../__tests__/fixtures/trendyol-reference';
-import {
-  CARRIER_NOT_RECOGNIZED_REASON,
-  estimateShippingLine,
-  resolveTrendyolShippingGross,
-} from '../estimate-shipping';
+import { estimateShippingLine, resolveTrendyolShippingGross } from '../estimate-shipping';
 
 describe('estimateShippingLine', () => {
   it('uses the desi tariff', () => {
@@ -356,39 +352,9 @@ describe('estimateShippingLine', () => {
     ]);
   });
 
-  it('flags a seller-cargo-agreement order on a Trendyol-contract store', () => {
-    // The seller ships under their own carrier contract, whose real price the engine
-    // does not know: the line is still estimated from the Trendyol tariff, unchanged, and
-    // a non-blocking SELLER_CARGO_AGREEMENT_ESTIMATE issue records why it stays an estimate.
-    const snapshot = makeParcel({
-      items: [makeItem({ orderItemId: 'a', listGross: '500.00', unitDesi: '3' })],
-    });
-
-    const { line, issues } = estimateShippingLine({
-      snapshot,
-      attributes: makeTrendyolAttributes({ fastDelivery: false, usesSellerCargoAgreement: true }),
-      reference: trendyolReference(),
-    });
-
-    expect(issues).toEqual([
-      {
-        code: ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE,
-        orderItemId: null,
-        detail: null,
-      },
-    ]);
-    // Same amount as the plain desi tariff case: desi 3 -> 93.63 net -> 112.36 gross.
-    expect(line?.certainty).toBe(ProfitLineCertainty.ESTIMATE);
-    expect(line?.source).toBe(ProfitLineSource.RULE);
-    expect(line?.amount.gross.toFixed(2)).toBe('112.36');
-    expect(line?.amount.vat.toFixed(2)).toBe('18.73');
-    expect(line?.inputs.tariffKind).toBe('DESI');
-    expect(line?.inputs.carrierCode).toBe('TEXMP');
-  });
-
-  it('does not flag a seller-cargo-agreement order on an own-contract store', () => {
-    // An own-contract store already prices shipping from the seller's own tariff, so the
-    // estimate needs no warning.
+  it('prices a seller-cargo-agreement order from its own tariff with no issue', () => {
+    // The loader sends a seller-agreement order to the seller's own tariff; its estimate
+    // carries no warning issue.
     const snapshot = makeParcel({
       items: [makeItem({ orderItemId: 'a', listGross: '100.00', unitDesi: '3' })],
     });
@@ -407,88 +373,6 @@ describe('estimateShippingLine', () => {
     expect(issues).toEqual([]);
     expect(line?.amount.gross.toFixed(2)).toBe('60.00');
     expect(line?.inputs.tariffKind).toBe('OWN');
-  });
-
-  it('keeps the zero line and only the seller-cargo issue for a not-recognized carrier on a seller-cargo order', () => {
-    // Design 6.13: the not-recognized carrier rule does not apply to a seller-cargo-agreement
-    // order (its carrier is not consulted). It keeps today's zero line and the non-blocking
-    // seller-cargo warning; CARRIER_NOT_RECOGNIZED is never recorded for it.
-    const snapshot = makeParcel({
-      items: [makeItem({ orderItemId: 'a', listGross: '100.00', unitDesi: '3' })],
-    });
-
-    const { line, issues } = estimateShippingLine({
-      snapshot,
-      attributes: makeTrendyolAttributes({ fastDelivery: false, usesSellerCargoAgreement: true }),
-      reference: trendyolReference({
-        shipping: {
-          carrier: null,
-          orderCarrierOutcome: { kind: 'not-recognized', providerName: 'Alternative Delivery' },
-        },
-      }),
-    });
-
-    expect(issues).toEqual([
-      {
-        code: ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE,
-        orderItemId: null,
-        detail: null,
-      },
-    ]);
-    expect(line?.type).toBe(ProfitLineType.SHIPPING);
-    expect(line?.level).toBe(ProfitLineLevel.PARCEL);
-    expect(line?.certainty).toBe(ProfitLineCertainty.ESTIMATE);
-    expect(line?.amount.gross.toFixed(2)).toBe('0.00');
-    expect(line?.amount.vat.toFixed(2)).toBe('0.00');
-    expect(line?.inputs).toEqual({
-      reason: CARRIER_NOT_RECOGNIZED_REASON,
-      providerName: 'Alternative Delivery',
-    });
-  });
-
-  it('adds no seller-cargo issue to an all-digital parcel on a Trendyol-contract store', () => {
-    // An all-digital parcel ships nothing, so it returns before the seller-cargo issue is
-    // attached: no line and no warning, even on a seller-cargo-agreement order.
-    const snapshot = makeParcel({
-      items: [
-        makeItem({ orderItemId: 'a', listGross: '100.00', isDigital: true, unitDesi: null }),
-        makeItem({ orderItemId: 'b', listGross: '50.00', isDigital: true, unitDesi: '2' }),
-      ],
-    });
-
-    const { line, issues } = estimateShippingLine({
-      snapshot,
-      attributes: makeTrendyolAttributes({ fastDelivery: false, usesSellerCargoAgreement: true }),
-      reference: trendyolReference({
-        shipping: { source: ShippingTariffSource.TRENDYOL_CONTRACT },
-      }),
-    });
-
-    expect(line).toBeNull();
-    expect(issues).toEqual([]);
-  });
-
-  it('adds the seller-cargo issue after the unknown-desi issue on a Trendyol-contract store', () => {
-    // The seller-cargo issue rides along the unavailable outcome, after that outcome's own
-    // issue.
-    const snapshot = makeParcel({
-      items: [makeItem({ orderItemId: 'a', listGross: '100.00', unitDesi: null })],
-    });
-
-    const { line, issues } = estimateShippingLine({
-      snapshot,
-      attributes: makeTrendyolAttributes({ fastDelivery: false, usesSellerCargoAgreement: true }),
-      reference: trendyolReference({
-        shipping: { source: ShippingTariffSource.TRENDYOL_CONTRACT },
-      }),
-    });
-
-    expect(line).toBeNull();
-    expect(issues.map((issue) => issue.code)).toEqual([
-      ProfitIssueCode.SHIPPING_ESTIMATE_UNAVAILABLE,
-      ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE,
-    ]);
-    expect(issues[0]?.detail).toBe('UNKNOWN_DESI');
   });
 
   it('reports OWN_CONTRACT_EMPTY when the own tariff has no row', () => {

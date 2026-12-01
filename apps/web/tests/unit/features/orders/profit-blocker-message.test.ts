@@ -146,15 +146,14 @@ describe('profitBlockerMessage', () => {
     expect(resolve('MISSING_COST', 'item-1')).toEqual({ key: 'reasons.MISSING_COST' });
   });
 
-  it.each([
-    'UNMAPPED_MARKETPLACE_RECORD',
-    'AMBIGUOUS_RECORD_MATCH',
-    'SELLER_CARGO_AGREEMENT_ESTIMATE',
-  ] as const)('has no reason sentence for the non-blocking code %s', (code) => {
-    expect(profitBlockerMessage(blocker(code, 'x'), UNKNOWN_CARRIER)).toBeNull();
-  });
+  it.each(['UNMAPPED_MARKETPLACE_RECORD', 'AMBIGUOUS_RECORD_MATCH'] as const)(
+    'has no reason sentence for the non-blocking code %s',
+    (code) => {
+      expect(profitBlockerMessage(blocker(code, 'x'), UNKNOWN_CARRIER)).toBeNull();
+    },
+  );
 
-  it('returns null for exactly the three non-blocking warning codes and no other code', () => {
+  it('returns null for exactly the two non-blocking warning codes and no other code', () => {
     // Counted over the runtime enum, so a new blocker code that slips into the null
     // group (no sentence, a silent blocker) fails here instead of in the UI.
     const nullCodes = Object.values(ProfitIssueCode).filter((code) =>
@@ -164,11 +163,7 @@ describe('profitBlockerMessage', () => {
     );
 
     expect(new Set(nullCodes)).toEqual(
-      new Set([
-        'UNMAPPED_MARKETPLACE_RECORD',
-        'AMBIGUOUS_RECORD_MATCH',
-        'SELLER_CARGO_AGREEMENT_ESTIMATE',
-      ]),
+      new Set(['UNMAPPED_MARKETPLACE_RECORD', 'AMBIGUOUS_RECORD_MATCH']),
     );
   });
 

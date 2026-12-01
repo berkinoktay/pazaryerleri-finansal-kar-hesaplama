@@ -792,11 +792,8 @@ export const OrderDetailSchema = z
       description:
         "The best-known profit statement's issues that still apply to its selected lines; an " +
         'issue a later actual made moot is left out (CARRIER_NOT_RECOGNIZED once an actual ' +
-        'shipping line is selected; SELLER_CARGO_AGREEMENT_ESTIMATE once a cargo invoice replaced ' +
-        'every shipping estimate). CARRIER_NOT_RECOGNIZED is also left out while ' +
-        'SELLER_CARGO_AGREEMENT_ESTIMATE is returned, since no cargo invoice is coming on such an ' +
-        'order. Empty when there are none, and when the profit part is empty (a platform the ' +
-        'engine cannot compute, or a profit read that failed).',
+        'shipping line is selected). Empty when there are none, and when the profit part is ' +
+        'empty (a platform the engine cannot compute, or a profit read that failed).',
     }),
     profitBlockers: ProfitBlockersSchema,
 

@@ -25,13 +25,12 @@ export const RETURN_SHIPPING_ISSUE_DETAIL_PREFIX = 'RETURN_';
  * one stays a visible warning. An unmapped marketplace record is deliberately
  * non-blocking so a new record type does not turn every order "not computable" at once.
  * An ambiguous record match is a warning for the same reason: like an unmapped record,
- * it leaves the order's own estimate intact. A seller-cargo-agreement estimate is a
- * warning too: the order still carries a tariff-based (or zero) shipping line, so the
- * profit stays computable.
+ * it leaves the order's own estimate intact.
  *
  * A not-recognized carrier on a Trendyol-contract order is blocking: the order gets no
  * shipping line at all (the engine cannot price a carrier it does not know). A
- * seller-cargo-agreement order never records it (design 6.13). Missing reference data (a
+ * seller-cargo-agreement order never records it: it is priced from the seller's own
+ * tariff and never consults the carrier (design 6.13). Missing reference data (a
  * fee definition or a micro-export return tier absent on the order date) is blocking as
  * well: the fee it would have priced is left out, so the total is not trustworthy.
  *
@@ -56,7 +55,6 @@ export const PROFIT_ISSUE_CATALOG = {
   MISSING_COMMISSION_RATE: { blocking: true, settlementGap: true },
   AMBIGUOUS_RECORD_MATCH: { blocking: false, settlementGap: false },
   CARRIER_NOT_RECOGNIZED: { blocking: true, settlementGap: true },
-  SELLER_CARGO_AGREEMENT_ESTIMATE: { blocking: false, settlementGap: false },
   REFERENCE_DATA_MISSING: { blocking: true, settlementGap: true },
 } as const satisfies Record<
   ProfitIssueCode,

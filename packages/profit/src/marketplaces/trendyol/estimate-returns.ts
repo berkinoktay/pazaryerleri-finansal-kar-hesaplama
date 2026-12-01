@@ -74,9 +74,7 @@ interface AcceptedEntry {
  * return legs. All amounts are in Turkish lira; the module never writes a
  * zero-amount line. `outboundBaremTier` is the Barem table the forward leg was priced
  * at (`estimateShippingLine`); it decides whether the domestic return shipping may be
- * priced at Barem table 1. `usesSellerCargoAgreement` is the order's own flag
- * (`TrendyolParcelAttributes`): such an order is exempt from the not-recognized carrier
- * rule on the return leg too. `pricedFromOwnTariff` is true when the seller's own tariff
+ * priced at Barem table 1. `pricedFromOwnTariff` is true when the seller's own tariff
  * priced the return shipping leg (its version may differ from the outbound leg's).
  */
 export function estimateReturnLines(params: {
@@ -86,17 +84,8 @@ export function estimateReturnLines(params: {
   readonly costLines: readonly ProfitLine[];
   readonly reference: TrendyolReferenceData;
   readonly outboundBaremTier: TrendyolBaremTier | null;
-  readonly usesSellerCargoAgreement: boolean;
 }): ReturnEstimate {
-  const {
-    snapshot,
-    accepted,
-    commissionLines,
-    costLines,
-    reference,
-    outboundBaremTier,
-    usesSellerCargoAgreement,
-  } = params;
+  const { snapshot, accepted, commissionLines, costLines, reference, outboundBaremTier } = params;
   assertAcceptedReturns(snapshot, accepted);
 
   if (accepted.length === 0) {
@@ -137,7 +126,6 @@ export function estimateReturnLines(params: {
       appliesToReturns: carrier !== null && carrier.baremAppliesToReturns,
       outboundBaremTier,
     }),
-    usesSellerCargoAgreement,
   });
 }
 
@@ -187,16 +175,8 @@ function estimateDomesticReturns(params: {
   readonly costLines: readonly ProfitLine[];
   readonly reference: TrendyolReferenceData;
   readonly returnBaremTier: TrendyolBaremTier | null;
-  readonly usesSellerCargoAgreement: boolean;
 }): ReturnEstimate {
-  const {
-    acceptedEntries,
-    commissionByItem,
-    costLines,
-    reference,
-    returnBaremTier,
-    usesSellerCargoAgreement,
-  } = params;
+  const { acceptedEntries, commissionByItem, costLines, reference, returnBaremTier } = params;
 
   const saleReturnLines: ProfitLine[] = [];
   const commissionRefundLines: ProfitLine[] = [];
@@ -310,7 +290,6 @@ function estimateDomesticReturns(params: {
       basketGross: returnBasketGross,
       reference,
       returnBaremTier,
-      usesSellerCargoAgreement,
     });
     if (returnShipping.line !== null) {
       lines.push(returnShipping.line);
@@ -347,9 +326,9 @@ function estimateDomesticReturns(params: {
 /**
  * The single parcel-level RETURN_SHIPPING line. A not-recognized carrier on a
  * Trendyol-contract order yields no line and a blocking SHIPPING_ESTIMATE_UNAVAILABLE
- * issue whose detail is `RETURN_CARRIER_NOT_RECOGNIZED`, unless the order uses a seller
- * cargo agreement: that order is exempt (design 6.13) and keeps a zero line recording why,
- * with no issue. An unknown desi on any accepted item or an unresolvable tariff yields a
+ * issue whose detail is `RETURN_CARRIER_NOT_RECOGNIZED`; a seller-cargo-agreement order is
+ * priced from the seller's own tariff and never meets it (design 6.13). An unknown desi on
+ * any accepted item or an unresolvable tariff yields a
  * blocking SHIPPING_ESTIMATE_UNAVAILABLE issue (reason in `detail`, prefixed `RETURN_`)
  * and no line; a zero gross yields neither, and neither does an unknown return shipping
  * VAT rate (a missing SHIPPING definition, already recorded by the loader).
@@ -363,25 +342,17 @@ function buildReturnShippingLine(params: {
   readonly basketGross: Decimal;
   readonly reference: TrendyolReferenceData;
   readonly returnBaremTier: TrendyolBaremTier | null;
-  readonly usesSellerCargoAgreement: boolean;
 }): {
   readonly line: ProfitLine | null;
   readonly issue: ProfitIssue | null;
   readonly ownTariff: OwnTariffLegPrice | null;
 } {
-  const {
-    anyDesiUnknown,
-    desi,
-    basketGross,
-    reference,
-    returnBaremTier,
-    usesSellerCargoAgreement,
-  } = params;
+  const { anyDesiUnknown, desi, basketGross, reference, returnBaremTier } = params;
   const vatRatePct = reference.fees.returnShippingVatRatePct;
 
   // A not-recognized carrier on a Trendyol-contract order cannot be priced from any tariff.
-  // This mirrors the forward leg; an own-contract store is unaffected and falls through to
-  // its own tariff below.
+  // This mirrors the forward leg; an own-contract leg (a seller-agreement order) is
+  // unaffected and falls through to its own tariff below.
   const carrierOutcome = reference.shipping.orderCarrierOutcome;
   if (
     reference.shipping.source === ShippingTariffSource.TRENDYOL_CONTRACT &&
@@ -392,40 +363,15 @@ function buildReturnShippingLine(params: {
     // return-leg issue: a zero line would read as a known cost once the forward cargo
     // invoice lifts the forward cause in the best-known view. A return cargo invoice lifts
     // this one in turn (`issuesForView`).
-    if (!usesSellerCargoAgreement) {
-      return {
-        line: null,
-        issue: {
-          code: ProfitIssueCode.SHIPPING_ESTIMATE_UNAVAILABLE,
-          orderItemId: null,
-          detail: `${RETURN_SHIPPING_ISSUE_DETAIL_PREFIX}${CARRIER_NOT_RECOGNIZED_REASON}`,
-        },
-        ownTariff: null,
-      };
-    }
-    // A seller-cargo-agreement order is exempt (design 6.13): until the seller's own tariff
-    // prices it (PR-6) it keeps a zero line recording why, and no issue. With the return
-    // shipping VAT unknown (see below) even the zero line is left out.
-    // PR-6b T5: unreachable for an order since T3 (a flagged order is OWN_CONTRACT and
-    // never enters this TRENDYOL_CONTRACT branch); T5 removes the exemption.
-    if (vatRatePct === null) {
-      return { line: null, issue: null, ownTariff: null };
-    }
-    const line = createProfitLine({
-      type: ProfitLineType.RETURN_SHIPPING,
-      level: ProfitLineLevel.PARCEL,
-      orderItemId: null,
-      certainty: ProfitLineCertainty.ESTIMATE,
-      source: ProfitLineSource.RULE,
-      amount: { gross: ZERO, vat: ZERO },
-      vatRatePct,
-      inputs: {
-        reason: CARRIER_NOT_RECOGNIZED_REASON,
-        providerName: carrierOutcome.providerName,
+    return {
+      line: null,
+      issue: {
+        code: ProfitIssueCode.SHIPPING_ESTIMATE_UNAVAILABLE,
+        orderItemId: null,
+        detail: `${RETURN_SHIPPING_ISSUE_DETAIL_PREFIX}${CARRIER_NOT_RECOGNIZED_REASON}`,
       },
-      externalRecord: null,
-    });
-    return { line, issue: null, ownTariff: null };
+      ownTariff: null,
+    };
   }
 
   // A missing SHIPPING definition leaves the return shipping VAT unknown (the loader

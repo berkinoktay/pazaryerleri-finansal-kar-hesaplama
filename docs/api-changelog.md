@@ -23,6 +23,14 @@ section "Versioning" for details.
   `commissionInvoiceSerialNumber` (always null) are gone, together with the `OrderFeeDetail`
   component schema. The order list never carried them. Breaking; the web client ships the matching
   change in the same PR.
+- **The `SELLER_CARGO_AGREEMENT_ESTIMATE` profit issue code** (the `ProfitIssueCode` enum in
+  `ProfitIssue.code`, `ProfitBlocker.code` and the order detail's `profitIssues`). A
+  seller-agreement order is now priced from the store's own shipping tariff and its shipping is
+  confirmed by its payment order, so the warning that its shipping stays an estimate is gone. A
+  statement an older engine wrote may still store the code until it is recomputed; the API drops
+  it when reading, so it is never returned. The `profitIssues` description no longer mentions it.
+  Breaking for a client that switched on the value; the web client removes its notice in the same
+  PR.
 
 ### Changed
 

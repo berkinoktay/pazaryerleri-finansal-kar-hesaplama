@@ -34,14 +34,13 @@ import {
   type TrendyolCargoInvoiceItem,
   type TrendyolSettlementRecord,
 } from './settlement-records';
-import { type TrendyolFeeParams, type TrendyolParcelAttributes } from './trendyol-inputs';
+import { type TrendyolFeeParams } from './trendyol-inputs';
 
 const ZERO = new Decimal(0);
 
 /** Input for the Trendyol settlement + cargo-invoice mapper. */
 export interface TrendyolMappingInput {
   readonly snapshot: ParcelSnapshot;
-  readonly attributes: TrendyolParcelAttributes;
   readonly fees: TrendyolFeeParams;
   // Per shipping leg, whether the seller's own tariff priced its estimate (the estimate
   // result's `pricedFromOwnTariff`): such a leg is confirmed by its cycle's payment order.

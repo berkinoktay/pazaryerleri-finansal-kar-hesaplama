@@ -15,11 +15,6 @@ const CARRIER_NOT_RECOGNIZED: ProfitIssue = {
   orderItemId: null,
   detail: 'Alternative Delivery',
 };
-const SELLER_CARGO_AGREEMENT_ESTIMATE: ProfitIssue = {
-  code: ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE,
-  orderItemId: null,
-  detail: null,
-};
 const UNMAPPED_MARKETPLACE_RECORD: ProfitIssue = {
   code: ProfitIssueCode.UNMAPPED_MARKETPLACE_RECORD,
   orderItemId: null,
@@ -52,43 +47,15 @@ describe('visibleProfitIssues', () => {
     expect(visibleProfitIssues([CARRIER_NOT_RECOGNIZED], [SALE, INVOICED_SHIPPING])).toEqual([]);
   });
 
-  it('keeps a seller-cargo-agreement estimate while the shipping is still an estimate', () => {
+  it('keeps a not-recognized carrier when the statement has no shipping line', () => {
+    expect(visibleProfitIssues([CARRIER_NOT_RECOGNIZED], [SALE])).toEqual([CARRIER_NOT_RECOGNIZED]);
+  });
+
+  it('drops a not-recognized carrier only for an actual outbound shipping line', () => {
+    // A return shipping line, estimate or not, says nothing about the outbound carrier.
     expect(
-      visibleProfitIssues([SELLER_CARGO_AGREEMENT_ESTIMATE], [SALE, ESTIMATED_SHIPPING]),
-    ).toEqual([SELLER_CARGO_AGREEMENT_ESTIMATE]);
-  });
-
-  it('drops a seller-cargo-agreement estimate once no shipping line is an estimate', () => {
-    expect(
-      visibleProfitIssues([SELLER_CARGO_AGREEMENT_ESTIMATE], [SALE, INVOICED_SHIPPING]),
-    ).toEqual([]);
-  });
-
-  it('keeps a seller-cargo-agreement estimate when the statement has no shipping line', () => {
-    // An unknown desi writes no shipping line at all: nothing replaced the estimate.
-    expect(visibleProfitIssues([SELLER_CARGO_AGREEMENT_ESTIMATE], [SALE])).toEqual([
-      SELLER_CARGO_AGREEMENT_ESTIMATE,
-    ]);
-  });
-
-  it('keeps a seller-cargo-agreement estimate while the return shipping is an estimate', () => {
-    expect(
-      visibleProfitIssues(
-        [SELLER_CARGO_AGREEMENT_ESTIMATE],
-        [SALE, INVOICED_SHIPPING, ESTIMATED_RETURN_SHIPPING],
-      ),
-    ).toEqual([SELLER_CARGO_AGREEMENT_ESTIMATE]);
-  });
-
-  it('shows only the seller-cargo notice when both shipping notices are stored', () => {
-    // No cargo invoice is coming on a seller-cargo order: the carrier notice would promise one.
-    const both = [CARRIER_NOT_RECOGNIZED, SELLER_CARGO_AGREEMENT_ESTIMATE];
-    expect(visibleProfitIssues(both, [SALE, ESTIMATED_SHIPPING])).toEqual([
-      SELLER_CARGO_AGREEMENT_ESTIMATE,
-    ]);
-    expect(visibleProfitIssues(both, [SALE])).toEqual([SELLER_CARGO_AGREEMENT_ESTIMATE]);
-    // Once an invoice did arrive after all, both notices are moot.
-    expect(visibleProfitIssues(both, [SALE, INVOICED_SHIPPING])).toEqual([]);
+      visibleProfitIssues([CARRIER_NOT_RECOGNIZED], [SALE, ESTIMATED_RETURN_SHIPPING]),
+    ).toEqual([CARRIER_NOT_RECOGNIZED]);
   });
 
   it('keeps every other issue as it is', () => {
@@ -97,6 +64,9 @@ describe('visibleProfitIssues', () => {
       UNMAPPED_MARKETPLACE_RECORD,
     ]);
     expect(visibleProfitIssues([UNMAPPED_MARKETPLACE_RECORD], [SALE, ESTIMATED_SHIPPING])).toEqual([
+      UNMAPPED_MARKETPLACE_RECORD,
+    ]);
+    expect(visibleProfitIssues([UNMAPPED_MARKETPLACE_RECORD], [SALE])).toEqual([
       UNMAPPED_MARKETPLACE_RECORD,
     ]);
   });

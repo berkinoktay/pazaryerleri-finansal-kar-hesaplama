@@ -25,7 +25,6 @@ describe('profitBlockers', () => {
     const blockers = profitBlockers({
       status: ProfitStatus.NOT_COMPUTABLE,
       issues: [
-        issue(ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE, null),
         issue(ProfitIssueCode.AMBIGUOUS_RECORD_MATCH, 'rec-1'),
         issue(ProfitIssueCode.UNMAPPED_MARKETPLACE_RECORD, 'Sale'),
         issue(ProfitIssueCode.MISSING_COST, null, ITEM_A),
@@ -110,6 +109,8 @@ describe('profitBlockers', () => {
 
 describe('storedProfitBlockers', () => {
   it('parses the stored issues of a not-computable row', () => {
+    // SELLER_CARGO_AGREEMENT_ESTIMATE was retired in engine version 13; a row an older
+    // engine wrote may still carry it, and it is dropped instead of failing the read.
     const blockers = storedProfitBlockers({
       status: ProfitStatus.NOT_COMPUTABLE,
       issues: [

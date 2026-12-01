@@ -1150,7 +1150,6 @@ describe('loadTrendyolParcel', () => {
     const estimate = estimateTrendyolParcel(loaded.estimateInput);
     const mapped = mapTrendyolRecords({
       snapshot: loaded.estimateInput.snapshot,
-      attributes: loaded.estimateInput.attributes,
       fees: loaded.estimateInput.reference.fees,
       pricedFromOwnTariff: estimate.pricedFromOwnTariff,
       records: loaded.records,

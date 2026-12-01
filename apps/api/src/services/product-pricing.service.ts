@@ -748,10 +748,9 @@ function statusesFromIssues(issues: readonly ProfitIssue[]): ScenarioStatuses {
       case ProfitIssueCode.UNMAPPED_MARKETPLACE_RECORD:
       case ProfitIssueCode.AMBIGUOUS_RECORD_MATCH:
         break;
-      // Order-carrier codes: they come from an order's own carrier and seller cargo
-      // agreement (a scenario has neither), so they leave the three statuses unchanged.
+      // Order-carrier code: it comes from an order's own carrier (a scenario has none), so
+      // it leaves the three statuses unchanged.
       case ProfitIssueCode.CARRIER_NOT_RECOGNIZED:
-      case ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE:
         break;
       // Missing reference data (a fee definition or an export return tier) is recorded
       // only on the order path; the scenario loader still throws on a missing fee

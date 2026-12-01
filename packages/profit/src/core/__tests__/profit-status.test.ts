@@ -166,49 +166,58 @@ describe('deriveReconciliationStatus', () => {
       ),
     ).toBe(ReconciliationStatus.FULLY_SETTLED);
   });
-  it('does not hold reconciliation on a seller-cargo shipping estimate', () => {
-    // On a Trendyol-contract store a seller-cargo-agreement shipping line never becomes
-    // actual (owner decision 2026-11-10); its standing issue lets the rest of the
-    // settlement reconcile fully instead of leaving the order partially settled forever.
-    const lines = [
+  it('keeps an own-tariff shipping estimate pending until the sale payment order confirms it', () => {
+    // A seller-agreement order's shipping is priced from the seller's own tariff and gets no
+    // cargo invoice; its estimate becomes actual when the sale payment order confirms it
+    // (map-records). Until then the leg holds reconciliation like any other pending line.
+    const ownTariffEstimate = makeLine({
+      type: ProfitLineType.SHIPPING,
+      gross: '60',
+      level: ProfitLineLevel.PARCEL,
+      orderItemId: null,
+    });
+    const confirmedByPaymentOrder = actual(ProfitLineType.SHIPPING, {
+      gross: '60',
+      level: ProfitLineLevel.PARCEL,
+      orderItemId: null,
+    });
+    const settled = [actual(ProfitLineType.SALE), actual(ProfitLineType.COMMISSION)];
+
+    expect(deriveReconciliationStatus([...settled, ownTariffEstimate], [])).toBe(
+      ReconciliationStatus.PARTIALLY_SETTLED,
+    );
+    expect(status([...settled, ownTariffEstimate])).toBe(ProfitStatus.PARTIALLY_SETTLED);
+    expect(deriveReconciliationStatus([...settled, confirmedByPaymentOrder], [])).toBe(
+      ReconciliationStatus.FULLY_SETTLED,
+    );
+    expect(status([...settled, confirmedByPaymentOrder])).toBe(ProfitStatus.SETTLED);
+  });
+  it('keeps an own-tariff return shipping estimate pending until the return payment order confirms it', () => {
+    // The return leg is confirmed on its own, by the return payment order.
+    const outboundConfirmed = actual(ProfitLineType.SHIPPING, {
+      gross: '60',
+      level: ProfitLineLevel.PARCEL,
+      orderItemId: null,
+    });
+    const returnEstimate = makeLine({
+      type: ProfitLineType.RETURN_SHIPPING,
+      gross: '60',
+      level: ProfitLineLevel.PARCEL,
+      orderItemId: null,
+    });
+    const returnConfirmed = actual(ProfitLineType.RETURN_SHIPPING, {
+      gross: '60',
+      level: ProfitLineLevel.PARCEL,
+      orderItemId: null,
+    });
+    const settled = [
       actual(ProfitLineType.SALE),
       actual(ProfitLineType.COMMISSION),
-      makeLine({
-        type: ProfitLineType.SHIPPING,
-        gross: '6',
-        certainty: ProfitLineCertainty.ESTIMATE,
-        source: ProfitLineSource.RULE,
-      }),
+      outboundConfirmed,
     ];
-    const sellerCargo = [issue(ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE)];
 
-    expect(deriveReconciliationStatus(lines, sellerCargo)).toBe(ReconciliationStatus.FULLY_SETTLED);
-    expect(status(lines, sellerCargo)).toBe(ProfitStatus.SETTLED);
-    expect(deriveReconciliationStatus(lines, [])).toBe(ReconciliationStatus.PARTIALLY_SETTLED);
-  });
-  it('exempts only the shipping legs from a seller-cargo issue', () => {
-    // A return-shipping estimate is exempt like the outbound one; any other pending
-    // settlement-required line still holds reconciliation at PARTIALLY_SETTLED.
-    const sellerCargo = [issue(ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE)];
-    expect(
-      deriveReconciliationStatus(
-        [
-          actual(ProfitLineType.SALE),
-          makeLine({ type: ProfitLineType.RETURN_SHIPPING, gross: '6' }),
-        ],
-        sellerCargo,
-      ),
-    ).toBe(ReconciliationStatus.FULLY_SETTLED);
-    expect(
-      deriveReconciliationStatus(
-        [
-          actual(ProfitLineType.SALE),
-          makeLine({ type: ProfitLineType.SHIPPING, gross: '6' }),
-          makeLine({ type: ProfitLineType.STOPPAGE, gross: '1' }),
-        ],
-        sellerCargo,
-      ),
-    ).toBe(ReconciliationStatus.PARTIALLY_SETTLED);
+    expect(status([...settled, returnEstimate])).toBe(ProfitStatus.PARTIALLY_SETTLED);
+    expect(status([...settled, returnConfirmed])).toBe(ProfitStatus.SETTLED);
   });
   it('reports progress for an excluded, cancelled or not computable parcel', () => {
     // The same lines reconcile to PARTIALLY_SETTLED regardless of the profit status

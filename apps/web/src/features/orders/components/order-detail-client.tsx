@@ -22,7 +22,6 @@ import { OrderProfitHero } from './order-profit-hero';
 import { OrderProfitSummary } from './order-profit-summary';
 import { OrderStatusBadge } from './order-status-badge';
 import { ProfitBlockersAlert } from './profit-blockers-alert';
-import { ProfitIssueNotices } from './profit-issue-notices';
 import { ReconciliationStatusBadge } from './reconciliation-status-badge';
 
 interface OrderDetailClientProps {
@@ -201,10 +200,6 @@ export function OrderDetailClient({
       {/* Why the profit could not be calculated (the API's blockers), above the
           profit section. */}
       <ProfitBlockersAlert blockers={order.profitBlockers} />
-
-      {/* Non-blocking profit warnings (seller cargo agreement) sit right above the
-          profit result they qualify. */}
-      <ProfitIssueNotices issues={order.profitIssues} />
 
       {/* Profit-led + odaklı: sonuç (hero) → siparişteki ürünler (resimlerle) →
           kâr dökümü (gelir + gruplu tahsis + öneri). Ücret zaman çizgisi, iade

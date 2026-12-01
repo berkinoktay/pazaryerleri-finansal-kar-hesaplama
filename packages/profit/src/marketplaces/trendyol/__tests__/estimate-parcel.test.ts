@@ -238,9 +238,10 @@ describe('estimateTrendyolParcel', () => {
     expect(returnShipping?.inputs.baremTier).toBeNull();
   });
 
-  it('prices the return of a seller-cargo-agreement order at the desi tariff', () => {
-    // The order went out under the seller's own carrier contract, not Trendyol's Barem,
-    // so its return is never priced at Barem; the forward estimate itself is unchanged.
+  it('prices both legs of a seller-cargo-agreement order from its own tariff, never at Barem', () => {
+    // The loader prices a seller-agreement order from the seller's own tariff (its
+    // carrier's Barem bands are not consulted), so neither leg is priced at Barem even when
+    // the order shipped on time with a fast-delivery promise.
     const result = estimateTrendyolParcel({
       snapshot: makeParcel({
         items: [makeItem({ orderItemId: 'a', listGross: '150.00', unitDesi: '2' })],
@@ -252,7 +253,13 @@ describe('estimateTrendyolParcel', () => {
         usesSellerCargoAgreement: true,
         items: [makeTrendyolItemAttributes({ orderItemId: 'a' })],
       }),
-      reference: baremReturnsReference(),
+      reference: trendyolReference({
+        shipping: {
+          ...baremReturnsReference().shipping,
+          source: ShippingTariffSource.OWN_CONTRACT,
+          ownTariff: { candidates: [makeOwnTariffVersion({ rows: { '2': '50.00' } })] },
+        },
+      }),
       costs: [tryCogs('a', '40.00')],
       acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
     });
@@ -261,13 +268,15 @@ describe('estimateTrendyolParcel', () => {
     const returnShipping = result.lines.find(
       (line) => line.type === ProfitLineType.RETURN_SHIPPING,
     );
-    // Forward: unchanged, table 1 band [0, 199.99] -> 38.74 net -> 46.49 gross.
-    expect(shipping?.amount.gross.toFixed(2)).toBe('46.49');
-    expect(shipping?.inputs.baremTier).toBe(BaremTier.TABLE_1);
-    // Return: desi tariff key '2' -> 77.54 net -> 93.05 gross.
-    expect(returnShipping?.amount.gross.toFixed(2)).toBe('93.05');
-    expect(returnShipping?.inputs.tariffKind).toBe('DESI');
+    // Both legs: own tariff key '2' -> 50.00 net -> 60.00 gross, no Barem table.
+    expect(result.issues).toEqual([]);
+    expect(shipping?.amount.gross.toFixed(2)).toBe('60.00');
+    expect(shipping?.inputs.tariffKind).toBe('OWN');
+    expect(shipping?.inputs.baremTier).toBeNull();
+    expect(returnShipping?.amount.gross.toFixed(2)).toBe('60.00');
+    expect(returnShipping?.inputs.tariffKind).toBe('OWN');
     expect(returnShipping?.inputs.baremTier).toBeNull();
+    expect(result.pricedFromOwnTariff).toEqual({ shipping: true, returnShipping: true });
   });
 
   it('passes the selection rule without a level conflict', () => {
@@ -447,10 +456,10 @@ describe('estimateTrendyolParcel', () => {
     expect(statement.netProfit).toBeNull();
   });
 
-  it('keeps a seller-cargo order with a not-recognized carrier computable at a zero shipping line', () => {
-    // Design 6.13 (until PR-6): a seller-cargo-agreement order is exempt from the
-    // not-recognized carrier rule, so its result is unchanged -- a zero SHIPPING line, the
-    // non-blocking seller-cargo warning, and an estimated (computable) profit.
+  it('computes a seller-cargo order with a not-recognized carrier from its own tariff', () => {
+    // Design 6.13: a seller-agreement order (Alternative Delivery included) is priced from
+    // the seller's own tariff, which never consults the carrier, so the not-recognized
+    // carrier rule never applies: a priced SHIPPING line, no issue, an estimated profit.
     const result = estimateTrendyolParcel({
       snapshot: makeParcel({
         items: [makeItem({ orderItemId: 'a', listGross: '200.00', unitDesi: '1' })],
@@ -461,6 +470,8 @@ describe('estimateTrendyolParcel', () => {
       }),
       reference: trendyolReference({
         shipping: {
+          source: ShippingTariffSource.OWN_CONTRACT,
+          ownTariff: { candidates: [makeOwnTariffVersion({ rows: { '1': '40.00' } })] },
           carrier: null,
           orderCarrierOutcome: { kind: 'not-recognized', providerName: 'Alternative Delivery' },
         },
@@ -469,15 +480,11 @@ describe('estimateTrendyolParcel', () => {
       acceptedReturns: [],
     });
 
-    expect(result.issues).toEqual([
-      {
-        code: ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE,
-        orderItemId: null,
-        detail: null,
-      },
-    ]);
+    expect(result.issues).toEqual([]);
     const shipping = result.lines.find((line) => line.type === ProfitLineType.SHIPPING);
-    expect(shipping?.amount.gross.toFixed(2)).toBe('0.00');
+    // Own tariff key '1' -> 40.00 net -> 48.00 gross.
+    expect(shipping?.amount.gross.toFixed(2)).toBe('48.00');
+    expect(shipping?.inputs.tariffKind).toBe('OWN');
 
     const statement = computeProfitStatement({
       lines: result.lines,

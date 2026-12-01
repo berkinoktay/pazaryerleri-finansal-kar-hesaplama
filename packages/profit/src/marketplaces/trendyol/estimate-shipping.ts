@@ -36,7 +36,11 @@ import {
 
 const ZERO = new Decimal(0);
 
-/** The SHIPPING-line input reason recorded when an order's carrier is not recognized. */
+/**
+ * The reason name of a not-recognized carrier: the return leg's issue detail is the
+ * `RETURN_` prefix plus this (engines before version 13 also wrote it as the input reason
+ * of a zero shipping line).
+ */
 export const CARRIER_NOT_RECOGNIZED_REASON = 'CARRIER_NOT_RECOGNIZED';
 
 /** Why a shipping amount could not be resolved for a parcel or a standalone item. */
@@ -338,12 +342,10 @@ function standaloneShippingGross(params: {
  * unknown desi or an unresolvable tariff yields a blocking
  * SHIPPING_ESTIMATE_UNAVAILABLE issue (reason in `detail`) and no line; a zero gross
  * yields neither. A not-recognized carrier on a Trendyol-contract order yields no line
- * and a blocking CARRIER_NOT_RECOGNIZED issue (provider name in `detail`), unless the
- * order uses a seller cargo agreement: that order is exempt (design 6.13) and keeps a
- * zero line with no carrier issue.
- * A seller-cargo-agreement order on a Trendyol-contract store adds a non-blocking
- * SELLER_CARGO_AGREEMENT_ESTIMATE issue to whichever outcome it gets; its line is
- * unchanged. Digital items do not ship (plan decision 11b): an all-digital parcel
+ * and a blocking CARRIER_NOT_RECOGNIZED issue (provider name in `detail`); a
+ * seller-cargo-agreement order never meets it, since the loader prices it from the
+ * seller's own tariff, which never consults the carrier (design 6.13).
+ * Digital items do not ship (plan decision 11b): an all-digital parcel
  * carries no shipping (no line, no issue) and every digital item's standalone amount
  * is zero. A missing SHIPPING definition (a null shipping VAT rate; the loader recorded
  * REFERENCE_DATA_MISSING) writes no line and leaves every standalone amount null.
@@ -353,9 +355,8 @@ function standaloneShippingGross(params: {
  * The Barem table comes from `selectTrendyolBaremTier` (the order's promise and ship
  * timing on a two-tier version, the old fast-delivery rule on a single-tier one); the
  * parcel line and the standalone amounts share it. `outboundBaremTier` is the table the
- * parcel line was priced at (null when it was not priced at Barem, and always null for a
- * seller-cargo-agreement order, which does not go out under Trendyol's Barem); the return
- * leg reads it. `pricedFromOwnTariff` is true when the seller's own tariff priced the leg
+ * parcel line was priced at (null when it was not priced at Barem, so always null for an
+ * own-tariff price); the return leg reads it. `pricedFromOwnTariff` is true when the seller's own tariff priced the leg
  * (the line records the version, decision D4), a zero price included.
  */
 export function estimateShippingLine(params: {
@@ -389,7 +390,6 @@ export function estimateShippingLine(params: {
   const leg = estimateParcelShippingLeg({
     snapshot,
     items,
-    attributes,
     tariff,
     barem,
     shippingVatRatePct,
@@ -434,12 +434,11 @@ interface ParcelShippingLeg {
 function estimateParcelShippingLeg(params: {
   readonly snapshot: ParcelSnapshot;
   readonly items: readonly ParcelItemSnapshot[];
-  readonly attributes: TrendyolParcelAttributes;
   readonly tariff: TrendyolShippingTariff;
   readonly barem: ReturnType<typeof selectTrendyolBaremTier>;
   readonly shippingVatRatePct: Decimal | null;
 }): ParcelShippingLeg {
-  const { snapshot, items, attributes, tariff, barem, shippingVatRatePct } = params;
+  const { snapshot, items, tariff, barem, shippingVatRatePct } = params;
 
   // Digital items do not ship (plan decision 11b): an all-digital parcel carries no
   // shipping, exactly like the service-fee exemption.
@@ -447,31 +446,10 @@ function estimateParcelShippingLeg(params: {
     return { line: null, issues: [], outboundBaremTier: null, ownTariff: null };
   }
 
-  // A seller-cargo-agreement order on a Trendyol-contract store ships under the seller's
-  // own carrier contract, whose real price the engine does not know. The line below is
-  // still estimated from the Trendyol tariff, unchanged, but it never becomes an actual
-  // (see map-records), so a non-blocking SELLER_CARGO_AGREEMENT_ESTIMATE issue records why
-  // it stays an estimate (owner decision 2026-11-10). It rides along every outcome below,
-  // after that outcome's own issue; an own-contract store is already priced from the
-  // seller's own tariff and needs no warning.
-  // PR-6b T5: unreachable for an order since T3 (the loader sends a flagged order to
-  // OWN_CONTRACT, and a scenario is never flagged); kept until T5 retires
-  // SELLER_CARGO_AGREEMENT_ESTIMATE.
-  const sellerCargoIssues: readonly ProfitIssue[] =
-    tariff.source === ShippingTariffSource.TRENDYOL_CONTRACT && attributes.usesSellerCargoAgreement
-      ? [
-          {
-            code: ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE,
-            orderItemId: null,
-            detail: null,
-          },
-        ]
-      : [];
-
   // A not-recognized carrier on a Trendyol-contract order cannot be priced from any
   // tariff. This is distinct from a scenario with no carrier, which stays NO_CARRIER /
-  // unavailable (its outcome is null); an own-contract store is unaffected and falls
-  // through to its own tariff below.
+  // unavailable (its outcome is null); an own-contract leg (a seller-agreement order) is
+  // unaffected and falls through to its own tariff below.
   const carrierOutcome = tariff.orderCarrierOutcome;
   if (
     tariff.source === ShippingTariffSource.TRENDYOL_CONTRACT &&
@@ -483,51 +461,24 @@ function estimateParcelShippingLeg(params: {
     // until the carrier is recognized or a cargo invoice arrives. A return leg records its
     // own cause (SHIPPING_ESTIMATE_UNAVAILABLE, `RETURN_CARRIER_NOT_RECOGNIZED`), which only
     // a return cargo invoice lifts.
-    if (!attributes.usesSellerCargoAgreement) {
-      return {
-        line: null,
-        issues: [
-          {
-            code: ProfitIssueCode.CARRIER_NOT_RECOGNIZED,
-            orderItemId: null,
-            detail: carrierOutcome.providerName,
-          },
-        ],
-        outboundBaremTier: null,
-        ownTariff: null,
-      };
-    }
-    // A seller-cargo-agreement order is exempt from the not-recognized carrier rule
-    // (design 6.13; its carrier is not consulted): until the seller's own tariff prices it
-    // (PR-6) it keeps a zero SHIPPING line recording why, with only the non-blocking
-    // seller-cargo warning and never CARRIER_NOT_RECOGNIZED. With the shipping VAT unknown
-    // (see below) even the zero line is left out.
-    // PR-6b T5: unreachable for an order since T3 (a flagged order is OWN_CONTRACT and
-    // never enters this TRENDYOL_CONTRACT branch); T5 removes the exemption.
-    if (shippingVatRatePct === null) {
-      return { line: null, issues: sellerCargoIssues, outboundBaremTier: null, ownTariff: null };
-    }
-    const line = createProfitLine({
-      type: ProfitLineType.SHIPPING,
-      level: ProfitLineLevel.PARCEL,
-      orderItemId: null,
-      certainty: ProfitLineCertainty.ESTIMATE,
-      source: ProfitLineSource.RULE,
-      amount: { gross: ZERO, vat: ZERO },
-      vatRatePct: shippingVatRatePct,
-      inputs: {
-        reason: CARRIER_NOT_RECOGNIZED_REASON,
-        providerName: carrierOutcome.providerName,
-      },
-      externalRecord: null,
-    });
-    return { line, issues: sellerCargoIssues, outboundBaremTier: null, ownTariff: null };
+    return {
+      line: null,
+      issues: [
+        {
+          code: ProfitIssueCode.CARRIER_NOT_RECOGNIZED,
+          orderItemId: null,
+          detail: carrierOutcome.providerName,
+        },
+      ],
+      outboundBaremTier: null,
+      ownTariff: null,
+    };
   }
 
   // A missing SHIPPING definition leaves the shipping VAT unknown (the loader recorded a
   // blocking REFERENCE_DATA_MISSING): the leg cannot be priced, so it writes no line.
   if (shippingVatRatePct === null) {
-    return { line: null, issues: sellerCargoIssues, outboundBaremTier: null, ownTariff: null };
+    return { line: null, issues: [], outboundBaremTier: null, ownTariff: null };
   }
 
   const desi = parcelDesi(snapshot);
@@ -540,7 +491,6 @@ function estimateParcelShippingLeg(params: {
           orderItemId: null,
           detail: 'UNKNOWN_DESI',
         },
-        ...sellerCargoIssues,
       ],
       outboundBaremTier: null,
       ownTariff: null,
@@ -564,24 +514,19 @@ function estimateParcelShippingLeg(params: {
           orderItemId: null,
           detail: resolved.reason,
         },
-        ...sellerCargoIssues,
       ],
       outboundBaremTier: null,
       ownTariff: null,
     };
   }
 
-  const pricedBaremTier = pricedTrendyolBaremTier(resolved.kind, barem.tier);
-  // A seller-cargo-agreement order goes out under the seller's own carrier contract, not
-  // Trendyol's Barem, so its return is never priced at Barem: the return reads no outbound
-  // table. The forward estimate itself (and its recorded table) is unchanged.
-  // PR-6b T5: redundant for an order since T3 (a flagged order is priced OWN, whose priced
-  // Barem table is already null); T5 drops the flag check.
-  const outboundBaremTier = attributes.usesSellerCargoAgreement ? null : pricedBaremTier;
+  // The table the leg was priced at; null for a desi or own-tariff price, so a
+  // seller-agreement order's return is never priced at Barem.
+  const outboundBaremTier = pricedTrendyolBaremTier(resolved.kind, barem.tier);
   const ownTariff = ownTariffPriceOf(resolved);
   const gross = resolved.gross;
   if (gross.equals(ZERO)) {
-    return { line: null, issues: sellerCargoIssues, outboundBaremTier, ownTariff };
+    return { line: null, issues: [], outboundBaremTier, ownTariff };
   }
 
   const amount: LineMoney = {
@@ -602,12 +547,12 @@ function estimateParcelShippingLeg(params: {
       basketGross: basketGross.toFixed(2),
       tariffKind: resolved.kind,
       carrierCode: trendyolCarrierCodeForKind(resolved.kind, tariff),
-      baremTier: pricedBaremTier,
+      baremTier: outboundBaremTier,
       shipTiming: barem.shipTiming,
       ...ownTariffLineInputs(ownTariff),
     },
     externalRecord: null,
   });
 
-  return { line, issues: sellerCargoIssues, outboundBaremTier, ownTariff };
+  return { line, issues: [], outboundBaremTier, ownTariff };
 }

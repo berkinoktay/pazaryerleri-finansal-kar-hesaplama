@@ -9,10 +9,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builders';
-import {
-  makeTrendyolAttributes,
-  trendyolReference,
-} from '../../../__tests__/fixtures/trendyol-reference';
+import { trendyolReference } from '../../../__tests__/fixtures/trendyol-reference';
 import { makeLine } from '../../../__tests__/helpers/make-profit-line';
 import { type ProfitLine } from '../../../core/profit-line';
 import { type OwnTariffLegs } from '../estimate-parcel';
@@ -107,7 +104,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -162,7 +158,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -211,7 +206,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -249,7 +243,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -299,7 +292,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [],
@@ -363,7 +355,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: {
         ...FEES,
         commissionVatRatePct: null,
@@ -401,7 +392,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [],
@@ -451,7 +441,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -501,7 +490,6 @@ describe('mapTrendyolRecords', () => {
 
     const confirmed = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [saleRecord, paymentOrder],
@@ -529,7 +517,6 @@ describe('mapTrendyolRecords', () => {
 
     const withoutPayment = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [saleRecord],
@@ -574,7 +561,6 @@ describe('mapTrendyolRecords', () => {
 
     const withoutReturnPayment = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [saleRecord, salePayment, returnRecord],
@@ -594,7 +580,6 @@ describe('mapTrendyolRecords', () => {
     });
     const withReturnPayment = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [saleRecord, salePayment, returnRecord, returnPayment],
@@ -613,7 +598,6 @@ describe('mapTrendyolRecords', () => {
   /** A seller-cargo parcel with shipping estimates and both payment cycles paid. */
   function sellerCargoScenario(): {
     readonly snapshot: ReturnType<typeof makeParcel>;
-    readonly attributes: ReturnType<typeof makeTrendyolAttributes>;
     readonly estimateLines: ProfitLine[];
     readonly records: TrendyolSettlementRecord[];
   } {
@@ -621,7 +605,6 @@ describe('mapTrendyolRecords', () => {
       snapshot: makeParcel({
         items: [makeItem({ orderItemId: 'a', listGross: '100.00', barcode: 'bc-a' })],
       }),
-      attributes: makeTrendyolAttributes({ usesSellerCargoAgreement: true }),
       estimateLines: [
         makeLine({
           type: ProfitLineType.SHIPPING,
@@ -684,12 +667,11 @@ describe('mapTrendyolRecords', () => {
     // PR-6b D5: the sale payment order confirms the SHIPPING estimate because the own
     // tariff priced the outbound leg. The return leg was not priced from it, so its
     // payment order confirms nothing on that leg (per-leg decision).
-    const { snapshot, attributes, estimateLines, records } = sellerCargoScenario();
+    const { snapshot, estimateLines, records } = sellerCargoScenario();
     const pricedFromOwnTariff: OwnTariffLegs = { shipping: true, returnShipping: false };
 
     const withoutCargo = mapTrendyolRecords({
       snapshot,
-      attributes,
       fees: FEES,
       pricedFromOwnTariff,
       records,
@@ -717,7 +699,6 @@ describe('mapTrendyolRecords', () => {
     // A Trendyol cargo invoice for the outbound leg wins: the estimate is not confirmed.
     const withCargo = mapTrendyolRecords({
       snapshot,
-      attributes,
       fees: FEES,
       pricedFromOwnTariff,
       records,
@@ -741,13 +722,12 @@ describe('mapTrendyolRecords', () => {
 
   it('confirms an own-tariff return leg with the return payment order only', () => {
     // PR-6b D5: the return leg was priced from the own tariff, the outbound leg was not.
-    const { snapshot, attributes, estimateLines, records } = sellerCargoScenario();
+    const { snapshot, estimateLines, records } = sellerCargoScenario();
     const pricedFromOwnTariff: OwnTariffLegs = { shipping: false, returnShipping: true };
 
     // The return payment order has not landed: the return estimate stays an estimate.
     const withoutReturnPayment = mapTrendyolRecords({
       snapshot,
-      attributes,
       fees: FEES,
       pricedFromOwnTariff,
       records: records.filter((record) => record.recordId !== 'po-2'),
@@ -760,7 +740,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes,
       fees: FEES,
       pricedFromOwnTariff,
       records,
@@ -782,11 +761,10 @@ describe('mapTrendyolRecords', () => {
   });
 
   it('lets a return cargo invoice win over the return payment order on an own-tariff return leg', () => {
-    const { snapshot, attributes, estimateLines, records } = sellerCargoScenario();
+    const { snapshot, estimateLines, records } = sellerCargoScenario();
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes,
       fees: FEES,
       pricedFromOwnTariff: { shipping: true, returnShipping: true },
       records,
@@ -809,14 +787,13 @@ describe('mapTrendyolRecords', () => {
 
   it('never confirms a shipping leg the own tariff did not price, even on a seller-agreement order', () => {
     // A seller-agreement order whose legs carry estimates the own tariff did not price
-    // (e.g. a Trendyol-tariff estimate): no payment order turns them into actuals. The rest
-    // of each cycle is still confirmed.
-    const { snapshot, attributes, estimateLines, records } = sellerCargoScenario();
-    expect(attributes.usesSellerCargoAgreement).toBe(true);
+    // (e.g. a Trendyol-tariff estimate): no payment order turns them into actuals. The
+    // mapper reads no seller-agreement flag at all; only `pricedFromOwnTariff` decides.
+    // The rest of each cycle is still confirmed.
+    const { snapshot, estimateLines, records } = sellerCargoScenario();
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes,
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -852,7 +829,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [stoppage, wire, provision],
@@ -893,7 +869,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [noItem, multiple],
@@ -942,7 +917,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [returnRecord, paymentOrder],
@@ -984,7 +958,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1035,7 +1008,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [saleRecord, paymentOrder],
@@ -1086,7 +1058,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records: [saleRecord, paymentOrder],
@@ -1114,7 +1085,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1163,7 +1133,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1242,7 +1211,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1307,7 +1275,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1354,7 +1321,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1384,7 +1350,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1436,7 +1401,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1479,7 +1443,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1526,7 +1489,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1606,7 +1568,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
@@ -1654,7 +1615,6 @@ describe('mapTrendyolRecords', () => {
 
     const result = mapTrendyolRecords({
       snapshot,
-      attributes: makeTrendyolAttributes(),
       fees: FEES,
       pricedFromOwnTariff: NO_OWN_TARIFF_LEGS,
       records,
