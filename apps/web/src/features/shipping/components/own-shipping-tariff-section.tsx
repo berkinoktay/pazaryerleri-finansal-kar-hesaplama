@@ -6,6 +6,8 @@ import { useFormatter, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { CAPABILITIES } from '@pazarsync/utils';
+
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Currency } from '@/components/patterns/currency';
 import { EmptyState } from '@/components/patterns/empty-state';
@@ -23,6 +25,7 @@ import {
 import { DOMAIN_ICONS } from '@/lib/domain-icons';
 import { downloadBlob } from '@/lib/download-blob';
 import { EM_DASH } from '@/lib/format-percent';
+import { useCan } from '@/providers/current-scope';
 
 import { useClearOwnShippingTariff } from '../hooks/use-clear-own-shipping-tariff';
 import { useDownloadOwnShippingTariffTemplate } from '../hooks/use-download-own-shipping-tariff-template';
@@ -51,6 +54,9 @@ type OpenDialog = 'upload' | 'rename' | 'clear' | null;
  * upload, rename and clear actions. Shown on the shipping settings page whatever the tariff
  * source segment, so a seller can prepare the table before switching to their own contract.
  *
+ * Every role may read and download the table (DATA_READ); the three writes (upload, rename,
+ * clear) are shown only to a role with STORES_CONFIGURE. UX only: the API enforces both.
+ *
  * Display only: both prices come from the backend as decimal strings and are rendered with the
  * shared currency formatter; nothing is computed here.
  */
@@ -63,6 +69,7 @@ export function OwnShippingTariffSection({
   const tariffQuery = useOwnShippingTariff(orgId, storeId);
   const download = useDownloadOwnShippingTariffTemplate(orgId, storeId);
   const clear = useClearOwnShippingTariff(orgId, storeId);
+  const canConfigure = useCan(CAPABILITIES.STORES_CONFIGURE);
   const [openDialog, setOpenDialog] = useState<OpenDialog>(null);
 
   // Cached data outlives a failed background refetch (`isError` with data), so the table and
@@ -70,6 +77,9 @@ export function OwnShippingTariffSection({
   const tariff = tariffQuery.data;
   const version = tariff?.version ?? null;
   const tableVisible = tariff !== undefined && tariff.rows.length > 0;
+  // Upload and rename prefill the current title, so they wait for the tariff itself: while it
+  // loads, and after a first load that failed (no data at all), there is no title to start from.
+  const tariffLoaded = tariff !== undefined;
 
   const handleDownload = (): void => {
     download.mutate(undefined, {
@@ -118,31 +128,36 @@ export function OwnShippingTariffSection({
           >
             {t('actions.download')}
           </Button>
-          <Button
-            type="button"
-            leadingIcon={<Upload04Icon aria-hidden />}
-            onClick={() => setOpenDialog('upload')}
-          >
-            {t('actions.upload')}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            leadingIcon={<Edit02Icon aria-hidden />}
-            disabled={tariffQuery.isPending}
-            onClick={() => setOpenDialog('rename')}
-          >
-            {t('actions.rename')}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive-ghost"
-            leadingIcon={<Delete02Icon aria-hidden />}
-            disabled={!tableVisible}
-            onClick={() => setOpenDialog('clear')}
-          >
-            {t('actions.clear')}
-          </Button>
+          {canConfigure ? (
+            <>
+              <Button
+                type="button"
+                leadingIcon={<Upload04Icon aria-hidden />}
+                disabled={!tariffLoaded}
+                onClick={() => setOpenDialog('upload')}
+              >
+                {t('actions.upload')}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                leadingIcon={<Edit02Icon aria-hidden />}
+                disabled={!tariffLoaded}
+                onClick={() => setOpenDialog('rename')}
+              >
+                {t('actions.rename')}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive-ghost"
+                leadingIcon={<Delete02Icon aria-hidden />}
+                disabled={!tableVisible}
+                onClick={() => setOpenDialog('clear')}
+              >
+                {t('actions.clear')}
+              </Button>
+            </>
+          ) : null}
         </div>
 
         <OwnTariffBody isPending={tariffQuery.isPending} tariff={tariff} />
@@ -222,8 +237,9 @@ function OwnTariffBody({ isPending, tariff }: OwnTariffBodyProps): React.ReactEl
 
   return (
     <div className="gap-xs flex flex-col">
-      {/* Up to 500 rows: the frame caps its height and, as a flex column, shrinks the table's
-          own scroll area (the sticky header's scroller, both axes) instead of growing the page. */}
+      {/* One row per desi tier, so up to the API upload bound OWN_SHIPPING_TARIFF_MAX_DESI rows:
+          the frame caps its height and, as a flex column, shrinks the table's own scroll area
+          (the sticky header's scroller, both axes) instead of growing the page. */}
       <div className="border-border bg-card max-h-table-scroll flex flex-col overflow-hidden rounded-md border">
         <Table>
           <TableHeader>

@@ -196,7 +196,7 @@
       "MALFORMED_REQUEST": "The request body could not be parsed. Please try again.",
       "PAYLOAD_TOO_LARGE": "The file exceeds the allowed size. Upload a smaller file.",
       "UNSUPPORTED_MEDIA_TYPE": "The request format is not supported. Refresh the page and try again.",
-      "IMPORT_BUSY": "The server is busy and could not process the file. Try again shortly.",
+      "IMPORT_BUSY": "The server is busy and could not complete the request. Try again shortly.",
       "INTERNAL_ERROR": "An unexpected error occurred. Please try again.",
       "SERVER_CONFIG_ERROR": "Server configuration error. Please contact our support team.",
       "NETWORK_ERROR": "Network error. Check your connection.",
@@ -3528,7 +3528,8 @@
           "titlePlaceholder": "For example, XYZ Logistics",
           "submit": "Upload",
           "cancel": "Cancel",
-          "errorsTitle": "The file has rows to fix:"
+          "errorsTitle": "The file has rows to fix:",
+          "errorsTruncated": "Only the first {count} errors are shown; fix them and upload again to see any others."
         },
         "renameDialog": {
           "title": "Rename the tariff",
@@ -3604,9 +3605,11 @@
         "title": "{count, plural, one {# variant} other {# variants}} on this page can't compute estimated profit",
         "reasonNoDesi": "missing desi ({count})",
         "reasonOverflow": "high desi ({count})",
+        "reasonOwnTariffMissing": "no price in your own tariff ({count})",
+        "ownTariffCta": "Enter your shipping tariff",
         "storeSetup": {
           "title": "Shipping setup is incomplete",
-          "description": "No carrier is selected for this store, or your own contract tariff is empty, so shipping cost and estimated profit can't be calculated for its products.",
+          "description": "No carrier is selected for this store, so shipping cost and estimated profit can't be calculated for its products.",
           "cta": "Open shipping settings"
         }
       }

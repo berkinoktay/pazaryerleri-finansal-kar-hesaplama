@@ -13,6 +13,7 @@ import { QueryProvider } from '@/providers/query-provider';
 
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError } from '../../../helpers/api-error';
+import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import {
   act,
@@ -32,6 +33,11 @@ const { toastSuccess, toastError, downloadBlobSpy } = vi.hoisted(() => ({
 // The global error pipeline (mounted by the clear refusal test) toasts through sonner too.
 vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: toastError } }));
 vi.mock('@/lib/download-blob', () => ({ downloadBlob: downloadBlobSpy }));
+// The section gates its writes with `useCan`, so every render mounts `TestScope` (the real
+// `CurrentScopeProvider`), which imports the router and two server actions.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
+vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
 
 const T = trMessages.shipping.settings.ownTariff;
 
@@ -74,8 +80,19 @@ function serveTariff(body: OwnShippingTariff): void {
 
 const PROBLEM_HEADERS = { 'content-type': 'application/problem+json' };
 
-function renderSection() {
-  return render(<OwnShippingTariffSection orgId={ORG_ID} storeId={STORE_ID} />);
+type Role = NonNullable<TestScopeProps['role']>;
+
+/** The section inside the real scope provider of one org (with `role`) and its store. */
+function scopedSection(role: Role = 'OWNER'): React.ReactElement {
+  return (
+    <TestScope role={role} orgId={ORG_ID} storeId={STORE_ID}>
+      <OwnShippingTariffSection orgId={ORG_ID} storeId={STORE_ID} />
+    </TestScope>
+  );
+}
+
+function renderSection(role: Role = 'OWNER') {
+  return render(scopedSection(role));
 }
 
 function money(value: string): string {
@@ -158,6 +175,10 @@ describe('OwnShippingTariffSection', () => {
     renderSection();
 
     expect(await screen.findByRole('status', { name: T.loading })).toBeInTheDocument();
+    // No title to prefill yet: upload and rename wait for the tariff.
+    expect(screen.getByRole('button', { name: T.actions.upload })).toBeDisabled();
+    expect(screen.getByRole('button', { name: T.actions.rename })).toBeDisabled();
+    expect(screen.getByRole('button', { name: T.actions.download })).toBeEnabled();
   });
 
   it('shows the load error when the tariff cannot be read', async () => {
@@ -176,12 +197,44 @@ describe('OwnShippingTariffSection', () => {
     expect(screen.queryByRole('table')).toBeNull();
     // No table on screen, so nothing to clear.
     expect(screen.getByRole('button', { name: T.actions.clear })).toBeDisabled();
+    // The query settled without any data (not pending any more), so there is no current title
+    // to prefill: upload and rename stay disabled; the download does not depend on it.
+    expect(screen.getByRole('button', { name: T.actions.upload })).toBeDisabled();
+    expect(screen.getByRole('button', { name: T.actions.rename })).toBeDisabled();
+    expect(screen.getByRole('button', { name: T.actions.download })).toBeEnabled();
+  });
+
+  it.each<Role>(['MEMBER', 'VIEWER'])(
+    'shows a %s only the download: upload, rename and clear need STORES_CONFIGURE',
+    async (role) => {
+      serveTariff(TARIFF_WITH_VAT);
+
+      renderSection(role);
+
+      await screen.findByRole('table');
+      expect(screen.getByRole('button', { name: T.actions.download })).toBeEnabled();
+      expect(screen.queryByRole('button', { name: T.actions.upload })).toBeNull();
+      expect(screen.queryByRole('button', { name: T.actions.rename })).toBeNull();
+      expect(screen.queryByRole('button', { name: T.actions.clear })).toBeNull();
+    },
+  );
+
+  it('shows an ADMIN every action', async () => {
+    serveTariff(TARIFF_WITH_VAT);
+
+    renderSection('ADMIN');
+
+    await screen.findByRole('table');
+    expect(screen.getByRole('button', { name: T.actions.download })).toBeEnabled();
+    expect(screen.getByRole('button', { name: T.actions.upload })).toBeEnabled();
+    expect(screen.getByRole('button', { name: T.actions.rename })).toBeEnabled();
+    expect(screen.getByRole('button', { name: T.actions.clear })).toBeEnabled();
   });
 
   it('keeps the cached table and its clear action when a background refetch fails', async () => {
     serveTariff(TARIFF_WITH_VAT);
     const queryClient = createTestQueryClient();
-    render(<OwnShippingTariffSection orgId={ORG_ID} storeId={STORE_ID} />, { queryClient });
+    render(scopedSection(), { queryClient });
     await screen.findByRole('table');
 
     const failure = problemApiError(500, 'INTERNAL_ERROR');
@@ -237,11 +290,7 @@ describe('OwnShippingTariffSection', () => {
     );
 
     // The real global error pipeline, so the refusal's toast is a real check.
-    const { user } = render(
-      <QueryProvider>
-        <OwnShippingTariffSection orgId={ORG_ID} storeId={STORE_ID} />
-      </QueryProvider>,
-    );
+    const { user } = render(<QueryProvider>{scopedSection()}</QueryProvider>);
     await screen.findByRole('table');
 
     await user.click(screen.getByRole('button', { name: T.actions.clear }));

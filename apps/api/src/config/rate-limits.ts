@@ -42,6 +42,14 @@ export const RATE_LIMITS = {
    * memory per request — hence looser than FILE_IMPORT, tighter than GLOBAL.
    */
   FILE_EXPORT: { max: 20, windowSec: 60, keyPrefix: 'file-export' },
+  /**
+   * Own shipping tariff writes without a file (clear and rename). Each one locks
+   * the store row and appends a tariff version (a rename copies every current
+   * row), so a burst grows the version history and holds the store lock. A
+   * seller renames or clears a few times at most; one bucket for both routes
+   * caps the versions one user can append per minute.
+   */
+  OWN_TARIFF_WRITE: { max: 20, windowSec: 60, keyPrefix: 'own-tariff-write' },
 } as const;
 
 /**

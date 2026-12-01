@@ -40,8 +40,10 @@ section "Versioning" for details.
 - **Products of an own-contract store can be priced from the seller's tariff**
   (`GET /v1/organizations/{orgId}/stores/{storeId}/products`). For a store on `OWN_CONTRACT` whose
   current own tariff has the variant's desi tier, `shippingEstimateStatus` is now `OK` with
-  `shippingTariffApplied: OWN_CONTRACT` (before: always `OWN_CONTRACT_EMPTY`). Orders are not
-  priced from this table yet. Same request and response shape. Not breaking.
+  `shippingTariffApplied: OWN_CONTRACT` (before: always `OWN_CONTRACT_EMPTY`), and
+  `shippingCarrierCode` is the literal `'OWN'` on such a variant (the price comes from no carrier,
+  so the store's default carrier is not reported for it). Orders are not priced from this table
+  yet. Same request and response shape. Not breaking.
 - **Today's order impact counts waiting orders left without a cost or a desi**
   (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`).
   `uncalculableOrderCount` now also counts today's live performance buffer entries of the store
@@ -1386,7 +1388,9 @@ section "Versioning" for details.
     blank title clears it.
 
   The three writes need STORES_CONFIGURE (OWNER, ADMIN) and refuse any other caller with 403
-  before the request body is read. Each answers 503 `IMPORT_BUSY` with a `Retry-After` when its
+  before the request body is read. The import is rate limited like a file import; DELETE and
+  PATCH share one bucket of 20 requests per minute per user (`429` beyond it, checked before the
+  capability). Each answers 503 `IMPORT_BUSY` with a `Retry-After` when its
   write transaction times out or no database connection is free in time. New component schemas:
   `OwnShippingTariff`, `OwnShippingTariffVersion`, `UpdateOwnShippingTariffInput`.
 

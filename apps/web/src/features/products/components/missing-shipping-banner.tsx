@@ -11,6 +11,7 @@ export interface MissingShippingCounts {
   total: number;
   noDesi: number;
   noCarrier: number;
+  ownTariffMissing: number;
   overflow: number;
 }
 
@@ -24,13 +25,17 @@ const SHIPPING_SETTINGS_HREF = '/settings/stores/shipping';
  * Banner above the products table for variants whose shipping estimate, and so
  * the estimated profit, could not be produced. Two cases:
  *
- *   - Store setup: a NO_CARRIER / OWN_CONTRACT_EMPTY variant means the store
- *     has no default carrier, or its own contract tariff is empty. That is one
- *     store setting, so every variant of the store is affected and a per-page
- *     count would understate it; the banner names the setting and links to it.
- *   - Per variant: missing desi or a desi above the carrier's range. These
- *     counts cover the loaded page only (the API has no store-wide shipping
- *     status count yet), and the title says so.
+ *   - Store setup: a NO_CARRIER variant means the store has no default
+ *     carrier. That is one store setting, so every variant of the store is
+ *     affected and a per-page count would understate it; the banner names the
+ *     setting and links to it.
+ *   - Per variant: missing desi, a desi above the carrier's range, or a desi
+ *     tier the store's own tariff has no price for (OWN_CONTRACT_EMPTY: the
+ *     own table can be partly filled, so this is per variant, not per store).
+ *     These counts cover the loaded page only (the API has no store-wide
+ *     shipping status count yet), and the title says so. When the own tariff
+ *     misses a tier, the banner links to the shipping settings where the
+ *     table is entered.
  *
  * Hidden when the page has nothing to report, so it never taunts the seller
  * with an empty-state widget.
@@ -58,7 +63,7 @@ export function MissingShippingBanner({
     );
   }
 
-  const variantCount = counts.noDesi + counts.overflow;
+  const variantCount = counts.noDesi + counts.overflow + counts.ownTariffMissing;
   if (variantCount === 0) {
     return null;
   }
@@ -68,6 +73,7 @@ export function MissingShippingBanner({
   const reasons = [
     { key: 'reasonNoDesi', count: counts.noDesi },
     { key: 'reasonOverflow', count: counts.overflow },
+    { key: 'reasonOwnTariffMissing', count: counts.ownTariffMissing },
   ] as const;
   const breakdown = reasons
     .filter((reason) => reason.count > 0)
@@ -76,8 +82,17 @@ export function MissingShippingBanner({
 
   return (
     <Alert tone="warning">
-      <AlertTitle>{t('title', { count: variantCount })}</AlertTitle>
-      <AlertDescription>{breakdown}</AlertDescription>
+      <div className="gap-sm flex flex-wrap items-center justify-between">
+        <div>
+          <AlertTitle>{t('title', { count: variantCount })}</AlertTitle>
+          <AlertDescription>{breakdown}</AlertDescription>
+        </div>
+        {counts.ownTariffMissing > 0 ? (
+          <Button asChild size="sm" variant="outline">
+            <Link href={SHIPPING_SETTINGS_HREF}>{t('ownTariffCta')}</Link>
+          </Button>
+        ) : null}
+      </div>
     </Alert>
   );
 }

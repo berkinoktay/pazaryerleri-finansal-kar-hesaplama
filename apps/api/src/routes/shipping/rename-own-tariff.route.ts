@@ -1,9 +1,12 @@
 import { createRoute, z } from '@hono/zod-openapi';
+import type { MiddlewareHandler } from 'hono';
 
 import { prisma } from '@pazarsync/db';
 import { CAPABILITIES } from '@pazarsync/utils';
 
+import { RATE_LIMITS } from '../../config/rate-limits';
 import { createSubApp } from '../../lib/create-hono-app';
+import { rateLimit } from '../../middleware/rate-limit.middleware';
 import {
   requireStoreAccessContext,
   storeAccessMiddleware,
@@ -38,6 +41,17 @@ const pathParams = z.object({
     .openapi({ param: { name: 'storeId', in: 'path' } }),
 });
 
+/**
+ * The rate limit first (in-memory and cheapest; one bucket with the clear), then store access
+ * with STORES_CONFIGURE, so the handler sees `storeAccess` typed and a refused caller never has
+ * the body read. Typed as a mutable array: `createRoute({ middleware })` does not take a
+ * readonly tuple.
+ */
+const RENAME_MIDDLEWARE: MiddlewareHandler<{ Variables: StoreAccessVariables }>[] = [
+  rateLimit(RATE_LIMITS.OWN_TARIFF_WRITE),
+  storeAccessMiddleware(CAPABILITIES.STORES_CONFIGURE),
+];
+
 const renameOwnTariffRoute = createRoute({
   method: 'patch',
   path: '/organizations/{orgId}/stores/{storeId}/own-shipping-tariff',
@@ -48,9 +62,10 @@ const renameOwnTariffRoute = createRoute({
     'current rows under the new title (an empty version carrying the title when the store has ' +
     'none yet); earlier versions stay as they are. A null title, or one empty after trimming, ' +
     'clears it. Writes nothing when the title is already the current one. Needs ' +
-    'STORES_CONFIGURE on the store; without it the request is refused before the body is read.',
+    'STORES_CONFIGURE on the store; without it the request is refused before the body is read. ' +
+    'Rate limited together with the clear (one per-user bucket).',
   security: [{ bearerAuth: [] }],
-  middleware: storeAccessMiddleware(CAPABILITIES.STORES_CONFIGURE),
+  middleware: RENAME_MIDDLEWARE,
   request: {
     params: pathParams,
     body: {

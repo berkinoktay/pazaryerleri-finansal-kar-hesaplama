@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import {
+  OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS,
   UPLOAD_NAME_MAX_LENGTH,
   WORKBOOK_UPLOAD_MAX_BYTES,
   WORKBOOK_UPLOAD_MAX_MB,
@@ -134,6 +135,8 @@ function UploadForm({
     : issues.file.map(issueMessage).join(' ');
   const titleError =
     error !== null && error === titleIssueEditedFor ? '' : issues.title.map(issueMessage).join(' ');
+  // The API stops at this many issues, so a list that reaches it may be cut short.
+  const issuesTruncated = issues.rows.length >= OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS;
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -197,6 +200,13 @@ function UploadForm({
                 <li key={`${issue.field}:${issue.code}`}>{issueMessage(issue)}</li>
               ))}
             </ul>
+            {issuesTruncated ? (
+              <p className="mt-2xs">
+                {t('uploadDialog.errorsTruncated', {
+                  count: OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS,
+                })}
+              </p>
+            ) : null}
           </AlertDescription>
         </Alert>
       ) : null}

@@ -21,5 +21,9 @@ export const OWN_SHIPPING_TARIFF_TEMPLATE_MAX_DESI = 500;
  */
 export const OWN_SHIPPING_TARIFF_MAX_DESI = 1000;
 
-/** An upload with more invalid rows reports only this many, in row order. */
-export const OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS = 20;
+/**
+ * An upload with more invalid rows reports only this many, in row order. Defined in
+ * `@pazarsync/utils` (the web upload dialog reads the same number); re-exported here so the
+ * tariff's bounds stay importable from one config module.
+ */
+export { OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS } from '@pazarsync/utils';

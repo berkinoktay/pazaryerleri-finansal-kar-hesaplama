@@ -1,9 +1,12 @@
 import { createRoute, z } from '@hono/zod-openapi';
+import type { MiddlewareHandler } from 'hono';
 
 import { prisma } from '@pazarsync/db';
 import { CAPABILITIES } from '@pazarsync/utils';
 
+import { RATE_LIMITS } from '../../config/rate-limits';
 import { createSubApp } from '../../lib/create-hono-app';
+import { rateLimit } from '../../middleware/rate-limit.middleware';
 import {
   requireStoreAccessContext,
   storeAccessMiddleware,
@@ -31,6 +34,16 @@ const pathParams = z.object({
     .openapi({ param: { name: 'storeId', in: 'path' } }),
 });
 
+/**
+ * The rate limit first (in-memory and cheapest; one bucket with the rename), then store access
+ * with STORES_CONFIGURE, so the handler sees `storeAccess` typed. Typed as a mutable array:
+ * `createRoute({ middleware })` does not take a readonly tuple.
+ */
+const CLEAR_MIDDLEWARE: MiddlewareHandler<{ Variables: StoreAccessVariables }>[] = [
+  rateLimit(RATE_LIMITS.OWN_TARIFF_WRITE),
+  storeAccessMiddleware(CAPABILITIES.STORES_CONFIGURE),
+];
+
 const clearOwnTariffRoute = createRoute({
   method: 'delete',
   path: '/organizations/{orgId}/stores/{storeId}/own-shipping-tariff',
@@ -40,9 +53,9 @@ const clearOwnTariffRoute = createRoute({
     "Empties the store's own shipping tariff by appending a version with no rows that keeps " +
     'the current title; earlier versions stay as they are. Answers 204 and writes nothing ' +
     'when the store has no tariff or its current version is already empty. Needs ' +
-    'STORES_CONFIGURE on the store.',
+    'STORES_CONFIGURE on the store. Rate limited together with the rename (one per-user bucket).',
   security: [{ bearerAuth: [] }],
-  middleware: storeAccessMiddleware(CAPABILITIES.STORES_CONFIGURE),
+  middleware: CLEAR_MIDDLEWARE,
   request: { params: pathParams },
   responses: {
     200: {

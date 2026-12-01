@@ -25,6 +25,7 @@ import { UPLOAD_NAME_MAX_LENGTH, WORKBOOK_UPLOAD_MAX_BYTES } from '@pazarsync/ut
 import { createApp } from '@/app';
 import { OWN_SHIPPING_TARIFF_TEMPLATE_MAX_DESI } from '@/config/own-shipping-tariff';
 import { OWN_SHIPPING_TARIFF_LABELS } from '@/config/own-shipping-tariff.labels';
+import { RATE_LIMITS } from '@/config/rate-limits';
 import { MULTIPART_OVERHEAD_BYTES } from '@/config/workbook-limits';
 import { _resetRateLimitStoreForTests } from '@/middleware/rate-limit.middleware';
 import { XLSX_MIME } from '@/workbooks/download';
@@ -688,5 +689,30 @@ describe('own-shipping-tariff writes need STORES_CONFIGURE', () => {
     expect(cleared.status).toBe(403);
     expect(renamed.status).toBe(403);
     expect(await versionCount(owner)).toBe(1);
+  });
+});
+
+describe('own-shipping-tariff clear and rename rate limit', () => {
+  it('answers 429 to both writes beyond one shared per-minute bucket, before the capability check', async () => {
+    const owner = await ownerCtx();
+    const member = await grantedCtx(owner, 'MEMBER');
+
+    // Cheap requests that still count: the MEMBER lacks STORES_CONFIGURE, so each one is a
+    // 403 from the store access check that runs after the limiter. Clears and renames
+    // alternate, so the limit is reached only if both routes draw from the same bucket.
+    for (let i = 0; i < RATE_LIMITS.OWN_TARIFF_WRITE.max; i += 1) {
+      const allowed = i % 2 === 0 ? await clearTariff(member) : await renameTariff(member, 'Probe');
+      expect(allowed.status).toBe(403);
+    }
+
+    const cleared = await clearTariff(member);
+    const renamed = await renameTariff(member, 'Probe');
+
+    // A 429, not a 403: the limiter runs before store access.
+    expect(cleared.status).toBe(429);
+    expect((await problemOf(cleared)).code).toBe('RATE_LIMITED');
+    expect(renamed.status).toBe(429);
+    expect((await problemOf(renamed)).code).toBe('RATE_LIMITED');
+    expect(await versionCount(owner)).toBe(0);
   });
 });

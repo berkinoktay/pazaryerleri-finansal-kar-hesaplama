@@ -3570,7 +3570,7 @@
               "string",
               "null"
             ],
-            "description": "Code of the carrier the estimate was sourced against (SENDEOMP, ARASMP, YKMP, ...). Returned even when shippingEstimateStatus is NO_DESI / DESI_OVERFLOW (the CTE still resolves the configured carrier so the UI can show \"no shipping available for SENDEOMP, try CEVA\"). Null when the store has no defaultShippingCarrierId (NO_CARRIER).",
+            "description": "Code of the carrier the estimate was sourced against (SENDEOMP, ARASMP, YKMP, ...). Returned even when shippingEstimateStatus is NO_DESI / DESI_OVERFLOW (the CTE still resolves the configured carrier so the UI can show \"no shipping available for SENDEOMP, try CEVA\"). Null when the store has no defaultShippingCarrierId (NO_CARRIER). The literal 'OWN' when the estimate is priced from the store's own shipping tariff (shippingTariffApplied OWN_CONTRACT, status OK): that price comes from no carrier, so the store default carrier an OWN_CONTRACT store may keep is not reported for it.",
             "example": "SENDEOMP"
           },
           "shippingTariffApplied": {
@@ -24259,7 +24259,7 @@
           "Shipping"
         ],
         "summary": "Clear the store's own shipping tariff",
-        "description": "Empties the store's own shipping tariff by appending a version with no rows that keeps the current title; earlier versions stay as they are. Answers 204 and writes nothing when the store has no tariff or its current version is already empty. Needs STORES_CONFIGURE on the store.",
+        "description": "Empties the store's own shipping tariff by appending a version with no rows that keeps the current title; earlier versions stay as they are. Answers 204 and writes nothing when the store has no tariff or its current version is already empty. Needs STORES_CONFIGURE on the store. Rate limited together with the rename (one per-user bucket).",
         "security": [
           {
             "bearerAuth": []
@@ -24428,7 +24428,7 @@
           "Shipping"
         ],
         "summary": "Rename the store's own shipping tariff",
-        "description": "Sets the title of the store's own shipping tariff by appending a version that copies the current rows under the new title (an empty version carrying the title when the store has none yet); earlier versions stay as they are. A null title, or one empty after trimming, clears it. Writes nothing when the title is already the current one. Needs STORES_CONFIGURE on the store; without it the request is refused before the body is read.",
+        "description": "Sets the title of the store's own shipping tariff by appending a version that copies the current rows under the new title (an empty version carrying the title when the store has none yet); earlier versions stay as they are. A null title, or one empty after trimming, clears it. Writes nothing when the title is already the current one. Needs STORES_CONFIGURE on the store; without it the request is refused before the body is read. Rate limited together with the clear (one per-user bucket).",
         "security": [
           {
             "bearerAuth": []

@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS } from '@pazarsync/utils';
+
 import { OwnShippingTariffUploadDialog } from '@/features/shipping/components/own-shipping-tariff-upload-dialog';
 import { QueryProvider } from '@/providers/query-provider';
 
@@ -46,6 +48,15 @@ function respondWith(error: ReturnType<typeof validationApiError>): void {
       }),
     ),
   );
+}
+
+/** `count` invalid-desi issues on consecutive spreadsheet rows, starting below the header. */
+function desiIssues(count: number): Parameters<typeof validationApiError>[0] {
+  return Array.from({ length: count }, (_, index) => ({
+    field: `rows.${index + 2}.desi`,
+    code: 'OWN_TARIFF_DESI_INVALID',
+    meta: { row: index + 2, max: 1000 },
+  }));
 }
 
 function renderDialog(currentTitle: string | null = CURRENT_TITLE) {
@@ -102,6 +113,40 @@ describe('OwnShippingTariffUploadDialog', () => {
     ]);
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
     expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('notes under the list that more issues may follow when the API sent its cap of issues', async () => {
+    respondWith(validationApiError(desiIssues(OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS)));
+    const { user } = renderDialog();
+
+    const dialog = await chooseFileAndSubmit(user);
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(within(alert).getAllByRole('listitem')).toHaveLength(
+      OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS,
+    );
+    expect(
+      within(alert).getByText(
+        T.uploadDialog.errorsTruncated.replace(
+          '{count}',
+          String(OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS),
+        ),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('adds no truncation note below the cap of issues', async () => {
+    respondWith(validationApiError(desiIssues(OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS - 1)));
+    const { user } = renderDialog();
+
+    const dialog = await chooseFileAndSubmit(user);
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(within(alert).getAllByRole('listitem')).toHaveLength(
+      OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS - 1,
+    );
+    const truncatedPrefix = T.uploadDialog.errorsTruncated.split('{count}')[0] ?? '';
+    expect(within(alert).queryByText((content) => content.startsWith(truncatedPrefix))).toBeNull();
   });
 
   it('shows a file issue at the file input', async () => {

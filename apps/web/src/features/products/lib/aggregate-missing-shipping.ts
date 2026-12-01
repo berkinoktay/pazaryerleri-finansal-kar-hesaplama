@@ -3,14 +3,15 @@ import type { MissingShippingCounts } from '../components/missing-shipping-banne
 
 /**
  * Sum the visible page's non-OK shipping estimate statuses into the
- * four buckets the banner renders.
+ * buckets the banner renders.
  *
- * Bucket policy (V1):
+ * Bucket policy:
  *   - NO_DESI            → noDesi
- *   - NO_CARRIER         → noCarrier
- *   - OWN_CONTRACT_EMPTY → noCarrier (the seller has no usable carrier
- *                          path in V1, so it rolls into the same fix
- *                          surface — store settings)
+ *   - NO_CARRIER         → noCarrier (a store setting: no default carrier)
+ *   - OWN_CONTRACT_EMPTY → ownTariffMissing (per variant: the store's current
+ *                          own tariff has no row for this variant's desi tier;
+ *                          the table may be partly filled, so other variants
+ *                          of the same store can be OK)
  *   - DESI_OVERFLOW      → overflow
  *
  * Counts variants directly (not parent rows) — a multi-variant product
@@ -18,7 +19,13 @@ import type { MissingShippingCounts } from '../components/missing-shipping-banne
  * per-variant cell rendering.
  */
 export function aggregateMissingShipping(products: ProductWithVariants[]): MissingShippingCounts {
-  const counts: MissingShippingCounts = { total: 0, noDesi: 0, noCarrier: 0, overflow: 0 };
+  const counts: MissingShippingCounts = {
+    total: 0,
+    noDesi: 0,
+    noCarrier: 0,
+    ownTariffMissing: 0,
+    overflow: 0,
+  };
   for (const product of products) {
     for (const variant of product.variants) {
       const status = variant.shippingEstimateStatus;
@@ -26,8 +33,10 @@ export function aggregateMissingShipping(products: ProductWithVariants[]): Missi
       counts.total += 1;
       if (status === 'NO_DESI') {
         counts.noDesi += 1;
-      } else if (status === 'NO_CARRIER' || status === 'OWN_CONTRACT_EMPTY') {
+      } else if (status === 'NO_CARRIER') {
         counts.noCarrier += 1;
+      } else if (status === 'OWN_CONTRACT_EMPTY') {
+        counts.ownTariffMissing += 1;
       } else if (status === 'DESI_OVERFLOW') {
         counts.overflow += 1;
       }

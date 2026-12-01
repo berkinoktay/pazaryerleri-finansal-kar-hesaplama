@@ -1,6 +1,7 @@
 export { formatCurrency, formatNumber, formatPercent } from './currency';
 export { SELLER_DESI_MAX_INCLUSIVE, SELLER_DESI_MIN_INCLUSIVE } from './desi';
 export { requireEnv } from './env';
+export { OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS } from './own-shipping-tariff';
 export {
   clockSettledCutoff,
   isDaySettled,
