@@ -30,7 +30,9 @@ describe('RLS — own_shipping_tariff_versions (+ rows)', () => {
   });
 
   // Seeded via Prisma (postgres role bypasses RLS): one version with one row,
-  // both carrying the tenant's org and store.
+  // both carrying the tenant's org and store. The row's organization_id and
+  // store_id are part of its composite FK to the version, so the nested create
+  // fills them from the version (passing them is an unknown argument).
   async function seedOwnTariff(
     organizationId: string,
     storeId: string,
@@ -40,7 +42,7 @@ describe('RLS — own_shipping_tariff_versions (+ rows)', () => {
         organizationId,
         storeId,
         version: 1,
-        rows: { create: [{ organizationId, storeId, desi: 1, priceNet: '24.50' }] },
+        rows: { create: [{ desi: 1, priceNet: '24.50' }] },
       },
       include: { rows: true },
     });
