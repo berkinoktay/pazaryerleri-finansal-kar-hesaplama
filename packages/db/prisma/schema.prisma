@@ -389,6 +389,9 @@ enum ProfitRecomputeReason {
   DESI_CHANGED
   // The day-close pass made an order's seller inputs final at the end of its business day.
   DAY_CLOSE
+  // The store's own shipping tariff got a new version (upload, clear or rename); its
+  // seller-agreement orders the version can reach are recomputed.
+  OWN_SHIPPING_TARIFF_CHANGED
 }
 
 // What a row of admin_audit_logs records. A new admin action adds its value by migration.

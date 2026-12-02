@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma, Prisma } from '@pazarsync/db';
+import { ProfitIssueCode, ProfitRecomputeReason, ProfitStatus } from '@pazarsync/db/enums';
 
 import { ImportBusyError, NotFoundError } from '@/lib/errors';
 import {
@@ -26,8 +27,10 @@ import {
 
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
+  createOrder,
   createOrganization,
   createOwnShippingTariffVersion,
+  createProfitStatement,
   createStore,
 } from '../../helpers/factories';
 
@@ -438,5 +441,141 @@ describe('own shipping tariff writers', () => {
     expect([...current.rowsNet].map(([key, net]) => `${key}:${net.toString()}`)).toEqual([
       '2:45.5',
     ]);
+  });
+});
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * An order date every version written from now on reaches: a version starts at its
+ * write's database clock, before this instant, so the order's business day ends after
+ * it, even when the run crosses midnight.
+ */
+function aheadOfTheWrite(): Date {
+  return new Date(Date.now() + HOUR_MS);
+}
+
+/** An order date five days back: no version written now is in force at its day end. */
+function pastOrderDate(): Date {
+  return new Date(Date.now() - 5 * DAY_MS);
+}
+
+/** The scope's profit recompute queue rows as `orderId:reason`, sorted. */
+async function queuedOf(scope: Scope): Promise<string[]> {
+  const rows = await prisma.profitRecomputeRequest.findMany({
+    where: { organizationId: scope.organizationId, storeId: scope.storeId },
+    select: { orderId: true, reason: true },
+  });
+  return rows.map((row) => `${row.orderId}:${row.reason}`).sort();
+}
+
+/** A queue row entry of `orderId` requested by an own tariff write. */
+function ownTariffRequest(orderId: string): string {
+  return `${orderId}:${ProfitRecomputeReason.OWN_SHIPPING_TARIFF_CHANGED}`;
+}
+
+/** Empties the scope's queue, so the next write's requests stand alone. */
+async function emptyQueue(scope: Scope): Promise<void> {
+  await prisma.profitRecomputeRequest.deleteMany({
+    where: { organizationId: scope.organizationId, storeId: scope.storeId },
+  });
+}
+
+/** A seller-agreement order dated `orderDate`. */
+async function createFlaggedOrder(scope: Scope, orderDate: Date): Promise<string> {
+  const order = await createOrder(scope.organizationId, scope.storeId, {
+    orderDate,
+    usesSellerCargoAgreement: true,
+  });
+  return order.id;
+}
+
+describe('own shipping tariff writers: profit recompute', () => {
+  beforeAll(ensureDbReachable);
+  beforeEach(truncateAll);
+
+  it("replace queues the store's seller-agreement orders the new version can move", async () => {
+    const scope = await createScope();
+    const other = await createScope();
+    const todayOrder = await createFlaggedOrder(scope, aheadOfTheWrite());
+    // A past order still waiting on the own tariff: a later version may price it.
+    const waitingOrder = await createFlaggedOrder(scope, pastOrderDate());
+    await createProfitStatement(waitingOrder, scope.organizationId, scope.storeId, {
+      status: ProfitStatus.NOT_COMPUTABLE,
+      issues: [
+        {
+          code: ProfitIssueCode.SHIPPING_ESTIMATE_UNAVAILABLE,
+          orderItemId: null,
+          detail: 'OWN_CONTRACT_EMPTY',
+        },
+      ],
+    });
+    // A past order priced at its final day end: a new version can never move it.
+    const pricedOrder = await createOrder(scope.organizationId, scope.storeId, {
+      orderDate: pastOrderDate(),
+      usesSellerCargoAgreement: true,
+      sellerInputsFinalAt: new Date(),
+    });
+    await createProfitStatement(pricedOrder.id, scope.organizationId, scope.storeId, {
+      status: ProfitStatus.ESTIMATED,
+    });
+    await createOrder(scope.organizationId, scope.storeId, { orderDate: aheadOfTheWrite() });
+    await createFlaggedOrder(other, aheadOfTheWrite());
+
+    await replaceOwnTariff(prisma, {
+      ...scope,
+      userId: randomUUID(),
+      title: null,
+      rows: rowsOf([[1, '30.00']]),
+    });
+
+    expect(await queuedOf(scope)).toEqual(
+      [ownTariffRequest(todayOrder), ownTariffRequest(waitingOrder)].sort(),
+    );
+    // Nothing else anywhere: not the priced or unflagged order, not the other organization's.
+    expect(await prisma.profitRecomputeRequest.count()).toBe(2);
+  });
+
+  it('clear queues the orders the empty version can move; a clear that writes nothing queues nothing', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+    const order = await createFlaggedOrder(scope, aheadOfTheWrite());
+
+    // No version yet: nothing is written, so nothing is queued.
+    expect(await clearOwnTariff(prisma, { ...scope, userId })).toBeNull();
+    expect(await queuedOf(scope)).toEqual([]);
+
+    await replaceOwnTariff(prisma, { ...scope, userId, title: null, rows: rowsOf([[1, '30.00']]) });
+    await emptyQueue(scope);
+    expect(await clearOwnTariff(prisma, { ...scope, userId })).not.toBeNull();
+    expect(await queuedOf(scope)).toEqual([ownTariffRequest(order)]);
+
+    // Already empty: nothing is written, so nothing is queued.
+    await emptyQueue(scope);
+    expect(await clearOwnTariff(prisma, { ...scope, userId })).toBeNull();
+    expect(await queuedOf(scope)).toEqual([]);
+  });
+
+  // A rename moves no price, but the order's shipping line records the version that priced
+  // it (number and id), so today's orders are recomputed onto the new version.
+  it('rename queues the orders the renamed version can move; a rename to the same title queues nothing', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+    const order = await createFlaggedOrder(scope, aheadOfTheWrite());
+    await replaceOwnTariff(prisma, {
+      ...scope,
+      userId,
+      title: 'Old',
+      rows: rowsOf([[1, '30.00']]),
+    });
+    await emptyQueue(scope);
+
+    await renameOwnTariff(prisma, { ...scope, userId, title: 'New' });
+    expect(await queuedOf(scope)).toEqual([ownTariffRequest(order)]);
+
+    await emptyQueue(scope);
+    await renameOwnTariff(prisma, { ...scope, userId, title: 'New' });
+    expect(await queuedOf(scope)).toEqual([]);
   });
 });

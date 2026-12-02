@@ -24,6 +24,7 @@ import {
   ProfitStatus,
   ShippingTariffSource,
 } from '@pazarsync/db/enums';
+import { getBusinessDayRange } from '@pazarsync/utils';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { PROFIT_ENGINE_VERSION } from '../../core/engine-version';
@@ -35,6 +36,7 @@ import {
   drainProfitRecomputeQueue,
   enqueueCarrierGapRecomputes,
   enqueueGapFillOrders,
+  enqueueOwnTariffAffectedOrders,
   enqueueProfitRecompute,
   enqueueProfitRecomputeForNonFinalOrders,
   enqueueProfitRecomputeForStore,
@@ -46,6 +48,8 @@ import {
 import { deferred, delay } from './helpers/concurrency';
 import {
   createAdditionalStore,
+  createOwnTariffVersion,
+  createTrendyolOrg,
   ensureDbReachable,
   insertFinanceRecord,
   MELONTIK,
@@ -55,6 +59,7 @@ import {
   seedMelontikParcel,
   truncateAll,
   upsertCarrierWithTariffs,
+  upsertMelontikCarrier,
 } from './helpers/melontik-parcel';
 
 /** The window a disjoint claim gets before we treat it as blocked on a held lock. */
@@ -82,12 +87,17 @@ async function addOrderItemForVariant(params: {
   });
 }
 
-/** Inserts one BEST_KNOWN statement with a given engine version for the sweep test. */
+/**
+ * Inserts one BEST_KNOWN statement with a given engine version for the sweep test
+ * (ESTIMATED with no issue unless the test passes a status and issues).
+ */
 async function insertBestKnownStatement(params: {
   readonly organizationId: string;
   readonly storeId: string;
   readonly orderId: string;
   readonly engineVersion: number;
+  readonly status?: ProfitStatus;
+  readonly issues?: Prisma.InputJsonValue;
 }): Promise<void> {
   await prisma.orderProfitStatement.create({
     data: {
@@ -95,7 +105,7 @@ async function insertBestKnownStatement(params: {
       storeId: params.storeId,
       orderId: params.orderId,
       view: ProfitStatementView.BEST_KNOWN,
-      status: ProfitStatus.ESTIMATED,
+      status: params.status ?? ProfitStatus.ESTIMATED,
       saleGross: '0',
       costGross: '0',
       vatOutput: '0',
@@ -107,7 +117,7 @@ async function insertBestKnownStatement(params: {
       netProfit: null,
       saleMarginPct: null,
       costMarkupPct: null,
-      issues: [],
+      issues: params.issues ?? [],
       settingsSnapshot: {},
       engineVersion: params.engineVersion,
       contentHash: randomUUID(),
@@ -1530,5 +1540,328 @@ describe('gap-fill sweeps', () => {
     const inserted = await enqueueGapFillOrders(prisma, Prisma.sql`o.id = ${parcel.orderId}::uuid`);
     expect(inserted).toBe(0);
     expect(await readQueuedRequest(parcel.orderId)).toEqual(backedOff);
+  });
+});
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** The stored issue list of a statement whose shipping leg waits on the own tariff. */
+function shippingUnavailableIssues(detail: string): Prisma.InputJsonValue {
+  return [{ code: ProfitIssueCode.SHIPPING_ESTIMATE_UNAVAILABLE, orderItemId: null, detail }];
+}
+
+/** Today's and yesterday's Istanbul business days, from the app clock once per test. */
+function businessDays(): {
+  readonly today: { readonly start: Date; readonly end: Date };
+  readonly yesterday: { readonly start: Date; readonly end: Date };
+} {
+  const today = getBusinessDayRange(new Date());
+  const yesterday = getBusinessDayRange(new Date(today.start.getTime() - 1));
+  return { today, yesterday };
+}
+
+/** An organization with one Trendyol store (no order). */
+async function createTariffStore(): Promise<{ organizationId: string; storeId: string }> {
+  return createTrendyolOrg({ carrierId: await upsertMelontikCarrier() });
+}
+
+/**
+ * Queues the order as a request made long ago that already failed three times and
+ * waits out its backoff, and returns that state.
+ */
+async function queueStaleRequest(params: {
+  readonly organizationId: string;
+  readonly storeId: string;
+  readonly orderId: string;
+}): Promise<QueuedRequestState> {
+  await prisma.profitRecomputeRequest.create({
+    data: {
+      organizationId: params.organizationId,
+      storeId: params.storeId,
+      orderId: params.orderId,
+      reason: ProfitRecomputeReason.FINANCE_RECORD,
+      requestedAt: LONG_AGO,
+      nextAttemptAt: new Date(Date.now() + HOUR_MS),
+      attempts: 3,
+      lastError: 'test failure',
+    },
+  });
+  return readQueuedRequest(params.orderId);
+}
+
+describe('own shipping tariff requeue', () => {
+  beforeAll(async () => {
+    await ensureDbReachable();
+  });
+
+  beforeEach(async () => {
+    await truncateAll();
+  });
+
+  it('queues the flagged orders of the business day a new version is in force at', async () => {
+    const { today, yesterday } = businessDays();
+    const scope = await createTariffStore();
+    const other = await createTariffStore();
+    const todayOrder = await seedBareOrder({
+      ...scope,
+      orderDate: new Date(today.start.getTime() + HOUR_MS),
+      usesSellerCargoAgreement: true,
+    });
+    // Priced at yesterday's day end, which is before the version: never reached.
+    const yesterdayOrder = await seedBareOrder({
+      ...scope,
+      orderDate: new Date(yesterday.start.getTime() + 12 * HOUR_MS),
+      usesSellerCargoAgreement: true,
+    });
+    await insertBestKnownStatement({
+      ...scope,
+      orderId: yesterdayOrder,
+      engineVersion: PROFIT_ENGINE_VERSION,
+    });
+    const unflaggedToday = await seedBareOrder({
+      ...scope,
+      orderDate: new Date(today.start.getTime() + HOUR_MS),
+    });
+    const otherOrgToday = await seedBareOrder({
+      ...other,
+      orderDate: new Date(today.start.getTime() + HOUR_MS),
+      usesSellerCargoAgreement: true,
+    });
+    // The same organization's other store has its own tariff: never reached.
+    const siblingStoreToday = await seedBareOrder({
+      organizationId: scope.organizationId,
+      storeId: await createAdditionalStore({ organizationId: scope.organizationId }),
+      orderDate: new Date(today.start.getTime() + HOUR_MS),
+      usesSellerCargoAgreement: true,
+    });
+
+    const count = await enqueueOwnTariffAffectedOrders(prisma, {
+      ...scope,
+      effectiveFrom: new Date(today.start.getTime() + 10 * HOUR_MS),
+    });
+
+    expect(count).toBe(1);
+    expect(await queuedOrderIds()).toEqual([todayOrder]);
+    const row = await prisma.profitRecomputeRequest.findUniqueOrThrow({
+      where: { orderId: todayOrder },
+      select: { organizationId: true, storeId: true, reason: true },
+    });
+    expect(row).toEqual({ ...scope, reason: ProfitRecomputeReason.OWN_SHIPPING_TARIFF_CHANGED });
+    for (const orderId of [yesterdayOrder, unflaggedToday, otherOrgToday, siblingStoreToday]) {
+      expect(await prisma.profitRecomputeRequest.findUnique({ where: { orderId } })).toBeNull();
+    }
+  });
+
+  // Inclusive like the version choice (D2): a version effective exactly at a day's end
+  // applies to that day's orders; one effective 1 ms later does not.
+  it('takes the days whose end is at or after the version start, inclusive at the day boundary', async () => {
+    const { today, yesterday } = businessDays();
+    const scope = await createTariffStore();
+    const flagged = { ...scope, usesSellerCargoAgreement: true };
+    const atTodayStart = await seedBareOrder({ ...flagged, orderDate: today.start });
+    const lastOfYesterday = await seedBareOrder({
+      ...flagged,
+      orderDate: new Date(today.start.getTime() - 1),
+    });
+    const atYesterdayStart = await seedBareOrder({ ...flagged, orderDate: yesterday.start });
+    const lastOfDayBefore = await seedBareOrder({
+      ...flagged,
+      orderDate: new Date(yesterday.start.getTime() - 1),
+    });
+
+    await enqueueOwnTariffAffectedOrders(prisma, {
+      ...scope,
+      effectiveFrom: new Date(yesterday.end.getTime() + 1),
+    });
+    expect(await queuedOrderIds()).toEqual([atTodayStart]);
+
+    await enqueueOwnTariffAffectedOrders(prisma, { ...scope, effectiveFrom: yesterday.end });
+    expect(await queuedOrderIds()).toEqual(
+      [atTodayStart, lastOfYesterday, atYesterdayStart].sort(),
+    );
+    expect(
+      await prisma.profitRecomputeRequest.findUnique({ where: { orderId: lastOfDayBefore } }),
+    ).toBeNull();
+  });
+
+  // A write whose transaction started before midnight carries an effective_from before
+  // yesterday's day end, so that version is in force for yesterday's orders even when it
+  // commits (and the day-close pass ran) after midnight.
+  it("takes yesterday's orders for a version written across midnight, read back from the database", async () => {
+    const { today, yesterday } = businessDays();
+    const scope = await createTariffStore();
+    const yesterdayOrder = await seedBareOrder({
+      ...scope,
+      orderDate: new Date(yesterday.start.getTime() + 20 * HOUR_MS),
+      usesSellerCargoAgreement: true,
+      sellerInputsFinalAt: yesterday.end,
+    });
+    await insertBestKnownStatement({
+      ...scope,
+      orderId: yesterdayOrder,
+      engineVersion: PROFIT_ENGINE_VERSION,
+    });
+    const dayBeforeOrder = await seedBareOrder({
+      ...scope,
+      orderDate: new Date(yesterday.start.getTime() - 4 * HOUR_MS),
+      usesSellerCargoAgreement: true,
+      sellerInputsFinalAt: yesterday.start,
+    });
+    await insertBestKnownStatement({
+      ...scope,
+      orderId: dayBeforeOrder,
+      engineVersion: PROFIT_ENGINE_VERSION,
+    });
+    await createOwnTariffVersion({
+      ...scope,
+      version: 1,
+      effectiveFrom: new Date(today.start.getTime() - 1000),
+      rows: [{ desi: 1, priceNet: '30.00' }],
+    });
+    const { effectiveFrom } = await prisma.ownShippingTariffVersion.findFirstOrThrow({
+      where: { ...scope, version: 1 },
+      select: { effectiveFrom: true },
+    });
+
+    await enqueueOwnTariffAffectedOrders(prisma, { ...scope, effectiveFrom });
+
+    expect(await queuedOrderIds()).toEqual([yesterdayOrder]);
+  });
+
+  it('queues a flagged past order whose best-known statement waits on the own tariff, on either leg', async () => {
+    const { today } = businessDays();
+    const scope = await createTariffStore();
+    const pastDate = new Date(today.start.getTime() - 5 * DAY_MS);
+    const pastOrder = async (params: {
+      readonly flagged: boolean;
+      readonly status: ProfitStatus;
+      readonly issues: Prisma.InputJsonValue;
+    }): Promise<string> => {
+      const orderId = await seedBareOrder({
+        ...scope,
+        orderDate: pastDate,
+        usesSellerCargoAgreement: params.flagged,
+      });
+      await insertBestKnownStatement({
+        ...scope,
+        orderId,
+        engineVersion: PROFIT_ENGINE_VERSION,
+        status: params.status,
+        issues: params.issues,
+      });
+      return orderId;
+    };
+    const waitingOutbound = await pastOrder({
+      flagged: true,
+      status: ProfitStatus.NOT_COMPUTABLE,
+      issues: shippingUnavailableIssues('OWN_CONTRACT_EMPTY'),
+    });
+    const waitingReturn = await pastOrder({
+      flagged: true,
+      status: ProfitStatus.NOT_COMPUTABLE,
+      issues: shippingUnavailableIssues('RETURN_OWN_CONTRACT_EMPTY'),
+    });
+    const otherBlocker = await pastOrder({
+      flagged: true,
+      status: ProfitStatus.NOT_COMPUTABLE,
+      issues: shippingUnavailableIssues('UNKNOWN_DESI'),
+    });
+    const priced = await pastOrder({ flagged: true, status: ProfitStatus.ESTIMATED, issues: [] });
+    const unflaggedWaiting = await pastOrder({
+      flagged: false,
+      status: ProfitStatus.NOT_COMPUTABLE,
+      issues: shippingUnavailableIssues('OWN_CONTRACT_EMPTY'),
+    });
+
+    const count = await enqueueOwnTariffAffectedOrders(prisma, {
+      ...scope,
+      effectiveFrom: new Date(today.start.getTime() + 10 * HOUR_MS),
+    });
+
+    expect(count).toBe(2);
+    expect(await queuedOrderIds()).toEqual([waitingOutbound, waitingReturn].sort());
+    for (const orderId of [otherBlocker, priced, unflaggedWaiting]) {
+      expect(await prisma.profitRecomputeRequest.findUnique({ where: { orderId } })).toBeNull();
+    }
+  });
+
+  // An in-flight recompute may have read the old table; refreshing requested_at makes the
+  // drain's requested_at guard keep the mark, so the order is computed again.
+  it('refreshes the request of a flagged order already in the queue, even on a priced past day', async () => {
+    const { today } = businessDays();
+    const scope = await createTariffStore();
+    const pastDate = new Date(today.start.getTime() - 5 * DAY_MS);
+    const flaggedQueued = await seedBareOrder({
+      ...scope,
+      orderDate: pastDate,
+      usesSellerCargoAgreement: true,
+    });
+    await insertBestKnownStatement({
+      ...scope,
+      orderId: flaggedQueued,
+      engineVersion: PROFIT_ENGINE_VERSION,
+    });
+    const unflaggedQueued = await seedBareOrder({ ...scope, orderDate: pastDate });
+    await queueStaleRequest({ ...scope, orderId: flaggedQueued });
+    const unflaggedBefore = await queueStaleRequest({ ...scope, orderId: unflaggedQueued });
+
+    await enqueueOwnTariffAffectedOrders(prisma, {
+      ...scope,
+      effectiveFrom: new Date(today.start.getTime() + 10 * HOUR_MS),
+    });
+
+    const refreshed = await readQueuedRequest(flaggedQueued);
+    expect(refreshed.reason).toBe(ProfitRecomputeReason.OWN_SHIPPING_TARIFF_CHANGED);
+    expect(refreshed.requestedAt.getTime()).toBeGreaterThan(LONG_AGO.getTime());
+    expect(refreshed.attempts).toBe(0);
+    expect(refreshed.lastError).toBeNull();
+    expect(await readQueuedRequest(unflaggedQueued)).toEqual(unflaggedBefore);
+  });
+
+  // [iso] A store id is unique, so the attack modelled is a row filed under this store's
+  // id with another organization's id (a writer bug or a forged insert), one per branch.
+  it("never queues or refreshes another organization's orders filed under the store id", async () => {
+    const { today } = businessDays();
+    const scope = await createTariffStore();
+    const intruder = await createTariffStore();
+    const forged = {
+      organizationId: intruder.organizationId,
+      storeId: scope.storeId,
+      usesSellerCargoAgreement: true,
+    };
+    const forgedScope = { organizationId: forged.organizationId, storeId: forged.storeId };
+    const ownToday = await seedBareOrder({
+      ...scope,
+      orderDate: new Date(today.start.getTime() + HOUR_MS),
+      usesSellerCargoAgreement: true,
+    });
+    const forgedToday = await seedBareOrder({
+      ...forged,
+      orderDate: new Date(today.start.getTime() + HOUR_MS),
+    });
+    const pastDate = new Date(today.start.getTime() - 5 * DAY_MS);
+    const forgedWaiting = await seedBareOrder({ ...forged, orderDate: pastDate });
+    await insertBestKnownStatement({
+      ...forgedScope,
+      orderId: forgedWaiting,
+      engineVersion: PROFIT_ENGINE_VERSION,
+      status: ProfitStatus.NOT_COMPUTABLE,
+      issues: shippingUnavailableIssues('OWN_CONTRACT_EMPTY'),
+    });
+    const forgedQueued = await seedBareOrder({ ...forged, orderDate: pastDate });
+    const forgedQueuedBefore = await queueStaleRequest({ ...forgedScope, orderId: forgedQueued });
+
+    const count = await enqueueOwnTariffAffectedOrders(prisma, {
+      ...scope,
+      effectiveFrom: new Date(today.start.getTime() + 10 * HOUR_MS),
+    });
+
+    expect(count).toBe(1);
+    expect(await queuedOrderIds()).toEqual([ownToday, forgedQueued].sort());
+    expect(await readQueuedRequest(forgedQueued)).toEqual(forgedQueuedBefore);
+    for (const orderId of [forgedToday, forgedWaiting]) {
+      expect(await prisma.profitRecomputeRequest.findUnique({ where: { orderId } })).toBeNull();
+    }
   });
 });

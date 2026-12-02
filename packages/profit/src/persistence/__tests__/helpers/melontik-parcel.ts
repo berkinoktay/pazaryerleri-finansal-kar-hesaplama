@@ -847,6 +847,8 @@ export async function seedBareOrder(params: {
   readonly status?: OrderStatus;
   /** See SeedMelontikOptions.sellerInputsFinalAt. */
   readonly sellerInputsFinalAt?: Date | null;
+  /** The order's seller cargo agreement flag (default false). */
+  readonly usesSellerCargoAgreement?: boolean;
 }): Promise<string> {
   const order = await prisma.order.create({
     data: {
@@ -858,7 +860,7 @@ export async function seedBareOrder(params: {
       isExportSale: false,
       fastDelivery: false,
       fastDeliveryType: null,
-      usesSellerCargoAgreement: false,
+      usesSellerCargoAgreement: params.usesSellerCargoAgreement ?? false,
       sellerInputsFinalAt: params.sellerInputsFinalAt ?? null,
     },
   });

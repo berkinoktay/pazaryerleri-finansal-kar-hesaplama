@@ -20,10 +20,14 @@
  *      copies the rows a concurrent upload committed, never the ones it replaced;
  *   3. insert the version numbered current + 1 (1 when none); `effective_from` is
  *      left to the database (the transaction's start instant), never passed;
- *   4. insert its rows, the tenant columns copied from the inserted version.
+ *   4. insert its rows, the tenant columns copied from the inserted version;
+ *   5. enqueue the store's seller-agreement orders the version can move
+ *      (`enqueueOwnTariffAffectedOrders`, PR-6b D8), from the version's database-written
+ *      `effective_from`. A rename moves no price but is enqueued too: an order's shipping
+ *      line records the version that priced it.
  * Clear is a version with no rows, rename a version copying the current rows under the
- * new title; each is a no-op when it would change nothing. A replace given
- * `KEEP_CURRENT_TITLE` copies the title of the version read under the lock.
+ * new title; each is a no-op when it would change nothing (no version, nothing queued).
+ * A replace given `KEEP_CURRENT_TITLE` copies the title of the version read under the lock.
  * A failed transaction goes through `mapTransactionError`, like the campaign imports: a
  * transaction or pool timeout is a retryable 503 IMPORT_BUSY, every other Prisma error
  * is mapped by `mapPrismaError`, and a domain error passes through untouched.
@@ -37,6 +41,7 @@ import { Decimal } from 'decimal.js';
 import type { Platform, Prisma, PrismaClient } from '@pazarsync/db';
 import { OrderFeeType } from '@pazarsync/db/enums';
 import {
+  enqueueOwnTariffAffectedOrders,
   findFeeDefinition,
   grossFromNet,
   loadCurrentOwnShippingTariff,
@@ -125,8 +130,9 @@ async function lockStoreRow(
 }
 
 /**
- * Appends the version after `current` with the draft's title and rows, then reads the
- * store's current tariff back (the new version). Runs under the store row lock.
+ * Appends the version after `current` with the draft's title and rows, enqueues the
+ * orders it can move, then reads the store's current tariff back (the new version).
+ * Runs under the store row lock.
  */
 async function appendVersion(
   tx: Prisma.TransactionClient,
@@ -134,7 +140,7 @@ async function appendVersion(
   current: CurrentOwnShippingTariff,
   draft: OwnTariffVersionDraft,
 ): Promise<CurrentOwnShippingTariff> {
-  const created = await tx.ownShippingTariffVersion.create({
+  const version = await tx.ownShippingTariffVersion.create({
     data: {
       organizationId: scope.organizationId,
       storeId: scope.storeId,
@@ -142,19 +148,22 @@ async function appendVersion(
       title: draft.title,
       createdBy: draft.userId,
     },
-    select: { id: true, organizationId: true, storeId: true },
+    select: { id: true, organizationId: true, storeId: true, effectiveFrom: true },
   });
   if (draft.rows.length > 0) {
     await tx.ownShippingTariffRow.createMany({
       data: draft.rows.map((row) => ({
-        organizationId: created.organizationId,
-        storeId: created.storeId,
-        versionId: created.id,
+        organizationId: version.organizationId,
+        storeId: version.storeId,
+        versionId: version.id,
         desi: row.desi,
         priceNet: row.priceNet,
       })),
     });
   }
+  // The database-written start of the version, so a write that began before midnight
+  // still reaches yesterday's orders (PR-6b D8).
+  await enqueueOwnTariffAffectedOrders(tx, { ...scope, effectiveFrom: version.effectiveFrom });
   return loadCurrentOwnShippingTariff(tx, scope);
 }
 
