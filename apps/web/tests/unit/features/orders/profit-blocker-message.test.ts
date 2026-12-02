@@ -20,6 +20,10 @@ import tr from '../../../../messages/tr.json';
 
 const UNKNOWN_CARRIER = 'unknown-carrier-label';
 
+// The shipping details the seller fixes by entering the own shipping tariff.
+const OWN_TARIFF_DETAILS = ['OWN_CONTRACT_EMPTY', 'RETURN_OWN_CONTRACT_EMPTY'];
+const OWN_TARIFF_ACTION = { href: '/settings/stores/shipping', labelKey: 'ownTariffCta' };
+
 function blocker(code: ProfitBlocker['code'], detail: string | null = null): ProfitBlocker {
   return { code, detail };
 }
@@ -43,6 +47,7 @@ const DETAILS = [
   'OWN_CONTRACT_EMPTY',
   'RETURN_UNKNOWN_DESI',
   'RETURN_CARRIER_NOT_RECOGNIZED',
+  'RETURN_OWN_CONTRACT_EMPTY',
   'EXPORT_RETURN_TIER',
   'FEE:PLATFORM_SERVICE',
   'SOMETHING_NEW',
@@ -62,9 +67,11 @@ function readPath(tree: unknown, dottedKey: string): unknown {
 describe('profitBlockerMessage', () => {
   describe('CARRIER_NOT_RECOGNIZED', () => {
     it('names the carrier the marketplace reported', () => {
-      expect(resolve('CARRIER_NOT_RECOGNIZED', 'Alternative Delivery')).toEqual({
+      // Not "Alternative Delivery": a seller-agreement order shipped that way is priced
+      // from the own tariff and never reads the carrier.
+      expect(resolve('CARRIER_NOT_RECOGNIZED', 'Yeni Kargo Marketplace')).toEqual({
         key: 'reasons.CARRIER_NOT_RECOGNIZED',
-        values: { providerName: 'Alternative Delivery' },
+        values: { providerName: 'Yeni Kargo Marketplace' },
       });
     });
 
@@ -83,16 +90,43 @@ describe('profitBlockerMessage', () => {
   });
 
   describe('SHIPPING_ESTIMATE_UNAVAILABLE', () => {
-    it.each([
-      'NO_TARIFF_VERSION',
-      'DESI_OVERFLOW',
-      'UNKNOWN_DESI',
-      'NO_CARRIER',
-      'OWN_CONTRACT_EMPTY',
-    ] as const)('uses the dedicated sentence for %s', (detail) => {
-      expect(resolve('SHIPPING_ESTIMATE_UNAVAILABLE', detail)).toEqual({
-        key: `reasons.SHIPPING_ESTIMATE_UNAVAILABLE.${detail}`,
+    it.each(['NO_TARIFF_VERSION', 'DESI_OVERFLOW', 'UNKNOWN_DESI', 'NO_CARRIER'] as const)(
+      'uses the dedicated sentence for %s',
+      (detail) => {
+        expect(resolve('SHIPPING_ESTIMATE_UNAVAILABLE', detail)).toEqual({
+          key: `reasons.SHIPPING_ESTIMATE_UNAVAILABLE.${detail}`,
+        });
+      },
+    );
+
+    it('uses the own tariff sentence for OWN_CONTRACT_EMPTY and links to the shipping settings', () => {
+      expect(resolve('SHIPPING_ESTIMATE_UNAVAILABLE', 'OWN_CONTRACT_EMPTY')).toEqual({
+        key: 'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.OWN_CONTRACT_EMPTY',
+        action: OWN_TARIFF_ACTION,
       });
+    });
+
+    it('uses its own sentence for a return the own tariff cannot price, not the generic return sentence', () => {
+      // Checked before the generic RETURN_ prefix: entering the own tariff fixes it.
+      expect(resolve('SHIPPING_ESTIMATE_UNAVAILABLE', 'RETURN_OWN_CONTRACT_EMPTY')).toEqual({
+        key: 'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN_OWN_CONTRACT_EMPTY',
+        action: OWN_TARIFF_ACTION,
+      });
+    });
+
+    it('links to the shipping settings for exactly the two own tariff details', () => {
+      // Over every code and detail, so a link never leaks onto a blocker the shipping
+      // settings cannot fix.
+      const linked = Object.values(ProfitIssueCode).flatMap((code) =>
+        DETAILS.filter(
+          (detail) =>
+            profitBlockerMessage(blocker(code, detail), UNKNOWN_CARRIER)?.action !== undefined,
+        ).map((detail) => `${code}/${String(detail)}`),
+      );
+
+      expect(linked).toEqual(
+        OWN_TARIFF_DETAILS.map((detail) => `SHIPPING_ESTIMATE_UNAVAILABLE/${detail}`),
+      );
     });
 
     it.each(['RETURN_UNKNOWN_DESI', 'RETURN_DESI_OVERFLOW', 'RETURN_NO_TARIFF_VERSION'])(
@@ -179,6 +213,9 @@ describe('profitBlockerMessage', () => {
           const copy = readPath(messages, message.key);
           expect(copy, `Missing profitBlockers.${message.key}`).toBeTypeOf('string');
           expect(copy, `Empty profitBlockers.${message.key}`).not.toBe('');
+          if (message.action === undefined) continue;
+          const label = readPath(messages, message.action.labelKey);
+          expect(label, `Missing profitBlockers.${message.action.labelKey}`).toBeTypeOf('string');
         }
       }
     });
@@ -186,8 +223,8 @@ describe('profitBlockerMessage', () => {
     it.each([
       { locale: 'tr', messages: tr.profitBlockers },
       { locale: 'en', messages: en.profitBlockers },
-    ])('$locale has the badge, title and unknown carrier copy', ({ messages }) => {
-      for (const key of ['badge', 'title', 'unknownCarrier']) {
+    ])('$locale has the badge, title, unknown carrier and own tariff link copy', ({ messages }) => {
+      for (const key of ['badge', 'title', 'unknownCarrier', 'ownTariffCta']) {
         expect(readPath(messages, key), `Missing profitBlockers.${key}`).toBeTypeOf('string');
       }
     });

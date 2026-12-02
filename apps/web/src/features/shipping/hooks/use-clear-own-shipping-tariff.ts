@@ -10,8 +10,8 @@ import { applyOwnTariffPriceWrite } from './invalidate-own-tariff-write';
 /**
  * Mutation hook for clearing the own shipping tariff (a new, empty version). Resolves `null`
  * when the table was already empty and nothing was written. On success it caches the answered
- * tariff (refetches it after a `null`) and marks every shipping-dependent query stale. Errors
- * go to the global toast.
+ * tariff (refetches it after a `null`) and marks every shipping-dependent and order profit
+ * query stale. Errors go to the global toast.
  */
 export function useClearOwnShippingTariff(
   orgId: string,

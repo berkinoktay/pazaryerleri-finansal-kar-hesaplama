@@ -18,11 +18,16 @@ type ShippingDetail = keyof typeof SHIPPING_DETAIL_KEYS;
 /** The engine prefixes a return-leg shipping detail with this (`RETURN_UNKNOWN_DESI`, ...). */
 const RETURN_DETAIL_PREFIX = 'RETURN_';
 
-/**
- * The return-leg detail for a carrier that is not recognized. It carries its own
- * sentence, so it is matched before the generic return prefix.
- */
-const RETURN_CARRIER_NOT_RECOGNIZED_DETAIL = 'RETURN_CARRIER_NOT_RECOGNIZED';
+// Return-leg details that carry their own sentence, so they are matched before the
+// generic return prefix: the carrier, or the missing own tariff price, is why the
+// return shipping could not be estimated.
+const RETURN_DETAIL_KEYS = {
+  RETURN_CARRIER_NOT_RECOGNIZED:
+    'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN_CARRIER_NOT_RECOGNIZED',
+  RETURN_OWN_CONTRACT_EMPTY: 'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN_OWN_CONTRACT_EMPTY',
+} as const;
+
+type ReturnDetail = keyof typeof RETURN_DETAIL_KEYS;
 
 /** The REFERENCE_DATA_MISSING detail for a missing micro-export return tier. */
 const EXPORT_RETURN_TIER_DETAIL = 'EXPORT_RETURN_TIER';
@@ -31,7 +36,7 @@ const EXPORT_RETURN_TIER_DETAIL = 'EXPORT_RETURN_TIER';
 export type ProfitBlockerReasonKey =
   | 'reasons.CARRIER_NOT_RECOGNIZED'
   | (typeof SHIPPING_DETAIL_KEYS)[ShippingDetail]
-  | 'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN_CARRIER_NOT_RECOGNIZED'
+  | (typeof RETURN_DETAIL_KEYS)[ReturnDetail]
   | 'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN'
   | 'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.other'
   | 'reasons.REFERENCE_DATA_MISSING.EXPORT_RETURN_TIER'
@@ -39,30 +44,63 @@ export type ProfitBlockerReasonKey =
   | 'reasons.MISSING_COMMISSION_RATE'
   | 'reasons.MISSING_COST';
 
-/** The next-intl key (under `profitBlockers`) and its values for one blocker. */
+/** A link to the screen where the seller removes the blocker; the label is a key under `profitBlockers`. */
+export interface ProfitBlockerAction {
+  href: string;
+  labelKey: 'ownTariffCta';
+}
+
+/** The shipping settings, where the seller enters the own shipping tariff. */
+const OWN_TARIFF_ACTION: ProfitBlockerAction = {
+  href: '/settings/stores/shipping',
+  labelKey: 'ownTariffCta',
+};
+
+// The shipping details the seller fixes by entering the own shipping tariff (a
+// seller-agreement order is priced from it): the outbound and the return leg.
+const OWN_TARIFF_DETAILS: ReadonlySet<string> = new Set<ShippingDetail | ReturnDetail>([
+  'OWN_CONTRACT_EMPTY',
+  'RETURN_OWN_CONTRACT_EMPTY',
+]);
+
+/**
+ * The next-intl key (under `profitBlockers`) and its values for one blocker, and the
+ * link that fixes it when the seller can fix it on another screen.
+ */
 export interface ProfitBlockerMessage {
   key: ProfitBlockerReasonKey;
   values?: { providerName: string };
+  action?: ProfitBlockerAction;
 }
 
 function isShippingDetail(detail: string): detail is ShippingDetail {
   return Object.keys(SHIPPING_DETAIL_KEYS).includes(detail);
 }
 
+function isReturnDetail(detail: string): detail is ReturnDetail {
+  return Object.keys(RETURN_DETAIL_KEYS).includes(detail);
+}
+
 function shippingReasonKey(detail: string | null): ProfitBlockerReasonKey {
   if (detail === null) return 'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.other';
-  if (detail === RETURN_CARRIER_NOT_RECOGNIZED_DETAIL)
-    return 'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN_CARRIER_NOT_RECOGNIZED';
+  if (isReturnDetail(detail)) return RETURN_DETAIL_KEYS[detail];
   if (detail.startsWith(RETURN_DETAIL_PREFIX))
     return 'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN';
   if (isShippingDetail(detail)) return SHIPPING_DETAIL_KEYS[detail];
   return 'reasons.SHIPPING_ESTIMATE_UNAVAILABLE.other';
 }
 
+function shippingMessage(detail: string | null): ProfitBlockerMessage {
+  const key = shippingReasonKey(detail);
+  if (detail !== null && OWN_TARIFF_DETAILS.has(detail)) return { key, action: OWN_TARIFF_ACTION };
+  return { key };
+}
+
 /**
  * Picks the sentence for one profit blocker. The API decides which issues block;
  * this only maps the blocker's code and detail to a message key. The carrier name
  * comes from the detail, or `unknownCarrierLabel` when the marketplace sent none.
+ * The two own tariff details also carry a link to the shipping settings.
  *
  * Returns null for a code that has no reason sentence: the non-blocking codes (the
  * API never lists them as blockers) and, at runtime, a code newer than this build.
@@ -79,7 +117,7 @@ export function profitBlockerMessage(
       return { key: 'reasons.CARRIER_NOT_RECOGNIZED', values: { providerName } };
     }
     case 'SHIPPING_ESTIMATE_UNAVAILABLE':
-      return { key: shippingReasonKey(detail) };
+      return shippingMessage(detail);
     case 'REFERENCE_DATA_MISSING':
       return {
         key:

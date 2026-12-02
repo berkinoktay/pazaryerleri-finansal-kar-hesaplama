@@ -93,13 +93,16 @@ describe('OrdersTable — Tahmini kâr profit badge', () => {
   });
 
   describe('not-computable profit (API blockers)', () => {
+    // A carrier no tariff knows. Not "Alternative Delivery": a seller-agreement order
+    // shipped that way is priced from the own tariff and never reads the carrier.
+    const UNKNOWN_CARRIER_NAME = 'Yeni Kargo Marketplace';
     const BLOCKED_ROW = makeRow({
       estimatedNetProfit: null,
       saleMarginPct: null,
       costMarkupPct: null,
       profitBlockers: [
         { code: 'MISSING_COST', detail: null },
-        { code: 'CARRIER_NOT_RECOGNIZED', detail: 'Alternative Delivery' },
+        { code: 'CARRIER_NOT_RECOGNIZED', detail: UNKNOWN_CARRIER_NAME },
       ],
     });
 
@@ -113,8 +116,32 @@ describe('OrdersTable — Tahmini kâr profit badge', () => {
       const tip = await screen.findByRole('tooltip');
       expect(tip).toHaveTextContent(tBlockers('reasons.MISSING_COST'));
       expect(tip).toHaveTextContent(
-        tBlockers('reasons.CARRIER_NOT_RECOGNIZED', { providerName: 'Alternative Delivery' }),
+        tBlockers('reasons.CARRIER_NOT_RECOGNIZED', { providerName: UNKNOWN_CARRIER_NAME }),
       );
+    });
+
+    it('names an own tariff blocker in the tooltip without a link (the detail carries it)', async () => {
+      // A tooltip is a hover/focus hint a keyboard never enters, so the shipping settings
+      // link lives in the detail alert the badge click opens.
+      renderTable({
+        rows: [
+          makeRow({
+            estimatedNetProfit: null,
+            saleMarginPct: null,
+            costMarkupPct: null,
+            profitBlockers: [
+              { code: 'SHIPPING_ESTIMATE_UNAVAILABLE', detail: 'RETURN_OWN_CONTRACT_EMPTY' },
+            ],
+          }),
+        ],
+      });
+      screen.getByRole('button', { name: BLOCKED_NAME }).focus();
+
+      const tip = await screen.findByRole('tooltip');
+      expect(tip).toHaveTextContent(
+        tBlockers('reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN_OWN_CONTRACT_EMPTY'),
+      );
+      expect(screen.queryByRole('link')).toBeNull();
     });
 
     it('still opens the profit detail when the badge is clicked (the touch path)', async () => {

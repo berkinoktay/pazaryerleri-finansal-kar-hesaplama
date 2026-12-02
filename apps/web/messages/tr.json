@@ -2779,7 +2779,7 @@
       "title": "Kargo",
       "intent": "Seçili mağazanın kargo tarife kaynağını ve taşıyıcısını belirle.",
       "infoTitle": "Kargo nasıl hesaplanır?",
-      "infoBody": "Trendyol sözleşmesini kullanırsan kargo bedeli, seçtiğin taşıyıcının desi tarifesinden hesaplanır. Kendi anlaşmanı seçersen kendi tarife tablonu girersin."
+      "infoBody": "Siparişin kargo gideri, Trendyol'un siparişte bildirdiği anlaşmaya göre hesaplanır: satıcı anlaşmalı siparişler kendi kargo tarifenden, diğerleri kargo firmasının Trendyol tarifesinden. Buradaki seçim yalnız siparişi olmayan ekranlarda hangi tarifenin kullanılacağını belirler."
     },
     "profitSettings": {
       "title": "Kâr Formülü",
@@ -3552,7 +3552,7 @@
   "shipping": {
     "settings": {
       "title": "Kargo Tarifesi",
-      "subtitle": "Tahmini kar hesabınız için kullanılacak kargo tarifesini seçin.",
+      "subtitle": "Siparişi olmayan ekranlarda (ürünler, fiyatlama ve senaryolar) kullanılacak kargo tarifesini seç.",
       "source": {
         "trendyol": "Trendyol Anlaşmalı",
         "ownContract": "Kendi Anlaşmam"
@@ -3986,6 +3986,7 @@
     "badge": "Hesaplanamadı",
     "title": "Kâr hesaplanamadı",
     "unknownCarrier": "bilinmeyen kargo firması",
+    "ownTariffCta": "Kargo tarifeni gir",
     "reasons": {
       "CARRIER_NOT_RECOGNIZED": "Kargo firması tanınmadı ({providerName}). Kargo faturası gelince ya da firma tanımlanınca kâr hesaplanır.",
       "SHIPPING_ESTIMATE_UNAVAILABLE": {
@@ -3993,8 +3994,9 @@
         "DESI_OVERFLOW": "Ürünün desisi kargo tarifesinin üst sınırını aşıyor. Kargo faturası gelince kâr hesaplanır.",
         "UNKNOWN_DESI": "Siparişteki ürünün desisi bilinmiyor.",
         "NO_CARRIER": "Siparişin kargo firması belirlenemedi. Kargo faturası gelince kâr hesaplanır.",
-        "OWN_CONTRACT_EMPTY": "Kendi kargo tarifende bu desinin fiyatı yok.",
+        "OWN_CONTRACT_EMPTY": "Kendi kargo tarifende bu siparişin desisi için fiyat yok. Tarifeni girince kâr hesaplanır.",
         "RETURN_CARRIER_NOT_RECOGNIZED": "İade kargosu tahmin edilemedi: kargo firması tanınmadı. İade kargo faturası gelince ya da firma tanımlanınca kâr hesaplanır.",
+        "RETURN_OWN_CONTRACT_EMPTY": "Kendi kargo tarifende iadenin desisi için fiyat yok. Tarifeni girince ya da iade kargo faturası gelince kâr hesaplanır.",
         "RETURN": "İade kargosunun tutarı tahmin edilemedi. İade kargo faturası gelince kâr hesaplanır.",
         "other": "Kargo gideri tahmin edilemedi. Kargo faturası gelince kâr hesaplanır."
       },

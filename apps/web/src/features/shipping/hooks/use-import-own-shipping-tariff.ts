@@ -9,7 +9,7 @@ import { applyOwnTariffPriceWrite } from './invalidate-own-tariff-write';
 
 /**
  * Mutation hook for uploading the own shipping tariff workbook. On success it caches the
- * answered tariff and marks every shipping-dependent query stale.
+ * answered tariff and marks every shipping-dependent and order profit query stale.
  *
  * No `meta.silent`: the upload dialog renders the `422 VALIDATION_ERROR` row issues and the
  * `413` inline, and the global pipeline already leaves both codes alone (`SILENT_CODES`). A

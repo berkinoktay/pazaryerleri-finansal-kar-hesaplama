@@ -35,7 +35,9 @@ export function OrderProfitCell({
   onOpen,
 }: OrderProfitCellProps): React.ReactElement {
   const t = useTranslations('profitBlockers');
-  const reasons = useProfitBlockerReasons(order.profitBlockers);
+  // The fix link stays out: a tooltip is a hover/focus hint a keyboard never enters, so the
+  // link lives in the detail alert the click opens.
+  const { reasons } = useProfitBlockerReasons(order.profitBlockers);
 
   if (order.estimatedNetProfit !== null || order.profitBlockers.length === 0) {
     return (

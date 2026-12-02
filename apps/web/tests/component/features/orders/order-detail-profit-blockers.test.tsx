@@ -1,4 +1,5 @@
 import { createTranslator } from 'next-intl';
+import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { OrderDetail } from '@/features/orders/api/get-order.api';
@@ -9,6 +10,15 @@ import { HttpResponse, http, server } from '../../../helpers/msw';
 import { render, screen } from '../../../helpers/render';
 
 vi.mock('next/navigation', () => ({ useRouter: vi.fn(() => ({ push: vi.fn() })) }));
+// The own tariff blockers link to the shipping settings through the locale-aware Link,
+// which needs the Next.js router; a plain anchor is enough here.
+vi.mock('@/i18n/navigation', () => ({
+  Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 const ORG = '11111111-1111-1111-1111-111111111111';
 const STORE = '22222222-2222-2222-2222-222222222222';
@@ -22,6 +32,11 @@ const MICRO_EXPORT = trMessages.profitBreakdown.microExport;
 // Rendered only by the profit hero (the summary card never prints it).
 const HERO_LABEL = trMessages.profitBreakdown.estimatedProfit;
 const COST_GROUP = trMessages.profitBreakdown.groups.cost;
+const OWN_TARIFF_CTA = trMessages.profitBlockers.ownTariffCta;
+const SHIPPING_SETTINGS_HREF = '/settings/stores/shipping';
+// A carrier no tariff knows. Not "Alternative Delivery": a seller-agreement order
+// shipped that way is priced from the own tariff and never reads the carrier.
+const UNKNOWN_CARRIER_NAME = 'Yeni Kargo Marketplace';
 const tBlockers = createTranslator({
   locale: 'tr',
   messages: trMessages,
@@ -52,7 +67,7 @@ const BLOCKED_ORDER: OrderDetail = {
   profitIssues: [],
   profitBlockers: [
     { code: 'SHIPPING_ESTIMATE_UNAVAILABLE', detail: 'DESI_OVERFLOW' },
-    { code: 'CARRIER_NOT_RECOGNIZED', detail: 'Alternative Delivery' },
+    { code: 'CARRIER_NOT_RECOGNIZED', detail: UNKNOWN_CARRIER_NAME },
   ],
   promotionDisplays: null,
   profitExcludedAt: null,
@@ -120,11 +135,39 @@ describe('OrderDetailClient - not-computable profit', () => {
       tBlockers('reasons.SHIPPING_ESTIMATE_UNAVAILABLE.DESI_OVERFLOW'),
     );
     expect(alert).toHaveTextContent(
-      tBlockers('reasons.CARRIER_NOT_RECOGNIZED', { providerName: 'Alternative Delivery' }),
+      tBlockers('reasons.CARRIER_NOT_RECOGNIZED', { providerName: UNKNOWN_CARRIER_NAME }),
     );
     expect(screen.queryByText(UNAVAILABLE)).toBeNull();
     // Not an export order: no empty, header-only breakdown card is left behind.
     expect(screen.queryByText(BREAKDOWN_TITLE)).toBeNull();
+    // Neither reason is fixed in the shipping settings: no link there.
+    expect(screen.queryByRole('link', { name: OWN_TARIFF_CTA })).toBeNull();
+  });
+
+  it('links once to the shipping settings when the own tariff prices neither leg', async () => {
+    serveOrder({
+      ...BLOCKED_ORDER,
+      profitBlockers: [
+        { code: 'SHIPPING_ESTIMATE_UNAVAILABLE', detail: 'OWN_CONTRACT_EMPTY' },
+        { code: 'SHIPPING_ESTIMATE_UNAVAILABLE', detail: 'RETURN_OWN_CONTRACT_EMPTY' },
+      ],
+    });
+    renderDetail();
+
+    const alert = (await screen.findByText(BLOCKERS_TITLE)).closest('[role="alert"]');
+    expect(alert).toHaveTextContent(
+      tBlockers('reasons.SHIPPING_ESTIMATE_UNAVAILABLE.OWN_CONTRACT_EMPTY'),
+    );
+    // The return leg reads its own sentence, not the generic return one.
+    expect(alert).toHaveTextContent(
+      tBlockers('reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN_OWN_CONTRACT_EMPTY'),
+    );
+    expect(alert).not.toHaveTextContent(tBlockers('reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN'));
+    // Both reasons share one fix, so the alert offers a single link to it.
+    const links = screen.getAllByRole('link', { name: OWN_TARIFF_CTA });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href', SHIPPING_SETTINGS_HREF);
+    expect(alert).toContainElement(links[0] ?? null);
   });
 
   it('shows no blocker alert and keeps the unavailable text when there are no blockers', async () => {
