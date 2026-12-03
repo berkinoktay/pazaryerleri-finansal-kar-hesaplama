@@ -3558,8 +3558,8 @@
         "ownContract": "Kendi Anlaşmam"
       },
       "carrierLabel": "Varsayılan Kargo Firması",
-      "carrierPlaceholder": "Bir kargo firması seçin",
-      "carrierHelp": "Bu firma sizin Trendyol sözleşmenizde onaylanmış olmalıdır.",
+      "carrierPlaceholder": "Bir kargo firması seç",
+      "carrierHelp": "Bu firma Trendyol sözleşmende onaylanmış olmalı.",
       "carrierClear": "Temizle",
       "barem": "(Barem desteği dışı)",
       "ownTariff": {
