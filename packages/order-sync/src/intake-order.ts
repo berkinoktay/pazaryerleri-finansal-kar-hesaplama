@@ -560,7 +560,9 @@ async function decrementBufferedOrderStock(
  * than a blind dedupe, refresh the existing PENDING row's snapshot when THIS event
  * is newer, so the eventual promote writes the latest status/fields (an earlier
  * blind dedupe would freeze the buffer at the first event and lose every later
- * status change until the midnight reset).
+ * status change until the midnight reset). An event that is not newer still carries
+ * an explicit seller-agreement flag over (`writeBufferedSellerAgreement`): only that
+ * one key of the snapshot changes.
  *
  * Only PENDING rows are touched: a row already PROMOTING (or later) is being
  * consumed by the promote worker and must not be rewritten under it. The final
@@ -599,7 +601,8 @@ async function refreshBufferSnapshot(args: {
   }
 
   // Refresh when the buffered snapshot has no comparable timestamp (legacy JSONB)
-  // or the incoming event is strictly newer. Equal/older events change nothing.
+  // or the incoming event is strictly newer. Equal/older events leave the snapshot
+  // as it is, except for an explicit seller-agreement flag (see below).
   // `mapped.lastModifiedDate` is re-wrapped + NaN-checked so a future caller that
   // replays a JSONB snapshot (string / Invalid Date) cannot throw at `.getTime()`;
   // an unparseable incoming value carries no fresher info → do not refresh.
@@ -610,6 +613,12 @@ async function refreshBufferSnapshot(args: {
     !Number.isNaN(incomingLmd.getTime()) &&
     (existingLmd === null || incomingLmd.getTime() > existingLmd.getTime());
   if (!shouldRefresh) {
+    await writeBufferedSellerAgreement({
+      organizationId,
+      storeId,
+      mapped,
+      bufferedMappedOrder: existing.mappedOrder,
+    });
     return { kind: 'buffered_deduped' };
   }
 
@@ -630,6 +639,45 @@ async function refreshBufferSnapshot(args: {
   return updated.count > 0
     ? { kind: 'buffered_deduped', refreshed: true }
     : { kind: 'buffered_deduped' };
+}
+
+/**
+ * Sticky seller-agreement flag on a buffer row the incoming event does not refresh (an
+ * equal or older `lastModifiedDate`, plan PR-6b, D10). An explicit incoming flag (the
+ * event carried whoPays) is still news when the buffered snapshot does not know the
+ * flag or holds the other value, so the eventual promote creates the order with it.
+ * Only that one key of `mapped_order` is written, by one atomic `jsonb_set`: no other
+ * snapshot field and not `raw_payload` change, and a newer snapshot a concurrent
+ * refresh wrote meanwhile keeps its other fields. Status-guarded like the refresh; a
+ * snapshot that is not a JSON object (legacy) is left alone. Scoped by organization,
+ * store and platform order id. The outcome stays a plain dedupe: the snapshot was not
+ * refreshed.
+ */
+async function writeBufferedSellerAgreement(args: {
+  organizationId: string;
+  storeId: string;
+  mapped: MappedOrder;
+  bufferedMappedOrder: Prisma.JsonValue;
+}): Promise<void> {
+  const flag = args.mapped.usesSellerCargoAgreement;
+  // `typeof`, not `=== null`: a missing value must never reach `jsonb_set`, which is
+  // STRICT (a NULL argument would null the whole snapshot).
+  if (typeof flag !== 'boolean' || parseBufferSellerAgreement(args.bufferedMappedOrder) === flag) {
+    return;
+  }
+  // The table has no DB-level updated_at default on update, so the raw write sets it.
+  await prisma.$executeRaw`
+    UPDATE live_performance_buffer
+    SET mapped_order = jsonb_set(
+          mapped_order, '{usesSellerCargoAgreement}', to_jsonb(${flag}::boolean), true
+        ),
+        updated_at = now()
+    WHERE organization_id = ${args.organizationId}::uuid
+      AND store_id = ${args.storeId}::uuid
+      AND platform_order_id = ${args.mapped.platformOrderId}
+      AND status = 'PENDING'::buffer_entry_status
+      AND jsonb_typeof(mapped_order) = 'object'
+  `;
 }
 
 /**

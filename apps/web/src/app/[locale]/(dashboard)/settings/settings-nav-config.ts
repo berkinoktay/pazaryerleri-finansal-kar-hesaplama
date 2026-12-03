@@ -12,6 +12,8 @@ import {
   UserMultipleIcon,
 } from 'hugeicons-react';
 
+import { SHIPPING_SETTINGS_HREF } from '@/lib/shipping-settings-links';
+
 /**
  * Settings nav — secondary sidebar inside /settings/* routes.
  *
@@ -142,7 +144,7 @@ export const SETTINGS_NAV_SECTIONS = [
       {
         key: 'shipping',
         labelKey: 'settings.nav.shipping',
-        href: '/settings/stores/shipping',
+        href: SHIPPING_SETTINGS_HREF,
         icon: DeliveryTruck01Icon,
         status: 'ready',
       },

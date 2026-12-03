@@ -667,6 +667,67 @@ describe('intakeOrder — shared intake routing (Slice 0)', () => {
     expect(order).toEqual({ status: 'CANCELLED', usesSellerCargoAgreement: true });
   });
 
+  it('(l) an equal-timestamp event with an explicit whoPays sets only the buffered seller agreement flag', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    await seedVariant(org.id, store.id, BARCODE, false); // cost-missing -> buffer
+    const today = new Date();
+    const event = (over: {
+      status?: MappedOrder['status'];
+      usesSellerCargoAgreement: boolean | null;
+    }): MappedOrder =>
+      buildMapped({
+        platformOrderId: 'flag-only',
+        orderDate: today,
+        lastModifiedDate: today,
+        ...over,
+      });
+
+    const first = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: event({ usesSellerCargoAgreement: null }),
+    });
+    expect(first).toEqual({ kind: 'buffered' });
+    const before = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { storeId: store.id },
+    });
+
+    // Same lastModifiedDate: not a snapshot refresh. The status differs on purpose, so a
+    // write of the whole incoming snapshot would show up below.
+    const second = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: event({ status: 'SHIPPED', usesSellerCargoAgreement: true }),
+    });
+    expect(second).toEqual({ kind: 'buffered_deduped' });
+
+    const after = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { storeId: store.id },
+    });
+    expect(readBufferJson(after.mappedOrder)).toEqual({
+      ...readBufferJson(before.mappedOrder),
+      usesSellerCargoAgreement: true,
+    });
+    expect(after.rawPayload).toEqual(before.rawPayload);
+    expect(after.status).toBe('PENDING');
+    expect(after.orderDate.toISOString()).toBe(before.orderDate.toISOString());
+
+    // A later delivery without whoPays carries no flag: the known true stays.
+    const third = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: event({ usesSellerCargoAgreement: null }),
+    });
+    expect(third).toEqual({ kind: 'buffered_deduped' });
+
+    const last = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { storeId: store.id },
+    });
+    expect(readBufferJson(last.mappedOrder)).toEqual(readBufferJson(after.mappedOrder));
+    expect(readBufferJson(last.mappedOrder)['usesSellerCargoAgreement']).toBe(true);
+  });
+
   it('excludes a past-day order that arrives without a timely cost', async () => {
     const org = await createOrganization();
     const store = await createStore(org.id);

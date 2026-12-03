@@ -6,10 +6,17 @@ import type { OrderDetail } from '@/features/orders/api/get-order.api';
 import { OrderDetailClient } from '@/features/orders/components/order-detail-client';
 
 import trMessages from '../../../../messages/tr.json';
+import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { render, screen } from '../../../helpers/render';
 
-vi.mock('next/navigation', () => ({ useRouter: vi.fn(() => ({ push: vi.fn() })) }));
+// `refresh` and the two server actions are for `TestScope` (the real
+// `CurrentScopeProvider`, which the role-gated shipping settings link reads).
+vi.mock('next/navigation', () => ({
+  useRouter: vi.fn(() => ({ push: vi.fn(), refresh: vi.fn() })),
+}));
+vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
+vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
 // The own tariff blockers link to the shipping settings through the locale-aware Link,
 // which needs the Next.js router; a plain anchor is enough here.
 vi.mock('@/i18n/navigation', () => ({
@@ -119,9 +126,28 @@ function serveOrder(order: OrderDetail): void {
   );
 }
 
-function renderDetail(): void {
-  render(<OrderDetailClient orgId={ORG} storeId={STORE} orderId="ord-1" chrome="modal" />);
+type Role = NonNullable<TestScopeProps['role']>;
+
+/**
+ * The detail inside the real scope provider of its org (with `role`) and store. ADMIN by
+ * default: the lowest role that may change the shipping settings.
+ */
+function renderDetail(role: Role = 'ADMIN'): void {
+  render(
+    <TestScope role={role} orgId={ORG} storeId={STORE}>
+      <OrderDetailClient orgId={ORG} storeId={STORE} orderId="ord-1" chrome="modal" />
+    </TestScope>,
+  );
 }
+
+/** A not-computable order whose both shipping legs wait on the own tariff. */
+const OWN_TARIFF_BLOCKED_ORDER: OrderDetail = {
+  ...BLOCKED_ORDER,
+  profitBlockers: [
+    { code: 'SHIPPING_ESTIMATE_UNAVAILABLE', detail: 'OWN_CONTRACT_EMPTY' },
+    { code: 'SHIPPING_ESTIMATE_UNAVAILABLE', detail: 'RETURN_OWN_CONTRACT_EMPTY' },
+  ],
+};
 
 describe('OrderDetailClient - not-computable profit', () => {
   it('shows the blocker alert with every reason and drops the generic unavailable text', async () => {
@@ -145,14 +171,8 @@ describe('OrderDetailClient - not-computable profit', () => {
   });
 
   it('links once to the shipping settings when the own tariff prices neither leg', async () => {
-    serveOrder({
-      ...BLOCKED_ORDER,
-      profitBlockers: [
-        { code: 'SHIPPING_ESTIMATE_UNAVAILABLE', detail: 'OWN_CONTRACT_EMPTY' },
-        { code: 'SHIPPING_ESTIMATE_UNAVAILABLE', detail: 'RETURN_OWN_CONTRACT_EMPTY' },
-      ],
-    });
-    renderDetail();
+    serveOrder(OWN_TARIFF_BLOCKED_ORDER);
+    renderDetail('ADMIN');
 
     const alert = (await screen.findByText(BLOCKERS_TITLE)).closest('[role="alert"]');
     expect(alert).toHaveTextContent(
@@ -168,6 +188,23 @@ describe('OrderDetailClient - not-computable profit', () => {
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute('href', SHIPPING_SETTINGS_HREF);
     expect(alert).toContainElement(links[0] ?? null);
+  });
+
+  // MEMBER is the highest role without STORES_CONFIGURE: the shipping settings page shows
+  // it no write button, so a link there would lead nowhere useful.
+  it('keeps the own tariff reasons without the link for a role that cannot change the shipping settings', async () => {
+    serveOrder(OWN_TARIFF_BLOCKED_ORDER);
+    renderDetail('MEMBER');
+
+    const alert = (await screen.findByText(BLOCKERS_TITLE)).closest('[role="alert"]');
+    expect(alert).toHaveTextContent(
+      tBlockers('reasons.SHIPPING_ESTIMATE_UNAVAILABLE.OWN_CONTRACT_EMPTY'),
+    );
+    expect(alert).toHaveTextContent(
+      tBlockers('reasons.SHIPPING_ESTIMATE_UNAVAILABLE.RETURN_OWN_CONTRACT_EMPTY'),
+    );
+    expect(screen.queryByRole('link', { name: OWN_TARIFF_CTA })).toBeNull();
+    expect(screen.queryByText(OWN_TARIFF_CTA)).toBeNull();
   });
 
   it('shows no blocker alert and keeps the unavailable text when there are no blockers', async () => {

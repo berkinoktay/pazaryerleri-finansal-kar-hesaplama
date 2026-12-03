@@ -1,5 +1,7 @@
 import type { components } from '@pazarsync/api-client';
 
+import { SHIPPING_SETTINGS_HREF } from '@/lib/shipping-settings-links';
+
 /** One reason the order's profit is not computable, as the API reports it. */
 export type ProfitBlocker = components['schemas']['ProfitBlocker'];
 
@@ -52,7 +54,7 @@ export interface ProfitBlockerAction {
 
 /** The shipping settings, where the seller enters the own shipping tariff. */
 const OWN_TARIFF_ACTION: ProfitBlockerAction = {
-  href: '/settings/stores/shipping',
+  href: SHIPPING_SETTINGS_HREF,
   labelKey: 'ownTariffCta',
 };
 

@@ -89,7 +89,8 @@ async function addOrderItemForVariant(params: {
 
 /**
  * Inserts one BEST_KNOWN statement with a given engine version for the sweep test
- * (ESTIMATED with no issue unless the test passes a status and issues).
+ * (ESTIMATED with no issue unless the test passes a status and issues; the ESTIMATE
+ * view instead when the test passes it).
  */
 async function insertBestKnownStatement(params: {
   readonly organizationId: string;
@@ -98,13 +99,14 @@ async function insertBestKnownStatement(params: {
   readonly engineVersion: number;
   readonly status?: ProfitStatus;
   readonly issues?: Prisma.InputJsonValue;
+  readonly view?: ProfitStatementView;
 }): Promise<void> {
   await prisma.orderProfitStatement.create({
     data: {
       organizationId: params.organizationId,
       storeId: params.storeId,
       orderId: params.orderId,
-      view: ProfitStatementView.BEST_KNOWN,
+      view: params.view ?? ProfitStatementView.BEST_KNOWN,
       status: params.status ?? ProfitStatus.ESTIMATED,
       saleGross: '0',
       costGross: '0',
@@ -1784,6 +1786,50 @@ describe('own shipping tariff requeue', () => {
     for (const orderId of [otherBlocker, priced, unflaggedWaiting]) {
       expect(await prisma.profitRecomputeRequest.findUnique({ where: { orderId } })).toBeNull();
     }
+  });
+
+  // A Trendyol cargo invoice of one leg lifts that leg's own-table cause from the
+  // best-known view only (issuesForView); the estimate view still waits on the own
+  // tariff, so a new version must still requeue the order (else its allocation basis
+  // would move on some later, unrelated recompute).
+  it('queues a flagged past order whose estimate statement alone waits on the own tariff', async () => {
+    const { today } = businessDays();
+    const scope = await createTariffStore();
+    const pastDate = new Date(today.start.getTime() - 5 * DAY_MS);
+    const invoicedReturnOrder = async (flagged: boolean): Promise<string> => {
+      const orderId = await seedBareOrder({
+        ...scope,
+        orderDate: pastDate,
+        usesSellerCargoAgreement: flagged,
+      });
+      await insertBestKnownStatement({
+        ...scope,
+        orderId,
+        engineVersion: PROFIT_ENGINE_VERSION,
+      });
+      await insertBestKnownStatement({
+        ...scope,
+        orderId,
+        engineVersion: PROFIT_ENGINE_VERSION,
+        view: ProfitStatementView.ESTIMATE,
+        status: ProfitStatus.NOT_COMPUTABLE,
+        issues: shippingUnavailableIssues('RETURN_OWN_CONTRACT_EMPTY'),
+      });
+      return orderId;
+    };
+    const flagged = await invoicedReturnOrder(true);
+    const unflagged = await invoicedReturnOrder(false);
+
+    const count = await enqueueOwnTariffAffectedOrders(prisma, {
+      ...scope,
+      effectiveFrom: new Date(today.start.getTime() + 10 * HOUR_MS),
+    });
+
+    expect(count).toBe(1);
+    expect(await queuedOrderIds()).toEqual([flagged]);
+    expect(
+      await prisma.profitRecomputeRequest.findUnique({ where: { orderId: unflagged } }),
+    ).toBeNull();
   });
 
   // An in-flight recompute may have read the old table; refreshing requested_at makes the

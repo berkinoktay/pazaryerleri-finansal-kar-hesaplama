@@ -191,9 +191,11 @@ function ownTariffOrderDateCutoff(versionStart: Date): Date {
  *      database-written value, so a write that started before midnight and committed
  *      after it still reaches yesterday's orders. The cutoff is computed here, never by
  *      bucketing `order_date` in SQL;
- *  (b) their best-known statement is NOT_COMPUTABLE because the own tariff had no row for
- *      a leg (a waiting order: a later version may price it). Driven by the statements'
- *      `(store_id, status)` index;
+ *  (b) a statement of theirs, in EITHER view, is NOT_COMPUTABLE because the own tariff had
+ *      no row for a leg (a waiting order: a later version may price it). Both views:
+ *      a Trendyol cargo invoice of the leg lifts the cause from the best-known view only
+ *      (`issuesForView`), while the estimate view keeps it, and so stays NOT_COMPUTABLE
+ *      (the cause is blocking). Driven by the statements' `(store_id, status)` index;
  *  (c) they already have a queue row: a recompute in flight may have read the table
  *      before this version, and the refreshed `requested_at` makes the drain keep the
  *      mark for another pass.
@@ -231,7 +233,6 @@ export function enqueueOwnTariffAffectedOrders(
         WHERE s.store_id = ${storeId}::uuid
           AND s.status = ${ProfitStatus.NOT_COMPUTABLE}::"ProfitStatus"
           AND s.organization_id = ${organizationId}::uuid
-          AND s.view = ${ProfitStatementView.BEST_KNOWN}::"ProfitStatementView"
           AND (
             s.issues @> ${OWN_TARIFF_OUTBOUND_WAITING_JSON}::jsonb
             OR s.issues @> ${OWN_TARIFF_RETURN_WAITING_JSON}::jsonb
