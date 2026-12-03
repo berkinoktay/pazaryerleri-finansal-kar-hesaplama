@@ -728,6 +728,69 @@ describe('intakeOrder — shared intake routing (Slice 0)', () => {
     expect(readBufferJson(last.mappedOrder)['usesSellerCargoAgreement']).toBe(true);
   });
 
+  // The refresh carries the buffered flag inside its one UPDATE, from the row as it stands
+  // at the write. This does not stage the race between the refresh's read and its write:
+  // the flag lands before the refresh starts, so a carry from the read would pass too. It
+  // pins that the carry reads the row, that the raw payload gets the same snapshot, and
+  // that the other snapshot fields come from the new event.
+  it('(m) a newer event without whoPays keeps the seller agreement flag the row holds at the write', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    await seedVariant(org.id, store.id, BARCODE, false); // cost-missing -> buffer
+    const today = new Date();
+    const older = new Date(today.getTime() - 60_000);
+
+    const first = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'flag-at-write',
+        orderDate: today,
+        lastModifiedDate: older,
+        usesSellerCargoAgreement: null,
+      }),
+    });
+    expect(first).toEqual({ kind: 'buffered' });
+    const before = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { organizationId: org.id, storeId: store.id },
+    });
+    expect(readBufferJson(before.mappedOrder)['usesSellerCargoAgreement']).toBeNull();
+
+    // The flag lands on the row the way `writeBufferedSellerAgreement` writes it.
+    await prisma.$executeRaw`
+      UPDATE live_performance_buffer
+      SET mapped_order = jsonb_set(mapped_order, '{usesSellerCargoAgreement}', 'true'::jsonb, true)
+      WHERE id = ${before.id}::uuid
+        AND organization_id = ${org.id}::uuid
+        AND store_id = ${store.id}::uuid`;
+
+    const second = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'flag-at-write',
+        orderDate: today,
+        lastModifiedDate: today,
+        status: 'SHIPPED',
+        usesSellerCargoAgreement: null,
+      }),
+    });
+    expect(second).toEqual({ kind: 'buffered_deduped', refreshed: true });
+
+    const after = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { organizationId: org.id, storeId: store.id },
+    });
+    const mapped = readBufferJson(after.mappedOrder);
+    expect(mapped['usesSellerCargoAgreement']).toBe(true);
+    expect(mapped['status']).toBe('SHIPPED');
+    expect(mapped['lastModifiedDate']).toBe(today.toISOString());
+    const raw = readBufferJson(after.rawPayload);
+    expect(raw['usesSellerCargoAgreement']).toBe(true);
+    expect(raw['status']).toBe('SHIPPED');
+    expect(raw['lastModifiedDate']).toBe(today.toISOString());
+    expect(after.status).toBe('PENDING');
+  });
+
   it('excludes a past-day order that arrives without a timely cost', async () => {
     const org = await createOrganization();
     const store = await createStore(org.id);

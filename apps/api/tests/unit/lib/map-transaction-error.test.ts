@@ -7,6 +7,7 @@ import { ConflictError, ImportBusyError } from '@/lib/errors';
 import {
   isForeignKeyViolationOn,
   isUniqueViolationOn,
+  mapLockConflictTransactionError,
   mapTransactionError,
 } from '@/lib/map-transaction-error';
 
@@ -91,6 +92,70 @@ describe('mapTransactionError', () => {
   it('rethrows a non-Prisma error as is', () => {
     const err = new Error('network down');
     expect(captureThrow(() => mapTransactionError(err))).toBe(err);
+  });
+});
+
+/**
+ * The adapter's DriverAdapterError for a Postgres error it maps to no Prisma code: no
+ * `code`, the SQLSTATE in `cause.originalCode` (the shape `postgresSqlState` reads).
+ */
+function fakeDriverAdapterError(sqlState: string): Error {
+  const err = Object.assign(new Error('postgres error'), {
+    cause: { originalCode: sqlState, originalMessage: 'postgres error', kind: 'postgres' },
+  });
+  err.name = 'DriverAdapterError';
+  return err;
+}
+
+/** A PrismaClientKnownRequestError carrying the DriverAdapterError under `meta`. */
+function fakeWrappedDriverError(prismaCode: string, sqlState: string): Error {
+  return fakePrismaError(prismaCode, {
+    driverAdapterError: { cause: { originalCode: sqlState, kind: 'postgres' } },
+  });
+}
+
+describe('mapLockConflictTransactionError', () => {
+  it.each([
+    ['55P03 (lock wait past lock_timeout)', fakeDriverAdapterError('55P03'), '55P03'],
+    ['40P01 (deadlock)', fakeDriverAdapterError('40P01'), '40P01'],
+    ['55P03 under a Prisma error', fakeWrappedDriverError('P2010', '55P03'), '55P03'],
+    ['40P01 under a Prisma error', fakeWrappedDriverError('P2010', '40P01'), '40P01'],
+  ])('maps %s to ImportBusyError and logs only the SQLSTATE', (_label, err, sqlState) => {
+    const warnSpy = silenceWarn();
+    const thrown = captureThrow(() => mapLockConflictTransactionError(err));
+    expect(thrown).toBeInstanceOf(ImportBusyError);
+    if (!(thrown instanceof ImportBusyError)) return;
+    expect(thrown.retryAfterSeconds).toBe(IMPORT_BUSY_RETRY_AFTER_SECONDS);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith('import.lock-conflict', { sqlState });
+  });
+
+  it('leaves another SQLSTATE to mapTransactionError (rethrown as is)', () => {
+    const warnSpy = silenceWarn();
+    const err = fakeDriverAdapterError('23514');
+    expect(captureThrow(() => mapLockConflictTransactionError(err))).toBe(err);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('still maps a transaction timeout (P2028) to ImportBusyError', () => {
+    const warnSpy = silenceWarn();
+    const thrown = captureThrow(() => mapLockConflictTransactionError(fakePrismaError('P2028')));
+    expect(thrown).toBeInstanceOf(ImportBusyError);
+    expect(warnSpy).toHaveBeenCalledWith('import.transaction-busy', {
+      prismaCode: 'P2028',
+      numericMeta: {},
+    });
+  });
+
+  it('still maps P2002 to ConflictError via mapPrismaError', () => {
+    silenceWarn();
+    const err = fakePrismaError('P2002', { target: ['slug'] });
+    expect(() => mapLockConflictTransactionError(err)).toThrow(ConflictError);
+  });
+
+  it('passes a domain error through untouched', () => {
+    const err = new ImportBusyError(IMPORT_BUSY_RETRY_AFTER_SECONDS);
+    expect(captureThrow(() => mapLockConflictTransactionError(err))).toBe(err);
   });
 });
 

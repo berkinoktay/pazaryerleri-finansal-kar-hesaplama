@@ -566,13 +566,16 @@ async function decrementBufferedOrderStock(
  *
  * Only PENDING rows are touched: a row already PROMOTING (or later) is being
  * consumed by the promote worker and must not be rewritten under it. The final
- * write is a status-guarded `updateMany` so a row that flipped to PROMOTING
+ * write is one status-guarded raw `UPDATE` so a row that flipped to PROMOTING
  * between the read and the write is left untouched (count 0 → not refreshed).
  *
  * Concurrency: two concurrent PENDING refreshes are last-write-wins (no row lock
  * on this path); the status predicate only guards the PROMOTING flip. Any stale
  * snapshot that wins the race is corrected by the order-row out-of-order guard
- * once the entry is promoted.
+ * once the entry is promoted. The seller-agreement flag a refresh without whoPays
+ * carries over is read by that same `UPDATE` from the row it writes
+ * (`refreshedSnapshotSql`), so a flag a concurrent `writeBufferedSellerAgreement`
+ * set after the read is not overwritten.
  *
  * Tenant-scoped: the read and the write filter organizationId + storeId, so a
  * delivery whose store id belongs to another organization never rewrites that
@@ -626,19 +629,49 @@ async function refreshBufferSnapshot(args: {
   // snapshot is replaced. Status-guarded so a concurrent flip to PROMOTING wins.
   // The replacement keeps the seller-agreement flag the buffered snapshot already
   // knows when this event carries no whoPays (sticky flag, plan PR-6b, D10), so the
-  // eventual promote creates the order with it.
-  const snapshot = withBufferedSellerAgreement(mapped, existing.mappedOrder);
-  const updated = await prisma.livePerformanceBuffer.updateMany({
-    where: { id: existing.id, organizationId, storeId, status: 'PENDING' },
-    data: {
-      mappedOrder: snapshot as unknown as Prisma.InputJsonValue,
-      rawPayload: args.rawPayload ?? (snapshot as unknown as Prisma.InputJsonValue),
-    },
-  });
+  // eventual promote creates the order with it. The flag is carried from the row as it
+  // stands at the write, inside the one UPDATE, never from the read above: a
+  // `writeBufferedSellerAgreement` that set it between the read and this write is kept.
+  // The table has no DB-level updated_at default on update, so the raw write sets it.
+  const snapshot = refreshedSnapshotSql(mapped);
+  const rawPayload =
+    args.rawPayload === undefined
+      ? snapshot
+      : Prisma.sql`${JSON.stringify(args.rawPayload)}::jsonb`;
+  const updated = await prisma.$executeRaw`
+    UPDATE live_performance_buffer
+    SET mapped_order = ${snapshot},
+        raw_payload = ${rawPayload},
+        updated_at = now()
+    WHERE id = ${existing.id}::uuid
+      AND organization_id = ${organizationId}::uuid
+      AND store_id = ${storeId}::uuid
+      AND status = 'PENDING'::buffer_entry_status
+  `;
 
-  return updated.count > 0
-    ? { kind: 'buffered_deduped', refreshed: true }
-    : { kind: 'buffered_deduped' };
+  return updated > 0 ? { kind: 'buffered_deduped', refreshed: true } : { kind: 'buffered_deduped' };
+}
+
+/**
+ * The SQL value of a refreshed buffer snapshot: `mapped` as JSONB. When the event carries
+ * no seller-agreement flag (null, or undefined on a replayed legacy snapshot) and the
+ * row's `mapped_order` holds a boolean one, that flag is carried over (sticky flag, plan
+ * PR-6b, D10). The expression reads `mapped_order` of the row being updated, so it sees
+ * the flag as the row holds it at the write. A row whose snapshot is not an object holds
+ * no flag (`->` yields NULL) and takes `mapped` as it is.
+ */
+function refreshedSnapshotSql(mapped: MappedOrder): Prisma.Sql {
+  const snapshot = Prisma.sql`${JSON.stringify(mapped)}::jsonb`;
+  if (typeof mapped.usesSellerCargoAgreement === 'boolean') {
+    return snapshot;
+  }
+  return Prisma.sql`CASE
+      WHEN jsonb_typeof(mapped_order -> 'usesSellerCargoAgreement') = 'boolean'
+        THEN ${snapshot} || jsonb_build_object(
+          'usesSellerCargoAgreement', mapped_order -> 'usesSellerCargoAgreement'
+        )
+      ELSE ${snapshot}
+    END`;
 }
 
 /**
