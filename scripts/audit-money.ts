@@ -20,14 +20,14 @@
  * helpers under `__tests__` / `__fixtures__` directories are not scanned.
  *
  * Scope is deliberately narrow (packages/profit + packages/order-sync): the
- * money math lives there, and those packages are coercion-free today, so the
- * gate starts green and only fires on a regression. apps/api services
+ * money math lives there and stays coercion-free (each non-money exception is an
+ * audited ALLOWED entry), so the gate only fires on a regression. apps/api services
  * legitimately coerce integer counts and the desi tier and are intentionally
  * out of scope -- widening ROOTS requires an ALLOWED entry per non-money hit.
  *
  * Exit codes:
- *   0 -- clean (no coercion in scope)
- *   1 -- at least one coercion violation
+ *   0 -- clean (no unexempted coercion in scope, every ALLOWED entry matches)
+ *   1 -- at least one coercion violation, or a stale / ambiguous ALLOWED entry
  *   2 -- could not run (configured root missing, read failure, etc.)
  *
  * Usage:
@@ -35,7 +35,11 @@
  *   pnpm audit:money --json   (machine-readable output)
  *
  * Tune by editing scripts/audit-money.config.ts (ROOTS, ALLOWED). The runner
- * does not change to add an exemption.
+ * does not change to add an exemption. An ALLOWED entry matches by file + the
+ * exact trimmed source line (the reported `snippet`), so lines added or removed
+ * elsewhere in the file do not invalidate it. An entry that matches no coercion
+ * line (stale) or several lines (ambiguous, which then exempts nothing) fails
+ * the gate, so the exemption list cannot silently drift.
  */
 
 import { readFile, readdir, stat } from 'node:fs/promises';
@@ -43,7 +47,12 @@ import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ALLOWED, ROOTS } from './audit-money.config';
-import type { MoneyAuditReport, MoneyViolation } from './audit-money.types';
+import type {
+  AmbiguousExemption,
+  MoneyAuditReport,
+  MoneyViolation,
+  StaleExemption,
+} from './audit-money.types';
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), '../..');
 
@@ -282,9 +291,57 @@ async function scanFile(absFile: string): Promise<MoneyViolation[]> {
   return violations;
 }
 
+interface ExemptionOutcome {
+  violations: MoneyViolation[];
+  staleExemptions: StaleExemption[];
+  ambiguousExemptions: AmbiguousExemption[];
+}
+
+/**
+ * Resolve ALLOWED against every coercion hit in scope. An entry matches a hit
+ * when file and trimmed source line (`snippet`) are exactly equal, and exempts
+ * every hit on the single line it matches. An entry matching no line is stale;
+ * one matching several lines is ambiguous and exempts nothing (fail closed: its
+ * hits stay violations). Must run over all roots at once, since a stale entry
+ * is only known once every file has been scanned.
+ */
+function applyExemptions(hits: readonly MoneyViolation[]): ExemptionOutcome {
+  const exempted = new Set<MoneyViolation>();
+  const staleExemptions: StaleExemption[] = [];
+  const ambiguousExemptions: AmbiguousExemption[] = [];
+
+  const seen = new Set<string>();
+  for (const entry of ALLOWED) {
+    // A second entry for the same file and snippet exempts nothing the first did not:
+    // report it as stale so the list cannot carry silent duplicates.
+    const key = JSON.stringify([entry.file, entry.snippet]);
+    if (seen.has(key)) {
+      staleExemptions.push({ file: entry.file, snippet: entry.snippet });
+      continue;
+    }
+    seen.add(key);
+    const matches = hits.filter((hit) => hit.file === entry.file && hit.snippet === entry.snippet);
+    const lines = [...new Set(matches.map((hit) => hit.line))].sort((a, b) => a - b);
+    if (lines.length === 0) {
+      staleExemptions.push({ file: entry.file, snippet: entry.snippet });
+      continue;
+    }
+    if (lines.length > 1) {
+      ambiguousExemptions.push({ file: entry.file, snippet: entry.snippet, lines });
+      continue;
+    }
+    for (const hit of matches) exempted.add(hit);
+  }
+
+  return {
+    violations: hits.filter((hit) => !exempted.has(hit)),
+    staleExemptions,
+    ambiguousExemptions,
+  };
+}
+
 async function run(): Promise<MoneyAuditReport> {
-  const allowed = new Set(ALLOWED.map((a) => `${a.file}:${a.line.toString()}`));
-  const violations: MoneyViolation[] = [];
+  const hits: MoneyViolation[] = [];
   let scannedFiles = 0;
 
   for (const root of ROOTS) {
@@ -296,31 +353,28 @@ async function run(): Promise<MoneyAuditReport> {
     const files = await collectSourceFiles(absRoot);
     scannedFiles += files.length;
     for (const file of files) {
-      const hits = await scanFile(file);
-      for (const hit of hits) {
-        if (allowed.has(`${hit.file}:${hit.line.toString()}`)) continue;
-        violations.push(hit);
-      }
+      hits.push(...(await scanFile(file)));
     }
   }
 
-  return { roots: [...ROOTS], scannedFiles, violations };
+  return { roots: [...ROOTS], scannedFiles, ...applyExemptions(hits) };
 }
 
-function printHumanReport(report: MoneyAuditReport): void {
-  if (report.violations.length === 0) {
-    console.log(
-      `Money audit clean -- scanned ${report.scannedFiles.toString()} file(s) across ` +
-        `${report.roots.join(', ')}, no decimal.js escapes.`,
-    );
-    return;
-  }
+/** True when the gate must fail: a violation or a stale / ambiguous exemption. */
+function hasFindings(report: MoneyAuditReport): boolean {
+  return (
+    report.violations.length > 0 ||
+    report.staleExemptions.length > 0 ||
+    report.ambiguousExemptions.length > 0
+  );
+}
 
+function printViolations(violations: readonly MoneyViolation[]): void {
   console.error(
-    `\nMoney audit failed -- ${report.violations.length.toString()} numeric-coercion ` +
+    `\nMoney audit failed -- ${violations.length.toString()} numeric-coercion ` +
       `violation(s) in the decimal.js money core:\n`,
   );
-  for (const v of report.violations) {
+  for (const v of violations) {
     console.error(`  ${v.file}:${v.line.toString()}:${v.column.toString()}  [${v.pattern}]`);
     console.error(`    ${v.snippet}`);
     console.error(`    ${v.message}`);
@@ -330,6 +384,51 @@ function printHumanReport(report: MoneyAuditReport): void {
     'Keep money in Decimal end to end. If a hit is a genuine non-money coercion ' +
       '(integer count, index), add an audited exemption in scripts/audit-money.config.ts.',
   );
+}
+
+function printStaleExemptions(stale: readonly StaleExemption[]): void {
+  console.error(
+    `\nMoney audit failed -- ${stale.length.toString()} stale exemption(s) in ` +
+      `scripts/audit-money.config.ts (the snippet matches no coercion line in its file, or the entry repeats an earlier one):\n`,
+  );
+  for (const e of stale) {
+    console.error(`  ${e.file}`);
+    console.error(`    ${e.snippet}`);
+    console.error('');
+  }
+  console.error(
+    'Update the entry to the current trimmed source line, or remove it if the coercion is gone or the entry is a duplicate.',
+  );
+}
+
+function printAmbiguousExemptions(ambiguous: readonly AmbiguousExemption[]): void {
+  console.error(
+    `\nMoney audit failed -- ${ambiguous.length.toString()} ambiguous exemption(s) in ` +
+      `scripts/audit-money.config.ts (the snippet matches more than one coercion line, ` +
+      `so it exempts none of them):\n`,
+  );
+  for (const e of ambiguous) {
+    console.error(`  ${e.file}  lines ${e.lines.join(', ')}`);
+    console.error(`    ${e.snippet}`);
+    console.error('');
+  }
+  console.error(
+    'Make the snippet unique: reword the source so exactly one line of the file matches the entry.',
+  );
+}
+
+function printHumanReport(report: MoneyAuditReport): void {
+  if (!hasFindings(report)) {
+    console.log(
+      `Money audit clean -- scanned ${report.scannedFiles.toString()} file(s) across ` +
+        `${report.roots.join(', ')}, no decimal.js escapes.`,
+    );
+    return;
+  }
+
+  if (report.violations.length > 0) printViolations(report.violations);
+  if (report.staleExemptions.length > 0) printStaleExemptions(report.staleExemptions);
+  if (report.ambiguousExemptions.length > 0) printAmbiguousExemptions(report.ambiguousExemptions);
 }
 
 async function main(): Promise<void> {
@@ -349,7 +448,7 @@ async function main(): Promise<void> {
     printHumanReport(report);
   }
 
-  process.exit(report.violations.length > 0 ? 1 : 0);
+  process.exit(hasFindings(report) ? 1 : 0);
 }
 
 await main();
