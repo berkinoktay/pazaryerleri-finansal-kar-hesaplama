@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -88,6 +89,29 @@ beforeEach(() => {
 });
 
 describe('OwnShippingTariffUploadDialog', () => {
+  it("shows the page's own drop prompt in the dropzone", async () => {
+    renderDialog();
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(T.uploadDialog.dropPrompt)).toBeInTheDocument();
+    expect(within(dialog).queryByText(trMessages.campaignUpload.prompt)).toBeNull();
+  });
+
+  it("refuses a file of the wrong type with the page's own message", async () => {
+    renderDialog();
+
+    const dialog = await screen.findByRole('dialog');
+    const input = dialog.querySelector('input[type="file"]');
+    if (!(input instanceof HTMLInputElement)) throw new Error('file input not found');
+    // By default user.upload filters out a file the `accept` list rejects; let it through so
+    // the dropzone's own type check runs.
+    const user = userEvent.setup({ applyAccept: false });
+    await user.upload(input, new File(['text'], 'notes.txt', { type: 'text/plain' }));
+
+    expect(await within(dialog).findByText(T.uploadDialog.fileWrongType)).toBeInTheDocument();
+    expect(within(dialog).queryByText(trMessages.campaignUpload.fileErrors.wrongType)).toBeNull();
+  });
+
   it('lists every row issue with its spreadsheet row number under the errors title', async () => {
     respondWith(
       validationApiError([

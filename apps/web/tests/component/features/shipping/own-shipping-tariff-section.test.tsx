@@ -74,6 +74,9 @@ const TARIFF_WITHOUT_VAT: OwnShippingTariff = {
 
 const NO_TARIFF: OwnShippingTariff = { version: null, vatRate: '20', rows: [] };
 
+/** A tariff whose table was cleared: the version stays, the rows are gone. */
+const CLEARED_TARIFF: OwnShippingTariff = { version: VERSION, vatRate: '20', rows: [] };
+
 function serveTariff(body: OwnShippingTariff): void {
   server.use(http.get(TARIFF_URL, () => HttpResponse.json(body)));
 }
@@ -152,13 +155,29 @@ describe('OwnShippingTariffSection', () => {
     expect(screen.queryByText((content) => content.startsWith(vatNotePrefix))).toBeNull();
   });
 
-  it('shows the empty state and a disabled clear button when the store has no tariff', async () => {
+  it('shows the empty state and disabled rename and clear buttons when the store has no tariff', async () => {
     serveTariff(NO_TARIFF);
 
     renderSection();
 
     expect(await screen.findByText(T.empty)).toBeInTheDocument();
+    expect(screen.queryByText(T.emptyCleared)).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('button', { name: T.actions.rename })).toBeDisabled();
+    expect(screen.getByRole('button', { name: T.actions.clear })).toBeDisabled();
+    expect(screen.getByRole('button', { name: T.actions.upload })).toBeEnabled();
+    expect(screen.getByRole('button', { name: T.actions.download })).toBeEnabled();
+  });
+
+  it('shows the cleared empty state and disabled rename and clear buttons when the table was cleared', async () => {
+    serveTariff(CLEARED_TARIFF);
+
+    renderSection();
+
+    expect(await screen.findByText(T.emptyCleared)).toBeInTheDocument();
+    expect(screen.queryByText(T.empty)).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('button', { name: T.actions.rename })).toBeDisabled();
     expect(screen.getByRole('button', { name: T.actions.clear })).toBeDisabled();
     expect(screen.getByRole('button', { name: T.actions.upload })).toBeEnabled();
     expect(screen.getByRole('button', { name: T.actions.download })).toBeEnabled();
@@ -175,7 +194,7 @@ describe('OwnShippingTariffSection', () => {
     renderSection();
 
     expect(await screen.findByRole('status', { name: T.loading })).toBeInTheDocument();
-    // No title to prefill yet: upload and rename wait for the tariff.
+    // No title to prefill yet and no table on screen: upload and rename wait for the tariff.
     expect(screen.getByRole('button', { name: T.actions.upload })).toBeDisabled();
     expect(screen.getByRole('button', { name: T.actions.rename })).toBeDisabled();
     expect(screen.getByRole('button', { name: T.actions.download })).toBeEnabled();
@@ -198,7 +217,8 @@ describe('OwnShippingTariffSection', () => {
     // No table on screen, so nothing to clear.
     expect(screen.getByRole('button', { name: T.actions.clear })).toBeDisabled();
     // The query settled without any data (not pending any more), so there is no current title
-    // to prefill: upload and rename stay disabled; the download does not depend on it.
+    // to prefill and no table to rename: upload and rename stay disabled; the download does not
+    // depend on it.
     expect(screen.getByRole('button', { name: T.actions.upload })).toBeDisabled();
     expect(screen.getByRole('button', { name: T.actions.rename })).toBeDisabled();
     expect(screen.getByRole('button', { name: T.actions.download })).toBeEnabled();
@@ -272,6 +292,7 @@ describe('OwnShippingTariffSection', () => {
     await user.click(screen.getByRole('button', { name: T.actions.clear }));
     const confirm = await screen.findByRole('alertdialog');
     expect(within(confirm).getByText(T.clearDialog.title)).toBeInTheDocument();
+    expect(within(confirm).getByText(T.clearDialog.description)).toBeInTheDocument();
     expect(deletes).toBe(0);
     await user.click(within(confirm).getByRole('button', { name: T.clearDialog.confirm }));
 
