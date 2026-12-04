@@ -33,6 +33,12 @@
  * should additionally prune after PUBLIC_API_BASE_URL changed. Unset in normal
  * setups; no boot/test-env wiring needed.
  *
+ * WEBHOOK_REGISTER_PRODUCTION_STORES: optional, read once per tick by the
+ * webhook-reconcile handler. The literal "false" (trimmed, case-insensitive)
+ * stops this deployment from registering webhooks for PRODUCTION stores and
+ * makes the reconciler remove the ones it created; unset keeps the default
+ * (registration on). validateRequiredEnv() only logs the gated state at boot.
+ *
  * WEBHOOK_EVENT_RETENTION_DAYS — how many days of `webhook_events` rows
  * the daily cleanup tick keeps. Optional; defaults to 90. Read directly by
  * the webhook-event-cleanup handler (not via readSyncEnv), so it is not
@@ -40,6 +46,10 @@
  * invalid value additionally warns once).
  */
 
+import {
+  WEBHOOK_REGISTER_PRODUCTION_STORES_ENV,
+  isWebhookRegistrationAllowed,
+} from '@pazarsync/marketplace';
 import { syncLog } from '@pazarsync/sync-core';
 import { requireEnv } from '@pazarsync/utils';
 
@@ -158,6 +168,17 @@ export function validateRequiredEnv(): void {
       hint:
         'PUBLIC_API_BASE_URL is not set — Trendyol webhook reconcile is disabled ' +
         '(the hourly cron remains the safety net). Set it to your public https URL to enable webhooks.',
+    });
+  }
+
+  if (
+    !isWebhookRegistrationAllowed({
+      environment: 'PRODUCTION',
+      registerProductionStores: process.env[WEBHOOK_REGISTER_PRODUCTION_STORES_ENV],
+    })
+  ) {
+    syncLog.info('worker.config.webhook-production-stores-disabled', {
+      hint: `${WEBHOOK_REGISTER_PRODUCTION_STORES_ENV}=false: this deployment registers no Trendyol webhook for PRODUCTION stores. While PUBLIC_API_BASE_URL is an https URL the webhook reconciler also removes the ones it created; the hourly order poll keeps those stores in sync.`,
     });
   }
 }

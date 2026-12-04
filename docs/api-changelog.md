@@ -34,6 +34,15 @@ section "Versioning" for details.
 
 ### Changed
 
+- **Rotating a store's webhook secret can refuse a production store**
+  (`POST /v1/organizations/{orgId}/stores/{storeId}/webhook/rotate-secret`). When the deployment
+  sets `WEBHOOK_REGISTER_PRODUCTION_STORES=false` (local development against a real seller
+  account), the route answers 422 `VALIDATION_ERROR` with
+  `errors[0] = { field: '(environment)', code: 'WEBHOOK_REGISTRATION_DISABLED' }` for a
+  `PRODUCTION` store instead of registering or updating its Trendyol webhook. Unset keeps the old
+  behaviour, and `SANDBOX` stores are never affected. Not breaking; the web client does not call
+  this route.
+
 - **The store's shipping tariff source no longer decides an order**
   (`PATCH /v1/organizations/{orgId}/stores/{storeId}/shipping-config`, description only). An
   order's shipping is priced by its own seller cargo agreement flag (Trendyol `whoPays`): a

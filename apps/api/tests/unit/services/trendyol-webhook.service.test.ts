@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decryptCredentials } from '@pazarsync/sync-core';
 
 import {
+  WebhookRegistrationDisabledError,
   buildWebhookCallbackUrl,
   generateWebhookCredentials,
+  isWebhookRegistrationEnabled,
   registerStoreWebhook,
   rotateStoreWebhookSecret,
   unregisterStoreWebhook,
@@ -30,6 +32,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -195,5 +198,74 @@ describe('rotateStoreWebhookSecret', () => {
     };
     expect(rotatedCreds.username).not.toBe(initialCreds.username);
     expect(rotatedCreds.password).not.toBe(initialCreds.password);
+  });
+});
+
+describe('isWebhookRegistrationEnabled', () => {
+  it('reads WEBHOOK_REGISTER_PRODUCTION_STORES at call time (no caching)', () => {
+    vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'true');
+    expect(isWebhookRegistrationEnabled('PRODUCTION')).toBe(true);
+
+    vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+    expect(isWebhookRegistrationEnabled('PRODUCTION')).toBe(false);
+  });
+
+  it('keeps SANDBOX enabled when the production flag is false', () => {
+    vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+    expect(isWebhookRegistrationEnabled('SANDBOX')).toBe(true);
+  });
+});
+
+describe('webhook registration gate (WEBHOOK_REGISTER_PRODUCTION_STORES=false)', () => {
+  beforeEach(() => {
+    vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+  });
+
+  it('registerStoreWebhook rejects a PRODUCTION store without calling Trendyol', async () => {
+    await expect(
+      registerStoreWebhook({
+        storeId: 'store-prod',
+        credentials: TRENDYOL_CREDS,
+        env: 'PRODUCTION',
+      }),
+    ).rejects.toBeInstanceOf(WebhookRegistrationDisabledError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('rotateStoreWebhookSecret rejects a PRODUCTION store without calling Trendyol', async () => {
+    await expect(
+      rotateStoreWebhookSecret({
+        storeId: 'store-prod',
+        credentials: TRENDYOL_CREDS,
+        env: 'PRODUCTION',
+        webhookId: 'trendyol-wh-uuid-42',
+      }),
+    ).rejects.toBeInstanceOf(WebhookRegistrationDisabledError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not block SANDBOX register or rotate', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ id: 'wh-sandbox' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const registered = await registerStoreWebhook({
+      storeId: 'store-sandbox',
+      credentials: TRENDYOL_CREDS,
+      env: 'SANDBOX',
+    });
+    expect(registered.webhookId).toBe('wh-sandbox');
+
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    const rotated = await rotateStoreWebhookSecret({
+      storeId: 'store-sandbox',
+      credentials: TRENDYOL_CREDS,
+      env: 'SANDBOX',
+      webhookId: 'wh-sandbox',
+    });
+    expect(rotated.encryptedSecret).toBeTypeOf('string');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });

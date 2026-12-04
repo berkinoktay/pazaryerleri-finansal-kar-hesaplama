@@ -11,17 +11,21 @@ import { createMembership, createOrganization } from '../../helpers/factories';
 const TRENDYOL_BASE = 'https://stage.trendyol.test';
 const PUBLIC_BASE = 'https://api.pazarsync.com';
 
-function installTrendyolFetchMock(queue: Response[]): void {
+/** Returns the Trendyol URLs the mock intercepted, so a test can assert none went out. */
+function installTrendyolFetchMock(queue: Response[]): string[] {
+  const trendyolUrls: string[] = [];
   const real = global.fetch.bind(global);
   vi.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url.includes('trendyol')) {
+      trendyolUrls.push(url);
       const next = queue.shift();
       if (next === undefined) throw new Error(`webhook queue empty for url: ${url}`);
       return next;
     }
     return real(input, init);
   });
+  return trendyolUrls;
 }
 
 const app = createApp();
@@ -134,6 +138,27 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/webhook/rotate-secret', 
     const body = (await res.json()) as { code: string; errors?: { code: string }[] };
     expect(body.code).toBe('VALIDATION_ERROR');
     expect(body.errors?.[0]?.code).toBe('STORE_CREDENTIALS_CORRUPTED');
+  });
+
+  it('422 WEBHOOK_REGISTRATION_DISABLED for a PRODUCTION store when the production-store gate is off (no Trendyol call)', async () => {
+    vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id, 'OWNER');
+    const store = await createTrendyolStore(org.id);
+    const trendyolUrls = installTrendyolFetchMock([]);
+
+    const res = await app.request(
+      `/v1/organizations/${org.id}/stores/${store.id}/webhook/rotate-secret`,
+      { method: 'POST', headers: { Authorization: bearer(user.accessToken) } },
+    );
+    expect(res.status).toBe(422);
+    const body: unknown = await res.json();
+    expect(body).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      errors: [{ field: '(environment)', code: 'WEBHOOK_REGISTRATION_DISABLED' }],
+    });
+    expect(trendyolUrls).toHaveLength(0);
   });
 
   it('does NOT mask an undecryptable credentials blob as 422 (a decrypt failure keeps its 500 status, #266)', async () => {

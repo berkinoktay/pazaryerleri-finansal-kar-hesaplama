@@ -28,6 +28,7 @@ import { encryptCredentials } from '@pazarsync/sync-core';
 
 import type { TrendyolCredentials } from './types';
 import { WEBHOOK_ORDERS_PATH } from './webhook-paths';
+import { assertWebhookRegistrationAllowed } from './webhook-registration-policy';
 import {
   registerTrendyolWebhook,
   unregisterTrendyolWebhook,
@@ -74,6 +75,9 @@ export function buildWebhookCallbackUrl(baseUrl: string, storeId: string): strin
  * The caller writes the blob to `Store.webhookSecret` and sets `webhookId` +
  * `webhookActiveAt`. Marketplace helper errors propagate to the caller, which
  * decides the policy (connect is non-blocking; the reconciler logs + retries).
+ *
+ * Throws `WebhookRegistrationDisabledError` when the policy refuses, before any
+ * credential is generated or any Trendyol call is made.
  */
 export interface RegisterStoreWebhookArgs {
   storeId: string;
@@ -81,6 +85,12 @@ export interface RegisterStoreWebhookArgs {
   baseUrl: string;
   credentials: TrendyolCredentials;
   env: StoreEnvironment;
+  /**
+   * Raw WEBHOOK_REGISTER_PRODUCTION_STORES value of the consuming app, injected
+   * like `baseUrl` (no env read here). Required so every caller passes through
+   * the registration policy.
+   */
+  registerProductionStores: string | undefined;
   /** Override default subscribedStatuses (test/special-case). */
   subscribedStatuses?: RegisterTrendyolWebhookOpts['subscribedStatuses'];
   signal?: AbortSignal;
@@ -94,6 +104,10 @@ export interface RegisterStoreWebhookResult {
 export async function registerStoreWebhook(
   args: RegisterStoreWebhookArgs,
 ): Promise<RegisterStoreWebhookResult> {
+  assertWebhookRegistrationAllowed({
+    environment: args.env,
+    registerProductionStores: args.registerProductionStores,
+  });
   const { username, password } = generateWebhookCredentials();
   const callbackUrl = buildWebhookCallbackUrl(args.baseUrl, args.storeId);
 
@@ -132,6 +146,9 @@ export async function unregisterStoreWebhook(args: UnregisterStoreWebhookArgs): 
  * Manual / reconciler rotation flow: generate a new random credential, Trendyol
  * PUT update, return the encrypted secret. `webhookId` stays the same — Trendyol
  * keeps its subscription UUID; only the URL + credentials change.
+ *
+ * Throws `WebhookRegistrationDisabledError` when the policy refuses, before any
+ * credential is generated or any Trendyol call is made.
  */
 export interface RotateStoreWebhookArgs {
   storeId: string;
@@ -139,6 +156,12 @@ export interface RotateStoreWebhookArgs {
   baseUrl: string;
   credentials: TrendyolCredentials;
   env: StoreEnvironment;
+  /**
+   * Raw WEBHOOK_REGISTER_PRODUCTION_STORES value of the consuming app, injected
+   * like `baseUrl` (no env read here). Required so every caller passes through
+   * the registration policy.
+   */
+  registerProductionStores: string | undefined;
   webhookId: string;
   subscribedStatuses?: UpdateTrendyolWebhookOpts['subscribedStatuses'];
   signal?: AbortSignal;
@@ -147,6 +170,10 @@ export interface RotateStoreWebhookArgs {
 export async function rotateStoreWebhookSecret(
   args: RotateStoreWebhookArgs,
 ): Promise<{ encryptedSecret: string }> {
+  assertWebhookRegistrationAllowed({
+    environment: args.env,
+    registerProductionStores: args.registerProductionStores,
+  });
   const { username, password } = generateWebhookCredentials();
   const callbackUrl = buildWebhookCallbackUrl(args.baseUrl, args.storeId);
 

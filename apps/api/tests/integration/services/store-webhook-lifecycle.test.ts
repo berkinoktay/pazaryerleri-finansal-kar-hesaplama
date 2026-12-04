@@ -1,6 +1,15 @@
 import { prisma } from '@pazarsync/db';
-import { decryptCredentials, encryptCredentials } from '@pazarsync/sync-core';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decryptCredentials, encryptCredentials, syncLog } from '@pazarsync/sync-core';
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from 'vitest';
 
 import * as storeService from '../../../src/services/store.service';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
@@ -25,16 +34,27 @@ const SANDBOX_INPUT = {
   environment: 'SANDBOX' as const,
 };
 
+function fetchInputUrl(input: Parameters<typeof fetch>[0]): string {
+  return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+}
+
+/** Trendyol webhook register/update/delete calls seen by the fetch spy. */
+function webhookCallUrls(spy: MockInstance<typeof fetch>): string[] {
+  return spy.mock.calls
+    .map(([input]) => fetchInputUrl(input))
+    .filter((url) => url.includes('/integration/webhook/'));
+}
+
 /**
  * Fetch interceptor: matches Trendyol probe + register/unregister/update URLs
  * by host. The probe (products endpoint) returns 200 OK with a paginated
  * shell. The webhook endpoints return whatever the caller queues via
  * `webhookFetchQueue` — push responses in expected call order.
  */
-function installTrendyolFetchMock(queue: Response[]): void {
+function installTrendyolFetchMock(queue: Response[]): MockInstance<typeof fetch> {
   const real = global.fetch.bind(global);
-  vi.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  return vi.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
+    const url = fetchInputUrl(input);
     if (url.includes('trendyol')) {
       // Probe endpoint: /integration/product/sellers/.../products
       if (url.includes('/integration/product/')) {
@@ -132,6 +152,63 @@ describe('storeService — webhook lifecycle', () => {
       expect(row.webhookId).toBeNull();
       expect(row.webhookSecret).toBeNull();
       expect(row.webhookActiveAt).toBeNull();
+    });
+
+    it('PRODUCTION + WEBHOOK_REGISTER_PRODUCTION_STORES=false -> skips register; store still created', async () => {
+      vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+      const org = await createOrganization();
+      const fetchSpy = installTrendyolFetchMock([webhookCreateOk('must-not-be-used')]);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+
+      const result = await storeService.connect(org.id, VALID_INPUT);
+      expect(result.id).toBeTypeOf('string');
+
+      expect(webhookCallUrls(fetchSpy)).toEqual([]);
+      const row = await prisma.store.findFirstOrThrow({ where: { id: result.id } });
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBeNull();
+      expect(row.webhookActiveAt).toBeNull();
+
+      expect(infoSpy).toHaveBeenCalledWith('store.webhook-registration-skipped', {
+        storeId: result.id,
+        environment: 'PRODUCTION',
+        reason: 'WEBHOOK_REGISTER_PRODUCTION_STORES=false',
+      });
+      expect(warnSpy).not.toHaveBeenCalledWith('store.webhook-register-failed', expect.anything());
+    });
+
+    it('PRODUCTION + WEBHOOK_REGISTER_PRODUCTION_STORES=false -> still enqueues the bootstrap syncs', async () => {
+      vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+      const org = await createOrganization();
+      const fetchSpy = installTrendyolFetchMock([]);
+
+      const result = await storeService.connect(org.id, VALID_INPUT);
+
+      expect(webhookCallUrls(fetchSpy)).toEqual([]);
+      const logs = await prisma.syncLog.findMany({
+        where: { storeId: result.id },
+        orderBy: { startedAt: 'asc' },
+      });
+      // Same priority-ordered chain as an ungated connect: the gate only skips
+      // the webhook register, never the initial syncs.
+      expect(logs.map((l) => l.syncType)).toEqual(['PRODUCTS', 'ORDERS']);
+      expect(logs.every((l) => l.status === 'PENDING')).toBe(true);
+      expect(logs.every((l) => l.organizationId === org.id)).toBe(true);
+    });
+
+    it('SANDBOX + WEBHOOK_REGISTER_PRODUCTION_STORES=false -> still registers', async () => {
+      vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+      const org = await createOrganization();
+      const fetchSpy = installTrendyolFetchMock([webhookCreateOk('trendyol-wh-sandbox-gated')]);
+
+      const result = await storeService.connect(org.id, SANDBOX_INPUT);
+
+      expect(webhookCallUrls(fetchSpy)).toHaveLength(1);
+      const row = await prisma.store.findFirstOrThrow({ where: { id: result.id } });
+      expect(row.webhookId).toBe('trendyol-wh-sandbox-gated');
+      expect(row.webhookSecret).not.toBeNull();
+      expect(row.webhookActiveAt).not.toBeNull();
     });
   });
 
@@ -306,6 +383,96 @@ describe('storeService — webhook lifecycle', () => {
         name: 'ValidationError',
         issues: [{ field: '(platform)', code: 'WEBHOOK_NOT_SUPPORTED_FOR_PLATFORM' }],
       });
+    });
+
+    it('422 (ValidationError) on a PRODUCTION store when WEBHOOK_REGISTER_PRODUCTION_STORES=false', async () => {
+      vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+      const org = await createOrganization();
+      const initial = await prisma.store.create({
+        data: {
+          organizationId: org.id,
+          name: 'Rotate Gated',
+          platform: 'TRENDYOL',
+          environment: 'PRODUCTION',
+          externalAccountId: '99999',
+          credentials: encryptCredentials({
+            supplierId: '99999',
+            apiKey: 'k',
+            apiSecret: 's',
+          }),
+          webhookId: 'trendyol-wh-gated',
+          webhookSecret: encryptCredentials({ username: 'old-u', password: 'old-p' }),
+          webhookActiveAt: new Date('2026-01-01'),
+        },
+      });
+      const fetchSpy = installTrendyolFetchMock([webhookOk()]);
+
+      await expect(storeService.rotateWebhookSecret(org.id, initial.id)).rejects.toMatchObject({
+        name: 'ValidationError',
+        issues: [{ field: '(environment)', code: 'WEBHOOK_REGISTRATION_DISABLED' }],
+      });
+
+      expect(webhookCallUrls(fetchSpy)).toEqual([]);
+      const row = await prisma.store.findFirstOrThrow({ where: { id: initial.id } });
+      expect(row.webhookId).toBe('trendyol-wh-gated');
+      expect(row.webhookSecret).toBe(initial.webhookSecret);
+      expect(row.webhookActiveAt).toEqual(initial.webhookActiveAt);
+    });
+
+    it('422 (ValidationError) on a PRODUCTION store without webhookId when WEBHOOK_REGISTER_PRODUCTION_STORES=false', async () => {
+      vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+      const org = await createOrganization();
+      const initial = await prisma.store.create({
+        data: {
+          organizationId: org.id,
+          name: 'Rotate Gated First-Time',
+          platform: 'TRENDYOL',
+          environment: 'PRODUCTION',
+          externalAccountId: '99999',
+          credentials: encryptCredentials({
+            supplierId: '99999',
+            apiKey: 'k',
+            apiSecret: 's',
+          }),
+          // webhookId null on purpose: the register path is gated too
+        },
+      });
+      const fetchSpy = installTrendyolFetchMock([webhookCreateOk('must-not-be-used')]);
+
+      await expect(storeService.rotateWebhookSecret(org.id, initial.id)).rejects.toMatchObject({
+        name: 'ValidationError',
+        issues: [{ field: '(environment)', code: 'WEBHOOK_REGISTRATION_DISABLED' }],
+      });
+
+      expect(webhookCallUrls(fetchSpy)).toEqual([]);
+      const row = await prisma.store.findFirstOrThrow({ where: { id: initial.id } });
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBeNull();
+      expect(row.webhookActiveAt).toBeNull();
+    });
+
+    it('gate is checked before the credentials: a wrong-shape blob still yields WEBHOOK_REGISTRATION_DISABLED', async () => {
+      vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+      const org = await createOrganization();
+      const initial = await prisma.store.create({
+        data: {
+          organizationId: org.id,
+          name: 'Rotate Gated Corrupt',
+          platform: 'TRENDYOL',
+          environment: 'PRODUCTION',
+          externalAccountId: '99999',
+          // Decrypts cleanly, but is not a Trendyol credentials shape.
+          credentials: encryptCredentials({ not: 'trendyol' }),
+        },
+      });
+      const fetchSpy = installTrendyolFetchMock([]);
+
+      await expect(storeService.rotateWebhookSecret(org.id, initial.id)).rejects.toMatchObject({
+        name: 'ValidationError',
+        issues: [{ field: '(environment)', code: 'WEBHOOK_REGISTRATION_DISABLED' }],
+      });
+
+      expect(webhookCallUrls(fetchSpy)).toEqual([]);
     });
   });
 });

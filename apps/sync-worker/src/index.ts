@@ -77,7 +77,9 @@ const BUFFER_PROMOTE_INTERVAL_MS = 5_000;
 const WEBHOOK_EVENTS_CONSUMER_INTERVAL_MS = 5_000;
 // Self-healing webhook reconcile tick — keeps every ACTIVE TRENDYOL store's
 // Trendyol webhook subscription healthy at the current PUBLIC_API_BASE_URL and
-// prunes orphans. 5-min cadence (plus once on boot): webhooks are the primary
+// prunes orphans. Exception: with WEBHOOK_REGISTER_PRODUCTION_STORES=false no
+// webhook is kept for PRODUCTION stores, and the hooks this deployment created
+// for them are deleted. 5-min cadence (plus once on boot): webhooks are the primary
 // ingest path and the hourly cron delta sync is the safety net, so the
 // reconciler only heals drift (db reset, ngrok/base-URL change, failed connect)
 // and need not run hot. Idempotent — steady state is one GET per seller, no writes.

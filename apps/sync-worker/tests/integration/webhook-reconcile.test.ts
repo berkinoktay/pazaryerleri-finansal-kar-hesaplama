@@ -36,6 +36,16 @@ interface SellerMock {
   supplierId: string;
   /** Subscriptions the GET returns for this seller. */
   remote?: Array<{ id: string; url: string; status?: string }>;
+  /**
+   * Raw entries the GET puts verbatim in front of `remote`. Models another
+   * integrator's malformed subscription the parser skips and counts.
+   */
+  rawEntries?: unknown[];
+  /**
+   * Raw JSON body the GET returns (status 200) instead of `remote` and
+   * `rawEntries`. Models a non-array list response the parser must refuse.
+   */
+  getBody?: unknown;
   /** When true, this seller's GET returns 500 (simulates a Trendyol outage). */
   failGet?: boolean;
   /**
@@ -49,14 +59,22 @@ interface SellerMock {
    * prune failure that must not abort the seller group's registers.
    */
   failDeleteWebhookId?: string;
+  /**
+   * Runs (and is awaited) while a successful DELETE is in flight, before its
+   * 200 resolves. Models a concurrent write that lands between the worker's
+   * read of the store and its own write.
+   */
+  onDelete?: (webhookId: string) => Promise<void>;
 }
 
 /**
  * Routing fetch mock standing in for Trendyol's webhook API, keyed by the
  * supplierId embedded in `/sellers/{supplierId}/webhooks`:
- *   GET    → that seller's `remote` list (or 500 if `failGet`)
+ *   GET    → that seller's `getBody` if set, else its `rawEntries` followed by
+ *            its `remote` list (or 500 if `failGet`)
  *   POST   → mints a new `{ id }`
- *   PUT/DELETE → 200
+ *   DELETE → 200 after awaiting `onDelete` (or 500 for `failDeleteWebhookId`)
+ *   PUT    → 200
  * Records every call (url+method+supplierId) so a test can assert per-seller
  * behaviour and action ordering.
  */
@@ -78,8 +96,12 @@ function installTrendyolWebhookMock(sellers: SellerMock[]): { calls: RecordedCal
       const failFirst = seen < (cfg?.failGetTimes ?? 0);
       if (cfg?.failGet === true || failFirst)
         return Promise.resolve(new Response('upstream fail', { status: 500 }));
+      const body =
+        cfg?.getBody !== undefined
+          ? cfg.getBody
+          : [...(cfg?.rawEntries ?? []), ...(cfg?.remote ?? [])];
       return Promise.resolve(
-        new Response(JSON.stringify(cfg?.remote ?? []), {
+        new Response(JSON.stringify(body), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
@@ -101,6 +123,11 @@ function installTrendyolWebhookMock(sellers: SellerMock[]): { calls: RecordedCal
     ) {
       return Promise.resolve(new Response('delete fail', { status: 500 }));
     }
+    const onDelete = cfg?.onDelete;
+    if (method === 'DELETE' && onDelete !== undefined) {
+      const webhookId = /\/webhooks\/([^/]+)$/.exec(url)?.[1] ?? '';
+      return onDelete(webhookId).then(() => new Response(null, { status: 200 }));
+    }
     return Promise.resolve(new Response(null, { status: 200 }));
   });
   return { calls };
@@ -112,6 +139,7 @@ async function seedTrendyolStore(
   over: {
     webhookId?: string | null;
     webhookSecret?: string | null;
+    webhookActiveAt?: Date | null;
     environment?: StoreEnvironment;
     /**
      * Seed a credential blob that decrypts fine but is the wrong shape, so
@@ -157,6 +185,9 @@ describe('processWebhookReconcile', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    // Undo per-test vi.stubEnv calls (the production-store gate tests); the flag
+    // falls back to the vitest.config.ts test.env base.
+    vi.unstubAllEnvs();
     for (const key of ENV_KEYS) {
       if (savedEnv[key] === undefined) delete process.env[key];
       else process.env[key] = savedEnv[key];
@@ -497,5 +528,930 @@ describe('processWebhookReconcile', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
     expect(row.webhookId).toBeNull();
+  });
+
+  describe('production-store registration gate', () => {
+    // WEBHOOK_REGISTER_PRODUCTION_STORES=false: a dev/ngrok deployment must not
+    // keep webhooks on real PRODUCTION stores. Stubbed per test; the outer
+    // afterEach unstubs back to the vitest.config.ts test.env base ("true").
+    const GATE_ENV = 'WEBHOOK_REGISTER_PRODUCTION_STORES';
+    const SEEDED_ACTIVE_AT = new Date(Date.now() - 60_000);
+    // A retired tunnel base, NOT under PUBLIC_BASE: the safety invariant keeps the
+    // reconciler off it unless WEBHOOK_PRUNE_EXTRA_BASE_URLS lists it.
+    const OLD_TUNNEL_BASE = 'https://old-tunnel.example';
+    const oldTunnelUrlFor = (storeId: string): string =>
+      `${OLD_TUNNEL_BASE}/v1/webhooks/orders/${storeId}`;
+
+    it('deletes the ACTIVE hook of a gated PRODUCTION store and clears its webhook fields (no register, no rotate)', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-live',
+        webhookSecret: encryptCredentials({ username: 'u', password: 'p' }),
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      const { calls } = installTrendyolWebhookMock([
+        {
+          supplierId: SUPPLIER_ID,
+          remote: [{ id: 'wh-live', url: urlFor(store.id), status: 'ACTIVE' }],
+        },
+      ]);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      const deletes = calls.filter((c) => c.method === 'DELETE');
+      expect(deletes).toHaveLength(1);
+      expect(deletes[0]?.url.endsWith('/webhooks/wh-live')).toBe(true);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBeNull();
+      expect(row.webhookActiveAt).toBeNull();
+      expect(infoSpy).toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.objectContaining({ storeId: store.id, removedWebhookId: 'wh-live' }),
+      );
+    });
+
+    it('prunes the PASSIVE hook of a gated PRODUCTION store and never re-registers it (seller email loop regression)', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-passive',
+        webhookSecret: encryptCredentials({ username: 'u', password: 'p' }),
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      const { calls } = installTrendyolWebhookMock([
+        {
+          supplierId: SUPPLIER_ID,
+          remote: [{ id: 'wh-passive', url: urlFor(store.id), status: 'PASSIVE' }],
+        },
+      ]);
+      const errorSpy = vi.spyOn(syncLog, 'error');
+
+      await processWebhookReconcile();
+
+      expect(
+        calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/webhooks/wh-passive')),
+      ).toBe(true);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBeNull();
+      expect(row.webhookActiveAt).toBeNull();
+      // The gate is a skip, not a failed register logged every tick.
+      expect(errorSpy).not.toHaveBeenCalledWith('webhook.reconcile-store-error', expect.anything());
+    });
+
+    it('clears stale webhook fields of a gated PRODUCTION store whose hook is already gone remotely (no DELETE)', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-gone',
+        webhookSecret: encryptCredentials({ username: 'u', password: 'p' }),
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      const { calls } = installTrendyolWebhookMock([{ supplierId: SUPPLIER_ID, remote: [] }]);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBeNull();
+      expect(row.webhookActiveAt).toBeNull();
+      expect(infoSpy).toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.objectContaining({ storeId: store.id, removedWebhookId: 'wh-gone' }),
+      );
+    });
+
+    it('keeps the webhook fields of a gated PRODUCTION store when deleting its hook fails, so the next tick retries', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const seededSecret = encryptCredentials({ username: 'u', password: 'p' });
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-live',
+        webhookSecret: seededSecret,
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      const { calls } = installTrendyolWebhookMock([
+        {
+          supplierId: SUPPLIER_ID,
+          remote: [{ id: 'wh-live', url: urlFor(store.id), status: 'ACTIVE' }],
+          failDeleteWebhookId: 'wh-live',
+        },
+      ]);
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        'webhook.reconcile-prune-error',
+        expect.objectContaining({ sellerId: SUPPLIER_ID, webhookId: 'wh-live' }),
+      );
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBe('wh-live');
+      expect(row.webhookSecret).toBe(seededSecret);
+      expect(row.webhookActiveAt?.getTime()).toBe(SEEDED_ACTIVE_AT.getTime());
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.anything(),
+      );
+    });
+
+    it('keeps the webhook fields of a gated PRODUCTION store whose hook sits under an unlisted foreign base, warning only once', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const seededSecret = encryptCredentials({ username: 'u', password: 'p' });
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-old-tunnel',
+        webhookSecret: seededSecret,
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      const { calls } = installTrendyolWebhookMock([
+        {
+          supplierId: SUPPLIER_ID,
+          remote: [{ id: 'wh-old-tunnel', url: oldTunnelUrlFor(store.id), status: 'ACTIVE' }],
+        },
+      ]);
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      // Two ticks: the foreign-base warning is fire-once per store.
+      await processWebhookReconcile();
+      await processWebhookReconcile();
+
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBe('wh-old-tunnel');
+      expect(row.webhookSecret).toBe(seededSecret);
+      expect(row.webhookActiveAt?.getTime()).toBe(SEEDED_ACTIVE_AT.getTime());
+      const foreignBaseWarns = warnSpy.mock.calls.filter(
+        ([event, ctx]) =>
+          event === 'webhook.reconcile-gated-foreign-base' && ctx?.storeId === store.id,
+      );
+      expect(foreignBaseWarns).toHaveLength(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        'webhook.reconcile-gated-foreign-base',
+        expect.objectContaining({
+          storeId: store.id,
+          webhookId: 'wh-old-tunnel',
+          url: oldTunnelUrlFor(store.id),
+        }),
+      );
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.anything(),
+      );
+    });
+
+    it('clears the webhook fields of a gated PRODUCTION store once its hook under a listed retired base is deleted, after a failed first delete', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      vi.stubEnv('WEBHOOK_PRUNE_EXTRA_BASE_URLS', OLD_TUNNEL_BASE);
+      const org = await createOrganization();
+      const seededSecret = encryptCredentials({ username: 'u', password: 'p' });
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-old-tunnel',
+        webhookSecret: seededSecret,
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      // The mock reads this config on every call, so the test can lift the
+      // DELETE failure between ticks.
+      const seller: SellerMock = {
+        supplierId: SUPPLIER_ID,
+        remote: [{ id: 'wh-old-tunnel', url: oldTunnelUrlFor(store.id), status: 'ACTIVE' }],
+        failDeleteWebhookId: 'wh-old-tunnel',
+      };
+      const { calls } = installTrendyolWebhookMock([seller]);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+
+      // Tick 1: the DELETE fails, so the pointer stays for the retry.
+      await processWebhookReconcile();
+
+      const afterFailedDelete = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(afterFailedDelete.webhookId).toBe('wh-old-tunnel');
+      expect(afterFailedDelete.webhookSecret).toBe(seededSecret);
+      expect(afterFailedDelete.webhookActiveAt?.getTime()).toBe(SEEDED_ACTIVE_AT.getTime());
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.anything(),
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        'webhook.reconcile-prune-error',
+        expect.objectContaining({ sellerId: SUPPLIER_ID, webhookId: 'wh-old-tunnel' }),
+      );
+      // The delete WAS attempted (listed retired base), so this is a retry case,
+      // not an untouchable foreign base: no foreign-base warning.
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-gated-foreign-base',
+        expect.anything(),
+      );
+
+      // Tick 2: Trendyol accepts the DELETE.
+      delete seller.failDeleteWebhookId;
+      await processWebhookReconcile();
+
+      const deletes = calls.filter(
+        (c) => c.method === 'DELETE' && c.url.endsWith('/webhooks/wh-old-tunnel'),
+      );
+      expect(deletes).toHaveLength(2);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBeNull();
+      expect(row.webhookActiveAt).toBeNull();
+      expect(infoSpy).toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.objectContaining({ storeId: store.id, removedWebhookId: 'wh-old-tunnel' }),
+      );
+    });
+
+    it('keeps the webhook fields of a gated PRODUCTION store when the Trendyol list body is not an array', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const seededSecret = encryptCredentials({ username: 'u', password: 'p' });
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-live',
+        webhookSecret: seededSecret,
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      // A 200 whose body is not the bare array the list endpoint documents: the
+      // reconciler must not read it as "the tracked hook is gone".
+      const { calls } = installTrendyolWebhookMock([
+        { supplierId: SUPPLIER_ID, getBody: { content: [] } },
+      ]);
+      const errorSpy = vi.spyOn(syncLog, 'error');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      // A non-array list is not a credential problem: no per-store credential
+      // fallback, a single GET, and no credential-failure warning.
+      expect(calls.filter((c) => c.method === 'GET')).toHaveLength(1);
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-credential-failed',
+        expect.anything(),
+      );
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBe('wh-live');
+      expect(row.webhookSecret).toBe(seededSecret);
+      expect(row.webhookActiveAt?.getTime()).toBe(SEEDED_ACTIVE_AT.getTime());
+      expect(errorSpy).toHaveBeenCalledWith(
+        'webhook.reconcile-seller-error',
+        expect.objectContaining({
+          sellerId: SUPPLIER_ID,
+          errorMessage: expect.stringContaining('webhook list response is not an array'),
+        }),
+      );
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.anything(),
+      );
+    });
+
+    it('does nothing beyond the per-seller GET for a gated PRODUCTION store with no hook and no webhook fields', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: null,
+        webhookSecret: null,
+        webhookActiveAt: null,
+      });
+      const before = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      const { calls } = installTrendyolWebhookMock([{ supplierId: SUPPLIER_ID, remote: [] }]);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const errorSpy = vi.spyOn(syncLog, 'error');
+
+      await processWebhookReconcile();
+
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.method).toBe('GET');
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.updatedAt.getTime()).toBe(before.updatedAt.getTime());
+      expect(row.webhookId).toBeNull();
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.anything(),
+      );
+      expect(errorSpy).not.toHaveBeenCalledWith('webhook.reconcile-store-error', expect.anything());
+    });
+
+    it('still registers a SANDBOX store when the production-store gate is off', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'SANDBOX',
+        webhookId: null,
+        webhookSecret: null,
+      });
+      const { calls } = installTrendyolWebhookMock([{ supplierId: SUPPLIER_ID, remote: [] }]);
+
+      await processWebhookReconcile();
+
+      expect(calls.some((c) => c.method === 'POST')).toBe(true);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBe('new-wh-1');
+      expect(row.webhookSecret).not.toBeNull();
+      expect(row.webhookActiveAt).not.toBeNull();
+    });
+
+    it('keeps the secret of a gated PRODUCTION store with no tracked id while deleting the hook at its own callback URL fails', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const seededSecret = encryptCredentials({ username: 'u', password: 'p' });
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: null,
+        webhookSecret: seededSecret,
+        webhookActiveAt: null,
+      });
+      const { calls } = installTrendyolWebhookMock([
+        {
+          supplierId: SUPPLIER_ID,
+          remote: [{ id: 'wh-untracked', url: urlFor(store.id), status: 'ACTIVE' }],
+          failDeleteWebhookId: 'wh-untracked',
+        },
+      ]);
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      expect(
+        calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/webhooks/wh-untracked')),
+      ).toBe(true);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      // The hook at the store's own URL is still live, so the secret a late
+      // delivery authenticates with must survive until the delete succeeds.
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBe(seededSecret);
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.anything(),
+      );
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-gated-foreign-base',
+        expect.anything(),
+      );
+    });
+
+    it('does not overwrite webhook fields that a concurrent write changed while the gated hook was being deleted', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-live',
+        webhookSecret: encryptCredentials({ username: 'u', password: 'p' }),
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      const freshSecret = encryptCredentials({ username: 'u2', password: 'p2' });
+      const freshActiveAt = new Date();
+      const { calls } = installTrendyolWebhookMock([
+        {
+          supplierId: SUPPLIER_ID,
+          remote: [{ id: 'wh-live', url: urlFor(store.id), status: 'ACTIVE' }],
+          // The API writes a new webhook for the store after the worker read it.
+          onDelete: async () => {
+            await prisma.store.update({
+              where: { id: store.id },
+              data: {
+                webhookId: 'wh-fresh',
+                webhookSecret: freshSecret,
+                webhookActiveAt: freshActiveAt,
+              },
+            });
+          },
+        },
+      ]);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const errorSpy = vi.spyOn(syncLog, 'error');
+
+      await processWebhookReconcile();
+
+      const deletes = calls.filter((c) => c.method === 'DELETE');
+      expect(deletes.some((c) => c.url.endsWith('/webhooks/wh-live'))).toBe(true);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBe('wh-fresh');
+      expect(row.webhookSecret).toBe(freshSecret);
+      expect(row.webhookActiveAt?.getTime()).toBe(freshActiveAt.getTime());
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.anything(),
+      );
+      expect(errorSpy).not.toHaveBeenCalledWith('webhook.reconcile-store-error', expect.anything());
+    });
+
+    it('warns about a foreign-base hook again once the cleared store gets a new foreign-base pointer', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const seededSecret = encryptCredentials({ username: 'u', password: 'p' });
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-old-tunnel',
+        webhookSecret: seededSecret,
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      const seller: SellerMock = {
+        supplierId: SUPPLIER_ID,
+        remote: [{ id: 'wh-old-tunnel', url: oldTunnelUrlFor(store.id), status: 'ACTIVE' }],
+      };
+      installTrendyolWebhookMock([seller]);
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+      const foreignBaseWarnCount = (): number =>
+        warnSpy.mock.calls.filter(
+          ([event, ctx]) =>
+            event === 'webhook.reconcile-gated-foreign-base' && ctx?.storeId === store.id,
+        ).length;
+
+      // Tick 1: the hook sits under an unlisted foreign base, so the worker warns.
+      await processWebhookReconcile();
+      expect(foreignBaseWarnCount()).toBe(1);
+
+      // Tick 2: the hook is gone from a complete list, so the fields are cleared.
+      seller.remote = [];
+      await processWebhookReconcile();
+      const cleared = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(cleared.webhookId).toBeNull();
+      expect(cleared.webhookSecret).toBeNull();
+      expect(cleared.webhookActiveAt).toBeNull();
+
+      // Tick 3: a new foreign-base pointer is a new condition and warns again.
+      await prisma.store.update({
+        where: { id: store.id },
+        data: {
+          webhookId: 'wh-old-tunnel-2',
+          webhookSecret: seededSecret,
+          webhookActiveAt: SEEDED_ACTIVE_AT,
+        },
+      });
+      seller.remote = [{ id: 'wh-old-tunnel-2', url: oldTunnelUrlFor(store.id), status: 'ACTIVE' }];
+      await processWebhookReconcile();
+      expect(foreignBaseWarnCount()).toBe(2);
+    });
+
+    it('deletes the hook of a gated PRODUCTION store with a tracked id but no secret and clears its webhook fields', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-live',
+        webhookSecret: null,
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      const { calls } = installTrendyolWebhookMock([
+        {
+          supplierId: SUPPLIER_ID,
+          remote: [{ id: 'wh-live', url: urlFor(store.id), status: 'ACTIVE' }],
+        },
+      ]);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      const deletes = calls.filter((c) => c.method === 'DELETE');
+      expect(deletes).toHaveLength(1);
+      expect(deletes[0]?.url.endsWith('/webhooks/wh-live')).toBe(true);
+      // The compare-and-write matched the null secret read at the start of the tick.
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBeNull();
+      expect(row.webhookActiveAt).toBeNull();
+      expect(infoSpy).toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.objectContaining({ storeId: store.id, removedWebhookId: 'wh-live' }),
+      );
+    });
+
+    it('clears the secret of a gated PRODUCTION store with no tracked id once a complete list has no hook at its own callback URL', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: null,
+        webhookSecret: encryptCredentials({ username: 'u', password: 'p' }),
+        webhookActiveAt: null,
+      });
+      const { calls } = installTrendyolWebhookMock([{ supplierId: SUPPLIER_ID, remote: [] }]);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBeNull();
+      expect(row.webhookActiveAt).toBeNull();
+      expect(infoSpy).toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.objectContaining({ storeId: store.id, removedWebhookId: null }),
+      );
+    });
+
+    it('clears a gated PRODUCTION store whose only webhook field is the active-at stamp once the list is complete', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: null,
+        webhookSecret: null,
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      const { calls } = installTrendyolWebhookMock([{ supplierId: SUPPLIER_ID, remote: [] }]);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBeNull();
+      expect(row.webhookActiveAt).toBeNull();
+      expect(infoSpy).toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.objectContaining({ storeId: store.id, removedWebhookId: null }),
+      );
+    });
+
+    it('finishes the tick quietly when a gated PRODUCTION store is deleted while its hook is being deleted', async () => {
+      vi.stubEnv(GATE_ENV, 'false');
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-live',
+        webhookSecret: encryptCredentials({ username: 'u', password: 'p' }),
+        webhookActiveAt: SEEDED_ACTIVE_AT,
+      });
+      const { calls } = installTrendyolWebhookMock([
+        {
+          supplierId: SUPPLIER_ID,
+          remote: [{ id: 'wh-live', url: urlFor(store.id), status: 'ACTIVE' }],
+          // The seller disconnects the store after the worker read it.
+          onDelete: async () => {
+            await prisma.store.delete({ where: { id: store.id } });
+          },
+        },
+      ]);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const errorSpy = vi.spyOn(syncLog, 'error');
+
+      await expect(processWebhookReconcile()).resolves.toBeUndefined();
+
+      expect(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/webhooks/wh-live'))).toBe(
+        true,
+      );
+      expect(await prisma.store.findUnique({ where: { id: store.id } })).toBeNull();
+      expect(errorSpy).not.toHaveBeenCalledWith('webhook.reconcile-store-error', expect.anything());
+      expect(errorSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-seller-error',
+        expect.anything(),
+      );
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        'webhook.reconcile-registration-disabled',
+        expect.anything(),
+      );
+    });
+
+    describe('malformed entries in the Trendyol list', () => {
+      // Another integrator's subscription on the same seller account, the kind
+      // whose malformed sibling must not stop our reconcile.
+      const FOREIGN_INTEGRATOR_URL = 'https://integrator.example/trendyol/orders';
+      const MALFORMED_ENTRY = { id: 'foreign-broken' };
+      // Each test uses its own seller: the list-incomplete warning is fire-once
+      // per seller for the life of the module, so a shared seller would make the
+      // counts depend on test order.
+
+      it('deletes the hook of a gated PRODUCTION store and clears its fields when the list is incomplete', async () => {
+        vi.stubEnv(GATE_ENV, 'false');
+        const supplierId = '3101';
+        const org = await createOrganization();
+        const store = await seedTrendyolStore(org.id, supplierId, {
+          environment: 'PRODUCTION',
+          webhookId: 'wh-live',
+          webhookSecret: encryptCredentials({ username: 'u', password: 'p' }),
+          webhookActiveAt: SEEDED_ACTIVE_AT,
+        });
+        const { calls } = installTrendyolWebhookMock([
+          {
+            supplierId,
+            rawEntries: [MALFORMED_ENTRY],
+            remote: [
+              { id: 'foreign-ok', url: FOREIGN_INTEGRATOR_URL, status: 'ACTIVE' },
+              { id: 'wh-live', url: urlFor(store.id), status: 'ACTIVE' },
+            ],
+          },
+        ]);
+        const warnSpy = vi.spyOn(syncLog, 'warn');
+        const infoSpy = vi.spyOn(syncLog, 'info');
+
+        await processWebhookReconcile();
+
+        const deletes = calls.filter((c) => c.method === 'DELETE');
+        expect(deletes).toHaveLength(1);
+        expect(deletes[0]?.url.endsWith('/webhooks/wh-live')).toBe(true);
+        expect(calls.some((c) => c.method === 'POST')).toBe(false);
+        // The delete made this tick proves the hook is gone, list complete or not.
+        const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+        expect(row.webhookId).toBeNull();
+        expect(row.webhookSecret).toBeNull();
+        expect(row.webhookActiveAt).toBeNull();
+        expect(infoSpy).toHaveBeenCalledWith(
+          'webhook.reconcile-registration-disabled',
+          expect.objectContaining({ storeId: store.id, removedWebhookId: 'wh-live' }),
+        );
+        expect(warnSpy).toHaveBeenCalledWith('webhook.reconcile-list-incomplete', {
+          syncType: 'webhook-reconcile',
+          sellerId: supplierId,
+          environment: 'PRODUCTION',
+          malformedEntries: 1,
+        });
+      });
+
+      it('keeps the webhook fields of a gated PRODUCTION store whose tracked hook is missing from an incomplete list', async () => {
+        vi.stubEnv(GATE_ENV, 'false');
+        const supplierId = '3102';
+        const org = await createOrganization();
+        const seededSecret = encryptCredentials({ username: 'u', password: 'p' });
+        const store = await seedTrendyolStore(org.id, supplierId, {
+          environment: 'PRODUCTION',
+          webhookId: 'wh-maybe-hidden',
+          webhookSecret: seededSecret,
+          webhookActiveAt: SEEDED_ACTIVE_AT,
+        });
+        const { calls } = installTrendyolWebhookMock([
+          {
+            supplierId,
+            rawEntries: [MALFORMED_ENTRY],
+            remote: [{ id: 'foreign-ok', url: FOREIGN_INTEGRATOR_URL, status: 'ACTIVE' }],
+          },
+        ]);
+        const warnSpy = vi.spyOn(syncLog, 'warn');
+        const infoSpy = vi.spyOn(syncLog, 'info');
+        const errorSpy = vi.spyOn(syncLog, 'error');
+
+        await processWebhookReconcile();
+
+        // The tick ran to the end: the list was used, not refused.
+        expect(errorSpy).not.toHaveBeenCalledWith(
+          'webhook.reconcile-seller-error',
+          expect.anything(),
+        );
+        expect(warnSpy).toHaveBeenCalledWith(
+          'webhook.reconcile-list-incomplete',
+          expect.objectContaining({ sellerId: supplierId, malformedEntries: 1 }),
+        );
+        expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+        expect(calls.some((c) => c.method === 'POST')).toBe(false);
+        // The skipped entry may be the tracked hook, so absence proves nothing.
+        const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+        expect(row.webhookId).toBe('wh-maybe-hidden');
+        expect(row.webhookSecret).toBe(seededSecret);
+        expect(row.webhookActiveAt?.getTime()).toBe(SEEDED_ACTIVE_AT.getTime());
+        expect(infoSpy).not.toHaveBeenCalledWith(
+          'webhook.reconcile-registration-disabled',
+          expect.anything(),
+        );
+      });
+
+      it('still registers a PRODUCTION store with the gate open when the list is incomplete', async () => {
+        vi.stubEnv(GATE_ENV, 'true');
+        const supplierId = '3103';
+        const org = await createOrganization();
+        const store = await seedTrendyolStore(org.id, supplierId, {
+          environment: 'PRODUCTION',
+          webhookId: null,
+          webhookSecret: null,
+        });
+        const { calls } = installTrendyolWebhookMock([
+          {
+            supplierId,
+            rawEntries: [MALFORMED_ENTRY],
+            remote: [{ id: 'foreign-ok', url: FOREIGN_INTEGRATOR_URL, status: 'ACTIVE' }],
+          },
+        ]);
+
+        await processWebhookReconcile();
+
+        expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+        expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+        const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+        expect(row.webhookId).toBe('new-wh-1');
+        expect(row.webhookSecret).not.toBeNull();
+        expect(row.webhookActiveAt).not.toBeNull();
+      });
+
+      it('warns about an incomplete list once per seller, and again after a complete list in between', async () => {
+        const supplierId = '3107';
+        const org = await createOrganization();
+        const store = await seedTrendyolStore(org.id, supplierId, {
+          environment: 'SANDBOX',
+          webhookId: 'wh-ok',
+          webhookSecret: encryptCredentials({ username: 'u', password: 'p' }),
+          webhookActiveAt: SEEDED_ACTIVE_AT,
+        });
+        const seller: SellerMock = {
+          supplierId,
+          rawEntries: [MALFORMED_ENTRY],
+          remote: [{ id: 'wh-ok', url: urlFor(store.id), status: 'ACTIVE' }],
+        };
+        const { calls } = installTrendyolWebhookMock([seller]);
+        const warnSpy = vi.spyOn(syncLog, 'warn');
+        const incompleteWarnCount = (): number =>
+          warnSpy.mock.calls.filter(([event]) => event === 'webhook.reconcile-list-incomplete')
+            .length;
+
+        // Ticks 1 and 2: the same lasting condition warns once.
+        await processWebhookReconcile();
+        await processWebhookReconcile();
+        expect(incompleteWarnCount()).toBe(1);
+        expect(warnSpy).toHaveBeenCalledWith(
+          'webhook.reconcile-list-incomplete',
+          expect.objectContaining({ sellerId: supplierId, environment: 'SANDBOX' }),
+        );
+
+        // Tick 3: the list is complete again.
+        delete seller.rawEntries;
+        await processWebhookReconcile();
+        expect(incompleteWarnCount()).toBe(1);
+
+        // Tick 4: the problem is back, so the worker warns again.
+        seller.rawEntries = [{ url: FOREIGN_INTEGRATOR_URL }];
+        await processWebhookReconcile();
+        expect(incompleteWarnCount()).toBe(2);
+
+        // The healthy store was never touched along the way.
+        expect(calls.every((c) => c.method === 'GET')).toBe(true);
+      });
+
+      it('keeps the secret of a gated PRODUCTION store with no tracked id when its callback URL is absent from an incomplete list, warning once', async () => {
+        vi.stubEnv(GATE_ENV, 'false');
+        const supplierId = '3108';
+        const org = await createOrganization();
+        const seededSecret = encryptCredentials({ username: 'u', password: 'p' });
+        const store = await seedTrendyolStore(org.id, supplierId, {
+          environment: 'PRODUCTION',
+          webhookId: null,
+          webhookSecret: seededSecret,
+          webhookActiveAt: null,
+        });
+        const { calls } = installTrendyolWebhookMock([
+          {
+            supplierId,
+            rawEntries: [MALFORMED_ENTRY],
+            remote: [{ id: 'foreign-ok', url: FOREIGN_INTEGRATOR_URL, status: 'ACTIVE' }],
+          },
+        ]);
+        const warnSpy = vi.spyOn(syncLog, 'warn');
+        const infoSpy = vi.spyOn(syncLog, 'info');
+        const deferredWarnCount = (): number =>
+          warnSpy.mock.calls.filter(
+            ([event, ctx]) =>
+              event === 'webhook.reconcile-gated-release-deferred' && ctx?.storeId === store.id,
+          ).length;
+
+        // Two ticks: the same lasting condition warns once.
+        await processWebhookReconcile();
+        await processWebhookReconcile();
+
+        expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+        expect(calls.some((c) => c.method === 'POST')).toBe(false);
+        // The skipped entry may be the hook at the store's own URL.
+        const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+        expect(row.webhookId).toBeNull();
+        expect(row.webhookSecret).toBe(seededSecret);
+        expect(infoSpy).not.toHaveBeenCalledWith(
+          'webhook.reconcile-registration-disabled',
+          expect.anything(),
+        );
+        expect(deferredWarnCount()).toBe(1);
+        expect(warnSpy).toHaveBeenCalledWith('webhook.reconcile-gated-release-deferred', {
+          syncType: 'webhook-reconcile',
+          sellerId: supplierId,
+          storeId: store.id,
+          environment: 'PRODUCTION',
+          webhookId: null,
+          hint: expect.any(String),
+        });
+      });
+
+      it('keeps the fields a concurrent write left after the gated hook was deleted while the next list is incomplete', async () => {
+        vi.stubEnv(GATE_ENV, 'false');
+        const supplierId = '3109';
+        const org = await createOrganization();
+        const store = await seedTrendyolStore(org.id, supplierId, {
+          environment: 'PRODUCTION',
+          webhookId: 'wh-live',
+          webhookSecret: encryptCredentials({ username: 'u', password: 'p' }),
+          webhookActiveAt: SEEDED_ACTIVE_AT,
+        });
+        const concurrentSecret = encryptCredentials({ username: 'u2', password: 'p2' });
+        const seller: SellerMock = {
+          supplierId,
+          remote: [{ id: 'wh-live', url: urlFor(store.id), status: 'ACTIVE' }],
+          // Another writer changes only the secret while the delete is in flight,
+          // so the compare-and-write after it matches nothing.
+          onDelete: async () => {
+            await prisma.store.update({
+              where: { id: store.id },
+              data: { webhookSecret: concurrentSecret },
+            });
+          },
+        };
+        const { calls } = installTrendyolWebhookMock([seller]);
+        const warnSpy = vi.spyOn(syncLog, 'warn');
+        const infoSpy = vi.spyOn(syncLog, 'info');
+        const deletes = (): RecordedCall[] => calls.filter((c) => c.method === 'DELETE');
+        const deferredWarnCount = (): number =>
+          warnSpy.mock.calls.filter(
+            ([event, ctx]) =>
+              event === 'webhook.reconcile-gated-release-deferred' && ctx?.storeId === store.id,
+          ).length;
+
+        // Tick 1: the hook is deleted, but the fields stay.
+        await processWebhookReconcile();
+        expect(deletes()).toHaveLength(1);
+        expect(deletes()[0]?.url.endsWith('/webhooks/wh-live')).toBe(true);
+        const afterFirst = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+        expect(afterFirst.webhookId).toBe('wh-live');
+        expect(afterFirst.webhookSecret).toBe(concurrentSecret);
+        expect(deferredWarnCount()).toBe(0);
+
+        // Tick 2: the hook is gone, but an incomplete list cannot prove it.
+        seller.remote = [];
+        seller.rawEntries = [MALFORMED_ENTRY];
+        await processWebhookReconcile();
+
+        expect(deletes()).toHaveLength(1);
+        const afterSecond = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+        expect(afterSecond.webhookId).toBe('wh-live');
+        expect(afterSecond.webhookSecret).toBe(concurrentSecret);
+        expect(afterSecond.webhookActiveAt?.getTime()).toBe(SEEDED_ACTIVE_AT.getTime());
+        expect(infoSpy).not.toHaveBeenCalledWith(
+          'webhook.reconcile-registration-disabled',
+          expect.anything(),
+        );
+        expect(deferredWarnCount()).toBe(1);
+        expect(warnSpy).toHaveBeenCalledWith(
+          'webhook.reconcile-gated-release-deferred',
+          expect.objectContaining({
+            sellerId: supplierId,
+            storeId: store.id,
+            webhookId: 'wh-live',
+          }),
+        );
+      });
+
+      it('counts a malformed entry toward the seller cap warning', async () => {
+        vi.stubEnv(GATE_ENV, 'false');
+        const supplierId = '3110';
+        const org = await createOrganization();
+        await seedTrendyolStore(org.id, supplierId, {
+          environment: 'PRODUCTION',
+          webhookId: null,
+          webhookSecret: null,
+          webhookActiveAt: null,
+        });
+        // One short of the threshold in well-formed hooks; the malformed entry is
+        // still a subscription on Trendyol's side and fills the last slot.
+        const remote = Array.from({ length: WEBHOOK_NEAR_CAP_COUNT - 1 }, (_, i) => ({
+          id: `foreign-${i}`,
+          url: `${FOREIGN_INTEGRATOR_URL}/${i}`,
+          status: 'ACTIVE',
+        }));
+        installTrendyolWebhookMock([{ supplierId, rawEntries: [MALFORMED_ENTRY], remote }]);
+        const warnSpy = vi.spyOn(syncLog, 'warn');
+
+        await processWebhookReconcile();
+
+        expect(warnSpy).toHaveBeenCalledWith('webhook.seller-near-cap', {
+          syncType: 'webhook-reconcile',
+          sellerId: supplierId,
+          environment: 'PRODUCTION',
+          count: WEBHOOK_NEAR_CAP_COUNT,
+          cap: 15,
+        });
+      });
+    });
   });
 });

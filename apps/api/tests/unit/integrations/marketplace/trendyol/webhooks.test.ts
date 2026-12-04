@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   TRENDYOL_SUBSCRIBED_STATUSES,
+  TrendyolWebhookListShapeError,
   WebhookCallbackUrlError,
   getTrendyolWebhooks,
   registerTrendyolWebhook,
@@ -292,12 +293,23 @@ describe('getTrendyolWebhooks', () => {
       ]),
     );
 
-    const hooks = await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV });
+    const list = await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV });
 
-    expect(hooks).toEqual([
-      { id: 'wh-1', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/store-1', status: 'ACTIVE' },
-      { id: 'wh-2', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/store-2', status: 'PASSIVE' },
-    ]);
+    expect(list).toEqual({
+      hooks: [
+        {
+          id: 'wh-1',
+          url: 'https://x.ngrok-free.dev/v1/webhooks/orders/store-1',
+          status: 'ACTIVE',
+        },
+        {
+          id: 'wh-2',
+          url: 'https://x.ngrok-free.dev/v1/webhooks/orders/store-2',
+          status: 'PASSIVE',
+        },
+      ],
+      malformedEntries: 0,
+    });
 
     const [calledUrl, init] = fetchSpy.mock.calls[0]!;
     expect(calledUrl).toBe(`${BASE_URL}/integration/webhook/sellers/2738/webhooks`);
@@ -306,29 +318,96 @@ describe('getTrendyolWebhooks', () => {
     expect(headers['Authorization']).toMatch(/^Basic /);
   });
 
-  it('returns [] when Trendyol returns an empty list', async () => {
+  it('returns no hooks and no malformed entries when Trendyol returns an empty list', async () => {
     fetchSpy.mockResolvedValueOnce(jsonResponse([]));
-    expect(await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV })).toEqual([]);
+    expect(await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV })).toEqual({
+      hooks: [],
+      malformedEntries: 0,
+    });
   });
 
-  it('skips malformed entries missing id or url (defensive parse)', async () => {
+  it('omits status when an entry carries none or a non-string one', async () => {
     fetchSpy.mockResolvedValueOnce(
       jsonResponse([
-        { id: 'ok', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s1' },
-        { id: 'no-url-field' },
-        { url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s2' },
+        { id: 'wh-1', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s1' },
+        { id: 'wh-2', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s2', status: 1 },
+      ]),
+    );
+    expect(await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV })).toEqual({
+      hooks: [
+        { id: 'wh-1', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s1' },
+        { id: 'wh-2', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s2' },
+      ],
+      malformedEntries: 0,
+    });
+  });
+
+  // A seller's list also holds other integrators' subscriptions. One malformed
+  // entry must not take the whole list down (that would stop every reconcile
+  // for the seller), so it is skipped and counted; the caller decides how far
+  // to trust a list with a non-zero count.
+  it.each([
+    ['an entry without url', { id: 'no-url-field' }],
+    ['an entry without id', { url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s2' }],
+    ['an entry with a non-string id', { id: 7, url: 'https://x.ngrok-free.dev/v1/webhooks/s2' }],
+    ['a null entry', null],
+    ['a string entry', 'garbage'],
+    ['an array entry', ['wh-x', 'https://x.ngrok-free.dev/v1/webhooks/orders/s2']],
+  ])('skips and counts %s, keeping the well-formed entries', async (_label, malformed) => {
+    fetchSpy.mockResolvedValueOnce(
+      jsonResponse([
+        { id: 'ok-1', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s1', status: 'ACTIVE' },
+        malformed,
+        { id: 'ok-2', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s3' },
+      ]),
+    );
+
+    expect(await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV })).toEqual({
+      hooks: [
+        { id: 'ok-1', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s1', status: 'ACTIVE' },
+        { id: 'ok-2', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s3' },
+      ],
+      malformedEntries: 1,
+    });
+  });
+
+  it('counts every malformed entry', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      jsonResponse([
+        { id: 'foreign-broken' },
         null,
+        { id: 'ok', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s1' },
         'garbage',
       ]),
     );
-    expect(await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV })).toEqual([
-      { id: 'ok', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s1' },
-    ]);
+
+    expect(await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV })).toEqual({
+      hooks: [{ id: 'ok', url: 'https://x.ngrok-free.dev/v1/webhooks/orders/s1' }],
+      malformedEntries: 3,
+    });
   });
 
-  it('returns [] when the response body is not an array', async () => {
+  it('rejects with TrendyolWebhookListShapeError when the response body is not an array', async () => {
     fetchSpy.mockResolvedValueOnce(jsonResponse({ content: [] }));
-    expect(await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV })).toEqual([]);
+
+    const error: unknown = await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV }).catch(
+      (err: unknown) => err,
+    );
+
+    expect(error).toBeInstanceOf(TrendyolWebhookListShapeError);
+    expect(error).toHaveProperty('message', 'Trendyol webhook list response is not an array');
+  });
+
+  it('rejects with TrendyolWebhookListShapeError when a 200 response body is not valid JSON, without echoing the body', async () => {
+    fetchSpy.mockResolvedValueOnce(new Response('<html>gateway</html>', { status: 200 }));
+
+    const error: unknown = await getTrendyolWebhooks({ credentials: CREDENTIALS, env: ENV }).catch(
+      (err: unknown) => err,
+    );
+
+    expect(error).toBeInstanceOf(TrendyolWebhookListShapeError);
+    expect(error).toHaveProperty('message', 'Trendyol webhook list response is not valid JSON');
+    expect(error instanceof Error ? error.message : '').not.toContain('<html>');
   });
 
   it('wraps network errors in MarketplaceUnreachable', async () => {

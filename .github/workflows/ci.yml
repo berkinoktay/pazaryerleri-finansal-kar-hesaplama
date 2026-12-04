@@ -416,6 +416,9 @@ jobs:
           # Default off = deferred intake (the sync-worker consumer processes the
           # queue); the inline-mode tests stub 'true' per-case/per-file.
           WEBHOOK_INTAKE_INLINE: 'false'
+          # Production-store webhook registration stays ON (the production
+          # default); the dev-guard tests stub 'false' per case.
+          WEBHOOK_REGISTER_PRODUCTION_STORES: 'true'
           # PR-C2 webhook callback URL builder — integration tests mock fetch,
           # so the value never reaches Trendyol. Production sets the real HTTPS
           # tunnel/host. Empty would fail validateRequiredEnv at boot.
