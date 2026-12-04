@@ -110,13 +110,17 @@ function buildMappedForIntake(over: {
   /** False models the sparse payload with no commission on the line (rate is the
    *  mapper's defensive '0'). Defaults to true (a 15% line rate). */
   commissionKnown?: boolean;
+  /** Marketplace lastModifiedDate. Defaults to orderDate. */
+  lastModifiedDate?: Date;
+  /** Seller cargo agreement flag; null models a payload without whoPays. Defaults false. */
+  usesSellerCargoAgreement?: boolean | null;
 }): MappedOrder {
   const commissionKnown = over.commissionKnown ?? true;
   return {
     platformOrderId: over.platformOrderId,
     platformOrderNumber: `ord-${over.platformOrderId}`,
     orderDate: over.orderDate,
-    lastModifiedDate: over.orderDate,
+    lastModifiedDate: over.lastModifiedDate ?? over.orderDate,
     status: 'PROCESSING',
     dematerialized: false,
     packagePending: false,
@@ -136,7 +140,8 @@ function buildMappedForIntake(over: {
     cargoProviderName: null,
     cargoTrackingNumber: null,
     cargoDeci: null,
-    usesSellerCargoAgreement: false,
+    usesSellerCargoAgreement:
+      over.usesSellerCargoAgreement === undefined ? false : over.usesSellerCargoAgreement,
     platformCreatedBy: null,
     originShipmentDate: null,
     lines: [
@@ -629,6 +634,80 @@ describe('processBufferPromote', () => {
     expect(
       (await prisma.productVariant.findUniqueOrThrow({ where: { id: variant.id } })).quantity,
     ).toBe(39);
+  });
+
+  it('promotes a seller agreement order with its flag after a buffer refresh without whoPays', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    // Variant without a cost profile so intake routes the order to the buffer.
+    const product = await prisma.product.create({
+      data: {
+        organizationId: org.id,
+        storeId: store.id,
+        platformContentId: BigInt(Math.floor(Math.random() * 1_000_000)),
+        productMainId: `pm-${BARCODE}`,
+        title: 'Sticky Flag Product',
+      },
+    });
+    const variant = await prisma.productVariant.create({
+      data: {
+        organizationId: org.id,
+        storeId: store.id,
+        productId: product.id,
+        platformVariantId: BigInt(Math.floor(Math.random() * 1_000_000)),
+        barcode: BARCODE,
+        stockCode: `sk-${BARCODE}`,
+        salePrice: '100',
+        listPrice: '120',
+      },
+    });
+    const todayInstant = new Date(getBusinessDateAnchor().getTime() + 12 * 60 * 60 * 1000);
+
+    // 1. The first event carries whoPays 1 and parks the order in the buffer.
+    const first = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMappedForIntake({
+        platformOrderId: 'sticky-flag',
+        barcode: BARCODE,
+        quantity: 1,
+        orderDate: todayInstant,
+        usesSellerCargoAgreement: true,
+      }),
+    });
+    expect(first).toEqual({ kind: 'buffered' });
+
+    // 2. A newer event without whoPays refreshes the buffered snapshot.
+    const second = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMappedForIntake({
+        platformOrderId: 'sticky-flag',
+        barcode: BARCODE,
+        quantity: 1,
+        orderDate: todayInstant,
+        lastModifiedDate: new Date(todayInstant.getTime() + 60_000),
+        usesSellerCargoAgreement: null,
+      }),
+    });
+    expect(second).toEqual({ kind: 'buffered_deduped', refreshed: true });
+
+    // 3. The cost arrives and the promote worker graduates the buffered snapshot.
+    const profile = await createCostProfile(org.id, { amountGross: '48.00' });
+    await prisma.productVariantCostProfile.create({
+      data: { organizationId: org.id, productVariantId: variant.id, profileId: profile.id },
+    });
+    await prisma.livePerformanceBuffer.updateMany({
+      where: { storeId: store.id, platformOrderId: 'sticky-flag' },
+      data: { status: 'PROMOTING' },
+    });
+    await processBufferPromote();
+
+    expect(await prisma.livePerformanceBuffer.count({ where: { storeId: store.id } })).toBe(0);
+    const order = await prisma.order.findFirstOrThrow({
+      where: { storeId: store.id, platformOrderId: 'sticky-flag' },
+    });
+    expect(order.usesSellerCargoAgreement).toBe(true);
   });
 
   it('does not pick up a FAILED entry before its backoff window elapses', async () => {

@@ -60,7 +60,6 @@ const NON_CARGO_ISSUES: readonly ProfitIssue[] = [
   issue(ProfitIssueCode.REFERENCE_DATA_MISSING, 'FEE:SHIPPING'),
   issue(ProfitIssueCode.UNMAPPED_MARKETPLACE_RECORD, 'CARGO_ITEM:X:INV1'),
   issue(ProfitIssueCode.AMBIGUOUS_RECORD_MATCH),
-  issue(ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE),
 ];
 
 describe('issuesForView', () => {

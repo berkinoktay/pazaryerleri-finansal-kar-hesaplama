@@ -15,7 +15,7 @@
  *    estimate (recording the reason) instead of the store default or an unavailable gap.
  * 9: an order whose carrier is not recognized records a non-blocking CARRIER_NOT_RECOGNIZED
  *    issue, and a seller-cargo-agreement order on a Trendyol-contract store keeps its
- *    shipping as an estimate with a SELLER_CARGO_AGREEMENT_ESTIMATE issue.
+ *    shipping as an estimate with a non-blocking seller-cargo warning issue (retired in 13).
  * 10: a stored order reads the product and seller inputs captured when it was first
  *     computed (order profit snapshot) instead of their live values.
  * 11: Barem picks table 1 or table 2 by the order's fast-delivery promise and whether it
@@ -30,5 +30,12 @@
  *     like a settlement gap, and an export return fee is not written while the commission
  *     VAT is unknown. Each statement view keeps its own issues: in the best-known view a
  *     cargo invoice lifts the carrier and shipping-estimate causes of the leg it bills.
+ * 13: an order's own seller cargo agreement flag decides its shipping tariff: a
+ *     seller-agreement order (Alternative Delivery included) is priced from the seller's
+ *     own versioned tariff (the version in force at the end of the order's business day,
+ *     else the first later version holding the desi), every other order from the Trendyol
+ *     tariff; each own-tariff leg is confirmed by its cycle's payment order (the sale one
+ *     the outbound, the return one the return leg); the seller-cargo warning issue is
+ *     retired, so its zero shipping lines and settlement exemption are gone.
  */
-export const PROFIT_ENGINE_VERSION = 12;
+export const PROFIT_ENGINE_VERSION = 13;

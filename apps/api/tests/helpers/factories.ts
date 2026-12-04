@@ -148,6 +148,8 @@ export interface CreateOrderOverrides {
   // Seller-input marker: null (default) = the order's cost links and desi still
   // follow its business day; a date = the day-close pass made them final.
   sellerInputsFinalAt?: Date | null;
+  // Shipped under the seller's own cargo agreement (priced from the own tariff).
+  usesSellerCargoAgreement?: boolean;
 }
 
 export async function createOrder(
@@ -171,6 +173,7 @@ export async function createOrder(
       promotedFromBufferAt: overrides.promotedFromBufferAt ?? null,
       isExportSale: overrides.isExportSale ?? false,
       sellerInputsFinalAt: overrides.sellerInputsFinalAt ?? null,
+      usesSellerCargoAgreement: overrides.usesSellerCargoAgreement ?? false,
     },
   });
 }

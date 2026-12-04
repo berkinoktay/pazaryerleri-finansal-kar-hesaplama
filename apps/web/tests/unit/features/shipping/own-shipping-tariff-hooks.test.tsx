@@ -3,6 +3,8 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { liveKeys } from '@/features/live-performance/query-keys';
+import { orderKeys } from '@/features/orders/query-keys';
 import { useClearOwnShippingTariff } from '@/features/shipping/hooks/use-clear-own-shipping-tariff';
 import { useDownloadOwnShippingTariffTemplate } from '@/features/shipping/hooks/use-download-own-shipping-tariff-template';
 import { useImportOwnShippingTariff } from '@/features/shipping/hooks/use-import-own-shipping-tariff';
@@ -77,11 +79,21 @@ const CACHED_TARIFF = {
   rows: [{ desi: 1, priceNet: '40', priceGross: '48' }],
 };
 
-/** Seeds the own tariff, the shipping config and one query under each shipping-dependent root. */
+/**
+ * The owning features' roots of every query that shows an order's profit (the orders page and
+ * live performance), read from their key factories so a renamed root fails here.
+ */
+const ORDER_PROFIT_ROOTS = [orderKeys.all, liveKeys.all];
+
+/**
+ * Seeds the own tariff, the shipping config and one query under each shipping-dependent root
+ * and each order profit root.
+ */
 function seedWriteDependents(client: QueryClient): void {
   client.setQueryData(shippingKeys.ownTariff(STORE_ID), CACHED_TARIFF);
   client.setQueryData(shippingKeys.config(STORE_ID), {});
   for (const root of SHIPPING_DEPENDENT_QUERY_ROOTS) client.setQueryData([...root], []);
+  for (const root of ORDER_PROFIT_ROOTS) client.setQueryData([...root], []);
 }
 
 /** The write's answer is the cached tariff, written into the cache rather than refetched. */
@@ -98,6 +110,16 @@ function expectConfigNotInvalidated(client: QueryClient): void {
 function expectDependentRootsInvalidated(client: QueryClient, invalidated: boolean): void {
   for (const root of SHIPPING_DEPENDENT_QUERY_ROOTS) {
     expect(client.getQueryState([...root])?.isInvalidated, root[0]).toBe(invalidated);
+  }
+}
+
+/**
+ * Every own tariff write can move today's and the waiting seller-agreement orders (the API
+ * requeues them), so the orders and live performance queries go stale.
+ */
+function expectOrderProfitRootsInvalidated(client: QueryClient): void {
+  for (const root of ORDER_PROFIT_ROOTS) {
+    expect(client.getQueryState([...root])?.isInvalidated, root[0]).toBe(true);
   }
 }
 
@@ -181,7 +203,7 @@ describe('useImportOwnShippingTariff', () => {
     expect(rawBodies[1]).toContain('name="title"');
   });
 
-  it('caches the answered tariff, invalidates every shipping-dependent root and leaves the shipping config alone', async () => {
+  it('caches the answered tariff, invalidates every shipping-dependent and order profit root and leaves the shipping config alone', async () => {
     server.use(http.post(`${TARIFF_URL}/import`, () => HttpResponse.json(TARIFF, { status: 201 })));
     const client = makeQueryClient();
     seedWriteDependents(client);
@@ -194,6 +216,7 @@ describe('useImportOwnShippingTariff', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expectTariffCached(client, TARIFF);
     expectDependentRootsInvalidated(client, true);
+    expectOrderProfitRootsInvalidated(client);
     expectConfigNotInvalidated(client);
   });
 
@@ -227,7 +250,7 @@ describe('useImportOwnShippingTariff', () => {
 });
 
 describe('useClearOwnShippingTariff', () => {
-  it('DELETEs, resolves and caches the new (empty) tariff and invalidates the dependent roots', async () => {
+  it('DELETEs, resolves and caches the new (empty) tariff and invalidates the dependent and order profit roots', async () => {
     const cleared = { ...TARIFF, rows: [] };
     let requests = 0;
     server.use(
@@ -249,6 +272,7 @@ describe('useClearOwnShippingTariff', () => {
     expect(result.current.data).toEqual(cleared);
     expectTariffCached(client, cleared);
     expectDependentRootsInvalidated(client, true);
+    expectOrderProfitRootsInvalidated(client);
     expectConfigNotInvalidated(client);
   });
 
@@ -264,7 +288,7 @@ describe('useClearOwnShippingTariff', () => {
     expect(result.current.data).toBeNull();
   });
 
-  it('on a 204 never caches null: it invalidates the cached tariff and the dependent roots', async () => {
+  it('on a 204 never caches null: it invalidates the cached tariff, the dependent and the order profit roots', async () => {
     server.use(http.delete(TARIFF_URL, () => new HttpResponse(null, { status: 204 })));
     const client = makeQueryClient();
     seedWriteDependents(client);
@@ -278,7 +302,9 @@ describe('useClearOwnShippingTariff', () => {
     // No body to cache: the cached tariff stays as it was and is marked stale for a refetch.
     expect(client.getQueryData(shippingKeys.ownTariff(STORE_ID))).toEqual(CACHED_TARIFF);
     expect(client.getQueryState(shippingKeys.ownTariff(STORE_ID))?.isInvalidated).toBe(true);
+    // The cached tariff may have been out of date, so whatever it priced is refetched too.
     expectDependentRootsInvalidated(client, true);
+    expectOrderProfitRootsInvalidated(client);
     expectConfigNotInvalidated(client);
   });
 
@@ -298,7 +324,7 @@ describe('useClearOwnShippingTariff', () => {
 });
 
 describe('useRenameOwnShippingTariff', () => {
-  it('PATCHes the title as JSON, resolves and caches the tariff, and invalidates nothing else', async () => {
+  it('PATCHes the title as JSON, resolves and caches the tariff, and invalidates only the order profit roots', async () => {
     const bodies: unknown[] = [];
     server.use(
       http.patch(TARIFF_URL, async ({ request }) => {
@@ -318,8 +344,11 @@ describe('useRenameOwnShippingTariff', () => {
     expect(bodies).toEqual([{ title: 'Contract rates' }, { title: null }]);
     await waitFor(() => expect(result.current.data).toEqual(TARIFF));
     expectTariffCached(client, TARIFF);
-    // A rename changes no price: nothing that prices shipping goes stale.
+    // A rename changes no price: nothing that prices shipping from the current table goes
+    // stale. It is still a new version, and an order's shipping lines record the version that
+    // priced them, so the API recomputes the orders it reaches and their queries go stale.
     expectDependentRootsInvalidated(client, false);
+    expectOrderProfitRootsInvalidated(client);
     expectConfigNotInvalidated(client);
   });
 

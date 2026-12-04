@@ -10,17 +10,15 @@ import {
 } from '@pazarsync/db/enums';
 import { describe, expect, it } from 'vitest';
 
+import { type OwnTariffVersionInput } from '../../../core/shipping/own-tariff-version';
 import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builders';
 import {
+  makeOwnTariffVersion,
   makeTrendyolAttributes,
   trendyolReference,
   twoTierBaremBands,
 } from '../../../__tests__/fixtures/trendyol-reference';
-import {
-  CARRIER_NOT_RECOGNIZED_REASON,
-  estimateShippingLine,
-  resolveTrendyolShippingGross,
-} from '../estimate-shipping';
+import { estimateShippingLine, resolveTrendyolShippingGross } from '../estimate-shipping';
 
 describe('estimateShippingLine', () => {
   it('uses the desi tariff', () => {
@@ -204,7 +202,7 @@ describe('estimateShippingLine', () => {
           desiTariffNet: new Map(),
           baremBands: [],
           tariffVersionMissing: true,
-          ownTariffNet: new Map([['3', new Decimal('50.00')]]),
+          ownTariff: { candidates: [makeOwnTariffVersion({ rows: { '3': '50.00' } })] },
         },
       }),
     });
@@ -247,7 +245,7 @@ describe('estimateShippingLine', () => {
       reference: trendyolReference({
         shipping: {
           source: ShippingTariffSource.OWN_CONTRACT,
-          ownTariffNet: new Map([['3', new Decimal('50.00')]]),
+          ownTariff: { candidates: [makeOwnTariffVersion({ rows: { '3': '50.00' } })] },
         },
       }),
     });
@@ -354,39 +352,9 @@ describe('estimateShippingLine', () => {
     ]);
   });
 
-  it('flags a seller-cargo-agreement order on a Trendyol-contract store', () => {
-    // The seller ships under their own carrier contract, whose real price the engine
-    // does not know: the line is still estimated from the Trendyol tariff, unchanged, and
-    // a non-blocking SELLER_CARGO_AGREEMENT_ESTIMATE issue records why it stays an estimate.
-    const snapshot = makeParcel({
-      items: [makeItem({ orderItemId: 'a', listGross: '500.00', unitDesi: '3' })],
-    });
-
-    const { line, issues } = estimateShippingLine({
-      snapshot,
-      attributes: makeTrendyolAttributes({ fastDelivery: false, usesSellerCargoAgreement: true }),
-      reference: trendyolReference(),
-    });
-
-    expect(issues).toEqual([
-      {
-        code: ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE,
-        orderItemId: null,
-        detail: null,
-      },
-    ]);
-    // Same amount as the plain desi tariff case: desi 3 -> 93.63 net -> 112.36 gross.
-    expect(line?.certainty).toBe(ProfitLineCertainty.ESTIMATE);
-    expect(line?.source).toBe(ProfitLineSource.RULE);
-    expect(line?.amount.gross.toFixed(2)).toBe('112.36');
-    expect(line?.amount.vat.toFixed(2)).toBe('18.73');
-    expect(line?.inputs.tariffKind).toBe('DESI');
-    expect(line?.inputs.carrierCode).toBe('TEXMP');
-  });
-
-  it('does not flag a seller-cargo-agreement order on an own-contract store', () => {
-    // An own-contract store already prices shipping from the seller's own tariff, so the
-    // estimate needs no warning.
+  it('prices a seller-cargo-agreement order from its own tariff with no issue', () => {
+    // The loader sends a seller-agreement order to the seller's own tariff; its estimate
+    // carries no warning issue.
     const snapshot = makeParcel({
       items: [makeItem({ orderItemId: 'a', listGross: '100.00', unitDesi: '3' })],
     });
@@ -397,7 +365,7 @@ describe('estimateShippingLine', () => {
       reference: trendyolReference({
         shipping: {
           source: ShippingTariffSource.OWN_CONTRACT,
-          ownTariffNet: new Map([['3', new Decimal('50.00')]]),
+          ownTariff: { candidates: [makeOwnTariffVersion({ rows: { '3': '50.00' } })] },
         },
       }),
     });
@@ -405,88 +373,6 @@ describe('estimateShippingLine', () => {
     expect(issues).toEqual([]);
     expect(line?.amount.gross.toFixed(2)).toBe('60.00');
     expect(line?.inputs.tariffKind).toBe('OWN');
-  });
-
-  it('keeps the zero line and only the seller-cargo issue for a not-recognized carrier on a seller-cargo order', () => {
-    // Design 6.13: the not-recognized carrier rule does not apply to a seller-cargo-agreement
-    // order (its carrier is not consulted). It keeps today's zero line and the non-blocking
-    // seller-cargo warning; CARRIER_NOT_RECOGNIZED is never recorded for it.
-    const snapshot = makeParcel({
-      items: [makeItem({ orderItemId: 'a', listGross: '100.00', unitDesi: '3' })],
-    });
-
-    const { line, issues } = estimateShippingLine({
-      snapshot,
-      attributes: makeTrendyolAttributes({ fastDelivery: false, usesSellerCargoAgreement: true }),
-      reference: trendyolReference({
-        shipping: {
-          carrier: null,
-          orderCarrierOutcome: { kind: 'not-recognized', providerName: 'Alternative Delivery' },
-        },
-      }),
-    });
-
-    expect(issues).toEqual([
-      {
-        code: ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE,
-        orderItemId: null,
-        detail: null,
-      },
-    ]);
-    expect(line?.type).toBe(ProfitLineType.SHIPPING);
-    expect(line?.level).toBe(ProfitLineLevel.PARCEL);
-    expect(line?.certainty).toBe(ProfitLineCertainty.ESTIMATE);
-    expect(line?.amount.gross.toFixed(2)).toBe('0.00');
-    expect(line?.amount.vat.toFixed(2)).toBe('0.00');
-    expect(line?.inputs).toEqual({
-      reason: CARRIER_NOT_RECOGNIZED_REASON,
-      providerName: 'Alternative Delivery',
-    });
-  });
-
-  it('adds no seller-cargo issue to an all-digital parcel on a Trendyol-contract store', () => {
-    // An all-digital parcel ships nothing, so it returns before the seller-cargo issue is
-    // attached: no line and no warning, even on a seller-cargo-agreement order.
-    const snapshot = makeParcel({
-      items: [
-        makeItem({ orderItemId: 'a', listGross: '100.00', isDigital: true, unitDesi: null }),
-        makeItem({ orderItemId: 'b', listGross: '50.00', isDigital: true, unitDesi: '2' }),
-      ],
-    });
-
-    const { line, issues } = estimateShippingLine({
-      snapshot,
-      attributes: makeTrendyolAttributes({ fastDelivery: false, usesSellerCargoAgreement: true }),
-      reference: trendyolReference({
-        shipping: { source: ShippingTariffSource.TRENDYOL_CONTRACT },
-      }),
-    });
-
-    expect(line).toBeNull();
-    expect(issues).toEqual([]);
-  });
-
-  it('adds the seller-cargo issue after the unknown-desi issue on a Trendyol-contract store', () => {
-    // The seller-cargo issue rides along the unavailable outcome, after that outcome's own
-    // issue.
-    const snapshot = makeParcel({
-      items: [makeItem({ orderItemId: 'a', listGross: '100.00', unitDesi: null })],
-    });
-
-    const { line, issues } = estimateShippingLine({
-      snapshot,
-      attributes: makeTrendyolAttributes({ fastDelivery: false, usesSellerCargoAgreement: true }),
-      reference: trendyolReference({
-        shipping: { source: ShippingTariffSource.TRENDYOL_CONTRACT },
-      }),
-    });
-
-    expect(line).toBeNull();
-    expect(issues.map((issue) => issue.code)).toEqual([
-      ProfitIssueCode.SHIPPING_ESTIMATE_UNAVAILABLE,
-      ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE,
-    ]);
-    expect(issues[0]?.detail).toBe('UNKNOWN_DESI');
   });
 
   it('reports OWN_CONTRACT_EMPTY when the own tariff has no row', () => {
@@ -863,6 +749,163 @@ describe('estimateShippingLine Barem tables', () => {
     // Each item alone is in table 2 band [0, 199.99] -> 73.33 net -> 88.00 gross.
     expect(standaloneByItem.get('a')?.toFixed(2)).toBe('88.00');
     expect(standaloneByItem.get('b')?.toFixed(2)).toBe('88.00');
+  });
+});
+
+describe('estimateShippingLine own tariff versions', () => {
+  /** An own-contract reference whose candidates are given in the order they are tried. */
+  function ownReference(
+    candidates: readonly OwnTariffVersionInput[],
+  ): ReturnType<typeof trendyolReference> {
+    return trendyolReference({
+      shipping: { source: ShippingTariffSource.OWN_CONTRACT, ownTariff: { candidates } },
+    });
+  }
+
+  it('prices from the day-end version and records it, even when a later version also has the desi', () => {
+    const snapshot = makeParcel({
+      items: [makeItem({ orderItemId: 'a', listGross: '100.00', unitDesi: '3' })],
+    });
+
+    const result = estimateShippingLine({
+      snapshot,
+      attributes: makeTrendyolAttributes({ fastDelivery: false }),
+      reference: ownReference([
+        makeOwnTariffVersion({ version: 1, rows: { '3': '50.00' } }),
+        makeOwnTariffVersion({ version: 2, rows: { '3': '80.00' } }),
+      ]),
+    });
+
+    expect(result.issues).toEqual([]);
+    expect(result.pricedFromOwnTariff).toBe(true);
+    // 50.00 net x 1.20 = 60.00 gross, from version 1.
+    expect(result.line?.amount.gross.toFixed(2)).toBe('60.00');
+    expect(result.line?.inputs).toEqual({
+      desi: '3',
+      desiSource: 'PRODUCTS',
+      basketGross: '100.00',
+      tariffKind: 'OWN',
+      carrierCode: null,
+      baremTier: null,
+      shipTiming: 'NOT_PROMISED',
+      ownTariffVersionId: 'own-v1',
+      ownTariffVersion: '1',
+      desiKey: '3',
+      priceNet: '50.00',
+    });
+  });
+
+  it('takes the first later version holding the desi when the day-end version lacks it', () => {
+    const snapshot = makeParcel({
+      items: [makeItem({ orderItemId: 'a', listGross: '100.00', unitDesi: '3' })],
+    });
+
+    const result = estimateShippingLine({
+      snapshot,
+      attributes: makeTrendyolAttributes({ fastDelivery: false }),
+      reference: ownReference([
+        makeOwnTariffVersion({ version: 1, rows: { '1': '30.00' } }),
+        makeOwnTariffVersion({ version: 2, rows: { '3': '70.00' } }),
+        makeOwnTariffVersion({ version: 3, rows: { '3': '90.00' } }),
+      ]),
+    });
+
+    expect(result.issues).toEqual([]);
+    expect(result.pricedFromOwnTariff).toBe(true);
+    // 70.00 net x 1.20 = 84.00 gross, from version 2.
+    expect(result.line?.amount.gross.toFixed(2)).toBe('84.00');
+    expect(result.line?.inputs.ownTariffVersion).toBe('2');
+    expect(result.line?.inputs.ownTariffVersionId).toBe('own-v2');
+  });
+
+  it('weights the items from the version that priced the leg, not from the day-end version', () => {
+    // Two 1-desi items: parcel key '2' is missing from version 1, so version 2 prices the
+    // leg; each item's standalone key '1' must come from version 2 as well.
+    const snapshot = makeParcel({
+      items: [
+        makeItem({ orderItemId: 'a', listGross: '300.00', unitDesi: '1' }),
+        makeItem({ orderItemId: 'b', listGross: '200.00', unitDesi: '1' }),
+      ],
+    });
+
+    const { line, standaloneByItem } = estimateShippingLine({
+      snapshot,
+      attributes: makeTrendyolAttributes({ fastDelivery: false }),
+      reference: ownReference([
+        makeOwnTariffVersion({ version: 1, rows: { '1': '30.00' } }),
+        makeOwnTariffVersion({ version: 2, rows: { '1': '20.00', '2': '50.00' } }),
+      ]),
+    });
+
+    expect(line?.amount.gross.toFixed(2)).toBe('60.00');
+    // 20.00 net x 1.20 = 24.00 each, from version 2.
+    expect(standaloneByItem.get('a')?.toFixed(2)).toBe('24.00');
+    expect(standaloneByItem.get('b')?.toFixed(2)).toBe('24.00');
+  });
+
+  it('never weights the items from a later version than the one that priced the leg', () => {
+    const snapshot = makeParcel({
+      items: [
+        makeItem({ orderItemId: 'a', listGross: '300.00', unitDesi: '1' }),
+        makeItem({ orderItemId: 'b', listGross: '200.00', unitDesi: '1' }),
+      ],
+    });
+
+    const { line, standaloneByItem } = estimateShippingLine({
+      snapshot,
+      attributes: makeTrendyolAttributes({ fastDelivery: false }),
+      reference: ownReference([
+        makeOwnTariffVersion({ version: 1, rows: { '2': '45.00' } }),
+        makeOwnTariffVersion({ version: 2, rows: { '1': '30.00', '2': '99.00' } }),
+      ]),
+    });
+
+    expect(line?.amount.gross.toFixed(2)).toBe('54.00');
+    // Version 1 has no '1' row: no standalone amount (sale share), never version 2's.
+    expect(standaloneByItem.get('a')).toBeNull();
+    expect(standaloneByItem.get('b')).toBeNull();
+  });
+
+  it('leaves the standalone amounts null when the own tariff cannot price the leg', () => {
+    const snapshot = makeParcel({
+      items: [
+        makeItem({ orderItemId: 'a', listGross: '300.00', unitDesi: '1' }),
+        makeItem({ orderItemId: 'b', listGross: '200.00', unitDesi: '1' }),
+      ],
+    });
+
+    const result = estimateShippingLine({
+      snapshot,
+      attributes: makeTrendyolAttributes({ fastDelivery: false }),
+      reference: ownReference([makeOwnTariffVersion({ version: 1, rows: { '1': '30.00' } })]),
+    });
+
+    expect(result.line).toBeNull();
+    expect(result.issues).toEqual([
+      {
+        code: ProfitIssueCode.SHIPPING_ESTIMATE_UNAVAILABLE,
+        orderItemId: null,
+        detail: 'OWN_CONTRACT_EMPTY',
+      },
+    ]);
+    expect(result.pricedFromOwnTariff).toBe(false);
+    expect(result.standaloneByItem.get('a')).toBeNull();
+    expect(result.standaloneByItem.get('b')).toBeNull();
+  });
+
+  it('reports a Trendyol tariff leg as not priced from the own tariff', () => {
+    const snapshot = makeParcel({
+      items: [makeItem({ orderItemId: 'a', listGross: '500.00', unitDesi: '3' })],
+    });
+
+    const result = estimateShippingLine({
+      snapshot,
+      attributes: makeTrendyolAttributes({ fastDelivery: false }),
+      reference: trendyolReference(),
+    });
+
+    expect(result.line?.inputs.tariffKind).toBe('DESI');
+    expect(result.pricedFromOwnTariff).toBe(false);
   });
 });
 

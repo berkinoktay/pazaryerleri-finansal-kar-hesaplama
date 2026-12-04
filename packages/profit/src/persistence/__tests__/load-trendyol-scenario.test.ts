@@ -353,9 +353,13 @@ describe('loadTrendyolScenarioBases', () => {
     }
     const { shipping } = result.base.reference;
     expect(shipping.source).toBe('OWN_CONTRACT');
-    expect([...shipping.ownTariffNet].map(([key, net]) => `${key}:${net.toString()}`)).toEqual([
-      '2:45.5',
-    ]);
+    // An order-less screen carries the current version alone as the single candidate.
+    expect(
+      shipping.ownTariff.candidates.map((candidate) => ({
+        version: candidate.version,
+        rows: [...candidate.rowsNet].map(([key, net]) => `${key}:${net.toString()}`),
+      })),
+    ).toEqual([{ version: 2, rows: ['2:45.5'] }]);
   });
 
   it("ignores another organization's cost profiles", async () => {

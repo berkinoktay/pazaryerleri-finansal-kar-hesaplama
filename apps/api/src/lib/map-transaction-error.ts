@@ -2,6 +2,11 @@ import { isPrismaKnownRequestError, mapPrismaError, syncLog } from '@pazarsync/s
 
 import { IMPORT_BUSY_RETRY_AFTER_SECONDS } from '../config/workbook-limits';
 import { ImportBusyError } from './errors';
+import {
+  DEADLOCK_DETECTED_SQLSTATE,
+  LOCK_NOT_AVAILABLE_SQLSTATE,
+  postgresSqlState,
+} from './postgres-sql-state';
 
 /**
  * Prisma codes meaning the database could not give the transaction a slot in
@@ -46,6 +51,34 @@ export function mapTransactionError(err: unknown): never {
     throw new ImportBusyError(IMPORT_BUSY_RETRY_AFTER_SECONDS);
   }
   mapPrismaError(err);
+}
+
+/**
+ * SQLSTATEs of a lock conflict a retry can clear: a lock wait that passed the
+ * transaction's `lock_timeout`, or a deadlock Postgres broke by aborting the transaction.
+ */
+const LOCK_CONFLICT_SQLSTATES: ReadonlySet<string> = new Set([
+  LOCK_NOT_AVAILABLE_SQLSTATE,
+  DEADLOCK_DETECTED_SQLSTATE,
+]);
+
+/**
+ * `mapTransactionError` for a transaction whose row lock waits are bounded by
+ * `lock_timeout` and whose row locks can meet another writer's in the other order: a
+ * lock wait past the bound (55P03) or a broken deadlock (40P01) becomes the retryable
+ * `ImportBusyError` (503 + Retry-After) after a warning carrying only the SQLSTATE (the
+ * driver's message can name rows). Everything else goes to `mapTransactionError`, so a
+ * transaction or pool timeout is still a 503 and a domain error passes through untouched.
+ *
+ *   try { await prisma.$transaction(fn, IMPORT_TX_OPTIONS) } catch (err) { mapLockConflictTransactionError(err); }
+ */
+export function mapLockConflictTransactionError(err: unknown): never {
+  const sqlState = postgresSqlState(err);
+  if (sqlState !== null && LOCK_CONFLICT_SQLSTATES.has(sqlState)) {
+    syncLog.warn('import.lock-conflict', { sqlState });
+    throw new ImportBusyError(IMPORT_BUSY_RETRY_AFTER_SECONDS);
+  }
+  mapTransactionError(err);
 }
 
 /**

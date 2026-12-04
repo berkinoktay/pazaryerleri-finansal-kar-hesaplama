@@ -37,7 +37,6 @@ function shippingLegOf(issue: ProfitIssue): ShippingLeg | null {
     case ProfitIssueCode.UNMAPPED_MARKETPLACE_RECORD:
     case ProfitIssueCode.MISSING_COMMISSION_RATE:
     case ProfitIssueCode.AMBIGUOUS_RECORD_MATCH:
-    case ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE:
     case ProfitIssueCode.REFERENCE_DATA_MISSING:
       return null;
     default: {

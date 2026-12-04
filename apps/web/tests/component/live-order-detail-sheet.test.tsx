@@ -1,10 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import * as React from 'react';
+import { describe, expect, it, vi } from 'vitest';
 
 import { LiveOrderDetailSheet } from '@/features/live-performance/components/live-order-detail-sheet';
 import type { LiveOrderRow } from '@/features/live-performance/api/get-live-orders.api';
 
 import { http, HttpResponse, server } from '../helpers/msw';
 import { render, screen } from '../helpers/render';
+
+// The order detail's profit blockers alert links through the locale-aware Link, whose
+// module needs the Next.js router; a plain anchor is enough here.
+vi.mock('@/i18n/navigation', () => ({
+  Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 const ORG = '11111111-1111-1111-1111-111111111111';
 const STORE = '22222222-2222-2222-2222-222222222222';

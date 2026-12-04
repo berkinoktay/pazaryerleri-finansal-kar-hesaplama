@@ -279,10 +279,24 @@ export async function intakeOrder(args: IntakeOrderArgs): Promise<OrderIntakeOut
   // order itself (audit + ledger visibility); revenue aggregates exclude
   // status=CANCELLED at the query layer.
   if (mapped.status === 'CANCELLED') {
-    await prisma.livePerformanceBuffer.deleteMany({
-      where: { organizationId, storeId, platformOrderId: mapped.platformOrderId },
+    await prisma.$transaction(async (tx) => {
+      // Sticky seller-agreement flag (plan PR-6b, D10): a cancel event without whoPays
+      // keeps the flag the buffered snapshot already knows, read before the delete
+      // (same carry as persistWithBufferGraduation).
+      const buffered =
+        mapped.usesSellerCargoAgreement == null
+          ? await tx.livePerformanceBuffer.findFirst({
+              where: { organizationId, storeId, platformOrderId: mapped.platformOrderId },
+              select: { mappedOrder: true },
+            })
+          : null;
+      await tx.livePerformanceBuffer.deleteMany({
+        where: { organizationId, storeId, platformOrderId: mapped.platformOrderId },
+      });
+      const toPersist =
+        buffered === null ? mapped : withBufferedSellerAgreement(mapped, buffered.mappedOrder);
+      await upsertOrderWithSnapshot(storeId, organizationId, toPersist, tx);
     });
-    await upsertOrderWithSnapshot(storeId, organizationId, mapped);
     return { kind: 'persisted', reason: 'cancelled_audit' };
   }
 
@@ -455,6 +469,16 @@ async function persistWithBufferGraduation(
 ): Promise<void> {
   const pastDayGap = opts?.pastDayGap;
   await prisma.$transaction(async (tx) => {
+    // Sticky seller-agreement flag (plan PR-6b, D10): an event without whoPays that
+    // graduates a buffer row takes the flag the buffered snapshot already knows. Read
+    // before the delete, and only when the event's own flag is unknown.
+    const buffered =
+      mapped.usesSellerCargoAgreement == null
+        ? await tx.livePerformanceBuffer.findFirst({
+            where: { organizationId, storeId, platformOrderId: mapped.platformOrderId },
+            select: { mappedOrder: true },
+          })
+        : null;
     const removed = await tx.livePerformanceBuffer.deleteMany({
       where: { organizationId, storeId, platformOrderId: mapped.platformOrderId },
     });
@@ -463,7 +487,9 @@ async function persistWithBufferGraduation(
       pastDayGap === undefined
         ? undefined
         : { reason: pastDayGapReason(pastDayGap, graduated ? 'graduated' : 'direct') };
-    await upsertOrderWithSnapshot(storeId, organizationId, mapped, tx, {
+    const toPersist =
+      buffered === null ? mapped : withBufferedSellerAgreement(mapped, buffered.mappedOrder);
+    await upsertOrderWithSnapshot(storeId, organizationId, toPersist, tx, {
       promotedFromBuffer: graduated,
       profitExclusion,
       sellerInputsFinalAt: opts?.sellerInputsFinalAt,
@@ -534,17 +560,22 @@ async function decrementBufferedOrderStock(
  * than a blind dedupe, refresh the existing PENDING row's snapshot when THIS event
  * is newer, so the eventual promote writes the latest status/fields (an earlier
  * blind dedupe would freeze the buffer at the first event and lose every later
- * status change until the midnight reset).
+ * status change until the midnight reset). An event that is not newer still carries
+ * an explicit seller-agreement flag over (`writeBufferedSellerAgreement`): only that
+ * one key of the snapshot changes.
  *
  * Only PENDING rows are touched: a row already PROMOTING (or later) is being
  * consumed by the promote worker and must not be rewritten under it. The final
- * write is a status-guarded `updateMany` so a row that flipped to PROMOTING
+ * write is one status-guarded raw `UPDATE` so a row that flipped to PROMOTING
  * between the read and the write is left untouched (count 0 → not refreshed).
  *
  * Concurrency: two concurrent PENDING refreshes are last-write-wins (no row lock
  * on this path); the status predicate only guards the PROMOTING flip. Any stale
  * snapshot that wins the race is corrected by the order-row out-of-order guard
- * once the entry is promoted.
+ * once the entry is promoted. The seller-agreement flag a refresh without whoPays
+ * carries over is read by that same `UPDATE` from the row it writes
+ * (`refreshedSnapshotSql`), so a flag a concurrent `writeBufferedSellerAgreement`
+ * set after the read is not overwritten.
  *
  * Tenant-scoped: the read and the write filter organizationId + storeId, so a
  * delivery whose store id belongs to another organization never rewrites that
@@ -573,7 +604,8 @@ async function refreshBufferSnapshot(args: {
   }
 
   // Refresh when the buffered snapshot has no comparable timestamp (legacy JSONB)
-  // or the incoming event is strictly newer. Equal/older events change nothing.
+  // or the incoming event is strictly newer. Equal/older events leave the snapshot
+  // as it is, except for an explicit seller-agreement flag (see below).
   // `mapped.lastModifiedDate` is re-wrapped + NaN-checked so a future caller that
   // replays a JSONB snapshot (string / Invalid Date) cannot throw at `.getTime()`;
   // an unparseable incoming value carries no fresher info → do not refresh.
@@ -584,22 +616,101 @@ async function refreshBufferSnapshot(args: {
     !Number.isNaN(incomingLmd.getTime()) &&
     (existingLmd === null || incomingLmd.getTime() > existingLmd.getTime());
   if (!shouldRefresh) {
+    await writeBufferedSellerAgreement({
+      organizationId,
+      storeId,
+      mapped,
+      bufferedMappedOrder: existing.mappedOrder,
+    });
     return { kind: 'buffered_deduped' };
   }
 
   // orderDate + status are intentionally left untouched — only the mapped/raw
   // snapshot is replaced. Status-guarded so a concurrent flip to PROMOTING wins.
-  const updated = await prisma.livePerformanceBuffer.updateMany({
-    where: { id: existing.id, organizationId, storeId, status: 'PENDING' },
-    data: {
-      mappedOrder: mapped as unknown as Prisma.InputJsonValue,
-      rawPayload: args.rawPayload ?? (mapped as unknown as Prisma.InputJsonValue),
-    },
-  });
+  // The replacement keeps the seller-agreement flag the buffered snapshot already
+  // knows when this event carries no whoPays (sticky flag, plan PR-6b, D10), so the
+  // eventual promote creates the order with it. The flag is carried from the row as it
+  // stands at the write, inside the one UPDATE, never from the read above: a
+  // `writeBufferedSellerAgreement` that set it between the read and this write is kept.
+  // The table has no DB-level updated_at default on update, so the raw write sets it.
+  const snapshot = refreshedSnapshotSql(mapped);
+  const rawPayload =
+    args.rawPayload === undefined
+      ? snapshot
+      : Prisma.sql`${JSON.stringify(args.rawPayload)}::jsonb`;
+  const updated = await prisma.$executeRaw`
+    UPDATE live_performance_buffer
+    SET mapped_order = ${snapshot},
+        raw_payload = ${rawPayload},
+        updated_at = now()
+    WHERE id = ${existing.id}::uuid
+      AND organization_id = ${organizationId}::uuid
+      AND store_id = ${storeId}::uuid
+      AND status = 'PENDING'::buffer_entry_status
+  `;
 
-  return updated.count > 0
-    ? { kind: 'buffered_deduped', refreshed: true }
-    : { kind: 'buffered_deduped' };
+  return updated > 0 ? { kind: 'buffered_deduped', refreshed: true } : { kind: 'buffered_deduped' };
+}
+
+/**
+ * The SQL value of a refreshed buffer snapshot: `mapped` as JSONB. When the event carries
+ * no seller-agreement flag (null, or undefined on a replayed legacy snapshot) and the
+ * row's `mapped_order` holds a boolean one, that flag is carried over (sticky flag, plan
+ * PR-6b, D10). The expression reads `mapped_order` of the row being updated, so it sees
+ * the flag as the row holds it at the write. A row whose snapshot is not an object holds
+ * no flag (`->` yields NULL) and takes `mapped` as it is.
+ */
+function refreshedSnapshotSql(mapped: MappedOrder): Prisma.Sql {
+  const snapshot = Prisma.sql`${JSON.stringify(mapped)}::jsonb`;
+  if (typeof mapped.usesSellerCargoAgreement === 'boolean') {
+    return snapshot;
+  }
+  return Prisma.sql`CASE
+      WHEN jsonb_typeof(mapped_order -> 'usesSellerCargoAgreement') = 'boolean'
+        THEN ${snapshot} || jsonb_build_object(
+          'usesSellerCargoAgreement', mapped_order -> 'usesSellerCargoAgreement'
+        )
+      ELSE ${snapshot}
+    END`;
+}
+
+/**
+ * Sticky seller-agreement flag on a buffer row the incoming event does not refresh (an
+ * equal or older `lastModifiedDate`, plan PR-6b, D10). An explicit incoming flag (the
+ * event carried whoPays) is still news when the buffered snapshot does not know the
+ * flag or holds the other value, so the eventual promote creates the order with it.
+ * Only that one key of `mapped_order` is written, by one atomic `jsonb_set`: no other
+ * snapshot field and not `raw_payload` change, and a newer snapshot a concurrent
+ * refresh wrote meanwhile keeps its other fields. Status-guarded like the refresh; a
+ * snapshot that is not a JSON object (legacy) is left alone. Scoped by organization,
+ * store and platform order id. The outcome stays a plain dedupe: the snapshot was not
+ * refreshed.
+ */
+async function writeBufferedSellerAgreement(args: {
+  organizationId: string;
+  storeId: string;
+  mapped: MappedOrder;
+  bufferedMappedOrder: Prisma.JsonValue;
+}): Promise<void> {
+  const flag = args.mapped.usesSellerCargoAgreement;
+  // `typeof`, not `=== null`: a missing value must never reach `jsonb_set`, which is
+  // STRICT (a NULL argument would null the whole snapshot).
+  if (typeof flag !== 'boolean' || parseBufferSellerAgreement(args.bufferedMappedOrder) === flag) {
+    return;
+  }
+  // The table has no DB-level updated_at default on update, so the raw write sets it.
+  await prisma.$executeRaw`
+    UPDATE live_performance_buffer
+    SET mapped_order = jsonb_set(
+          mapped_order, '{usesSellerCargoAgreement}', to_jsonb(${flag}::boolean), true
+        ),
+        updated_at = now()
+    WHERE organization_id = ${args.organizationId}::uuid
+      AND store_id = ${args.storeId}::uuid
+      AND platform_order_id = ${args.mapped.platformOrderId}
+      AND status = 'PENDING'::buffer_entry_status
+      AND jsonb_typeof(mapped_order) = 'object'
+  `;
 }
 
 /**
@@ -618,6 +729,36 @@ function parseBufferLastModified(mappedOrder: Prisma.JsonValue): Date | null {
   }
   const parsed = new Date(raw);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Sticky seller-agreement flag (plan PR-6b, D10). An incoming event whose
+ * `usesSellerCargoAgreement` is null carried no whoPays, which says nothing about the
+ * agreement (Trendyol omits the field for a Trendyol agreement and a sparse event
+ * alike), so the flag a buffered snapshot already holds is kept. An explicit incoming
+ * flag always wins; a snapshot without a boolean flag leaves the event unchanged.
+ */
+function withBufferedSellerAgreement(
+  mapped: MappedOrder,
+  bufferedMappedOrder: Prisma.JsonValue,
+): MappedOrder {
+  if (mapped.usesSellerCargoAgreement != null) {
+    return mapped;
+  }
+  const stored = parseBufferSellerAgreement(bufferedMappedOrder);
+  return stored === null ? mapped : { ...mapped, usesSellerCargoAgreement: stored };
+}
+
+/**
+ * Defensively read `usesSellerCargoAgreement` out of a buffer row's `mappedOrder`
+ * JSONB: the stored boolean, or null when it is absent, null or not a boolean.
+ */
+function parseBufferSellerAgreement(mappedOrder: Prisma.JsonValue): boolean | null {
+  if (typeof mappedOrder !== 'object' || mappedOrder === null || Array.isArray(mappedOrder)) {
+    return null;
+  }
+  const raw = mappedOrder['usesSellerCargoAgreement'];
+  return typeof raw === 'boolean' ? raw : null;
 }
 
 interface BufferResolvableLine {

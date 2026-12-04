@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "ProfitRecomputeReason" ADD VALUE 'OWN_SHIPPING_TARIFF_CHANGED';

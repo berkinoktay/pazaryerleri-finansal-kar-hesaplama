@@ -1,6 +1,7 @@
 import { Decimal } from 'decimal.js';
 import { BaremTier, ShippingTariffSource } from '@pazarsync/db/enums';
 
+import { type OwnTariffVersionInput } from '../../core/shipping/own-tariff-version';
 import {
   trendyolCategoryBrandKey,
   type TrendyolBaremBand,
@@ -77,7 +78,7 @@ function defaultShipping(): TrendyolShippingTariff {
         priceNet: new Decimal('65.83'),
       },
     ],
-    ownTariffNet: new Map(),
+    ownTariff: { candidates: [] },
     // Non-order context by default; carrier-outcome tests set this explicitly.
     orderCarrierOutcome: null,
     // A version is in force by default; the missing-version tests set this explicitly.
@@ -126,6 +127,25 @@ export function twoTierBaremBands(): TrendyolBaremBand[] {
       priceNet: new Decimal('78.74'),
     },
   ];
+}
+
+/** One own tariff version for the engine; `rows` maps the desi key to a net price as text. */
+export interface MakeOwnTariffVersionParams {
+  readonly version?: number;
+  readonly id?: string;
+  readonly effectiveFrom?: Date;
+  readonly rows: Readonly<Record<string, string>>;
+}
+
+/** Builds an own tariff version input (id defaults to `own-v<version>`, version to 1). */
+export function makeOwnTariffVersion(params: MakeOwnTariffVersionParams): OwnTariffVersionInput {
+  const version = params.version ?? 1;
+  return {
+    id: params.id ?? `own-v${version}`,
+    version,
+    effectiveFrom: params.effectiveFrom ?? new Date('2026-01-01T00:00:00Z'),
+    rowsNet: new Map(Object.entries(params.rows).map(([key, net]) => [key, new Decimal(net)])),
+  };
 }
 
 /** Per-section shallow overrides of the reference data. */
@@ -181,7 +201,7 @@ export function arasmpScenarioReference(): TrendyolReferenceData {
           priceNet: new Decimal('73.74'),
         },
       ],
-      ownTariffNet: new Map(),
+      ownTariff: { candidates: [] },
     },
     commission: {
       categoryRatePct: new Map([['369', new Decimal('20')]]),

@@ -262,7 +262,13 @@ export function mapTrendyolShipmentPackage(pkg: TrendyolShipmentPackage): Mapped
     cargoProviderName: pkg.cargoProviderName ?? null,
     cargoTrackingNumber: pkg.cargoTrackingNumber != null ? String(pkg.cargoTrackingNumber) : null,
     cargoDeci: pkg.cargoDeci != null ? String(pkg.cargoDeci) : null,
-    usesSellerCargoAgreement: pkg.whoPays === 1,
+    // Sticky seller-agreement flag (plan PR-6b, D10). The docs say whoPays is 1 for a
+    // seller agreement and the field is absent for a Trendyol agreement (webhook-model.md,
+    // getShipmentPackages); the pending-packages endpoint even sends null. Absence
+    // therefore cannot be told apart from a sparse event that simply omitted it, so an
+    // absent/null whoPays maps to null (unknown) and never overwrites a stored flag on
+    // update; only an explicit number decides: 1 -> true, anything else -> false.
+    usesSellerCargoAgreement: typeof pkg.whoPays === 'number' ? pkg.whoPays === 1 : null,
     platformCreatedBy: pkg.createdBy ?? null,
     originShipmentDate: epochMsToDate(pkg.originShipmentDate),
     lines: mappedLines,

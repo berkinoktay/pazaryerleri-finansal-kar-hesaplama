@@ -1,9 +1,16 @@
 // The SQLSTATE of a Postgres error as Prisma 7 and @prisma/adapter-pg raise it. Shared by
-// the import's error mapping, the store quota lock and the own shipping tariff writers'
-// store row lock.
+// the import's error mapping, the store quota lock, the own shipping tariff writers'
+// store row lock and the lock conflict mapping of `mapLockConflictTransactionError`.
 
 /** Postgres' SQLSTATE for a lock wait that passed `lock_timeout` (lock_not_available). */
 export const LOCK_NOT_AVAILABLE_SQLSTATE = '55P03';
+
+/**
+ * Postgres' SQLSTATE for a lock cycle the server broke by aborting this transaction
+ * (deadlock_detected). The adapter maps it to no Prisma code of its own, so it reaches
+ * `postgresSqlState` as a plain `postgres` driver error, like 55P03.
+ */
+export const DEADLOCK_DETECTED_SQLSTATE = '40P01';
 
 /** The `cause` of a driver adapter error: Postgres' SQLSTATE in `originalCode`. */
 interface DriverAdapterCause {

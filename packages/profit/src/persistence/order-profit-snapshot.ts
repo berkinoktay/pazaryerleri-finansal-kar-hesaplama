@@ -69,9 +69,9 @@ export interface OrderProfitSnapshotOutcome {
 
 const NOTHING_WRITTEN: OrderProfitSnapshotOutcome = { orderWritten: false, itemsWritten: 0 };
 
-/** The order, the store's platform and the two store settings the snapshot copies, and every item with its variant and product. */
+/** The order, the store's platform and the profit settings the snapshot copies, and every item with its variant and product. */
 const SNAPSHOT_ORDER_INCLUDE = {
-  store: { select: { platform: true, shippingTariffSource: true, profitSettings: true } },
+  store: { select: { platform: true, profitSettings: true } },
   items: {
     include: {
       productVariant: {
@@ -166,7 +166,6 @@ async function orderSnapshotData(
     return {
       snapshotCarrierId: await recogniseCarrierId(tx, order.cargoProviderName),
       snapshotCargoProviderName: order.cargoProviderName,
-      snapshotShippingTariffSource: order.store.shippingTariffSource,
       snapshotIncludeStopaj: order.snapshotIncludeStopaj ?? storeSettings.includeStopaj,
       snapshotIncludeNegativeNetVat:
         order.snapshotIncludeNegativeNetVat ?? storeSettings.includeNegativeNetVat,

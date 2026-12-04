@@ -1032,7 +1032,6 @@
               "MISSING_COMMISSION_RATE",
               "AMBIGUOUS_RECORD_MATCH",
               "CARRIER_NOT_RECOGNIZED",
-              "SELLER_CARGO_AGREEMENT_ESTIMATE",
               "REFERENCE_DATA_MISSING"
             ],
             "description": "A blocking profit issue code; the frontend localizes from it. Only codes that make the profit not computable appear here: this field is how a client learns which codes block.",
@@ -1321,7 +1320,7 @@
             "items": {
               "$ref": "#/components/schemas/ProfitIssue"
             },
-            "description": "The best-known profit statement's issues that still apply to its selected lines; an issue a later actual made moot is left out (CARRIER_NOT_RECOGNIZED once an actual shipping line is selected; SELLER_CARGO_AGREEMENT_ESTIMATE once a cargo invoice replaced every shipping estimate). CARRIER_NOT_RECOGNIZED is also left out while SELLER_CARGO_AGREEMENT_ESTIMATE is returned, since no cargo invoice is coming on such an order. Empty when there are none, and when the profit part is empty (a platform the engine cannot compute, or a profit read that failed)."
+            "description": "The best-known profit statement's issues that still apply to its selected lines; an issue a later actual made moot is left out (CARRIER_NOT_RECOGNIZED once an actual shipping line is selected). Empty when there are none, and when the profit part is empty (a platform the engine cannot compute, or a profit read that failed)."
           },
           "profitBlockers": {
             "type": "array",
@@ -1624,7 +1623,6 @@
               "MISSING_COMMISSION_RATE",
               "AMBIGUOUS_RECORD_MATCH",
               "CARRIER_NOT_RECOGNIZED",
-              "SELLER_CARGO_AGREEMENT_ESTIMATE",
               "REFERENCE_DATA_MISSING"
             ],
             "description": "Machine-readable issue code. Blocking codes make the profit not computable; the others are warnings shown next to a computed profit.",
@@ -23997,7 +23995,7 @@
           "Shipping"
         ],
         "summary": "Update store shipping config",
-        "description": "Sets the tariff source and (optionally) the default carrier for a store. Validation enforces a carrier is provided whenever `shippingTariffSource` is TRENDYOL_CONTRACT (422 SHIPPING_CARRIER_REQUIRED_FOR_TRENDYOL_CONTRACT). The carrier must belong to the same platform as the store (422 SHIPPING_CARRIER_PLATFORM_MISMATCH). Gated to OWNER/ADMIN because it changes how product and new-order shipping costs are estimated; stored orders keep the tariff source captured when they were first computed.",
+        "description": "Sets the tariff source and (optionally) the default carrier for a store. Validation enforces a carrier is provided whenever `shippingTariffSource` is TRENDYOL_CONTRACT (422 SHIPPING_CARRIER_REQUIRED_FOR_TRENDYOL_CONTRACT). The carrier must belong to the same platform as the store (422 SHIPPING_CARRIER_PLATFORM_MISMATCH). Gated to OWNER/ADMIN because it changes how shipping costs are estimated on the screens without an order (products, pricing, campaign scenarios); an order is priced by its own seller cargo agreement flag, so no order changes.",
         "security": [
           {
             "bearerAuth": []

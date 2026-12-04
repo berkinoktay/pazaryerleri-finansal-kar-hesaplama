@@ -310,6 +310,7 @@ export {
   enqueueProfitRecomputeForVariants,
   enqueueProfitRecomputeForStore,
   enqueueProfitRecomputeForNonFinalOrders,
+  enqueueOwnTariffAffectedOrders,
   enqueueStaleProfitStatements,
   enqueueCarrierGapRecomputes,
   enqueueReferenceDataGapRecomputes,

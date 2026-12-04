@@ -70,7 +70,7 @@ function reference(): TrendyolReferenceData {
       },
       desiTariffNet: flatDesiTariff(),
       baremBands: [],
-      ownTariffNet: new Map(),
+      ownTariff: { candidates: [] },
       // A scenario base is a non-order context: the carrier field alone decides.
       orderCarrierOutcome: null,
       tariffVersionMissing: false,

@@ -801,13 +801,15 @@ export async function createAdditionalStore(params: {
 
 /**
  * Writes one own shipping tariff version and its rows directly (the test sets the
- * version number). The rows copy the version's organization and store, as the
- * composite foreign key requires.
+ * version number and, optionally, backdates `effectiveFrom`; omitted, the database
+ * writes the transaction start). The rows copy the version's organization and store, as
+ * the composite foreign key requires.
  */
 export async function createOwnTariffVersion(params: {
   readonly organizationId: string;
   readonly storeId: string;
   readonly version: number;
+  readonly effectiveFrom?: Date;
   readonly rows: ReadonlyArray<{ readonly desi: number; readonly priceNet: string }>;
 }): Promise<void> {
   const version = await prisma.ownShippingTariffVersion.create({
@@ -815,6 +817,7 @@ export async function createOwnTariffVersion(params: {
       organizationId: params.organizationId,
       storeId: params.storeId,
       version: params.version,
+      ...(params.effectiveFrom === undefined ? {} : { effectiveFrom: params.effectiveFrom }),
     },
   });
   if (params.rows.length === 0) {
@@ -844,6 +847,8 @@ export async function seedBareOrder(params: {
   readonly status?: OrderStatus;
   /** See SeedMelontikOptions.sellerInputsFinalAt. */
   readonly sellerInputsFinalAt?: Date | null;
+  /** The order's seller cargo agreement flag (default false). */
+  readonly usesSellerCargoAgreement?: boolean;
 }): Promise<string> {
   const order = await prisma.order.create({
     data: {
@@ -855,7 +860,7 @@ export async function seedBareOrder(params: {
       isExportSale: false,
       fastDelivery: false,
       fastDeliveryType: null,
-      usesSellerCargoAgreement: false,
+      usesSellerCargoAgreement: params.usesSellerCargoAgreement ?? false,
       sellerInputsFinalAt: params.sellerInputsFinalAt ?? null,
     },
   });

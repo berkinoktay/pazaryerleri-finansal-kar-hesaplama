@@ -23,9 +23,23 @@ section "Versioning" for details.
   `commissionInvoiceSerialNumber` (always null) are gone, together with the `OrderFeeDetail`
   component schema. The order list never carried them. Breaking; the web client ships the matching
   change in the same PR.
+- **The `SELLER_CARGO_AGREEMENT_ESTIMATE` profit issue code** (the `ProfitIssueCode` enum in
+  `ProfitIssue.code`, `ProfitBlocker.code` and the order detail's `profitIssues`). A
+  seller-agreement order is now priced from the store's own shipping tariff and its shipping is
+  confirmed by its payment order, so the warning that its shipping stays an estimate is gone. A
+  statement an older engine wrote may still store the code until it is recomputed; the API drops
+  it when reading, so it is never returned. The `profitIssues` description no longer mentions it.
+  Breaking for a client that switched on the value; the web client removes its notice in the same
+  PR.
 
 ### Changed
 
+- **The store's shipping tariff source no longer decides an order**
+  (`PATCH /v1/organizations/{orgId}/stores/{storeId}/shipping-config`, description only). An
+  order's shipping is priced by its own seller cargo agreement flag (Trendyol `whoPays`): a
+  seller-agreement order from the store's own shipping tariff, every other order from the
+  Trendyol tariff. The store setting now decides only the screens without an order (products,
+  pricing, campaign scenarios). No request or response shape changes.
 - **The own shipping tariff is versioned and answers its current version**
   (`GET /v1/organizations/{orgId}/stores/{storeId}/own-shipping-tariff`). The response is now the
   new `OwnShippingTariff` component schema instead of `{ data: OwnShippingTariffRow[] }`:

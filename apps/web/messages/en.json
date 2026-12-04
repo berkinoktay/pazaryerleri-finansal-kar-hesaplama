@@ -2779,7 +2779,7 @@
       "title": "Shipping",
       "intent": "Set the shipping tariff source and carrier for the selected store.",
       "infoTitle": "How is shipping calculated?",
-      "infoBody": "With the Trendyol contract, shipping cost is derived from the desi tariff of the carrier you pick. With your own contract, you enter your own tariff table."
+      "infoBody": "An order's shipping cost follows the agreement Trendyol reports on the order: seller-agreement orders use your own shipping tariff, the others the carrier's Trendyol tariff. This choice only decides which tariff the screens without an order use."
     },
     "profitSettings": {
       "title": "Profit Formula",
@@ -3491,7 +3491,7 @@
   "shipping": {
     "settings": {
       "title": "Shipping Tariff",
-      "subtitle": "Choose the shipping tariff used to estimate your net profit.",
+      "subtitle": "Choose the shipping tariff used on screens without an order (products, pricing and scenarios).",
       "source": {
         "trendyol": "Trendyol Contract",
         "ownContract": "My Contract"
@@ -3804,12 +3804,6 @@
     "returnBanner": {
       "title": "This order has a return",
       "description": "{count, plural, one {# return claim} other {# return claims}} processed; the amounts in the profit breakdown are shown net of returns."
-    },
-    "profitIssues": {
-      "SELLER_CARGO_AGREEMENT_ESTIMATE": {
-        "title": "Shipping amount will stay an estimate",
-        "description": "This order was shipped under your own cargo agreement; Trendyol does not issue a cargo invoice for it. Enter your own tariff in the shipping settings to see the actual amount."
-      }
     }
   },
   "livePerformance": {
@@ -3931,6 +3925,7 @@
     "badge": "Not calculated",
     "title": "Profit could not be calculated",
     "unknownCarrier": "unknown carrier",
+    "ownTariffCta": "Enter your shipping tariff",
     "reasons": {
       "CARRIER_NOT_RECOGNIZED": "The carrier was not recognised ({providerName}). Profit is calculated once the cargo invoice arrives or the carrier is defined.",
       "SHIPPING_ESTIMATE_UNAVAILABLE": {
@@ -3938,8 +3933,9 @@
         "DESI_OVERFLOW": "The product's desi is above the carrier tariff's limit. Profit is calculated once the cargo invoice arrives.",
         "UNKNOWN_DESI": "The desi of a product in the order is unknown.",
         "NO_CARRIER": "The order's carrier could not be determined. Profit is calculated once the cargo invoice arrives.",
-        "OWN_CONTRACT_EMPTY": "Your own cargo tariff has no price for this desi.",
+        "OWN_CONTRACT_EMPTY": "Your own shipping tariff has no price for this order's desi. Profit is calculated once you enter your tariff.",
         "RETURN_CARRIER_NOT_RECOGNIZED": "The return shipping could not be estimated: the carrier was not recognised. Profit is calculated once the return cargo invoice arrives or the carrier is defined.",
+        "RETURN_OWN_CONTRACT_EMPTY": "Your own shipping tariff has no price for the return's desi. Profit is calculated once you enter your tariff or the return cargo invoice arrives.",
         "RETURN": "The return shipping cost could not be estimated. Profit is calculated once the return cargo invoice arrives.",
         "other": "The shipping cost could not be estimated. Profit is calculated once the cargo invoice arrives."
       },

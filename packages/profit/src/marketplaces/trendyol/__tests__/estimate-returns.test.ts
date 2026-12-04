@@ -12,13 +12,14 @@ import { describe, expect, it } from 'vitest';
 
 import { InvalidParcelSnapshotError } from '../../../core/parcel-snapshot';
 import { type ProfitLine } from '../../../core/profit-line';
+import { type OwnTariffVersionInput } from '../../../core/shipping/own-tariff-version';
 import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builders';
 import {
+  makeOwnTariffVersion,
   trendyolReference,
   twoTierBaremBands,
 } from '../../../__tests__/fixtures/trendyol-reference';
 import { makeLine } from '../../../__tests__/helpers/make-profit-line';
-import { CARRIER_NOT_RECOGNIZED_REASON } from '../estimate-shipping';
 import { estimateReturnLines } from '../estimate-returns';
 
 function lineOfType(lines: readonly ProfitLine[], type: ProfitLineType): ProfitLine | undefined {
@@ -35,7 +36,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, issues, returnedItems } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
       commissionLines: [
@@ -113,7 +113,6 @@ describe('estimateReturnLines', () => {
 
     const { lines } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
       commissionLines: [],
@@ -138,7 +137,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, issues } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
       commissionLines: [],
@@ -159,39 +157,6 @@ describe('estimateReturnLines', () => {
         detail: 'RETURN_CARRIER_NOT_RECOGNIZED',
       },
     ]);
-  });
-
-  it('keeps the zero return-shipping estimate of a seller-cargo-agreement order with a not-recognized carrier', () => {
-    // Design 6.13: a seller-cargo-agreement order is exempt from the not-recognized carrier
-    // rule, so until its own tariff prices it (PR-6) the return keeps a zero line recording
-    // why, and no issue.
-    const snapshot = makeParcel({
-      items: [makeItem({ orderItemId: 'a', listGross: '150.00', unitDesi: '2' })],
-    });
-
-    const { lines, issues } = estimateReturnLines({
-      outboundBaremTier: null,
-      usesSellerCargoAgreement: true,
-      snapshot,
-      accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
-      commissionLines: [],
-      costLines: [],
-      reference: trendyolReference({
-        shipping: {
-          carrier: null,
-          orderCarrierOutcome: { kind: 'not-recognized', providerName: 'Alternative Delivery' },
-        },
-      }),
-    });
-
-    expect(issues).toEqual([]);
-    const returnShipping = lineOfType(lines, ProfitLineType.RETURN_SHIPPING);
-    expect(returnShipping?.level).toBe(ProfitLineLevel.PARCEL);
-    expect(returnShipping?.amount.gross.toFixed(2)).toBe('0.00');
-    expect(returnShipping?.inputs).toEqual({
-      reason: CARRIER_NOT_RECOGNIZED_REASON,
-      providerName: 'Alternative Delivery',
-    });
   });
 
   it('still blocks on a not-recognized Trendyol-agreement carrier while the return shipping VAT is unknown', () => {
@@ -203,7 +168,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, issues } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
       commissionLines: [],
@@ -227,43 +191,15 @@ describe('estimateReturnLines', () => {
     ]);
   });
 
-  it('writes neither a line nor an issue for a seller-cargo-agreement order with a not-recognized carrier while the return shipping VAT is unknown', () => {
-    // The exempt order keeps no zero line without a VAT rate to write it with, and gets no
-    // issue of its own: the loader already recorded the missing SHIPPING definition.
-    const snapshot = makeParcel({
-      items: [makeItem({ orderItemId: 'a', listGross: '150.00', unitDesi: '2' })],
-    });
-
-    const { lines, issues } = estimateReturnLines({
-      outboundBaremTier: null,
-      usesSellerCargoAgreement: true,
-      snapshot,
-      accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
-      commissionLines: [],
-      costLines: [],
-      reference: trendyolReference({
-        fees: { returnShippingVatRatePct: null },
-        shipping: {
-          carrier: null,
-          orderCarrierOutcome: { kind: 'not-recognized', providerName: 'Alternative Delivery' },
-        },
-      }),
-    });
-
-    expect(lineOfType(lines, ProfitLineType.RETURN_SHIPPING)).toBeUndefined();
-    expect(issues).toEqual([]);
-  });
-
   it('prices the return of a not-recognized carrier on an own-contract store from its own tariff', () => {
-    // An own-contract store never consults the carrier: the return is priced from the
-    // seller's own desi tariff, with no issue.
+    // An own-contract leg (a seller-agreement order) never consults the carrier: the return
+    // is priced from the seller's own desi tariff, with no issue.
     const snapshot = makeParcel({
       items: [makeItem({ orderItemId: 'a', listGross: '150.00', unitDesi: '2' })],
     });
 
     const { lines, issues } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
       commissionLines: [],
@@ -272,7 +208,7 @@ describe('estimateReturnLines', () => {
         shipping: {
           source: ShippingTariffSource.OWN_CONTRACT,
           carrier: null,
-          ownTariffNet: new Map([['2', new Decimal('50.00')]]),
+          ownTariff: { candidates: [makeOwnTariffVersion({ rows: { '2': '50.00' } })] },
           orderCarrierOutcome: { kind: 'not-recognized', providerName: 'Yeni Kargo' },
         },
       }),
@@ -291,7 +227,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, issues } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
       commissionLines: [],
@@ -329,7 +264,6 @@ describe('estimateReturnLines', () => {
 
     const { lines } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
       commissionLines: [],
@@ -348,7 +282,6 @@ describe('estimateReturnLines', () => {
 
     const { lines } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
       commissionLines: [
@@ -378,7 +311,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, returnedItems } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
       commissionLines: [],
@@ -407,7 +339,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, returnedItems } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [
         { orderItemId: 'a', acceptedQuantity: 1 },
@@ -462,7 +393,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, issues, returnedItems } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [
         { orderItemId: 'a', acceptedQuantity: 1 },
@@ -508,7 +438,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, issues, returnedItems } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [
         { orderItemId: 'a', acceptedQuantity: 1 },
@@ -534,7 +463,6 @@ describe('estimateReturnLines', () => {
 
     const { lines } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 2 }],
       commissionLines: [],
@@ -561,7 +489,6 @@ describe('estimateReturnLines', () => {
 
     const { lines } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [
         { orderItemId: 'a', acceptedQuantity: 1 },
@@ -587,7 +514,6 @@ describe('estimateReturnLines', () => {
     // roundMoney((100.01 - 10.00) * 35%) = roundMoney(90.01 * 0.35) = roundMoney(31.5035) = 31.50.
     const fractional = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot: makeParcel({
         isExportSale: true,
         items: [makeItem({ orderItemId: 'a', listGross: '100.01', saleVatRatePct: '20' })],
@@ -611,7 +537,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, issues, returnedItems } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
       commissionLines: [],
@@ -643,7 +568,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, issues, returnedItems } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [
         { orderItemId: 'a', acceptedQuantity: 1 },
@@ -672,7 +596,6 @@ describe('estimateReturnLines', () => {
 
     const { lines, issues, returnedItems } = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [
         { orderItemId: 'a', acceptedQuantity: 1 },
@@ -702,7 +625,6 @@ describe('estimateReturnLines', () => {
 
     const result = estimateReturnLines({
       outboundBaremTier: null,
-      usesSellerCargoAgreement: false,
       snapshot,
       accepted: [],
       commissionLines: [],
@@ -710,7 +632,12 @@ describe('estimateReturnLines', () => {
       reference: trendyolReference(),
     });
 
-    expect(result).toEqual({ lines: [], issues: [], returnedItems: [] });
+    expect(result).toEqual({
+      lines: [],
+      issues: [],
+      returnedItems: [],
+      pricedFromOwnTariff: false,
+    });
   });
 
   it('rejects an accepted quantity above the item quantity', () => {
@@ -721,7 +648,6 @@ describe('estimateReturnLines', () => {
     expect(() =>
       estimateReturnLines({
         outboundBaremTier: null,
-        usesSellerCargoAgreement: false,
         snapshot,
         accepted: [{ orderItemId: 'a', acceptedQuantity: 2 }],
         commissionLines: [],
@@ -779,7 +705,6 @@ describe('estimateReturnLines Barem returns', () => {
         ...(params.maxBaremDesi !== undefined && { maxBaremDesi: params.maxBaremDesi }),
       }),
       outboundBaremTier: params.outboundBaremTier,
-      usesSellerCargoAgreement: false,
     });
     return {
       line: lineOfType(lines, ProfitLineType.RETURN_SHIPPING),
@@ -879,5 +804,133 @@ describe('estimateReturnLines Barem returns', () => {
 
     expect(line?.amount.gross.toFixed(2)).toBe('93.05');
     expect(line?.inputs).toMatchObject({ tariffKind: 'DESI', baremTier: null });
+  });
+});
+
+describe('estimateReturnLines own tariff versions', () => {
+  /** An own-contract reference whose candidates are given in the order they are tried. */
+  function ownReference(
+    candidates: readonly OwnTariffVersionInput[],
+  ): ReturnType<typeof trendyolReference> {
+    return trendyolReference({
+      shipping: { source: ShippingTariffSource.OWN_CONTRACT, ownTariff: { candidates } },
+    });
+  }
+
+  it('prices a partial return from the day-end version and records it', () => {
+    // Two 1-desi units went out (key '2'); one comes back (key '1'). Version 1, in force
+    // at the day end, has '1'; the later version 2 also has it and is ignored.
+    const snapshot = makeParcel({
+      items: [makeItem({ orderItemId: 'a', listGross: '200.00', unitDesi: '1', quantity: 2 })],
+    });
+
+    const result = estimateReturnLines({
+      outboundBaremTier: null,
+      snapshot,
+      accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      commissionLines: [],
+      costLines: [],
+      reference: ownReference([
+        makeOwnTariffVersion({ version: 1, rows: { '1': '30.00', '2': '45.00' } }),
+        makeOwnTariffVersion({ version: 2, rows: { '1': '80.00' } }),
+      ]),
+    });
+
+    expect(result.issues).toEqual([]);
+    expect(result.pricedFromOwnTariff).toBe(true);
+    const returnShipping = lineOfType(result.lines, ProfitLineType.RETURN_SHIPPING);
+    // 30.00 net x 1.20 = 36.00 gross, from version 1.
+    expect(returnShipping?.amount.gross.toFixed(2)).toBe('36.00');
+    expect(returnShipping?.inputs).toEqual({
+      desi: '1',
+      tariffKind: 'OWN',
+      carrierCode: null,
+      baremTier: null,
+      ownTariffVersionId: 'own-v1',
+      ownTariffVersion: '1',
+      desiKey: '1',
+      priceNet: '30.00',
+    });
+    expect(result.returnedItems[0]?.standaloneAmount?.toFixed(2)).toBe('36.00');
+  });
+
+  it('fills the return leg from a later version than the outbound leg', () => {
+    // Version 1 priced the outbound key '2' but has no '1'; version 2 adds '1'.
+    const snapshot = makeParcel({
+      items: [makeItem({ orderItemId: 'a', listGross: '200.00', unitDesi: '1', quantity: 2 })],
+    });
+
+    const result = estimateReturnLines({
+      outboundBaremTier: null,
+      snapshot,
+      accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      commissionLines: [],
+      costLines: [],
+      reference: ownReference([
+        makeOwnTariffVersion({ version: 1, rows: { '2': '45.00' } }),
+        makeOwnTariffVersion({ version: 2, rows: { '1': '25.00' } }),
+      ]),
+    });
+
+    expect(result.issues).toEqual([]);
+    expect(result.pricedFromOwnTariff).toBe(true);
+    const returnShipping = lineOfType(result.lines, ProfitLineType.RETURN_SHIPPING);
+    // 25.00 net x 1.20 = 30.00 gross, from version 2.
+    expect(returnShipping?.amount.gross.toFixed(2)).toBe('30.00');
+    expect(returnShipping?.inputs.ownTariffVersion).toBe('2');
+  });
+
+  it('weights the returned items only from the version that priced the return leg', () => {
+    // Return key '3' (1 + 2 desi) is missing from version 1, so version 2 prices the
+    // return; each returned item's standalone key comes from version 2 too.
+    const snapshot = makeParcel({
+      items: [
+        makeItem({ orderItemId: 'a', listGross: '300.00', unitDesi: '1' }),
+        makeItem({ orderItemId: 'b', listGross: '200.00', unitDesi: '2' }),
+      ],
+    });
+
+    const result = estimateReturnLines({
+      outboundBaremTier: null,
+      snapshot,
+      accepted: [
+        { orderItemId: 'a', acceptedQuantity: 1 },
+        { orderItemId: 'b', acceptedQuantity: 1 },
+      ],
+      commissionLines: [],
+      costLines: [],
+      reference: ownReference([
+        makeOwnTariffVersion({ version: 1, rows: { '1': '30.00' } }),
+        makeOwnTariffVersion({ version: 2, rows: { '1': '20.00', '2': '35.00', '3': '60.00' } }),
+      ]),
+    });
+
+    const returnShipping = lineOfType(result.lines, ProfitLineType.RETURN_SHIPPING);
+    expect(returnShipping?.amount.gross.toFixed(2)).toBe('72.00');
+    // a: 20.00 x 1.20 = 24.00; b: 35.00 x 1.20 = 42.00; both from version 2.
+    expect(result.returnedItems.map((item) => item.standaloneAmount?.toFixed(2))).toEqual([
+      '24.00',
+      '42.00',
+    ]);
+  });
+
+  it('reports a Trendyol tariff return as not priced from the own tariff', () => {
+    const snapshot = makeParcel({
+      items: [makeItem({ orderItemId: 'a', listGross: '150.00', unitDesi: '2' })],
+    });
+
+    const result = estimateReturnLines({
+      outboundBaremTier: null,
+      snapshot,
+      accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      commissionLines: [],
+      costLines: [],
+      reference: trendyolReference(),
+    });
+
+    expect(lineOfType(result.lines, ProfitLineType.RETURN_SHIPPING)?.inputs.tariffKind).toBe(
+      'DESI',
+    );
+    expect(result.pricedFromOwnTariff).toBe(false);
   });
 });

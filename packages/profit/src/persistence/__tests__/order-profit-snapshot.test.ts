@@ -91,7 +91,6 @@ const CATEGORY_BRAND_RATE = '16.50';
 const ORDER_SNAPSHOT_SELECT = {
   snapshotCarrierId: true,
   snapshotCargoProviderName: true,
-  snapshotShippingTariffSource: true,
   snapshotIncludeStopaj: true,
   snapshotIncludeNegativeNetVat: true,
   profitSnapshotAt: true,
@@ -678,7 +677,6 @@ describe('captureOrderProfitSnapshot', () => {
     const order = await readOrderSnapshot(parcel.orderId);
     expect(order.snapshotCarrierId).toBe(parcel.carrierId);
     expect(order.snapshotCargoProviderName).toBe(MELONTIK.cargoProviderName);
-    expect(order.snapshotShippingTariffSource).toBe(ShippingTariffSource.TRENDYOL_CONTRACT);
     expect(order.snapshotIncludeStopaj).toBe(false);
     expect(order.snapshotIncludeNegativeNetVat).toBe(false);
     expect(order.profitSnapshotAt).not.toBeNull();
@@ -2078,7 +2076,6 @@ describe('captureOrderProfitSnapshot', () => {
     expect(await readOrderSnapshot(parcel.orderId)).toEqual({
       snapshotCarrierId: null,
       snapshotCargoProviderName: null,
-      snapshotShippingTariffSource: null,
       snapshotIncludeStopaj: null,
       snapshotIncludeNegativeNetVat: null,
       profitSnapshotAt: null,

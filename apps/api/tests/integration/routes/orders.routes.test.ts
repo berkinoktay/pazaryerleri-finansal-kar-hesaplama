@@ -1136,7 +1136,9 @@ describe('Order routes', () => {
           { code: 'AMBIGUOUS_RECORD_MATCH', orderItemId: null, detail: 'rec-1' },
         ],
       });
-      // Computed with a warning only: a seller-cargo-agreement estimate does not block.
+      // Computed: an estimated statement still carrying the retired
+      // SELLER_CARGO_AGREEMENT_ESTIMATE warning (an engine before version 13 wrote it) reads
+      // fine and has no blockers.
       const computed = await createOrder(org.id, store.id, {
         orderDate: completedBusinessDayInstant(),
         status: 'DELIVERED',
@@ -2488,6 +2490,44 @@ describe('Order routes', () => {
       expect(await issuesOf(warned.id)).toEqual([carrierIssue]);
       expect(await issuesOf(plain.id)).toEqual([]);
       expect(await issuesOf(invoiced.id)).toEqual([]);
+    });
+
+    it('opens an order whose stored statement still carries a retired issue code, dropping it', async () => {
+      // SELLER_CARGO_AGREEMENT_ESTIMATE was retired in engine version 13; a statement an
+      // older engine wrote keeps it until the stale sweep rewrites it. The detail still opens
+      // with its profit, and only the retired code is left out.
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const ambiguousIssue = {
+        code: 'AMBIGUOUS_RECORD_MATCH',
+        orderItemId: null,
+        detail: 'rec-1',
+      };
+      const order = await createOrder(org.id, store.id, {
+        orderDate: completedBusinessDayInstant(),
+        status: 'DELIVERED',
+      });
+      await createProfitStatement(order.id, org.id, store.id, {
+        view: 'BEST_KNOWN',
+        saleGross: '140.00',
+        netProfit: '30.00',
+        issues: [
+          { code: 'SELLER_CARGO_AGREEMENT_ESTIMATE', orderItemId: null, detail: null },
+          ambiguousIssue,
+        ],
+      });
+
+      const res = await app.request(
+        `/v1/organizations/${org.id}/stores/${store.id}/orders/${order.id}`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+
+      expect(res.status).toBe(200);
+      const body: { profitIssues: unknown; profitBreakdown: unknown } = await res.json();
+      expect(body.profitIssues).toEqual([ambiguousIssue]);
+      expect(body.profitBreakdown).not.toBeNull();
     });
 
     it('returns the blocking causes of a not-computable best-known statement as profitBlockers', async () => {

@@ -12,9 +12,11 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { prisma, Prisma } from '@pazarsync/db';
+import { ProfitIssueCode, ProfitRecomputeReason, ProfitStatus } from '@pazarsync/db/enums';
+import { syncLog } from '@pazarsync/sync-core';
 
 import { ImportBusyError, NotFoundError } from '@/lib/errors';
 import {
@@ -26,8 +28,10 @@ import {
 
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
+  createOrder,
   createOrganization,
   createOwnShippingTariffVersion,
+  createProfitStatement,
   createStore,
 } from '../../helpers/factories';
 
@@ -79,20 +83,21 @@ async function versionsOf(scope: Scope) {
   }));
 }
 
-interface HeldStoreLock {
+interface HeldRowLock {
+  /** The holder transaction's backend pid, to find who waits on it in `pg_locks`. */
+  readonly holderPid: number;
   readonly release: () => Promise<void>;
 }
 
 /**
- * Takes `lockClause` on the store row in another transaction and keeps that
+ * Locks the one row `lockRow` selects in another transaction and keeps that
  * transaction open until `release`.
  */
-async function holdStoreRowLock(
-  scope: Scope,
-  lockClause: 'FOR NO KEY UPDATE' | 'FOR KEY SHARE',
-): Promise<HeldStoreLock> {
-  let signalLocked: () => void = () => undefined;
-  const locked = new Promise<void>((resolve) => {
+async function holdRowLock(
+  lockRow: (tx: Prisma.TransactionClient) => Promise<unknown[]>,
+): Promise<HeldRowLock> {
+  let signalLocked: (holderPid: number) => void = () => undefined;
+  const locked = new Promise<number>((resolve) => {
     signalLocked = resolve;
   });
   let release: () => void = () => undefined;
@@ -101,27 +106,28 @@ async function holdStoreRowLock(
   });
   const holder = prisma.$transaction(
     async (tx) => {
-      const rows = await tx.$queryRawUnsafe<unknown[]>(
-        `SELECT id FROM stores WHERE id = $1::uuid AND organization_id = $2::uuid ${lockClause}`,
-        scope.storeId,
-        scope.organizationId,
-      );
+      const rows = await lockRow(tx);
       if (rows.length !== 1) {
-        throw new Error('the store to lock was not found');
+        throw new Error('the row to lock was not found');
       }
-      signalLocked();
+      const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      if (backend === undefined) {
+        throw new Error('the lock holder could not read its backend pid');
+      }
+      signalLocked(backend.pid);
       await released;
     },
     { timeout: HOLDER_TIMEOUT_MS },
   );
   try {
-    await Promise.race([
+    const holderPid = await Promise.race([
       locked,
-      holder.then(() => {
+      holder.then((): never => {
         throw new Error('the lock holder ended before it took the row lock');
       }),
     ]);
     return {
+      holderPid,
       release: async () => {
         release();
         await holder;
@@ -132,6 +138,74 @@ async function holdStoreRowLock(
     await holder.catch(() => undefined);
     throw err;
   }
+}
+
+/** Takes `lockClause` on the store row in another transaction (see `holdRowLock`). */
+function holdStoreRowLock(
+  scope: Scope,
+  lockClause: 'FOR NO KEY UPDATE' | 'FOR KEY SHARE',
+): Promise<HeldRowLock> {
+  return holdRowLock((tx) =>
+    tx.$queryRawUnsafe<unknown[]>(
+      `SELECT id FROM stores WHERE id = $1::uuid AND organization_id = $2::uuid ${lockClause}`,
+      scope.storeId,
+      scope.organizationId,
+    ),
+  );
+}
+
+/**
+ * Takes `FOR UPDATE` on an order's profit recompute queue row in another transaction, as
+ * another producer's upsert of that row would (see `holdRowLock`).
+ */
+function holdQueueRowLock(scope: Scope, orderId: string): Promise<HeldRowLock> {
+  return holdRowLock(
+    (tx) => tx.$queryRaw<unknown[]>`
+      SELECT id FROM profit_recompute_queue
+       WHERE order_id = ${orderId}::uuid
+         AND organization_id = ${scope.organizationId}::uuid
+         AND store_id = ${scope.storeId}::uuid
+       FOR UPDATE`,
+  );
+}
+
+/**
+ * True when some backend waits on the transaction of backend `holderPid`: a row lock
+ * waiter waits on the holder's transaction id. Keyed by the holder's pid, so a waiter of
+ * another test file (pg_locks is server-wide) never counts.
+ */
+async function isWaitedOnBy(holderPid: number): Promise<boolean> {
+  const rows = await prisma.$queryRaw<Array<{ waiting: number }>>`
+    SELECT count(*)::int AS waiting
+      FROM pg_locks waiter
+      JOIN pg_locks holder
+        ON holder.locktype = 'transactionid'
+       AND holder.transactionid = waiter.transactionid
+       AND holder.granted
+     WHERE waiter.locktype = 'transactionid'
+       AND NOT waiter.granted
+       AND holder.pid = ${holderPid}`;
+  return (rows[0]?.waiting ?? 0) > 0;
+}
+
+/** How often `waitsOnHolder` looks at pg_locks. */
+const WAIT_POLL_MS = 50;
+
+/**
+ * Polls pg_locks until some backend waits on `holderPid`'s transaction (true), or `work`
+ * settles or `ms` passes first (false).
+ */
+async function waitsOnHolder(
+  holderPid: number,
+  work: Promise<unknown>,
+  ms: number,
+): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (await isWaitedOnBy(holderPid)) return true;
+    if (await settlesWithin(work, WAIT_POLL_MS)) return false;
+  }
+  return false;
 }
 
 /** True when `work` settles within `ms`; false when it is still pending then. */
@@ -438,5 +512,192 @@ describe('own shipping tariff writers', () => {
     expect([...current.rowsNet].map(([key, net]) => `${key}:${net.toString()}`)).toEqual([
       '2:45.5',
     ]);
+  });
+});
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * An order date every version written from now on reaches: a version starts at its
+ * write's database clock, before this instant, so the order's business day ends after
+ * it, even when the run crosses midnight.
+ */
+function aheadOfTheWrite(): Date {
+  return new Date(Date.now() + HOUR_MS);
+}
+
+/** An order date five days back: no version written now is in force at its day end. */
+function pastOrderDate(): Date {
+  return new Date(Date.now() - 5 * DAY_MS);
+}
+
+/** The scope's profit recompute queue rows as `orderId:reason`, sorted. */
+async function queuedOf(scope: Scope): Promise<string[]> {
+  const rows = await prisma.profitRecomputeRequest.findMany({
+    where: { organizationId: scope.organizationId, storeId: scope.storeId },
+    select: { orderId: true, reason: true },
+  });
+  return rows.map((row) => `${row.orderId}:${row.reason}`).sort();
+}
+
+/** A queue row entry of `orderId` requested by an own tariff write. */
+function ownTariffRequest(orderId: string): string {
+  return `${orderId}:${ProfitRecomputeReason.OWN_SHIPPING_TARIFF_CHANGED}`;
+}
+
+/** Empties the scope's queue, so the next write's requests stand alone. */
+async function emptyQueue(scope: Scope): Promise<void> {
+  await prisma.profitRecomputeRequest.deleteMany({
+    where: { organizationId: scope.organizationId, storeId: scope.storeId },
+  });
+}
+
+/** A seller-agreement order dated `orderDate`. */
+async function createFlaggedOrder(scope: Scope, orderDate: Date): Promise<string> {
+  const order = await createOrder(scope.organizationId, scope.storeId, {
+    orderDate,
+    usesSellerCargoAgreement: true,
+  });
+  return order.id;
+}
+
+describe('own shipping tariff writers: profit recompute', () => {
+  beforeAll(ensureDbReachable);
+  beforeEach(truncateAll);
+
+  it("replace queues the store's seller-agreement orders the new version can move", async () => {
+    const scope = await createScope();
+    const other = await createScope();
+    const todayOrder = await createFlaggedOrder(scope, aheadOfTheWrite());
+    // A past order still waiting on the own tariff: a later version may price it.
+    const waitingOrder = await createFlaggedOrder(scope, pastOrderDate());
+    await createProfitStatement(waitingOrder, scope.organizationId, scope.storeId, {
+      status: ProfitStatus.NOT_COMPUTABLE,
+      issues: [
+        {
+          code: ProfitIssueCode.SHIPPING_ESTIMATE_UNAVAILABLE,
+          orderItemId: null,
+          detail: 'OWN_CONTRACT_EMPTY',
+        },
+      ],
+    });
+    // A past order priced at its final day end: a new version can never move it.
+    const pricedOrder = await createOrder(scope.organizationId, scope.storeId, {
+      orderDate: pastOrderDate(),
+      usesSellerCargoAgreement: true,
+      sellerInputsFinalAt: new Date(),
+    });
+    await createProfitStatement(pricedOrder.id, scope.organizationId, scope.storeId, {
+      status: ProfitStatus.ESTIMATED,
+    });
+    await createOrder(scope.organizationId, scope.storeId, { orderDate: aheadOfTheWrite() });
+    await createFlaggedOrder(other, aheadOfTheWrite());
+
+    await replaceOwnTariff(prisma, {
+      ...scope,
+      userId: randomUUID(),
+      title: null,
+      rows: rowsOf([[1, '30.00']]),
+    });
+
+    expect(await queuedOf(scope)).toEqual(
+      [ownTariffRequest(todayOrder), ownTariffRequest(waitingOrder)].sort(),
+    );
+    // Nothing else anywhere: not the priced or unflagged order, not the other organization's.
+    expect(await prisma.profitRecomputeRequest.count()).toBe(2);
+  });
+
+  it('clear queues the orders the empty version can move; a clear that writes nothing queues nothing', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+    const order = await createFlaggedOrder(scope, aheadOfTheWrite());
+
+    // No version yet: nothing is written, so nothing is queued.
+    expect(await clearOwnTariff(prisma, { ...scope, userId })).toBeNull();
+    expect(await queuedOf(scope)).toEqual([]);
+
+    await replaceOwnTariff(prisma, { ...scope, userId, title: null, rows: rowsOf([[1, '30.00']]) });
+    await emptyQueue(scope);
+    expect(await clearOwnTariff(prisma, { ...scope, userId })).not.toBeNull();
+    expect(await queuedOf(scope)).toEqual([ownTariffRequest(order)]);
+
+    // Already empty: nothing is written, so nothing is queued.
+    await emptyQueue(scope);
+    expect(await clearOwnTariff(prisma, { ...scope, userId })).toBeNull();
+    expect(await queuedOf(scope)).toEqual([]);
+  });
+
+  // A rename moves no price, but the order's shipping line records the version that priced
+  // it (number and id), so today's orders are recomputed onto the new version.
+  it('rename queues the orders the renamed version can move; a rename to the same title queues nothing', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+    const order = await createFlaggedOrder(scope, aheadOfTheWrite());
+    await replaceOwnTariff(prisma, {
+      ...scope,
+      userId,
+      title: 'Old',
+      rows: rowsOf([[1, '30.00']]),
+    });
+    await emptyQueue(scope);
+
+    await renameOwnTariff(prisma, { ...scope, userId, title: 'New' });
+    expect(await queuedOf(scope)).toEqual([ownTariffRequest(order)]);
+
+    await emptyQueue(scope);
+    await renameOwnTariff(prisma, { ...scope, userId, title: 'New' });
+    expect(await queuedOf(scope)).toEqual([]);
+  });
+
+  // The enqueue upserts queue rows another producer may hold, while the writer holds the
+  // store row lock, so its wait is bounded by the same lock_timeout: past it the writer
+  // answers the retryable IMPORT_BUSY and its transaction rolls back.
+  it('answers IMPORT_BUSY past its queue row lock wait bound, writes nothing, and the same upload succeeds once the row is free', async () => {
+    const scope = await createScope();
+    const userId = randomUUID();
+    const order = await createFlaggedOrder(scope, aheadOfTheWrite());
+    // Version 1 queues the flagged order, so its queue row exists to be held.
+    await replaceOwnTariff(prisma, { ...scope, userId, title: 'A', rows: rowsOf([[1, '10.00']]) });
+    const queueRowOf = () =>
+      prisma.profitRecomputeRequest.findFirstOrThrow({
+        where: { organizationId: scope.organizationId, storeId: scope.storeId, orderId: order },
+        select: { reason: true, requestedAt: true, updatedAt: true },
+      });
+    const queuedBefore = await queueRowOf();
+    const upload = { ...scope, userId, title: 'B', rows: rowsOf([[1, '20.00']]) };
+    const warnSpy = vi.spyOn(syncLog, 'warn').mockImplementation(() => undefined);
+
+    const held = await holdQueueRowLock(scope, order);
+    let retry: Promise<unknown> = Promise.resolve();
+    try {
+      const bounded = replaceOwnTariff(prisma, upload, SHORT_LOCK_TIMEOUT_MS);
+      // Settled while the holder still holds the queue row: the bound fired, no endless wait.
+      expect(await settlesWithin(bounded, WRITER_SETTLE_MS)).toBe(true);
+      expect(await rejectionOf(bounded)).toBeInstanceOf(ImportBusyError);
+      // A lock wait past lock_timeout, not a transaction timeout (also IMPORT_BUSY).
+      expect(warnSpy).toHaveBeenCalledWith('import.lock-conflict', { sqlState: '55P03' });
+      // Rolled back: no half-written version 2, the queue row as version 1 left it.
+      expect((await versionsOf(scope)).map((version) => version.title)).toEqual(['A']);
+      expect(await queueRowOf()).toEqual(queuedBefore);
+
+      // The same upload, with the default bound, waits on the held queue row ...
+      retry = replaceOwnTariff(prisma, upload);
+      expect(await waitsOnHolder(held.holderPid, retry, WRITER_SETTLE_MS)).toBe(true);
+    } finally {
+      await held.release();
+      warnSpy.mockRestore();
+    }
+    // ... and commits once the row is free.
+    await retry;
+    const versions = await versionsOf(scope);
+    expect(versions.map((version) => [version.version, version.title, version.rows])).toEqual([
+      [1, 'A', ['1:10']],
+      [2, 'B', ['1:20']],
+    ]);
+    expect(await queuedOf(scope)).toEqual([ownTariffRequest(order)]);
+    expect((await queueRowOf()).requestedAt.getTime()).toBeGreaterThan(
+      queuedBefore.requestedAt.getTime(),
+    );
   });
 });

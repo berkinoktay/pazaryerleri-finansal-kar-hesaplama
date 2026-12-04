@@ -309,9 +309,8 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
     // invoice has not arrived, so the order is only partially settled.
     const partialMapping = mapTrendyolRecords({
       snapshot,
-      attributes,
       fees: reference.fees,
-      shippingTariffSource: reference.shipping.source,
+      pricedFromOwnTariff: result.pricedFromOwnTariff,
       records: melontikRecords(),
       cargoItems: [],
       estimateLines: result.lines,
@@ -338,9 +337,8 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
     // The cargo invoice lands the outbound shipping, settling the order.
     const settledMapping = mapTrendyolRecords({
       snapshot,
-      attributes,
       fees: reference.fees,
-      shippingTariffSource: reference.shipping.source,
+      pricedFromOwnTariff: result.pricedFromOwnTariff,
       records: melontikRecords(),
       cargoItems: [outboundCargoItem()],
       estimateLines: result.lines,

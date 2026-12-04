@@ -20,13 +20,19 @@
  *      copies the rows a concurrent upload committed, never the ones it replaced;
  *   3. insert the version numbered current + 1 (1 when none); `effective_from` is
  *      left to the database (the transaction's start instant), never passed;
- *   4. insert its rows, the tenant columns copied from the inserted version.
+ *   4. insert its rows, the tenant columns copied from the inserted version;
+ *   5. enqueue the store's seller-agreement orders the version can move
+ *      (`enqueueOwnTariffAffectedOrders`, PR-6b D8), from the version's database-written
+ *      `effective_from`. A rename moves no price but is enqueued too: an order's shipping
+ *      line records the version that priced it. Its queue row lock waits are bounded by
+ *      the same `lock_timeout` as step 1.
  * Clear is a version with no rows, rename a version copying the current rows under the
- * new title; each is a no-op when it would change nothing. A replace given
- * `KEEP_CURRENT_TITLE` copies the title of the version read under the lock.
- * A failed transaction goes through `mapTransactionError`, like the campaign imports: a
- * transaction or pool timeout is a retryable 503 IMPORT_BUSY, every other Prisma error
- * is mapped by `mapPrismaError`, and a domain error passes through untouched.
+ * new title; each is a no-op when it would change nothing (no version, nothing queued).
+ * A replace given `KEEP_CURRENT_TITLE` copies the title of the version read under the lock.
+ * A failed transaction goes through `mapLockConflictTransactionError`: a lock wait past
+ * its bound (55P03), a deadlock (40P01), a transaction or pool timeout are a retryable 503
+ * IMPORT_BUSY, every other Prisma error is mapped by `mapPrismaError`, and a domain error
+ * passes through untouched.
  *
  * The input rows are already validated (T4 parses the Excel file). Money stays
  * `Prisma.Decimal`; nothing here converts a price to a JavaScript number.
@@ -37,6 +43,7 @@ import { Decimal } from 'decimal.js';
 import type { Platform, Prisma, PrismaClient } from '@pazarsync/db';
 import { OrderFeeType } from '@pazarsync/db/enums';
 import {
+  enqueueOwnTariffAffectedOrders,
   findFeeDefinition,
   grossFromNet,
   loadCurrentOwnShippingTariff,
@@ -50,7 +57,7 @@ import {
   STORE_QUOTA_LOCK_TIMEOUT_MS,
 } from '../config/workbook-limits';
 import { ImportBusyError, NotFoundError } from '../lib/errors';
-import { mapTransactionError } from '../lib/map-transaction-error';
+import { mapLockConflictTransactionError } from '../lib/map-transaction-error';
 import { LOCK_NOT_AVAILABLE_SQLSTATE, postgresSqlState } from '../lib/postgres-sql-state';
 import type { OwnShippingTariffResponse } from '../validators/shipping-config.validator';
 
@@ -125,16 +132,26 @@ async function lockStoreRow(
 }
 
 /**
- * Appends the version after `current` with the draft's title and rows, then reads the
- * store's current tariff back (the new version). Runs under the store row lock.
+ * Appends the version after `current` with the draft's title and rows, enqueues the
+ * orders it can move, then reads the store's current tariff back (the new version).
+ * Runs under the store row lock.
+ *
+ * The enqueue upserts queue rows another producer may hold (a settlement batch, a claims
+ * sync, the drain), and it runs while this transaction holds the store row lock, so its
+ * lock waits are bounded like the store row lock's: `lock_timeout` is `lockTimeoutMs` for
+ * that statement only, then back to its default. Not reset in a `finally`: a statement
+ * that fails aborts the transaction, and a reset after it would replace its SQLSTATE.
+ * The wait past the bound (55P03), or a deadlock with a producer that locks the same
+ * rows in another order (40P01), is mapped by `withLockedCurrent`.
  */
 async function appendVersion(
   tx: Prisma.TransactionClient,
   scope: OwnTariffScope,
   current: CurrentOwnShippingTariff,
   draft: OwnTariffVersionDraft,
+  lockTimeoutMs: number,
 ): Promise<CurrentOwnShippingTariff> {
-  const created = await tx.ownShippingTariffVersion.create({
+  const version = await tx.ownShippingTariffVersion.create({
     data: {
       organizationId: scope.organizationId,
       storeId: scope.storeId,
@@ -142,27 +159,34 @@ async function appendVersion(
       title: draft.title,
       createdBy: draft.userId,
     },
-    select: { id: true, organizationId: true, storeId: true },
+    select: { id: true, organizationId: true, storeId: true, effectiveFrom: true },
   });
   if (draft.rows.length > 0) {
     await tx.ownShippingTariffRow.createMany({
       data: draft.rows.map((row) => ({
-        organizationId: created.organizationId,
-        storeId: created.storeId,
-        versionId: created.id,
+        organizationId: version.organizationId,
+        storeId: version.storeId,
+        versionId: version.id,
         desi: row.desi,
         priceNet: row.priceNet,
       })),
     });
   }
+  // A unitless lock_timeout is milliseconds.
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${String(lockTimeoutMs)}, true)`;
+  // The database-written start of the version, so a write that began before midnight
+  // still reaches yesterday's orders (PR-6b D8).
+  await enqueueOwnTariffAffectedOrders(tx, { ...scope, effectiveFrom: version.effectiveFrom });
+  await tx.$executeRaw`SET LOCAL lock_timeout TO DEFAULT`;
   return loadCurrentOwnShippingTariff(tx, scope);
 }
 
 /**
  * Runs `work` in one transaction (`IMPORT_TX_OPTIONS`) after locking the store row (a wait
  * bounded by `lockTimeoutMs`) and reading the current tariff under the lock. A failure goes
- * through `mapTransactionError`: a transaction or pool timeout is a 503 IMPORT_BUSY, other
- * Prisma errors are mapped to domain errors, and a domain error (the lock wait's
+ * through `mapLockConflictTransactionError`: a queue row lock wait past its bound (55P03), a
+ * deadlock (40P01), a transaction or pool timeout are a 503 IMPORT_BUSY, other Prisma
+ * errors are mapped to domain errors, and a domain error (the store row lock wait's
  * `ImportBusyError`, a `NotFoundError`) passes through untouched.
  */
 async function withLockedCurrent<T>(
@@ -178,14 +202,15 @@ async function withLockedCurrent<T>(
       return work(tx, current);
     }, IMPORT_TX_OPTIONS);
   } catch (err) {
-    mapTransactionError(err);
+    mapLockConflictTransactionError(err);
   }
 }
 
 /**
  * Replaces the store's own tariff: a new version holding exactly `rows` under `title`
  * (`KEEP_CURRENT_TITLE`: the current version's title, null when there is none).
- * Returns the new current tariff. `lockTimeoutMs` bounds the store row lock wait.
+ * Returns the new current tariff. `lockTimeoutMs` bounds the store row lock wait and the
+ * enqueue's queue row lock waits.
  */
 export async function replaceOwnTariff(
   db: PrismaClient,
@@ -198,11 +223,17 @@ export async function replaceOwnTariff(
 ): Promise<CurrentOwnShippingTariff> {
   const scope = { organizationId: input.organizationId, storeId: input.storeId };
   return withLockedCurrent(db, scope, lockTimeoutMs, (tx, current) =>
-    appendVersion(tx, scope, current, {
-      title: input.title === KEEP_CURRENT_TITLE ? (current.version?.title ?? null) : input.title,
-      rows: input.rows,
-      userId: input.userId,
-    }),
+    appendVersion(
+      tx,
+      scope,
+      current,
+      {
+        title: input.title === KEEP_CURRENT_TITLE ? (current.version?.title ?? null) : input.title,
+        rows: input.rows,
+        userId: input.userId,
+      },
+      lockTimeoutMs,
+    ),
   );
 }
 
@@ -210,7 +241,7 @@ export async function replaceOwnTariff(
  * Clears the store's own tariff: a new version with no rows that keeps the current
  * title. Returns the new current tariff, or null (nothing written) when the store has
  * no version or its current version is already empty. `lockTimeoutMs` bounds the store
- * row lock wait.
+ * row lock wait and the enqueue's queue row lock waits.
  */
 export async function clearOwnTariff(
   db: PrismaClient,
@@ -222,11 +253,13 @@ export async function clearOwnTariff(
     if (current.version === null || current.rows.length === 0) {
       return null;
     }
-    return appendVersion(tx, scope, current, {
-      title: current.version.title,
-      rows: [],
-      userId: input.userId,
-    });
+    return appendVersion(
+      tx,
+      scope,
+      current,
+      { title: current.version.title, rows: [], userId: input.userId },
+      lockTimeoutMs,
+    );
   });
 }
 
@@ -234,7 +267,8 @@ export async function clearOwnTariff(
  * Renames the store's own tariff: a new version copying the current rows under
  * `title`; with no version yet, an empty version carrying the title. Writes nothing
  * when the title is the current one (with no version, when it is null). Returns the
- * current tariff after the call. `lockTimeoutMs` bounds the store row lock wait.
+ * current tariff after the call. `lockTimeoutMs` bounds the store row lock wait and the
+ * enqueue's queue row lock waits.
  */
 export async function renameOwnTariff(
   db: PrismaClient,
@@ -247,11 +281,17 @@ export async function renameOwnTariff(
     if (input.title === currentTitle) {
       return current;
     }
-    return appendVersion(tx, scope, current, {
-      title: input.title,
-      rows: current.rows.map((row) => ({ desi: row.desi, priceNet: row.priceNet })),
-      userId: input.userId,
-    });
+    return appendVersion(
+      tx,
+      scope,
+      current,
+      {
+        title: input.title,
+        rows: current.rows.map((row) => ({ desi: row.desi, priceNet: row.priceNet })),
+        userId: input.userId,
+      },
+      lockTimeoutMs,
+    );
   });
 }
 

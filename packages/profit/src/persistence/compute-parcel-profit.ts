@@ -95,9 +95,8 @@ async function computeTrendyolParcelProfit(
   const estimateResult = estimateTrendyolParcel(loaded.estimateInput);
   const mapped = mapTrendyolRecords({
     snapshot,
-    attributes: loaded.estimateInput.attributes,
     fees: loaded.estimateInput.reference.fees,
-    shippingTariffSource: loaded.estimateInput.reference.shipping.source,
+    pricedFromOwnTariff: estimateResult.pricedFromOwnTariff,
     records: loaded.records,
     cargoItems: loaded.cargoItems,
     estimateLines: estimateResult.lines,

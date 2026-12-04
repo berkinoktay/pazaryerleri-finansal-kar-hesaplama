@@ -1,4 +1,5 @@
 import userEvent from '@testing-library/user-event';
+import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { OrderDetailSheet } from '@/features/orders/components/order-detail-sheet';
@@ -13,6 +14,15 @@ const marginLabel = trMessages.profitBreakdown.margin;
 const backToListLabel = trMessages.orderDetail.backToList;
 
 vi.mock('next/navigation', () => ({ useRouter: vi.fn(() => ({ push: vi.fn() })) }));
+// The detail's profit blockers alert links through the locale-aware Link, whose module
+// needs the Next.js router; a plain anchor is enough here.
+vi.mock('@/i18n/navigation', () => ({
+  Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 const ORG = '11111111-1111-1111-1111-111111111111';
 const STORE = '22222222-2222-2222-2222-222222222222';

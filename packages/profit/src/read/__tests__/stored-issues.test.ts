@@ -40,6 +40,31 @@ describe('parseStoredIssues', () => {
     ]);
   });
 
+  it('drops a retired issue code and keeps the other issues', () => {
+    // SELLER_CARGO_AGREEMENT_ESTIMATE was retired in engine version 13 (PR-6b), but a
+    // statement an older engine wrote may still carry it until the stale sweep rewrites it.
+    // Reading such a statement must not fail: the retired code is left out.
+    const issues = parseStoredIssues([
+      { code: 'CARRIER_NOT_RECOGNIZED', orderItemId: null, detail: 'Alternative Delivery' },
+      { code: 'SELLER_CARGO_AGREEMENT_ESTIMATE', orderItemId: null, detail: null },
+      { code: 'MISSING_COST', orderItemId: 'item-1', detail: null },
+    ]);
+
+    expect(issues).toEqual([
+      {
+        code: ProfitIssueCode.CARRIER_NOT_RECOGNIZED,
+        orderItemId: null,
+        detail: 'Alternative Delivery',
+      },
+      { code: ProfitIssueCode.MISSING_COST, orderItemId: 'item-1', detail: null },
+    ]);
+    expect(
+      parseStoredIssues([
+        { code: 'SELLER_CARGO_AGREEMENT_ESTIMATE', orderItemId: null, detail: null },
+      ]),
+    ).toEqual([]);
+  });
+
   it('rejects an unknown issue code', () => {
     expect(() =>
       parseStoredIssues([{ code: 'NOT_A_REAL_CODE', orderItemId: null, detail: null }]),

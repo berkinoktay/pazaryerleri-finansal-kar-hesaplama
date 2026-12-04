@@ -6,6 +6,7 @@ import * as React from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Link } from '@/i18n/navigation';
+import { SHIPPING_SETTINGS_HREF } from '@/lib/shipping-settings-links';
 
 export interface MissingShippingCounts {
   total: number;
@@ -18,8 +19,6 @@ export interface MissingShippingCounts {
 export interface MissingShippingBannerProps {
   counts: MissingShippingCounts;
 }
-
-const SHIPPING_SETTINGS_HREF = '/settings/stores/shipping';
 
 /**
  * Banner above the products table for variants whose shipping estimate, and so

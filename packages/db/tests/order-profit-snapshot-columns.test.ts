@@ -6,7 +6,8 @@
 // written order and item carry no snapshot yet (every column null, the cost
 // version list empty), and deleting a carrier an order's snapshot points at
 // clears the pointer (ON DELETE SET NULL) instead of blocking the delete or
-// cascading into the order.
+// cascading into the order. PR-6b drops snapshot_shipping_tariff_source again: an
+// order's tariff source comes from its own seller-agreement flag.
 //
 // Runs against the isolated test DB (vitest.config.ts remaps DATABASE_URL). The
 // test creates its own org/store/order rows and its own TEST-coded carrier, and
@@ -94,14 +95,12 @@ describe('order profit snapshot columns', () => {
       select: {
         snapshotCarrierId: true,
         snapshotCargoProviderName: true,
-        snapshotShippingTariffSource: true,
         profitSnapshotAt: true,
       },
     });
     expect(order).toEqual({
       snapshotCarrierId: null,
       snapshotCargoProviderName: null,
-      snapshotShippingTariffSource: null,
       profitSnapshotAt: null,
     });
 
@@ -134,6 +133,28 @@ describe('order profit snapshot columns', () => {
       snapshotCostProfileVersionIds: [],
       profitSnapshotAt: null,
     });
+  });
+
+  it('orders no longer carry a snapshot shipping tariff source', async () => {
+    // PR-6b D1: an order's tariff source comes from its own seller-agreement flag, so the
+    // captured store setting is gone. The kept snapshot columns are asked for next to it,
+    // so the check cannot pass on a misspelled or missing table.
+    const rows = await prisma.$queryRaw<{ column_name: string }[]>`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'orders'
+        AND column_name = ANY(${[
+          'profit_snapshot_at',
+          'snapshot_cargo_provider_name',
+          'snapshot_carrier_id',
+          'snapshot_shipping_tariff_source',
+        ]}::text[])
+      ORDER BY column_name`;
+
+    expect(rows.map((row) => row.column_name)).toEqual([
+      'profit_snapshot_at',
+      'snapshot_cargo_provider_name',
+      'snapshot_carrier_id',
+    ]);
   });
 
   it("deleting a carrier clears the order's snapshot carrier", async () => {

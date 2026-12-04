@@ -5,10 +5,13 @@ import {
   ProfitIssueCode,
   ProfitRecomputeReason,
   ProfitStatementView,
-  ShippingTariffSource,
+  ProfitStatus,
 } from '@pazarsync/db/enums';
+import { getBusinessDayRange } from '@pazarsync/utils';
 
 import { PROFIT_ENGINE_VERSION } from '../core/engine-version';
+import { RETURN_SHIPPING_ISSUE_DETAIL_PREFIX } from '../core/profit-issue';
+import { type ShippingUnavailableReason } from '../marketplaces/trendyol/estimate-shipping';
 import { ParcelNotFoundError, UnsupportedPlatformError } from './errors';
 import { loadActiveTrendyolCarriers, resolveOrderCarrier } from './load-trendyol-parcel';
 import { PROFIT_ENGINE_PLATFORMS, recomputeParcelProfit } from './recompute-parcel-profit';
@@ -147,6 +150,97 @@ export function enqueueProfitRecomputeForNonFinalOrders(
     Prisma.sql`o.organization_id = ${organizationId}::uuid
       AND o.store_id = ${storeId}::uuid
       AND o.seller_inputs_final_at IS NULL`,
+    'REFRESH',
+  );
+}
+
+/** The shipping reason an own tariff without a row for the leg's desi records. */
+const OWN_CONTRACT_EMPTY_REASON = 'OWN_CONTRACT_EMPTY' satisfies ShippingUnavailableReason;
+
+/** The stored issue list fragment of a SHIPPING_ESTIMATE_UNAVAILABLE issue with `detail`. */
+function shippingUnavailableIssuesJson(detail: string): string {
+  return JSON.stringify([{ code: ProfitIssueCode.SHIPPING_ESTIMATE_UNAVAILABLE, detail }]);
+}
+
+/** The fragment a statement whose outbound shipping waits on the own tariff contains. */
+const OWN_TARIFF_OUTBOUND_WAITING_JSON = shippingUnavailableIssuesJson(OWN_CONTRACT_EMPTY_REASON);
+
+/** The fragment a statement whose return shipping waits on the own tariff contains. */
+const OWN_TARIFF_RETURN_WAITING_JSON = shippingUnavailableIssuesJson(
+  `${RETURN_SHIPPING_ISSUE_DETAIL_PREFIX}${OWN_CONTRACT_EMPTY_REASON}`,
+);
+
+/**
+ * The earliest order date a version starting at `versionStart` (its `effective_from`) can
+ * reach as the version in force at the order's business-day end: the start of the
+ * Istanbul business day that contains `versionStart - 1 ms`. Inclusive like the version
+ * choice: a version effective exactly at a day's end (the next day's 00:00) reaches that
+ * day's orders.
+ */
+function ownTariffOrderDateCutoff(versionStart: Date): Date {
+  return getBusinessDayRange(new Date(versionStart.getTime() - 1)).start;
+}
+
+/**
+ * Enqueues (REFRESH, OWN_SHIPPING_TARIFF_CHANGED) the orders of one organization and store
+ * that a new own shipping tariff version can move, called inside the transaction that
+ * wrote the version (PR-6b D8). Only seller-agreement orders
+ * (`uses_seller_cargo_agreement`) read the own tariff, so only they are taken, when:
+ *  (a) the version can be the one in force at their business-day end: `order_date` at or
+ *      after `ownTariffOrderDateCutoff(effectiveFrom)`. `effectiveFrom` is the version's
+ *      database-written value, so a write that started before midnight and committed
+ *      after it still reaches yesterday's orders. The cutoff is computed here, never by
+ *      bucketing `order_date` in SQL;
+ *  (b) a statement of theirs, in EITHER view, is NOT_COMPUTABLE because the own tariff had
+ *      no row for a leg (a waiting order: a later version may price it). Both views:
+ *      a Trendyol cargo invoice of the leg lifts the cause from the best-known view only
+ *      (`issuesForView`), while the estimate view keeps it, and so stays NOT_COMPUTABLE
+ *      (the cause is blocking). Driven by the statements' `(store_id, status)` index;
+ *  (c) they already have a queue row: a recompute in flight may have read the table
+ *      before this version, and the refreshed `requested_at` makes the drain keep the
+ *      mark for another pass.
+ * A priced past order with no queue row is never taken: its version cannot change.
+ * Every branch, and the outer filter, is scoped by organization AND store. Returns the
+ * affected row count.
+ */
+export function enqueueOwnTariffAffectedOrders(
+  tx: Prisma.TransactionClient,
+  params: {
+    readonly organizationId: string;
+    readonly storeId: string;
+    readonly effectiveFrom: Date;
+  },
+): Promise<number> {
+  const { organizationId, storeId, effectiveFrom } = params;
+  const cutoff = ownTariffOrderDateCutoff(effectiveFrom);
+  return enqueueFromOrders(
+    tx,
+    ProfitRecomputeReason.OWN_SHIPPING_TARIFF_CHANGED,
+    // One UNION of the three branches, each a bounded lookup on its own index (the
+    // orders' (store_id, order_date), the statements' (store_id, status), the queue's
+    // store_id), so a write never scans every order of the store. An OR of the branches
+    // would leave the planner only the store's full order list to filter.
+    Prisma.sql`o.organization_id = ${organizationId}::uuid
+      AND o.store_id = ${storeId}::uuid
+      AND o.uses_seller_cargo_agreement = true
+      AND o.id IN (
+        SELECT d.id FROM orders d
+        WHERE d.store_id = ${storeId}::uuid
+          AND d.organization_id = ${organizationId}::uuid
+          AND d.order_date >= ${cutoff}::timestamp(3)
+        UNION
+        SELECT s.order_id FROM order_profit_statements s
+        WHERE s.store_id = ${storeId}::uuid
+          AND s.status = ${ProfitStatus.NOT_COMPUTABLE}::"ProfitStatus"
+          AND s.organization_id = ${organizationId}::uuid
+          AND (
+            s.issues @> ${OWN_TARIFF_OUTBOUND_WAITING_JSON}::jsonb
+            OR s.issues @> ${OWN_TARIFF_RETURN_WAITING_JSON}::jsonb
+          )
+        UNION
+        SELECT q.order_id FROM profit_recompute_queue q
+        WHERE q.store_id = ${storeId}::uuid AND q.organization_id = ${organizationId}::uuid
+      )`,
     'REFRESH',
   );
 }
@@ -299,17 +393,17 @@ export function enqueueStaleProfitStatements(
 
 /**
  * An order whose capture holds a cargo name no carrier was recognised from, and whose
- * shipping is priced from that carrier (alias `c`): captured on the Trendyol-contract
- * tariff source (an own-contract capture is priced from the store's own desi tariff and
- * never consults the carrier or Barem), no carrier, not shipped under the seller's own
- * cargo agreement (that order is exempt from the carrier rule), not excluded from profit
- * and not cancelled. Only Trendyol stores: the carriers are Trendyol's and only a
- * Trendyol order is captured. An order that already has a queue row is left to that
- * row: re-enqueuing it would reset a failing request's backoff on every sweep (and an
- * order queued after this read is kept by `enqueueGapFillOrders`).
+ * shipping is priced from that carrier (alias `c`): captured, no carrier, not shipped
+ * under the seller's own cargo agreement (PR-6b D1/D9: the order's own flag decides its
+ * tariff source, so such an order is priced from the store's own tariff and never
+ * consults the carrier; every other order is priced from the Trendyol tariff, whatever
+ * the store setting), not excluded from profit and not cancelled. Only Trendyol stores:
+ * the carriers are Trendyol's and only a Trendyol order is captured. An order that
+ * already has a queue row is left to that row: re-enqueuing it would reset a failing
+ * request's backoff on every sweep (and an order queued after this read is kept by
+ * `enqueueGapFillOrders`).
  */
 const CARRIER_GAP_ORDER = Prisma.sql`c.profit_snapshot_at IS NOT NULL
-  AND c.snapshot_shipping_tariff_source = ${ShippingTariffSource.TRENDYOL_CONTRACT}::"ShippingTariffSource"
   AND c.snapshot_carrier_id IS NULL
   AND c.uses_seller_cargo_agreement = false
   AND c.profit_excluded_at IS NULL

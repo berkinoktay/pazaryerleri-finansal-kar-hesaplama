@@ -58,8 +58,9 @@ function buildMapped(over: {
   lines?: Array<{ barcode: string; platformLineId: string }>;
   /** Trendyol's cargo-measured desi of the package. Defaults null. */
   cargoDeci?: MappedOrder['cargoDeci'];
-  /** The package ships under the seller's own cargo agreement. Defaults false. */
-  usesSellerCargoAgreement?: boolean;
+  /** The package ships under the seller's own cargo agreement. Defaults false; null
+   * models a sparse payload that carried no whoPays. */
+  usesSellerCargoAgreement?: boolean | null;
 }): MappedOrder {
   // GROSS konvansiyon (2026-06-16): MappedOrderLine gross alanlar.
   // lineSaleGross 100 = net 84.75 + KDV 15.25 (%18). Raw commission rate 15%.
@@ -97,7 +98,8 @@ function buildMapped(over: {
     cargoProviderName: null,
     cargoTrackingNumber: null,
     cargoDeci: over.cargoDeci ?? null,
-    usesSellerCargoAgreement: over.usesSellerCargoAgreement ?? false,
+    usesSellerCargoAgreement:
+      over.usesSellerCargoAgreement === undefined ? false : over.usesSellerCargoAgreement,
     platformCreatedBy: null,
     originShipmentDate: null,
     lines:
@@ -548,6 +550,245 @@ describe('intakeOrder — shared intake routing (Slice 0)', () => {
     expect(entry.status).toBe('PROMOTING');
     // The incoming event never touched the snapshot (still the legacy default shape).
     expect(readBufferJson(entry.mappedOrder)['lastModifiedDate']).toBeUndefined();
+  });
+
+  it('(i) a newer event without whoPays refreshes the buffer but keeps its seller agreement flag', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    await seedVariant(org.id, store.id, BARCODE, false); // cost-missing -> buffer
+    const today = new Date();
+    const older = new Date(today.getTime() - 60_000);
+
+    const first = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'refresh-flag',
+        orderDate: today,
+        lastModifiedDate: older,
+        usesSellerCargoAgreement: true,
+      }),
+    });
+    expect(first).toEqual({ kind: 'buffered' });
+
+    const second = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'refresh-flag',
+        orderDate: today,
+        lastModifiedDate: today,
+        status: 'SHIPPED',
+        usesSellerCargoAgreement: null,
+      }),
+    });
+    expect(second).toEqual({ kind: 'buffered_deduped', refreshed: true });
+
+    const entry = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { storeId: store.id },
+    });
+    const mapped = readBufferJson(entry.mappedOrder);
+    expect(mapped['status']).toBe('SHIPPED');
+    expect(mapped['usesSellerCargoAgreement']).toBe(true);
+  });
+
+  it('(j) a newer event with an explicit whoPays replaces the buffered seller agreement flag', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    await seedVariant(org.id, store.id, BARCODE, false); // cost-missing -> buffer
+    const today = new Date();
+    const older = new Date(today.getTime() - 60_000);
+
+    await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'refresh-flag-off',
+        orderDate: today,
+        lastModifiedDate: older,
+        usesSellerCargoAgreement: true,
+      }),
+    });
+    const second = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'refresh-flag-off',
+        orderDate: today,
+        lastModifiedDate: today,
+        usesSellerCargoAgreement: false,
+      }),
+    });
+    expect(second).toEqual({ kind: 'buffered_deduped', refreshed: true });
+
+    const entry = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { storeId: store.id },
+    });
+    expect(readBufferJson(entry.mappedOrder)['usesSellerCargoAgreement']).toBe(false);
+  });
+
+  it('(k) a cancel event without whoPays persists the cancel with the buffered seller agreement flag', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    await seedVariant(org.id, store.id, BARCODE, false); // cost-missing -> buffer
+    const today = new Date();
+    const older = new Date(today.getTime() - 60_000);
+
+    const first = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'cancel-flag',
+        orderDate: today,
+        lastModifiedDate: older,
+        usesSellerCargoAgreement: true,
+      }),
+    });
+    expect(first).toEqual({ kind: 'buffered' });
+
+    const cancel = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'cancel-flag',
+        orderDate: today,
+        lastModifiedDate: today,
+        status: 'CANCELLED',
+        usesSellerCargoAgreement: null,
+      }),
+    });
+    expect(cancel).toEqual({ kind: 'persisted', reason: 'cancelled_audit' });
+
+    expect(await prisma.livePerformanceBuffer.count({ where: { storeId: store.id } })).toBe(0);
+    const order = await prisma.order.findFirstOrThrow({
+      where: { organizationId: org.id, storeId: store.id, platformOrderId: 'cancel-flag' },
+      select: { status: true, usesSellerCargoAgreement: true },
+    });
+    expect(order).toEqual({ status: 'CANCELLED', usesSellerCargoAgreement: true });
+  });
+
+  it('(l) an equal-timestamp event with an explicit whoPays sets only the buffered seller agreement flag', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    await seedVariant(org.id, store.id, BARCODE, false); // cost-missing -> buffer
+    const today = new Date();
+    const event = (over: {
+      status?: MappedOrder['status'];
+      usesSellerCargoAgreement: boolean | null;
+    }): MappedOrder =>
+      buildMapped({
+        platformOrderId: 'flag-only',
+        orderDate: today,
+        lastModifiedDate: today,
+        ...over,
+      });
+
+    const first = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: event({ usesSellerCargoAgreement: null }),
+    });
+    expect(first).toEqual({ kind: 'buffered' });
+    const before = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { storeId: store.id },
+    });
+
+    // Same lastModifiedDate: not a snapshot refresh. The status differs on purpose, so a
+    // write of the whole incoming snapshot would show up below.
+    const second = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: event({ status: 'SHIPPED', usesSellerCargoAgreement: true }),
+    });
+    expect(second).toEqual({ kind: 'buffered_deduped' });
+
+    const after = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { storeId: store.id },
+    });
+    expect(readBufferJson(after.mappedOrder)).toEqual({
+      ...readBufferJson(before.mappedOrder),
+      usesSellerCargoAgreement: true,
+    });
+    expect(after.rawPayload).toEqual(before.rawPayload);
+    expect(after.status).toBe('PENDING');
+    expect(after.orderDate.toISOString()).toBe(before.orderDate.toISOString());
+
+    // A later delivery without whoPays carries no flag: the known true stays.
+    const third = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: event({ usesSellerCargoAgreement: null }),
+    });
+    expect(third).toEqual({ kind: 'buffered_deduped' });
+
+    const last = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { storeId: store.id },
+    });
+    expect(readBufferJson(last.mappedOrder)).toEqual(readBufferJson(after.mappedOrder));
+    expect(readBufferJson(last.mappedOrder)['usesSellerCargoAgreement']).toBe(true);
+  });
+
+  // The refresh carries the buffered flag inside its one UPDATE, from the row as it stands
+  // at the write. This does not stage the race between the refresh's read and its write:
+  // the flag lands before the refresh starts, so a carry from the read would pass too. It
+  // pins that the carry reads the row, that the raw payload gets the same snapshot, and
+  // that the other snapshot fields come from the new event.
+  it('(m) a newer event without whoPays keeps the seller agreement flag the row holds at the write', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    await seedVariant(org.id, store.id, BARCODE, false); // cost-missing -> buffer
+    const today = new Date();
+    const older = new Date(today.getTime() - 60_000);
+
+    const first = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'flag-at-write',
+        orderDate: today,
+        lastModifiedDate: older,
+        usesSellerCargoAgreement: null,
+      }),
+    });
+    expect(first).toEqual({ kind: 'buffered' });
+    const before = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { organizationId: org.id, storeId: store.id },
+    });
+    expect(readBufferJson(before.mappedOrder)['usesSellerCargoAgreement']).toBeNull();
+
+    // The flag lands on the row the way `writeBufferedSellerAgreement` writes it.
+    await prisma.$executeRaw`
+      UPDATE live_performance_buffer
+      SET mapped_order = jsonb_set(mapped_order, '{usesSellerCargoAgreement}', 'true'::jsonb, true)
+      WHERE id = ${before.id}::uuid
+        AND organization_id = ${org.id}::uuid
+        AND store_id = ${store.id}::uuid`;
+
+    const second = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'flag-at-write',
+        orderDate: today,
+        lastModifiedDate: today,
+        status: 'SHIPPED',
+        usesSellerCargoAgreement: null,
+      }),
+    });
+    expect(second).toEqual({ kind: 'buffered_deduped', refreshed: true });
+
+    const after = await prisma.livePerformanceBuffer.findFirstOrThrow({
+      where: { organizationId: org.id, storeId: store.id },
+    });
+    const mapped = readBufferJson(after.mappedOrder);
+    expect(mapped['usesSellerCargoAgreement']).toBe(true);
+    expect(mapped['status']).toBe('SHIPPED');
+    expect(mapped['lastModifiedDate']).toBe(today.toISOString());
+    const raw = readBufferJson(after.rawPayload);
+    expect(raw['usesSellerCargoAgreement']).toBe(true);
+    expect(raw['status']).toBe('SHIPPED');
+    expect(raw['lastModifiedDate']).toBe(today.toISOString());
+    expect(after.status).toBe('PENDING');
   });
 
   it('excludes a past-day order that arrives without a timely cost', async () => {
@@ -1584,6 +1825,46 @@ describe('intakeOrder — shared intake routing (Slice 0)', () => {
     expect(second).toEqual({ kind: 'persisted', reason: 'calculable' });
     expect(await prisma.order.count({ where: { storeId: store.id } })).toBe(1);
     expect(await prisma.livePerformanceBuffer.count({ where: { storeId: store.id } })).toBe(0);
+  });
+
+  it('graduating a buffered seller agreement order keeps the flag when the persisting event carries no whoPays', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    await seedVariant(org.id, store.id, BARCODE, false); // cost-missing -> buffer
+    const today = new Date();
+    const older = new Date(today.getTime() - 60_000);
+
+    const first = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'graduate-flag',
+        orderDate: today,
+        lastModifiedDate: older,
+        usesSellerCargoAgreement: true,
+      }),
+    });
+    expect(first).toEqual({ kind: 'buffered' });
+
+    await attachCost(org.id, store.id, BARCODE);
+
+    // The re-delivery that graduates the buffer row omits whoPays (sparse payload).
+    const second = await intakeOrder({
+      storeId: store.id,
+      organizationId: org.id,
+      mapped: buildMapped({
+        platformOrderId: 'graduate-flag',
+        orderDate: today,
+        lastModifiedDate: today,
+        usesSellerCargoAgreement: null,
+      }),
+    });
+    expect(second).toEqual({ kind: 'persisted', reason: 'calculable' });
+    expect(await prisma.livePerformanceBuffer.count({ where: { storeId: store.id } })).toBe(0);
+    const order = await prisma.order.findFirstOrThrow({
+      where: { storeId: store.id, platformOrderId: 'graduate-flag' },
+    });
+    expect(order.usesSellerCargoAgreement).toBe(true);
   });
 
   it('does not decrement stock twice when a buffered order becomes calculable', async () => {

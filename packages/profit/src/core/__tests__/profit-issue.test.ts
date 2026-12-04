@@ -13,14 +13,6 @@ describe('PROFIT_ISSUE_CATALOG', () => {
       }
     }
   });
-  it('the seller-cargo-agreement estimate is a non-blocking warning with no settlement gap', () => {
-    // A seller-cargo-agreement order keeps its tariff-based (or zero) shipping line, so the
-    // issue stays a visible warning.
-    expect(PROFIT_ISSUE_CATALOG[ProfitIssueCode.SELLER_CARGO_AGREEMENT_ESTIMATE]).toEqual({
-      blocking: false,
-      settlementGap: false,
-    });
-  });
   it('a not-recognized carrier blocks the profit and leaves the shipping slot a gap', () => {
     // A Trendyol-contract order whose carrier is not recognized gets no shipping line at
     // all, so the order is not computable and the empty slot holds reconciliation back.
