@@ -1,3 +1,7 @@
+import {
+  WEBHOOK_REGISTER_PRODUCTION_STORES_ENV,
+  isWebhookRegistrationAllowed,
+} from '@pazarsync/marketplace';
 // `requireEnv` is shared with apps/sync-worker, so it lives in
 // `@pazarsync/utils` (single source of truth). Re-exported here so existing
 // `import { requireEnv } from '../lib/env'` callers in this app keep working.
@@ -80,5 +84,20 @@ export function validateRequiredEnv(): void {
   // NODE_ENV gets its own helper because we also validate the value, not
   // just presence — unknown modes (e.g. 'prod', 'PRODUCTION') would still
   // pass a non-empty presence check but flip the docs gate the wrong way.
-  readNodeEnv();
+  const nodeEnv = readNodeEnv();
+
+  // The production-store webhook gate is meant for dev/ngrok deployments. On a
+  // production deployment it silently drops real-time order delivery, so say
+  // so at boot.
+  if (
+    nodeEnv === 'production' &&
+    !isWebhookRegistrationAllowed({
+      environment: 'PRODUCTION',
+      registerProductionStores: process.env[WEBHOOK_REGISTER_PRODUCTION_STORES_ENV],
+    })
+  ) {
+    console.warn(
+      `[env] ${WEBHOOK_REGISTER_PRODUCTION_STORES_ENV}=false while NODE_ENV=production: this deployment registers no Trendyol webhook for PRODUCTION stores and the sync-worker removes the existing ones, so orders arrive only through the hourly poll. Unset it unless this is intentional.`,
+    );
+  }
 }

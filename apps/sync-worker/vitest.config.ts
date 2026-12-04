@@ -32,6 +32,11 @@ export default defineConfig({
     testTimeout: INTEGRATION_TEST_TIMEOUT_MS,
     globals: false,
     environment: 'node',
+    // A developer's .env sets WEBHOOK_REGISTER_PRODUCTION_STORES=false (a dev/ngrok
+    // deployment must not register webhooks for real PRODUCTION stores). The
+    // integration suite asserts the production default instead, and the tests
+    // that cover the gate stub it back to "false" per test with vi.stubEnv.
+    env: { WEBHOOK_REGISTER_PRODUCTION_STORES: 'true' },
     globalSetup: [workerDatabases.globalSetup],
     setupFiles: workerDatabases.setupFiles,
   },

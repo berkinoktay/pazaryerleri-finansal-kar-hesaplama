@@ -127,6 +127,7 @@ export { probeTrendyolCredentials } from './trendyol/client';
 export { trendyolFactory } from './trendyol/adapter';
 export {
   TRENDYOL_SUBSCRIBED_STATUSES,
+  TrendyolWebhookListShapeError,
   WebhookCallbackUrlError,
   getTrendyolWebhooks,
   registerTrendyolWebhook,
@@ -136,6 +137,7 @@ export {
   type RegisterTrendyolWebhookOpts,
   type TrendyolSubscribedStatus,
   type TrendyolWebhookEntry,
+  type TrendyolWebhookList,
   type UnregisterTrendyolWebhookOpts,
   type UpdateTrendyolWebhookOpts,
 } from './trendyol/webhooks';
@@ -151,6 +153,13 @@ export {
   type UnregisterStoreWebhookArgs,
   type WebhookReceiverCredentials,
 } from './trendyol/webhook-orchestration';
+export {
+  WEBHOOK_REGISTER_PRODUCTION_STORES_ENV,
+  WebhookRegistrationDisabledError,
+  assertWebhookRegistrationAllowed,
+  isWebhookRegistrationAllowed,
+  type WebhookRegistrationPolicyInput,
+} from './trendyol/webhook-registration-policy';
 export {
   planWebhookReconcile,
   type ReconcilePlan,

@@ -185,3 +185,47 @@ describe('validateRequiredEnv', () => {
     expect(() => validateRequiredEnv()).not.toThrow();
   });
 });
+
+// Separate block on purpose: the describe above swaps the whole process.env
+// object, which would make vi.unstubAllEnvs() restore into the wrong object.
+describe('validateRequiredEnv production-store webhook gate', () => {
+  const GATE_ENV = 'WEBHOOK_REGISTER_PRODUCTION_STORES';
+  const GATE_LOG_EVENT = 'worker.config.webhook-production-stores-disabled';
+
+  beforeEach(() => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://user:pass@127.0.0.1:54322/postgres');
+    vi.stubEnv('ENCRYPTION_KEY', 'deadbeef');
+    vi.stubEnv('TRENDYOL_PROD_BASE_URL', 'https://apigw.trendyol.com');
+    vi.stubEnv('TRENDYOL_SANDBOX_BASE_URL', 'https://stageapigw.trendyol.com');
+    vi.stubEnv('PUBLIC_API_BASE_URL', 'https://app.example.com');
+    // Keep a shell-exported backfill value from tripping the fail-closed guard.
+    vi.stubEnv('SYNC_HISTORICAL_BACKFILL_DAYS', undefined);
+    vi.stubEnv('ALLOW_HISTORICAL_BACKFILL', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('logs that PRODUCTION stores get no webhook when the flag is "false"', () => {
+    vi.stubEnv(GATE_ENV, 'false');
+    const info = vi.spyOn(syncLog, 'info').mockImplementation(() => {});
+
+    expect(() => validateRequiredEnv()).not.toThrow();
+
+    expect(info).toHaveBeenCalledWith(
+      GATE_LOG_EVENT,
+      expect.objectContaining({ hint: expect.stringContaining(`${GATE_ENV}=false`) }),
+    );
+  });
+
+  it('does not log the gate when the flag is unset', () => {
+    vi.stubEnv(GATE_ENV, undefined);
+    const info = vi.spyOn(syncLog, 'info').mockImplementation(() => {});
+
+    validateRequiredEnv();
+
+    expect(info).not.toHaveBeenCalledWith(GATE_LOG_EVENT, expect.anything());
+  });
+});

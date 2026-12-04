@@ -1,3 +1,4 @@
+import { WEBHOOK_REGISTER_PRODUCTION_STORES_ENV } from '@pazarsync/marketplace';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { requireEnv, validateRequiredEnv } from '@/lib/env';
@@ -78,5 +79,51 @@ describe('validateRequiredEnv', () => {
   it('throws and names PUBLIC_API_BASE_URL when it is missing', () => {
     vi.stubEnv('PUBLIC_API_BASE_URL', '');
     expect(() => validateRequiredEnv()).toThrow(/PUBLIC_API_BASE_URL/);
+  });
+
+  describe('production-store webhook gate warning', () => {
+    const GATE_WARNING =
+      '[env] WEBHOOK_REGISTER_PRODUCTION_STORES=false while NODE_ENV=production: this deployment registers no Trendyol webhook for PRODUCTION stores and the sync-worker removes the existing ones, so orders arrive only through the hourly poll. Unset it unless this is intentional.';
+
+    let warnSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('warns when production runs with the flag set to false', () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv(WEBHOOK_REGISTER_PRODUCTION_STORES_ENV, 'false');
+
+      validateRequiredEnv();
+
+      expect(warnSpy).toHaveBeenCalledWith(GATE_WARNING);
+    });
+
+    it('does not warn outside production even when the flag is false', () => {
+      vi.stubEnv('NODE_ENV', 'development');
+      vi.stubEnv(WEBHOOK_REGISTER_PRODUCTION_STORES_ENV, 'false');
+
+      validateRequiredEnv();
+
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining(WEBHOOK_REGISTER_PRODUCTION_STORES_ENV),
+      );
+    });
+
+    it('does not warn in production when the flag is unset', () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv(WEBHOOK_REGISTER_PRODUCTION_STORES_ENV, undefined);
+
+      validateRequiredEnv();
+
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining(WEBHOOK_REGISTER_PRODUCTION_STORES_ENV),
+      );
+    });
   });
 });

@@ -4,6 +4,7 @@ import {
   decryptStoreCredentials,
   getAdapter,
   StoreCredentialShapeError,
+  WEBHOOK_REGISTER_PRODUCTION_STORES_ENV,
   type TrendyolCredentials,
 } from '@pazarsync/marketplace';
 import {
@@ -18,6 +19,7 @@ import type { SyncType } from '@pazarsync/db';
 import { NotFoundError, ValidationError } from '../lib/errors';
 import type { ConnectStoreInput, Store } from '../validators/store.validator';
 import {
+  isWebhookRegistrationEnabled,
   registerStoreWebhook,
   rotateStoreWebhookSecret,
   unregisterStoreWebhook,
@@ -222,7 +224,18 @@ export async function connect(organizationId: string, input: ConnectStoreInput):
   // SANDBOX registers too: dev/ngrok HTTPS callback URLs pass
   // assertValidCallbackUrl, so there is no reason to skip stage stores (the old
   // PRODUCTION-only gate left sandbox test orders unable to ever arrive).
-  if (platform === 'TRENDYOL') {
+  //
+  // Deployment gate: WEBHOOK_REGISTER_PRODUCTION_STORES=false skips the
+  // register for PRODUCTION stores (a dev/ngrok deployment must not point a real
+  // seller's webhook at a tunnel). The store is still created with null webhook
+  // fields and the bootstrap syncs below still run; SANDBOX is never gated.
+  if (platform === 'TRENDYOL' && !isWebhookRegistrationEnabled(row.environment)) {
+    syncLog.info('store.webhook-registration-skipped', {
+      storeId: row.id,
+      environment: row.environment,
+      reason: `${WEBHOOK_REGISTER_PRODUCTION_STORES_ENV}=false`,
+    });
+  } else if (platform === 'TRENDYOL') {
     try {
       const { webhookId, encryptedSecret } = await registerStoreWebhook({
         storeId: row.id,
@@ -297,6 +310,9 @@ export async function disconnect(organizationId: string, storeId: string): Promi
  *
  * Caller: `POST /api/v1/organizations/:orgId/stores/:storeId/webhook/rotate-secret`
  * gated on OWNER/ADMIN.
+ *
+ * Refused with 422 WEBHOOK_REGISTRATION_DISABLED when this deployment does not
+ * register webhooks for the store's environment (WEBHOOK_REGISTER_PRODUCTION_STORES=false).
  */
 export async function rotateWebhookSecret(
   organizationId: string,
@@ -310,6 +326,9 @@ export async function rotateWebhookSecret(
     throw new ValidationError([
       { field: '(platform)', code: 'WEBHOOK_NOT_SUPPORTED_FOR_PLATFORM' },
     ]);
+  }
+  if (!isWebhookRegistrationEnabled(row.environment)) {
+    throw new ValidationError([{ field: '(environment)', code: 'WEBHOOK_REGISTRATION_DISABLED' }]);
   }
 
   let decrypted: TrendyolCredentials;

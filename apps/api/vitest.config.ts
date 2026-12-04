@@ -38,6 +38,11 @@ export default defineConfig({
     // policies through PostgREST/GoTrue, which only serve the dev "postgres" DB,
     // so they must NOT be remapped at the isolated test DB like everything else.
     exclude: [...configDefaults.exclude, 'tests/integration/rls/**'],
+    // A developer's .env sets WEBHOOK_REGISTER_PRODUCTION_STORES=false (a dev/ngrok
+    // deployment must not register webhooks for real PRODUCTION stores). The
+    // integration suite asserts the production default instead, and the tests
+    // that cover the gate stub it back to "false" per test with vi.stubEnv.
+    env: { WEBHOOK_REGISTER_PRODUCTION_STORES: 'true' },
     // Files run in parallel: every worker has its own database clone, so one
     // file's `truncateAll` can never touch another file's rows. Pool size from
     // the shared policy (@pazarsync/vitest-config); the globalSetup creates

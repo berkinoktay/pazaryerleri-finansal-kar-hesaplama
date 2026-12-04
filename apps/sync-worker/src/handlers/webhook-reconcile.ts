@@ -22,13 +22,26 @@
  * RETIRED base via `WEBHOOK_PRUNE_EXTRA_BASE_URLS`) — see its safety invariant.
  * A dev/ngrok reconciler can never delete a production deployment's webhooks,
  * even when they share the same Trendyol seller.
+ *
+ * PRODUCTION-STORE GATE: when `WEBHOOK_REGISTER_PRODUCTION_STORES` is "false"
+ * (see `isWebhookRegistrationAllowed`), PRODUCTION stores are kept out of the
+ * plan. The hooks this deployment created for them become unclaimed and are
+ * pruned like any orphan, nothing is registered or rotated for them, and their
+ * webhook fields are cleared once the remote hook is gone. This stops a dev
+ * deployment whose tunnel is down from making Trendyol email a real seller
+ * about failed deliveries every hour. SANDBOX stores are never affected; the
+ * hourly order poll keeps gated stores in sync.
  */
 
 import { prisma } from '@pazarsync/db';
 import type { Store } from '@pazarsync/db';
 import {
+  TrendyolWebhookListShapeError,
+  WEBHOOK_REGISTER_PRODUCTION_STORES_ENV,
+  buildWebhookCallbackUrl,
   decryptStoreCredentials,
   getTrendyolWebhooks,
+  isWebhookRegistrationAllowed,
   planWebhookReconcile,
   registerStoreWebhook,
   rotateStoreWebhookSecret,
@@ -36,6 +49,7 @@ import {
   type ReconcileStore,
   type RemoteWebhook,
   type TrendyolCredentials,
+  type TrendyolWebhookList,
 } from '@pazarsync/marketplace';
 import { syncLog } from '@pazarsync/sync-core';
 
@@ -66,6 +80,22 @@ let baseUrlSkipWarned = false;
 // Fire-once guard for the same reason: a non-https entry in the
 // WEBHOOK_PRUNE_EXTRA_BASE_URLS list is a config typo, not a per-tick event.
 let extraPruneBaseSkipWarned = false;
+
+// Fire-once guard, keyed by store id: a gated store whose tracked hook sits
+// under a foreign base is a lasting condition, not a per-tick event, so warning
+// every 5 minutes would drown the log.
+const gatedForeignBaseWarned = new Set<string>();
+
+// Fire-once guard, keyed by store id: a gated store whose release waits on a
+// complete list can wait for good when the list stays malformed, so warn once
+// instead of every 5 minutes. The id is removed once its fields are cleared.
+const gatedReleaseDeferredWarned = new Set<string>();
+
+// Fire-once guard, keyed by `${sellerId}::${environment}`: a malformed entry in
+// a seller's list (often another integrator's subscription) is a lasting
+// condition, so warning every 5 minutes would drown the log. The key is removed
+// once the list comes back complete, so a recurrence warns again.
+const listIncompleteWarned = new Set<string>();
 
 /**
  * Parse `WEBHOOK_PRUNE_EXTRA_BASE_URLS` — a comma-separated list of RETIRED
@@ -122,6 +152,8 @@ export async function processWebhookReconcile(): Promise<void> {
   baseUrlSkipWarned = false;
 
   const extraPruneBaseUrls = readExtraPruneBaseUrls(baseUrl);
+  // Raw flag, read once per tick so every seller group sees the same policy.
+  const registerProductionStores = process.env[WEBHOOK_REGISTER_PRODUCTION_STORES_ENV];
 
   const stores = await prisma.store.findMany({
     where: { platform: 'TRENDYOL', status: 'ACTIVE' },
@@ -143,7 +175,7 @@ export async function processWebhookReconcile(): Promise<void> {
     const first = sellerStores[0];
     if (first === undefined) continue;
     try {
-      await reconcileSeller(sellerStores, baseUrl, extraPruneBaseUrls);
+      await reconcileSeller(sellerStores, baseUrl, extraPruneBaseUrls, registerProductionStores);
     } catch (err) {
       // Isolate per-seller failures: a Trendyol error or an all-credentials-dead
       // seller must not block the others; retried next tick.
@@ -161,6 +193,7 @@ async function reconcileSeller(
   sellerStores: Store[],
   baseUrl: string,
   extraPruneBaseUrls: string[],
+  registerProductionStores: string | undefined,
 ): Promise<void> {
   // Deterministic order: never rely on findMany's ordering. A stable sort by id
   // makes the credential-fallback sequence and the register order reproducible.
@@ -175,7 +208,7 @@ async function reconcileSeller(
   // order until one succeeds. A single store's DEAD credential (corrupt blob or
   // revoked key) must never block the whole shared-seller group from healing
   // forever. The winning credential also drives the prune calls below.
-  let remoteHooks: RemoteWebhook[] | undefined;
+  let remoteList: TrendyolWebhookList | undefined;
   let sellerCredentials: TrendyolCredentials | undefined;
   let lastError: unknown;
   for (const store of stores) {
@@ -194,10 +227,16 @@ async function reconcileSeller(
       continue;
     }
     try {
-      remoteHooks = await getTrendyolWebhooks({ credentials, env });
+      remoteList = await getTrendyolWebhooks({ credentials, env });
       sellerCredentials = credentials;
       break;
     } catch (err) {
+      // A list body that is not a JSON array (or not JSON at all) says nothing
+      // about this store's credential: every other credential of the seller
+      // would get the same answer. Stop here so the per-seller catch logs it
+      // once instead of retrying (and mislabelling it as a credential failure)
+      // for every store.
+      if (err instanceof TrendyolWebhookListShapeError) throw err;
       lastError = err;
       syncLog.warn('webhook.reconcile-credential-failed', {
         syncType: 'webhook-reconcile',
@@ -209,7 +248,7 @@ async function reconcileSeller(
     }
   }
 
-  if (remoteHooks === undefined || sellerCredentials === undefined) {
+  if (remoteList === undefined || sellerCredentials === undefined) {
     // Every store's credential failed → nothing to reconcile this tick. Surface
     // the last error so the per-seller catch logs it and moves to other sellers.
     throw lastError instanceof Error
@@ -217,20 +256,56 @@ async function reconcileSeller(
       : new Error(`No usable credentials for seller ${sellerId}`);
   }
 
+  // Malformed entries were skipped from `hooks`. Planning, prune, register and
+  // update still run on the well-formed hooks, so a bad entry never stops the
+  // reconcile; only the gated-store release below needs a complete list.
+  const remoteHooks: RemoteWebhook[] = remoteList.hooks;
+  const malformedEntries = remoteList.malformedEntries;
+  const listComplete = malformedEntries === 0;
+  const listWarnKey = `${sellerId}::${env}`;
+  if (listComplete) {
+    listIncompleteWarned.delete(listWarnKey);
+  } else if (!listIncompleteWarned.has(listWarnKey)) {
+    listIncompleteWarned.add(listWarnKey);
+    syncLog.warn('webhook.reconcile-list-incomplete', {
+      syncType: 'webhook-reconcile',
+      sellerId,
+      environment: env,
+      malformedEntries,
+    });
+  }
+
   // Cap-approach observability: warn (once we near Trendyol's 15-hook cap) so
   // orphan build-up is visible before a register starts failing cap-exceeded.
-  if (remoteHooks.length >= WEBHOOK_SELLER_CAP_WARN_AT) {
+  // Skipped malformed entries are still subscriptions on Trendyol's side and
+  // occupy cap slots, so they count too.
+  const subscriptionCount = remoteHooks.length + malformedEntries;
+  if (subscriptionCount >= WEBHOOK_SELLER_CAP_WARN_AT) {
     syncLog.warn('webhook.seller-near-cap', {
       syncType: 'webhook-reconcile',
       sellerId,
       environment: env,
-      count: remoteHooks.length,
+      count: subscriptionCount,
       cap: TRENDYOL_WEBHOOK_CAP,
     });
   }
 
+  const eligibleStores: Store[] = [];
+  const gatedStores: Store[] = [];
+  for (const store of stores) {
+    const allowed = isWebhookRegistrationAllowed({
+      environment: store.environment,
+      registerProductionStores,
+    });
+    if (allowed) eligibleStores.push(store);
+    else gatedStores.push(store);
+  }
+
+  // Gated stores are deliberately NOT handed to the planner: their hooks under
+  // our base stay unclaimed, so the existing toPrune (orphan) path deletes them,
+  // and no register/update is ever planned for them.
   const plan = planWebhookReconcile({
-    stores: stores.map<ReconcileStore>((store) => ({
+    stores: eligibleStores.map<ReconcileStore>((store) => ({
       id: store.id,
       webhookId: store.webhookId,
       webhookSecret: store.webhookSecret,
@@ -248,8 +323,11 @@ async function reconcileSeller(
   // where the seller can sit at/near the cap. Registering first would let
   // Trendyol reject the POST (cap exceeded), throw, and skip the prune entirely,
   // a permanent deadlock. Pruning first frees the slots. planWebhookReconcile
-  // only ever puts unclaimed orphan / duplicate / PASSIVE hooks in toPrune
-  // (never an active store's live hook), so pruning before registering is safe.
+  // only ever puts unclaimed orphan / duplicate / PASSIVE hooks in toPrune: the
+  // live hook of a store handed to the planner is never pruned, while the hooks
+  // of stores the production-store gate keeps out of the plan are deliberately
+  // deleted. Either way, pruning before registering is safe.
+  const prunedWebhookIds = new Set<string>();
   for (const hook of plan.toPrune) {
     try {
       await unregisterStoreWebhook({
@@ -257,6 +335,7 @@ async function reconcileSeller(
         env,
         webhookId: hook.id,
       });
+      prunedWebhookIds.add(hook.id);
       syncLog.info('webhook.reconcile-pruned', { webhookId: hook.id, url: hook.url });
     } catch (err) {
       // Isolate per-hook prune failures: a ghost/double-delete 404 (or any other
@@ -274,6 +353,17 @@ async function reconcileSeller(
     }
   }
 
+  await releaseGatedStores({
+    gatedStores,
+    remoteHooks,
+    listComplete,
+    prunedWebhookIds,
+    attemptedPruneIds: new Set(plan.toPrune.map((hook) => hook.id)),
+    baseUrl,
+    sellerId,
+    env,
+  });
+
   for (const target of plan.toRegister) {
     const store = storeById.get(target.id);
     if (store === undefined) continue;
@@ -285,6 +375,7 @@ async function reconcileSeller(
         baseUrl,
         credentials: decryptStoreCredentials(store),
         env: store.environment,
+        registerProductionStores,
       });
     } catch (err) {
       // Isolate per-store register failures (dead credential decrypt, Trendyol
@@ -340,6 +431,7 @@ async function reconcileSeller(
         baseUrl,
         credentials: decryptStoreCredentials(store),
         env: store.environment,
+        registerProductionStores,
         webhookId,
       });
     } catch (err) {
@@ -374,6 +466,137 @@ async function reconcileSeller(
         environment: env,
         orphanRisk: true,
         hint: 'Trendyol subscription secret rotated but DB write failed; next tick re-rotates via toUpdate.',
+        errorMessage: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+}
+
+/**
+ * Clear the webhook fields of stores the production-store gate keeps out of the
+ * plan. Runs after the prune loop. The subscription a store may still hold is
+ * its tracked id or, when the id was never written back, the hook at its own
+ * callback URL. For each gated store:
+ * - that hook is still live on Trendyol (not deleted this tick) → the fields
+ *   stay, whatever its callback URL;
+ * - that hook was deleted this tick → the fields are cleared;
+ * - that hook is not in the list → the fields are cleared only when the list is
+ *   complete (`listComplete`): a skipped malformed entry may be the very hook.
+ *   Otherwise they stay and the store is warned about once.
+ * Clearing is compare-and-write: it matches the webhook id and secret read at
+ * the start of the tick, so a concurrent write is never overwritten.
+ * `attemptedPruneIds` holds every hook the prune loop tried to delete this tick
+ * (deleted or failed).
+ */
+async function releaseGatedStores(args: {
+  gatedStores: Store[];
+  remoteHooks: RemoteWebhook[];
+  listComplete: boolean;
+  prunedWebhookIds: Set<string>;
+  attemptedPruneIds: Set<string>;
+  baseUrl: string;
+  sellerId: string;
+  env: Store['environment'];
+}): Promise<void> {
+  const { remoteHooks, listComplete, prunedWebhookIds, attemptedPruneIds, baseUrl, sellerId, env } =
+    args;
+  for (const store of args.gatedStores) {
+    // Steady state: nothing tracked, nothing to write or log.
+    if (
+      store.webhookId === null &&
+      store.webhookSecret === null &&
+      store.webhookActiveAt === null
+    ) {
+      continue;
+    }
+
+    const ownCallbackUrl = buildWebhookCallbackUrl(baseUrl, store.id);
+    const trackedWebhookId = store.webhookId;
+    // The subscription this store may still hold: its tracked id or, when the id was never written back, the hook at its own callback URL.
+    const isThisStoresHook = (hook: RemoteWebhook): boolean =>
+      trackedWebhookId !== null ? hook.id === trackedWebhookId : hook.url === ownCallbackUrl;
+    const liveHook = remoteHooks.find(
+      (hook) => isThisStoresHook(hook) && !prunedWebhookIds.has(hook.id),
+    );
+    if (liveHook !== undefined) {
+      // The hook is still on Trendyol, so the fields stay (id, secret,
+      // activeAt). Two cases:
+      // (a) The prune loop tried to delete it this tick and failed (it sits
+      //     under our own callback URL or under a retired base listed in
+      //     WEBHOOK_PRUNE_EXTRA_BASE_URLS): the id and secret stay so a late
+      //     delivery still authenticates, and the next tick retries the delete.
+      // (b) It sits under a foreign base that is neither ours nor listed: the
+      //     safety invariant keeps the reconciler from touching it. The pointer
+      //     stays so deleting the store can still issue the DELETE; warn once.
+      if (
+        liveHook.url !== ownCallbackUrl &&
+        !attemptedPruneIds.has(liveHook.id) &&
+        !gatedForeignBaseWarned.has(store.id)
+      ) {
+        gatedForeignBaseWarned.add(store.id);
+        syncLog.warn('webhook.reconcile-gated-foreign-base', {
+          syncType: 'webhook-reconcile',
+          sellerId,
+          storeId: store.id,
+          environment: env,
+          webhookId: liveHook.id,
+          url: liveHook.url,
+          hint: 'This gated store still has a Trendyol subscription under a base URL other than PUBLIC_API_BASE_URL. The reconciler deletes it only when that base is listed in WEBHOOK_PRUNE_EXTRA_BASE_URLS; disconnecting the store also deletes it.',
+        });
+      }
+      continue;
+    }
+
+    const deletedThisTick = remoteHooks.some(
+      (hook) => isThisStoresHook(hook) && prunedWebhookIds.has(hook.id),
+    );
+    // Not seen alive. When malformed entries were skipped the list may hide the hook, so only a delete made this tick proves it is gone.
+    if (!listComplete && !deletedThisTick) {
+      // A list that stays malformed keeps these fields indefinitely: make that
+      // visible once per store.
+      if (!gatedReleaseDeferredWarned.has(store.id)) {
+        gatedReleaseDeferredWarned.add(store.id);
+        syncLog.warn('webhook.reconcile-gated-release-deferred', {
+          syncType: 'webhook-reconcile',
+          sellerId,
+          storeId: store.id,
+          environment: env,
+          webhookId: store.webhookId,
+          hint: "The Trendyol webhook list has malformed entries, so this store's webhook fields stay until a complete list shows its subscription is gone.",
+        });
+      }
+      continue;
+    }
+
+    try {
+      // Compare-and-write: clear only the values read at the start of this tick.
+      // A count of 0 means the store changed or was deleted since (for example
+      // the API wrote a new webhook meanwhile): leave it alone and log nothing,
+      // the next tick re-evaluates it. Unlike `update`, a vanished row is not a
+      // P2025 error here.
+      const cleared = await prisma.store.updateMany({
+        where: { id: store.id, webhookId: store.webhookId, webhookSecret: store.webhookSecret },
+        data: { webhookId: null, webhookSecret: null, webhookActiveAt: null },
+      });
+      if (cleared.count === 0) continue;
+      // A later foreign-base pointer or deferred release on this store is a new
+      // condition: warn again.
+      gatedForeignBaseWarned.delete(store.id);
+      gatedReleaseDeferredWarned.delete(store.id);
+      syncLog.info('webhook.reconcile-registration-disabled', {
+        syncType: 'webhook-reconcile',
+        sellerId,
+        storeId: store.id,
+        environment: env,
+        removedWebhookId: store.webhookId,
+      });
+    } catch (err) {
+      // Same per-store isolation as the register loop: retried next tick.
+      syncLog.error('webhook.reconcile-store-error', {
+        syncType: 'webhook-reconcile',
+        sellerId,
+        storeId: store.id,
+        environment: env,
         errorMessage: err instanceof Error ? err.message : String(err),
       });
     }

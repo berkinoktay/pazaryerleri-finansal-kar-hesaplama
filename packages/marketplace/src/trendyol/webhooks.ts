@@ -187,12 +187,34 @@ export interface ListTrendyolWebhooksOpts {
  * status: `status` ('ACTIVE' | 'PASSIVE') is load-bearing — Trendyol
  * auto-deactivates a hook to PASSIVE after sustained delivery failures, and a
  * PASSIVE hook silently stops delivering, so the reconciler must heal it rather
- * than treat it as live. Absent on malformed entries.
+ * than treat it as live. `status` is carried only when Trendyol reports it as a
+ * string; malformed entries are skipped and counted in
+ * `TrendyolWebhookList.malformedEntries`.
  */
 export interface TrendyolWebhookEntry {
   id: string;
   url: string;
   status?: string;
+}
+
+export interface TrendyolWebhookList {
+  /** Every well-formed subscription in the response. */
+  hooks: TrendyolWebhookEntry[];
+  /** Entries skipped because they are not objects or lack a string id or url. Non-zero means `hooks` may be missing subscriptions. */
+  malformedEntries: number;
+}
+
+/**
+ * Thrown when a 200 list response body is not valid JSON or its JSON is not an
+ * array: nothing in such a response can be trusted. A malformed entry inside an
+ * array does not throw (see `getTrendyolWebhooks`). Carries no response content:
+ * the message names only what was unexpected.
+ */
+export class TrendyolWebhookListShapeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TrendyolWebhookListShapeError';
+  }
 }
 
 /**
@@ -205,12 +227,19 @@ export interface TrendyolWebhookEntry {
  * Response is a BARE JSON ARRAY (NOT `{ content: [...] }` like the orders/products
  * endpoints) where each entry carries id/url/username/status/subscribedStatuses;
  * `lastModifiedDate` and `subscribedStatuses` may be null (webhook-listeleme.md).
- * We project to `{ id, url }` and defensively skip any entry missing either —
- * the reconciler matches on `url` and prunes by `id`, nothing else is needed.
+ * Each entry is projected to `{ id, url }` plus `status` when it is a string.
+ *
+ * A body that is not valid JSON, or whose JSON is not an array, throws
+ * `TrendyolWebhookListShapeError`. Inside an array, an entry that is not an
+ * object with a string `id` and a string `url` is skipped and counted in
+ * `malformedEntries`, so one bad subscription (often another integrator's on
+ * the same seller account) never blocks the rest. A non-zero count means
+ * `hooks` may be missing a subscription: a caller must not read "absent from
+ * `hooks`" as "gone from Trendyol" in that case.
  */
 export async function getTrendyolWebhooks(
   opts: ListTrendyolWebhooksOpts,
-): Promise<TrendyolWebhookEntry[]> {
+): Promise<TrendyolWebhookList> {
   const base = baseUrlFor(opts.env);
   const url = `${base}/integration/webhook/sellers/${opts.credentials.supplierId}/webhooks`;
 
@@ -232,19 +261,41 @@ export async function getTrendyolWebhooks(
 
   if (!res.ok) mapTrendyolResponseToDomainError(res, opts.env);
 
-  const parsed = (await res.json()) as unknown;
-  if (!Array.isArray(parsed)) return [];
-  return parsed.flatMap((entry): TrendyolWebhookEntry[] => {
-    if (typeof entry !== 'object' || entry === null) return [];
-    const record = entry as Record<string, unknown>;
-    const id = record['id'];
-    const entryUrl = record['url'];
-    if (typeof id !== 'string' || typeof entryUrl !== 'string') return [];
-    const projected: TrendyolWebhookEntry = { id, url: entryUrl };
-    const status = record['status'];
-    if (typeof status === 'string') projected.status = status;
-    return [projected];
-  });
+  let parsed: unknown;
+  try {
+    parsed = await res.json();
+  } catch (err) {
+    // A parse failure is a shape problem, not a transport one. The SyntaxError
+    // message quotes the start of the body, so neither it nor the error itself
+    // is carried over. Anything else (an abort during the body read) is rethrown.
+    if (err instanceof SyntaxError) {
+      throw new TrendyolWebhookListShapeError('Trendyol webhook list response is not valid JSON');
+    }
+    throw err;
+  }
+  if (!Array.isArray(parsed)) {
+    throw new TrendyolWebhookListShapeError('Trendyol webhook list response is not an array');
+  }
+  const entries: unknown[] = parsed;
+  const hooks: TrendyolWebhookEntry[] = [];
+  let malformedEntries = 0;
+  for (const entry of entries) {
+    if (
+      typeof entry === 'object' &&
+      entry !== null &&
+      'id' in entry &&
+      typeof entry.id === 'string' &&
+      'url' in entry &&
+      typeof entry.url === 'string'
+    ) {
+      const hook: TrendyolWebhookEntry = { id: entry.id, url: entry.url };
+      if ('status' in entry && typeof entry.status === 'string') hook.status = entry.status;
+      hooks.push(hook);
+    } else {
+      malformedEntries += 1;
+    }
+  }
+  return { hooks, malformedEntries };
 }
 
 /**

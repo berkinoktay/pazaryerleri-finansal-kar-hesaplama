@@ -243,7 +243,8 @@ const rotateWebhookSecretRoute = createRoute({
     'Generates a new credential pair, calls Trendyol PUT /webhooks/:id (or ' +
     'POST /webhooks if the store has no subscription yet), and stores the ' +
     'AES-256-GCM encrypted blob on Store.webhookSecret. The old credentials ' +
-    'are rejected immediately. OWNER/ADMIN only.',
+    'are rejected immediately. OWNER/ADMIN only.' +
+    ' Returns 422 WEBHOOK_REGISTRATION_DISABLED when this deployment does not register webhooks for the store environment (WEBHOOK_REGISTER_PRODUCTION_STORES=false).',
   security: [{ bearerAuth: [] }],
   request: { params: storeIdParams },
   responses: {
@@ -274,7 +275,8 @@ const rotateWebhookSecretRoute = createRoute({
     },
     422: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },
-      description: 'Platform not supported or credentials corrupted',
+      description:
+        'Platform not supported, credentials corrupted, or webhook registration disabled for this store environment',
     },
     429: Common429Response,
   },
