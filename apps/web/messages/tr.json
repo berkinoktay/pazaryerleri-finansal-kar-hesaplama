@@ -3574,6 +3574,7 @@
         },
         "vatNote": "KDV dahil fiyat %{rate} KDV ile hesaplanır.",
         "empty": "Henüz kendi kargo tarifeni girmedin. Excel şablonunu indir, fiyatları doldur ve yükle.",
+        "emptyCleared": "Kargo tarifen şu an boş. Excel şablonunu indir, fiyatları doldur ve yükle.",
         "loading": "Kargo tarifen yükleniyor...",
         "loadError": "Kargo tarifen alınamadı.",
         "actions": {
@@ -3585,6 +3586,8 @@
         "uploadDialog": {
           "title": "Kargo tarifeni yükle",
           "description": "Yüklediğin dosya mevcut tablonun yerine geçer. Fiyatı boş bırakılan desiler tabloya alınmaz.",
+          "dropPrompt": "Excel dosyasını sürükleyip bırak",
+          "fileWrongType": "Bu dosya türü desteklenmiyor; bir .xlsx dosyası seç.",
           "titleLabel": "Tarife adı (isteğe bağlı)",
           "titlePlaceholder": "Örneğin XYZ Lojistik",
           "submit": "Yükle",
@@ -3599,7 +3602,7 @@
         },
         "clearDialog": {
           "title": "Tabloyu temizlemek istiyor musun?",
-          "description": "Kâr hesabı kesinleşmiş siparişler etkilenmez. Bugünün satıcı anlaşmalı siparişleri ve tablo bekleyen siparişler, yeni tablo girilene kadar \"kâr hesaplanamadı\" olarak bekler.",
+          "description": "Önceki günlerde bu tablodan fiyatlanmış siparişler değişmez. Bugünün satıcı anlaşmalı siparişleri ve tablo bekleyen siparişler, yeni tablo girilene kadar \"kâr hesaplanamadı\" olarak bekler.",
           "confirm": "Temizle",
           "cancel": "Vazgeç"
         },

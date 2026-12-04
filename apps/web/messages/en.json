@@ -3513,6 +3513,7 @@
         },
         "vatNote": "Prices including VAT are calculated with {rate}% VAT.",
         "empty": "You haven't entered your own shipping tariff yet. Download the Excel template, fill in the prices and upload it.",
+        "emptyCleared": "Your shipping tariff is empty right now. Download the Excel template, fill in the prices and upload it.",
         "loading": "Loading your shipping tariff...",
         "loadError": "Couldn't load your shipping tariff.",
         "actions": {
@@ -3524,6 +3525,8 @@
         "uploadDialog": {
           "title": "Upload your shipping tariff",
           "description": "The file you upload replaces the current table. Desi rows left without a price are not added to the table.",
+          "dropPrompt": "Drag and drop the Excel file",
+          "fileWrongType": "This file type is not supported; choose an .xlsx file.",
           "titleLabel": "Tariff name (optional)",
           "titlePlaceholder": "For example, XYZ Logistics",
           "submit": "Upload",
@@ -3538,7 +3541,7 @@
         },
         "clearDialog": {
           "title": "Clear the table?",
-          "description": "Orders whose profit is already final are not affected. Today's seller-contracted orders and the orders waiting for a table stay as \"profit could not be calculated\" until a new table is entered.",
+          "description": "Orders of earlier days priced from this table do not change. Today's seller-agreement orders and orders waiting for the table stay \"profit could not be calculated\" until a new table is entered.",
           "confirm": "Clear",
           "cancel": "Cancel"
         },

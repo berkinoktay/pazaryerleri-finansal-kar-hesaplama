@@ -1,6 +1,6 @@
 import { NuqsTestHarness } from '../../../helpers/nuqs';
 import { createTranslator } from 'next-intl';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // `CurrentScopeProvider` (mounted through `TestScope`) imports the router and two server actions.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -217,6 +217,30 @@ function serveCostedRowPopover(): {
     }),
   );
   return { getCalls: () => getCalls, patchBodies, detachCalls: () => detachCalls };
+}
+
+// The product (identity) cell of `row`, found through the barcode it shows.
+function productCellOf(row: HTMLElement, barcode: string): HTMLElement {
+  const cell = within(row).getAllByText(barcode)[0]?.closest('td');
+  if (!(cell instanceof HTMLElement)) throw new Error(`no product cell for "${barcode}"`);
+  return cell;
+}
+
+// A viewport below the 768px breakpoint of useIsMobile.
+const PHONE_WIDTH = 375;
+
+function stubPhoneViewport(): void {
+  vi.stubGlobal('innerWidth', PHONE_WIDTH);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: true,
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }));
 }
 
 // The costed top seller's cost trigger, named by the product.
@@ -576,6 +600,114 @@ describe('LiveTodayProducts', () => {
     await user.click(await screen.findByRole('option', { name: /Paketleme/ }));
 
     await waitFor(() => expect(getCalls).toBe(2));
+  });
+
+  it('keeps the cost and desi actions in their columns only on a wide screen', async () => {
+    server.use(http.get(URL, () => HttpResponse.json(response)));
+    renderTable();
+
+    // v-mid: cost and desi missing.
+    const midRow = await findRow('8690000000002');
+    const productCell = productCellOf(midRow, '8690000000002');
+    expect(within(productCell).queryByRole('button', { name: tToday('addCostButton') })).toBeNull();
+    expect(within(productCell).queryByRole('button', { name: tToday('addDesiButton') })).toBeNull();
+    expect(within(midRow).getAllByRole('button', { name: tToday('addCostButton') })).toHaveLength(
+      1,
+    );
+    expect(within(midRow).getAllByRole('button', { name: tToday('addDesiButton') })).toHaveLength(
+      1,
+    );
+  });
+
+  describe('on a phone', () => {
+    beforeEach(() => stubPhoneViewport());
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('shows the missing cost and desi actions inside the product cell', async () => {
+      server.use(http.get(URL, () => HttpResponse.json(response)));
+      renderTable();
+
+      // v-mid: cost and desi missing, so both actions sit under the identity line.
+      const midRow = await findRow('8690000000002');
+      const productCell = productCellOf(midRow, '8690000000002');
+      expect(
+        await within(productCell).findByRole('button', { name: tToday('addCostButton') }),
+      ).toBeInTheDocument();
+      expect(
+        within(productCell).getByRole('button', { name: tToday('addDesiButton') }),
+      ).toBeInTheDocument();
+      // The columns keep their own actions.
+      expect(
+        within(cellUnder(midRow, tToday('columns.cost'))).getByRole('button', {
+          name: tToday('addCostButton'),
+        }),
+      ).toBeInTheDocument();
+
+      // v-low1: only the cost is missing (a digital product's desi is not).
+      const costOnlyRow = await findRow('8690000000003');
+      const costOnlyCell = productCellOf(costOnlyRow, '8690000000003');
+      expect(
+        within(costOnlyCell).getByRole('button', { name: tToday('addCostButton') }),
+      ).toBeInTheDocument();
+      expect(
+        within(costOnlyCell).queryByRole('button', { name: tToday('addDesiButton') }),
+      ).toBeNull();
+
+      // v-top: costed with a known desi. The cost control still shows inline (its amount as
+      // the edit trigger, so a first profile attached on a phone keeps its popover); no desi.
+      const topRow = await findRow('8690000000001');
+      const topCell = productCellOf(topRow, '8690000000001');
+      expect(within(topCell).queryByRole('button', { name: tToday('addCostButton') })).toBeNull();
+      expect(
+        within(topCell).getByRole('button', {
+          name: tToday('costEditAria', { product: 'En Çok Satan' }),
+        }),
+      ).toBeInTheDocument();
+      expect(within(topCell).queryByRole('button', { name: tToday('addDesiButton') })).toBeNull();
+    });
+
+    it('opens the cost popover from the inline cost action', async () => {
+      server.use(
+        http.get(URL, () => HttpResponse.json(response)),
+        http.get(`${API}/organizations/${ORG_ID}/variants/v-mid/cost-profiles`, () =>
+          HttpResponse.json({ data: [] }),
+        ),
+        http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, () =>
+          HttpResponse.json({
+            data: [PACKAGING_PROFILE],
+            meta: { nextCursor: null, hasMore: false },
+          }),
+        ),
+      );
+      const { user } = renderTable();
+
+      const midRow = await findRow('8690000000002');
+      const productCell = productCellOf(midRow, '8690000000002');
+      await user.click(
+        await within(productCell).findByRole('button', { name: tToday('addCostButton') }),
+      );
+
+      // The same popover the column action opens: the store profile to attach.
+      expect(
+        await screen.findByRole('option', { name: new RegExp(PACKAGING_PROFILE.name) }),
+      ).toBeInTheDocument();
+    });
+
+    it('shows a VIEWER the missing inputs as text in the product cell, with no button', async () => {
+      server.use(http.get(URL, () => HttpResponse.json(response)));
+      renderTable('VIEWER');
+
+      const midRow = await findRow('8690000000002');
+      const productCell = productCellOf(midRow, '8690000000002');
+      expect(
+        await within(productCell).findByText(tToday('costMissingReadOnly')),
+      ).toBeInTheDocument();
+      expect(within(productCell).getByText(tToday('desiMissingReadOnly'))).toBeInTheDocument();
+      const names = within(midRow)
+        .queryAllByRole('button')
+        .map((button) => button.getAttribute('aria-label'));
+      expect(names).toEqual(READ_ONLY_ROW_BUTTONS);
+    });
   });
 
   it('filters to cost-missing products when the "Maliyet bekleyen" tab is selected', async () => {

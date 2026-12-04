@@ -24,7 +24,11 @@ import { FilterTabs } from '@/components/patterns/filter-tabs';
 import { ImageCell } from '@/components/patterns/image-cell';
 import { Button } from '@/components/ui/button';
 import { CostCellPopover } from '@/features/costs/components/cost-cell-popover';
-import { DesiCellPopover } from '@/features/products/components/desi-cell-popover';
+import {
+  DesiCellPopover,
+  type DesiEditableVariant,
+} from '@/features/products/components/desi-cell-popover';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { formatTrDecimal } from '@/lib/parse-tr-decimal';
 import { useCan } from '@/providers/current-scope';
 
@@ -63,6 +67,182 @@ function MissingInputText({ label }: { label: string }): React.ReactElement {
   );
 }
 
+interface CostActionProps {
+  orgId: string;
+  storeId: string;
+  variantId: string;
+  /** The backend's current cost of a costed row; null when the cost is missing. */
+  currentCostTry: string | null;
+  /** Names the product in the edit trigger's accessible label. */
+  productLabel: string;
+  canWrite: boolean;
+  onChanged: () => void;
+}
+
+/**
+ * The cost control of a row with a variant. For a member who can write it always roots in the
+ * variant-level CostCellPopover: the trigger is the amount (ghost) when costed, else the
+ * outline "Maliyet Ekle" action. A member who cannot write sees the amount, or a muted
+ * "no cost" line, as plain text (UX only; the backend refuses the write).
+ *
+ * The cost column renders it for both a costed and a missing row, so a row that flips between
+ * the two after a write keeps the same CostCellPopover (its open popover or impact dialog)
+ * instead of remounting it. The mobile inline row of the product cell (MobileInlineInputs)
+ * renders it the same way, so both places show the same control.
+ */
+function CostAction({
+  orgId,
+  storeId,
+  variantId,
+  currentCostTry,
+  productLabel,
+  canWrite,
+  onChanged,
+}: CostActionProps): React.ReactElement {
+  const t = useTranslations('livePerformance.todayProducts');
+  if (!canWrite) {
+    return currentCostTry !== null ? (
+      <Currency value={currentCostTry} className="text-muted-foreground" />
+    ) : (
+      <MissingInputText label={t('costMissingReadOnly')} />
+    );
+  }
+  return (
+    <CostCellPopover orgId={orgId} storeId={storeId} variantId={variantId} onChanged={onChanged}>
+      {currentCostTry !== null ? (
+        // Ghost, not outline, on the white table surface. The negative inline margin cancels
+        // the padding, so the amount keeps the place and the width of the text it replaces.
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label={t('costEditAria', { product: productLabel })}
+          className="-mx-sm cursor-pointer text-sm font-normal pointer-coarse:h-11"
+        >
+          <Currency value={currentCostTry} />
+        </Button>
+      ) : (
+        <Button type="button" size="sm" variant="outline" className="gap-2xs shrink-0">
+          <Alert02Icon className="size-icon-sm text-warning" />
+          {t('addCostButton')}
+        </Button>
+      )}
+    </CostCellPopover>
+  );
+}
+
+interface MissingDesiActionProps {
+  orgId: string;
+  storeId: string;
+  variant: DesiEditableVariant;
+  canWrite: boolean;
+  onSaved: () => void;
+}
+
+/**
+ * The missing-desi action of a row with a variant: the outline "Desi Gir" action that opens the
+ * products feature's DesiCellPopover, or a muted "no desi" line for a member who cannot write.
+ * Shared by the desi column and the mobile inline row of the product cell.
+ */
+function MissingDesiAction({
+  orgId,
+  storeId,
+  variant,
+  canWrite,
+  onSaved,
+}: MissingDesiActionProps): React.ReactElement {
+  const t = useTranslations('livePerformance.todayProducts');
+  if (!canWrite) {
+    return <MissingInputText label={t('desiMissingReadOnly')} />;
+  }
+  return (
+    <DesiCellPopover orgId={orgId} storeId={storeId} variant={variant} onSaved={onSaved}>
+      <Button type="button" size="sm" variant="outline" className="gap-2xs shrink-0">
+        <Alert02Icon className="size-icon-sm text-warning" />
+        {t('addDesiButton')}
+      </Button>
+    </DesiCellPopover>
+  );
+}
+
+/** The desi fields DesiCellPopover edits, read from a row with a variant (column and inline row). */
+function toDesiVariant(product: TodayProductRow, variantId: string): DesiEditableVariant {
+  return {
+    id: variantId,
+    dimensionalWeight: product.dimensionalWeight,
+    syncedDimensionalWeight: product.syncedDimensionalWeight,
+    isDimensionalWeightOverridden: product.isDimensionalWeightOverridden,
+  };
+}
+
+interface MobileInlineInputsProps {
+  orgId: string;
+  storeId: string;
+  product: TodayProductRow;
+  canWrite: boolean;
+  onChanged: () => void;
+}
+
+/**
+ * Phone only: the cost and desi columns sit off screen behind the table's sideways scroll, so
+ * the product cell repeats them in a wrapping row under the identity line. The cost control
+ * shows for every row with a variant, costed or missing, so a first profile attached from it
+ * keeps its popover open (the same CostAction root as the column); the desi action shows only
+ * when the desi is missing. It reads the viewport itself, so a breakpoint change re-renders
+ * only this row and never rebuilds the table's cells. useIsMobile is false on the server and
+ * the first client render, so nothing renders before mount (no hydration mismatch).
+ */
+function MobileInlineInputs({
+  orgId,
+  storeId,
+  product,
+  canWrite,
+  onChanged,
+}: MobileInlineInputsProps): React.ReactElement | null {
+  const t = useTranslations('livePerformance.todayProducts');
+  const isMobile = useIsMobile();
+  const { variantId } = product;
+  if (!isMobile || variantId === null) return null;
+
+  const costed = product.costStatus === 'costed';
+  // A costed row without an amount shows a dash in the column; nothing to repeat here.
+  const showCost = !costed || product.currentCostTry !== null;
+  const showDesi = product.isDimensionalWeightMissing;
+  if (!showCost && !showDesi) return null;
+
+  return (
+    // gap-sm, not gap-xs: the costed amount trigger keeps CostAction's -mx-sm (it aligns the
+    // amount with the column text), so a smaller gap would let it overlap its neighbours.
+    <div className="gap-sm flex flex-wrap items-center">
+      {showCost ? (
+        <span className="gap-sm inline-flex items-center">
+          {costed ? (
+            <span className="text-muted-foreground text-xs">{t('columns.cost')}</span>
+          ) : null}
+          <CostAction
+            orgId={orgId}
+            storeId={storeId}
+            variantId={variantId}
+            currentCostTry={costed ? product.currentCostTry : null}
+            productLabel={product.productName ?? product.barcode}
+            canWrite={canWrite}
+            onChanged={onChanged}
+          />
+        </span>
+      ) : null}
+      {showDesi ? (
+        <MissingDesiAction
+          orgId={orgId}
+          storeId={storeId}
+          variant={toDesiVariant(product, variantId)}
+          canWrite={canWrite}
+          onSaved={onChanged}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * "Bugün Sipariş Alan Ürünler" — one row per product variant that sold today,
  * merged over orders ∪ buffer. A single DataTable: client-side sort (default
@@ -75,6 +255,10 @@ function MissingInputText({ label }: { label: string }): React.ReactElement {
  * detach), else an inline "Maliyet Ekle" action that opens the same popover.
  * The Desi column shows the effective desi, else an inline "Desi Gir" action
  * (the products feature's DesiCellPopover) when the backend flags it missing.
+ * On a phone the table scrolls sideways and those two columns sit off screen,
+ * so the product cell repeats them under the identity line (MobileInlineInputs:
+ * the cost control of every row with a variant, the desi action when missing).
+ * On a wider screen nothing extra renders.
  * Both write controls need DATA_WRITE: a member who cannot write sees the
  * amount, or a muted "no cost" / "no desi" line, as plain text and no button
  * (UX only; the backend refuses the write). No per-product profit. Realtime invalidation
@@ -214,6 +398,13 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
                     </span>
                   </CopyableValue>
                 </div>
+                <MobileInlineInputs
+                  orgId={orgId}
+                  storeId={storeId}
+                  product={product}
+                  canWrite={canWrite}
+                  onChanged={refreshLive}
+                />
               </div>
             </div>
           );
@@ -247,41 +438,31 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
         header: () => t('columns.cost'),
         enableSorting: false,
         meta: { label: t('columns.cost') },
-        // Both write branches root the cell in the same CostCellPopover, so a
-        // row that flips between costed and missing after a write keeps its
-        // open popover or impact dialog instead of remounting it.
+        // Both write branches render the same CostAction (rooted in one
+        // CostCellPopover), so a row that flips between costed and missing
+        // after a write keeps its open popover or impact dialog instead of
+        // remounting it.
         cell: ({ row }) => {
           const product = row.original;
           if (product.costStatus === 'costed') {
             if (product.currentCostTry === null) {
               return <span className="text-muted-foreground">—</span>;
             }
-            // Read only (no DATA_WRITE, or no variant to edit): the amount as text.
-            if (!canWrite || product.variantId === null) {
+            // No variant to edit: the amount as text (CostAction shows it as
+            // text too for a member without DATA_WRITE).
+            if (product.variantId === null) {
               return <Currency value={product.currentCostTry} className="text-muted-foreground" />;
             }
             return (
-              <CostCellPopover
+              <CostAction
                 orgId={orgId}
                 storeId={storeId}
                 variantId={product.variantId}
+                currentCostTry={product.currentCostTry}
+                productLabel={product.productName ?? product.barcode}
+                canWrite={canWrite}
                 onChanged={refreshLive}
-              >
-                {/* Ghost, not outline, on the white table surface. The negative
-                    inline margin cancels the padding, so the amount keeps the
-                    place and the width of the text it replaces. */}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t('costEditAria', {
-                    product: product.productName ?? product.barcode,
-                  })}
-                  className="-mx-sm cursor-pointer text-sm font-normal pointer-coarse:h-11"
-                >
-                  <Currency value={product.currentCostTry} />
-                </Button>
-              </CostCellPopover>
+              />
             );
           }
           // Çözülemeyen satıra maliyet bağlanamaz (variant yok) — attach CTA'sı
@@ -289,21 +470,16 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
           if (product.variantId === null) {
             return <span className="text-muted-foreground">—</span>;
           }
-          if (!canWrite) {
-            return <MissingInputText label={t('costMissingReadOnly')} />;
-          }
           return (
-            <CostCellPopover
+            <CostAction
               orgId={orgId}
               storeId={storeId}
               variantId={product.variantId}
+              currentCostTry={null}
+              productLabel={product.productName ?? product.barcode}
+              canWrite={canWrite}
               onChanged={refreshLive}
-            >
-              <Button type="button" size="sm" variant="outline" className="gap-2xs shrink-0">
-                <Alert02Icon className="size-icon-sm text-warning" />
-                {t('addCostButton')}
-              </Button>
-            </CostCellPopover>
+            />
           );
         },
       },
@@ -319,26 +495,14 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
             return <span className="text-muted-foreground">—</span>;
           }
           if (product.isDimensionalWeightMissing) {
-            if (!canWrite) {
-              return <MissingInputText label={t('desiMissingReadOnly')} />;
-            }
             return (
-              <DesiCellPopover
+              <MissingDesiAction
                 orgId={orgId}
                 storeId={storeId}
-                variant={{
-                  id: product.variantId,
-                  dimensionalWeight: product.dimensionalWeight,
-                  syncedDimensionalWeight: product.syncedDimensionalWeight,
-                  isDimensionalWeightOverridden: product.isDimensionalWeightOverridden,
-                }}
+                variant={toDesiVariant(product, product.variantId)}
+                canWrite={canWrite}
                 onSaved={refreshLive}
-              >
-                <Button type="button" size="sm" variant="outline" className="gap-2xs shrink-0">
-                  <Alert02Icon className="size-icon-sm text-warning" />
-                  {t('addDesiButton')}
-                </Button>
-              </DesiCellPopover>
+              />
             );
           }
           // A digital product without desi is not missing: no action, a neutral dash.

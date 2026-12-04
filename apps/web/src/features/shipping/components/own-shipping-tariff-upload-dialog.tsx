@@ -151,10 +151,12 @@ function UploadForm({
         value={file}
         accept=".xlsx"
         maxSize={WORKBOOK_UPLOAD_MAX_BYTES}
-        prompt={tUpload('prompt')}
+        // The prompt and the wrong-type error speak in the page's own (informal) register; the
+        // rest of the dropzone copy is shared with the campaign uploads.
+        prompt={t('uploadDialog.dropPrompt')}
         hint={tUpload('hint', { maxMb: WORKBOOK_UPLOAD_MAX_MB })}
         ctaLabel={tUpload('cta')}
-        errorWrongType={tUpload('fileErrors.wrongType')}
+        errorWrongType={t('uploadDialog.fileWrongType')}
         errorTooLarge={tUpload('fileErrors.tooLarge', { maxMb: WORKBOOK_UPLOAD_MAX_MB })}
         removeLabel={tUpload('removeFile')}
         error={fileIssueText === '' ? null : fileIssueText}

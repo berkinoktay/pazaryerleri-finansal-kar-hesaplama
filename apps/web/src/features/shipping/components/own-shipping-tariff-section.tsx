@@ -56,6 +56,11 @@ type OpenDialog = 'upload' | 'rename' | 'clear' | null;
  *
  * Every role may read and download the table (DATA_READ); the three writes (upload, rename,
  * clear) are shown only to a role with STORES_CONFIGURE. UX only: the API enforces both.
+ * Upload is enabled once the tariff has loaded; rename and clear only while the table has rows
+ * (not for a tariff never entered, nor for a cleared one).
+ *
+ * The empty state tells the two row-less cases apart: no version at all (never entered) or a
+ * version whose table was cleared.
  *
  * Display only: both prices come from the backend as decimal strings and are rendered with the
  * shared currency formatter; nothing is computed here.
@@ -76,9 +81,12 @@ export function OwnShippingTariffSection({
   // its actions follow the data, not the query status.
   const tariff = tariffQuery.data;
   const version = tariff?.version ?? null;
+  // Rename and clear act on the table on screen, so both need at least one row: a tariff never
+  // entered and a cleared one (a version with no rows) have nothing to rename or clear. This
+  // also covers the loading and failed-first-load cases (no tariff at all).
   const tableVisible = tariff !== undefined && tariff.rows.length > 0;
-  // Upload and rename prefill the current title, so they wait for the tariff itself: while it
-  // loads, and after a first load that failed (no data at all), there is no title to start from.
+  // Upload prefills the current title, so it waits for the tariff itself: while it loads, and
+  // after a first load that failed (no data at all), there is no title to start from.
   const tariffLoaded = tariff !== undefined;
 
   const handleDownload = (): void => {
@@ -142,7 +150,7 @@ export function OwnShippingTariffSection({
                 type="button"
                 variant="ghost"
                 leadingIcon={<Edit02Icon aria-hidden />}
-                disabled={!tariffLoaded}
+                disabled={!tableVisible}
                 onClick={() => setOpenDialog('rename')}
               >
                 {t('actions.rename')}
@@ -232,7 +240,14 @@ function OwnTariffBody({ isPending, tariff }: OwnTariffBodyProps): React.ReactEl
   }
 
   if (tariff.rows.length === 0) {
-    return <EmptyState icon={DOMAIN_ICONS.shippingSource} title={t('empty')} embedded />;
+    // No version at all: never entered. A version without rows: the table was cleared.
+    return (
+      <EmptyState
+        icon={DOMAIN_ICONS.shippingSource}
+        title={tariff.version === null ? t('empty') : t('emptyCleared')}
+        embedded
+      />
+    );
   }
 
   return (
