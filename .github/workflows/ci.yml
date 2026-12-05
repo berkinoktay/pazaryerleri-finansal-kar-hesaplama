@@ -419,6 +419,9 @@ jobs:
           # Production-store webhook registration stays ON (the production
           # default); the dev-guard tests stub 'false' per case.
           WEBHOOK_REGISTER_PRODUCTION_STORES: 'true'
+          # The webhook ingress probe stays ON (the default); the reconcile
+          # tests mock the probe response and stub 'false' per case.
+          WEBHOOK_INGRESS_PROBE: 'true'
           # PR-C2 webhook callback URL builder — integration tests mock fetch,
           # so the value never reaches Trendyol. Production sets the real HTTPS
           # tunnel/host. Empty would fail validateRequiredEnv at boot.

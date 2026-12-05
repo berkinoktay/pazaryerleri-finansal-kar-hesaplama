@@ -79,10 +79,16 @@ const WEBHOOK_EVENTS_CONSUMER_INTERVAL_MS = 5_000;
 // Trendyol webhook subscription healthy at the current PUBLIC_API_BASE_URL and
 // prunes orphans. Exception: with WEBHOOK_REGISTER_PRODUCTION_STORES=false no
 // webhook is kept for PRODUCTION stores, and the hooks this deployment created
-// for them are deleted. 5-min cadence (plus once on boot): webhooks are the primary
-// ingest path and the hourly cron delta sync is the safety net, so the
-// reconciler only heals drift (db reset, ngrok/base-URL change, failed connect)
-// and need not run hot. Idempotent — steady state is one GET per seller, no writes.
+// for them are deleted. Second exception: a new registration waits until a probe
+// of the worker's own public URL passes (sent at most once per tick, and only
+// when a tick would register or prune a store's tracked hook); while it fails
+// each store keeps its tracked hook, secret rotations still run and nothing is
+// deleted because of it (WEBHOOK_INGRESS_PROBE=false turns the probe off).
+// 5-min cadence (plus once on boot, which may leave a register to the next tick
+// when the API is not up yet): webhooks are the primary ingest path and the
+// hourly cron delta sync is the safety net, so the reconciler only heals drift
+// (db reset, ngrok/base-URL change, failed connect) and need not run hot.
+// Idempotent: steady state is one GET per seller, with no probe and no writes.
 const WEBHOOK_RECONCILE_INTERVAL_MS = 5 * 60_000;
 // Variant-resolution tick — links order lines that persisted without a variant
 // (spec 2026-06-11): local catalog first-match, then a targeted single-barcode
@@ -274,7 +280,8 @@ async function main(): Promise<void> {
   // Run once on boot so a freshly (re)started worker heals webhooks immediately
   // — e.g. right after a db reset that orphaned the old subscriptions — then on
   // the interval. Wrapped like buffer-promote so a Trendyol/DB hiccup never
-  // crashes the worker.
+  // crashes the worker. If the API is not up yet, this run's ingress probe fails
+  // and a register waits for the next tick.
   void processWebhookReconcile().catch((err: unknown) => {
     dbConnectivity.logBackgroundError('webhook.reconcile-boot-error', err, { workerId: WORKER_ID });
   });

@@ -1,7 +1,13 @@
 import { syncLog } from '@pazarsync/sync-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { readSyncEnv, readWorkerConcurrency, validateRequiredEnv } from '../../../src/lib/env';
+import {
+  WEBHOOK_INGRESS_PROBE_ENV,
+  isIngressProbeEnabled,
+  readSyncEnv,
+  readWorkerConcurrency,
+  validateRequiredEnv,
+} from '../../../src/lib/env';
 
 describe('readSyncEnv', () => {
   const original = process.env;
@@ -227,5 +233,84 @@ describe('validateRequiredEnv production-store webhook gate', () => {
     validateRequiredEnv();
 
     expect(info).not.toHaveBeenCalledWith(GATE_LOG_EVENT, expect.anything());
+  });
+});
+
+describe('isIngressProbeEnabled', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('reads the WEBHOOK_INGRESS_PROBE variable', () => {
+    expect(WEBHOOK_INGRESS_PROBE_ENV).toBe('WEBHOOK_INGRESS_PROBE');
+  });
+
+  it.each([undefined, '', 'true', 'TRUE', '0', 'no', 'off'])(
+    'keeps the probe on when the switch is %j',
+    (value) => {
+      vi.stubEnv(WEBHOOK_INGRESS_PROBE_ENV, value);
+      expect(isIngressProbeEnabled()).toBe(true);
+    },
+  );
+
+  it.each(['false', 'FALSE', ' False '])('turns the probe off when the switch is %j', (value) => {
+    vi.stubEnv(WEBHOOK_INGRESS_PROBE_ENV, value);
+    expect(isIngressProbeEnabled()).toBe(false);
+  });
+});
+
+// Separate block for the same reason as the production-store gate block above.
+describe('validateRequiredEnv webhook ingress probe switch', () => {
+  const PROBE_LOG_EVENT = 'worker.config.webhook-ingress-probe-disabled';
+
+  beforeEach(() => {
+    vi.stubEnv('DATABASE_URL', 'postgresql://user:pass@127.0.0.1:54322/postgres');
+    vi.stubEnv('ENCRYPTION_KEY', 'deadbeef');
+    vi.stubEnv('TRENDYOL_PROD_BASE_URL', 'https://apigw.trendyol.com');
+    vi.stubEnv('TRENDYOL_SANDBOX_BASE_URL', 'https://stageapigw.trendyol.com');
+    vi.stubEnv('PUBLIC_API_BASE_URL', 'https://app.example.com');
+    // Keep a shell-exported backfill value from tripping the fail-closed guard.
+    vi.stubEnv('SYNC_HISTORICAL_BACKFILL_DAYS', undefined);
+    vi.stubEnv('ALLOW_HISTORICAL_BACKFILL', undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('logs once that the probe is off when the switch is "false"', () => {
+    vi.stubEnv(WEBHOOK_INGRESS_PROBE_ENV, 'false');
+    const info = vi.spyOn(syncLog, 'info').mockImplementation(() => {});
+
+    expect(() => validateRequiredEnv()).not.toThrow();
+
+    const probeLogs = info.mock.calls.filter(([event]) => event === PROBE_LOG_EVENT);
+    expect(probeLogs).toEqual([
+      [
+        PROBE_LOG_EVENT,
+        {
+          hint: 'WEBHOOK_INGRESS_PROBE=false: the webhook reconciler skips its ingress probe and registers subscriptions even when the public URL is unreachable.',
+        },
+      ],
+    ]);
+  });
+
+  it('does not log when the switch is unset', () => {
+    vi.stubEnv(WEBHOOK_INGRESS_PROBE_ENV, undefined);
+    const info = vi.spyOn(syncLog, 'info').mockImplementation(() => {});
+
+    validateRequiredEnv();
+
+    expect(info).not.toHaveBeenCalledWith(PROBE_LOG_EVENT, expect.anything());
+  });
+
+  it('does not log when the switch is "true"', () => {
+    vi.stubEnv(WEBHOOK_INGRESS_PROBE_ENV, 'true');
+    const info = vi.spyOn(syncLog, 'info').mockImplementation(() => {});
+
+    validateRequiredEnv();
+
+    expect(info).not.toHaveBeenCalledWith(PROBE_LOG_EVENT, expect.anything());
   });
 });
