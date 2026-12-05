@@ -34,6 +34,16 @@ section "Versioning" for details.
 
 ### Changed
 
+- **The Trendyol order webhook receiver parses its body as JSON whatever the content type**
+  (`POST /v1/webhooks/orders/{storeId}`). The request body is now marked `required`. A delivery
+  with no `Content-Type` header, or with a content type that is not JSON (e.g. `text/plain`), is
+  parsed as JSON and processed like any other delivery; it used to fail with 500. A JSON-looking
+  content type that hono's JSON validator refuses (e.g. `application/json;` with a trailing
+  semicolon) used to be dropped with 200 and no `webhook_events` row, logged only as
+  `webhook.payload-invalid`; it is now processed too. A body that is not valid JSON is dropped with
+  200 and no row, whatever its content type (previously a 500 when the content type was missing or
+  not JSON). Not breaking; Trendyol sends `application/json`.
+
 - **Rotating a store's webhook secret can refuse a production store**
   (`POST /v1/organizations/{orgId}/stores/{storeId}/webhook/rotate-secret`). When the deployment
   sets `WEBHOOK_REGISTER_PRODUCTION_STORES=false` (local development against a real seller

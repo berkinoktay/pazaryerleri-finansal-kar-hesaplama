@@ -130,16 +130,59 @@ describe('probeIngress', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('fails with reason "network" (never throws) when fetch rejects', async () => {
+  it('fails with reason "network" and the error message (never throws) when fetch rejects', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('fetch failed'));
 
     await expect(probeIngress(BASE_URL, fetchImpl)).resolves.toStrictEqual({
       ok: false,
       reason: 'network',
+      errorMessage: 'fetch failed',
     });
   });
 
-  it('fails with reason "timeout" (never throws) when the request times out', async () => {
+  it.each(['ENOTFOUND', 'ECONNREFUSED', 'CERT_HAS_EXPIRED'])(
+    'appends the undici cause code %s to the network error message',
+    async (code) => {
+      const cause = Object.assign(new Error(`connect failed: ${code}`), { code });
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockRejectedValue(new TypeError('fetch failed', { cause }));
+
+      await expect(probeIngress(BASE_URL, fetchImpl)).resolves.toStrictEqual({
+        ok: false,
+        reason: 'network',
+        errorMessage: `fetch failed (${code})`,
+      });
+    },
+  );
+
+  it.each([
+    ['a cause with a non-string code', { code: 42 }],
+    ['a cause with no code', new Error('socket hang up')],
+    ['a string cause', 'ENOTFOUND'],
+  ])('keeps the bare network error message for %s', async (_label, cause) => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new TypeError('fetch failed', { cause }));
+
+    await expect(probeIngress(BASE_URL, fetchImpl)).resolves.toStrictEqual({
+      ok: false,
+      reason: 'network',
+      errorMessage: 'fetch failed',
+    });
+  });
+
+  it('fails with reason "network" and the stringified value when fetch rejects with a non-Error', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue('connection reset');
+
+    await expect(probeIngress(BASE_URL, fetchImpl)).resolves.toStrictEqual({
+      ok: false,
+      reason: 'network',
+      errorMessage: 'connection reset',
+    });
+  });
+
+  it('fails with reason "timeout" and the error message (never throws) when the request times out', async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockRejectedValue(
@@ -149,10 +192,11 @@ describe('probeIngress', () => {
     await expect(probeIngress(BASE_URL, fetchImpl)).resolves.toStrictEqual({
       ok: false,
       reason: 'timeout',
+      errorMessage: 'The operation was aborted due to timeout',
     });
   });
 
-  it('fails with reason "timeout" when the request is aborted', async () => {
+  it('fails with reason "timeout" and the error message when the request is aborted', async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockRejectedValue(new DOMException('This operation was aborted', 'AbortError'));
@@ -160,10 +204,11 @@ describe('probeIngress', () => {
     await expect(probeIngress(BASE_URL, fetchImpl)).resolves.toStrictEqual({
       ok: false,
       reason: 'timeout',
+      errorMessage: 'This operation was aborted',
     });
   });
 
-  it('fails with reason "timeout" when the timeout fires while the body is read', async () => {
+  it('fails with reason "timeout" and the error message when the timeout fires while the body is read', async () => {
     const stalledBody = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.error(
@@ -180,6 +225,27 @@ describe('probeIngress', () => {
     await expect(probeIngress(BASE_URL, fetchImpl)).resolves.toStrictEqual({
       ok: false,
       reason: 'timeout',
+      errorMessage: 'The operation was aborted due to timeout',
+    });
+  });
+
+  it('fails with reason "network" and the cause code when the connection drops while the body is read', async () => {
+    // undici's error when the socket closes mid-body.
+    const droppedBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new TypeError('terminated', { cause: { code: 'UND_ERR_SOCKET' } }));
+      },
+    });
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(droppedBody, { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      );
+
+    await expect(probeIngress(BASE_URL, fetchImpl)).resolves.toStrictEqual({
+      ok: false,
+      reason: 'network',
+      errorMessage: 'terminated (UND_ERR_SOCKET)',
     });
   });
 });

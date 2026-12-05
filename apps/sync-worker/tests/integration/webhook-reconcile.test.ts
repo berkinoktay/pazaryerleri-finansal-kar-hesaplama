@@ -76,8 +76,9 @@ interface SellerMock {
 /**
  * How the worker's own ingress probe (GET `${PUBLIC_API_BASE_URL}/v1/health`)
  * is answered: 'ok' gives 200 `{ status: 'ok' }`, 'not-found' gives 404,
- * 'reject' fails with a network error. Mutable, so a test can flip it between
- * ticks.
+ * 'reject' fails with a network error shaped like undici's on a refused
+ * connection (`TypeError('fetch failed')` whose `cause.code` is 'ECONNREFUSED').
+ * Mutable, so a test can flip it between ticks.
  */
 interface IngressMock {
   probe: 'ok' | 'not-found' | 'reject';
@@ -122,7 +123,11 @@ function installTrendyolWebhookMock(
         case 'not-found':
           return Promise.resolve(new Response('tunnel not found', { status: 404 }));
         case 'reject':
-          return Promise.reject(new TypeError('fetch failed'));
+          return Promise.reject(
+            new TypeError('fetch failed', {
+              cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+            }),
+          );
         default: {
           const _exhaustive: never = ingress.probe;
           throw new Error(`Unhandled probe mode: ${String(_exhaustive)}`);
@@ -1651,6 +1656,69 @@ describe('processWebhookReconcile', () => {
       expect(row.webhookSecret).not.toBeNull();
     });
 
+    it('keeps a tracked ACTIVE hook under a listed retired base while the probe fails, then deletes it and registers a fresh one once the probe passes', async () => {
+      const base = 'https://ingress-retired-base.example';
+      const retiredBase = 'https://ingress-retired-base-old.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      vi.stubEnv('WEBHOOK_PRUNE_EXTRA_BASE_URLS', retiredBase);
+      const org = await createOrganization();
+      const seededSecret = liveSecret();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        webhookId: 'wh-retired',
+        webhookSecret: seededSecret,
+        webhookActiveAt: seededActiveAt,
+      });
+      const ingress: IngressMock = { probe: 'not-found' };
+      // The store's only hook is ACTIVE but sits under the retired base, so the
+      // planner puts it in the prune list (retired-base orphan) and registers the
+      // store afresh under the active base.
+      const { calls, probes } = installTrendyolWebhookMock(
+        [
+          {
+            supplierId: SUPPLIER_ID,
+            remote: [{ id: 'wh-retired', url: hookUrl(retiredBase, store.id), status: 'ACTIVE' }],
+          },
+        ],
+        ingress,
+      );
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      // Tick 1, probe failing: the tracked hook stays and the register waits.
+      await processWebhookReconcile();
+      expect(probes).toHaveLength(1);
+      expect(calls.every((c) => c.method === 'GET')).toBe(true);
+      const keptRow = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(keptRow.webhookId).toBe('wh-retired');
+      expect(keptRow.webhookSecret).toBe(seededSecret);
+      expect(keptRow.webhookActiveAt?.getTime()).toBe(seededActiveAt.getTime());
+      expect(contextsOf(infoSpy, 'webhook.reconcile-withheld')).toEqual([
+        {
+          syncType: 'webhook-reconcile',
+          sellerId: SUPPLIER_ID,
+          environment: 'PRODUCTION',
+          withheldRegisters: 1,
+          keptTrackedHooks: 1,
+        },
+      ]);
+
+      // Tick 2, probe passing: the retired-base hook is deleted first, then a
+      // fresh hook is registered under the active base in the same tick.
+      ingress.probe = 'ok';
+      const tick2Start = calls.length;
+      await processWebhookReconcile();
+      const tick2 = calls.slice(tick2Start);
+      const deleteIdx = tick2.findIndex(
+        (c) => c.method === 'DELETE' && c.url.endsWith('/webhooks/wh-retired'),
+      );
+      const postIdx = tick2.findIndex((c) => c.method === 'POST');
+      expect(deleteIdx).toBeGreaterThanOrEqual(0);
+      expect(postIdx).toBeGreaterThan(deleteIdx);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBe('new-wh-1');
+      expect(row.webhookSecret).not.toBeNull();
+      expect(row.webhookSecret).not.toBe(seededSecret);
+    });
+
     it('never defers a rotation: on a failed probe the secretless live hook is still re-credentialed while the register waits', async () => {
       const base = 'https://ingress-rotate-anyway.example';
       vi.stubEnv('PUBLIC_API_BASE_URL', base);
@@ -1831,6 +1899,7 @@ describe('processWebhookReconcile', () => {
           baseUrl: base,
           consecutiveFailures: 2,
           reason: 'network',
+          errorMessage: 'fetch failed (ECONNREFUSED)',
           hint: UNREACHABLE_HINT,
         },
       ]);
@@ -1847,6 +1916,124 @@ describe('processWebhookReconcile', () => {
       expect(
         contextsOf(warnSpy, 'webhook.ingress-unreachable').map((ctx) => ctx?.consecutiveFailures),
       ).toEqual([2, 4]);
+    });
+
+    it('restarts the failure count at 1 and warns nothing when the previous failed probe is more than an hour old', async () => {
+      const base = 'https://ingress-stale-count.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const org = await createOrganization();
+      // Needs a register on every tick, so every tick sends the probe.
+      await seedTrendyolStore(org.id, SUPPLIER_ID, { webhookId: null, webhookSecret: null });
+      const { probes } = installTrendyolWebhookMock([{ supplierId: SUPPLIER_ID, remote: [] }], {
+        probe: 'not-found',
+      });
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+      // Date only, no faked timers (see the hourly re-warn test above).
+      const firstFailureAt = Date.now();
+      vi.setSystemTime(firstFailureAt);
+
+      // Tick 1: the first failure.
+      await processWebhookReconcile();
+      // Tick 2, 61 minutes later with no probe in between (the probe is lazy):
+      // the earlier failure is stale, so this one opens a new episode.
+      vi.setSystemTime(firstFailureAt + 61 * MINUTE_MS);
+      await processWebhookReconcile();
+
+      expect(probes).toHaveLength(2);
+      expect(
+        contextsOf(infoSpy, 'webhook.ingress-probe-failed').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([1, 1]);
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toEqual([]);
+
+      // Tick 3, one minute later: the next failure of the new episode is
+      // consecutive and reaches the warning as usual.
+      vi.setSystemTime(firstFailureAt + 62 * MINUTE_MS);
+      await processWebhookReconcile();
+      expect(
+        contextsOf(infoSpy, 'webhook.ingress-probe-failed').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([1, 1, 2]);
+      expect(
+        contextsOf(warnSpy, 'webhook.ingress-unreachable').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([2]);
+    });
+
+    it('still logs the recovery of a warned episode when a stale failure opened a new episode before the pass', async () => {
+      const base = 'https://ingress-stale-recovery.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const org = await createOrganization();
+      // Needs a register on every tick, so every tick sends the probe.
+      await seedTrendyolStore(org.id, SUPPLIER_ID, { webhookId: null, webhookSecret: null });
+      const ingress: IngressMock = { probe: 'reject' };
+      const { probes } = installTrendyolWebhookMock(
+        [{ supplierId: SUPPLIER_ID, remote: [] }],
+        ingress,
+      );
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+      // Date only, no faked timers (see the hourly re-warn test above).
+      const firstFailureAt = Date.now();
+      vi.setSystemTime(firstFailureAt);
+
+      // Ticks 1 and 2: the second consecutive failure warns.
+      await processWebhookReconcile();
+      await processWebhookReconcile();
+      // Tick 3, 61 minutes later: still failing, but the previous failure is
+      // stale, so the count restarts at 1 and nothing new is warned.
+      vi.setSystemTime(firstFailureAt + 61 * MINUTE_MS);
+      await processWebhookReconcile();
+      // Tick 4: the probe passes. The earlier warning was never followed by a
+      // recovery, so this pass logs it.
+      ingress.probe = 'ok';
+      vi.setSystemTime(firstFailureAt + 62 * MINUTE_MS);
+      await processWebhookReconcile();
+
+      expect(probes).toHaveLength(4);
+      expect(
+        contextsOf(infoSpy, 'webhook.ingress-probe-failed').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([1, 2, 1]);
+      expect(
+        contextsOf(warnSpy, 'webhook.ingress-unreachable').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([2]);
+      expect(contextsOf(infoSpy, 'webhook.ingress-recovered')).toEqual([
+        { syncType: 'webhook-reconcile', baseUrl: base },
+      ]);
+    });
+
+    it('warns again when a new episode opened by a stale failure reaches the threshold, the earlier warning being over an hour old', async () => {
+      const base = 'https://ingress-stale-rewarn.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const org = await createOrganization();
+      // Needs a register on every tick, so every tick sends the probe.
+      await seedTrendyolStore(org.id, SUPPLIER_ID, { webhookId: null, webhookSecret: null });
+      const { probes } = installTrendyolWebhookMock([{ supplierId: SUPPLIER_ID, remote: [] }], {
+        probe: 'reject',
+      });
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+      // Date only, no faked timers (see the hourly re-warn test above).
+      const firstFailureAt = Date.now();
+      vi.setSystemTime(firstFailureAt);
+
+      // Ticks 1 and 2: the second consecutive failure warns.
+      await processWebhookReconcile();
+      await processWebhookReconcile();
+      // Tick 3, 61 minutes later: the previous failure is stale, so the count
+      // restarts at 1 and nothing is warned.
+      vi.setSystemTime(firstFailureAt + 61 * MINUTE_MS);
+      await processWebhookReconcile();
+      // Tick 4, one minute later: the new episode reaches the threshold. The
+      // earlier warning is 62 minutes old, so it does not hold this one back.
+      vi.setSystemTime(firstFailureAt + 62 * MINUTE_MS);
+      await processWebhookReconcile();
+
+      expect(probes).toHaveLength(4);
+      expect(
+        contextsOf(infoSpy, 'webhook.ingress-probe-failed').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([1, 2, 1, 2]);
+      expect(
+        contextsOf(warnSpy, 'webhook.ingress-unreachable').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([2, 2]);
     });
 
     it('logs no recovery when the probe passes after fewer failures than the warning needs', async () => {
@@ -2081,10 +2268,23 @@ describe('processWebhookReconcile', () => {
       expect(calls.every((c) => c.method === 'GET')).toBe(true);
       expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toHaveLength(1);
       expect(contextsOf(infoSpy, 'webhook.reconcile-withheld')).toHaveLength(2);
-      // A failed fetch is a network failure, with no HTTP status.
+      // A failed fetch is a network failure, with no HTTP status; the log carries
+      // the error message and its cause code.
       expect(contextsOf(infoSpy, 'webhook.ingress-probe-failed')).toEqual([
-        { syncType: 'webhook-reconcile', baseUrl: base, consecutiveFailures: 1, reason: 'network' },
-        { syncType: 'webhook-reconcile', baseUrl: base, consecutiveFailures: 2, reason: 'network' },
+        {
+          syncType: 'webhook-reconcile',
+          baseUrl: base,
+          consecutiveFailures: 1,
+          reason: 'network',
+          errorMessage: 'fetch failed (ECONNREFUSED)',
+        },
+        {
+          syncType: 'webhook-reconcile',
+          baseUrl: base,
+          consecutiveFailures: 2,
+          reason: 'network',
+          errorMessage: 'fetch failed (ECONNREFUSED)',
+        },
       ]);
       expect(contextsOf(infoSpy, 'webhook.ingress-recovered')).toEqual([]);
 

@@ -486,7 +486,10 @@ model Store {
   //   PUT/DELETE call'larında kullanılır. Register fail'de null kalır.
   // webhookSecret: AES-256-GCM ciphertext (base64) of JSON.stringify({username, password}).
   //   Random generated at register; decrypt only inside verify middleware.
-  // webhookActiveAt: son register/rotate timestamp. UI badge "webhook bağlı" göstergesi.
+  // webhookActiveAt: time of the last register / rotate. When a register fails or is
+  //   skipped, the fields stay null; on a later tick, when the registration policy allows
+  //   it, the sync-worker webhook reconciler registers the hook, or adopts the one Trendyol
+  //   already created (a 200 with no id still creates it) and rotates it with a PUT.
   // Üçü de nullable: mevcut store'lar geriye dönük register zorunda değil; failed
   // register transient olabilir; non-TRENDYOL platformlarda da null kalır.
   webhookId                String?              @map("webhook_id")
