@@ -7,9 +7,10 @@
  * active) — fully automatically, surviving db resets, sandbox testing, failed
  * connects, and base-URL/ngrok changes. Invisible to end users.
  *
- * Idempotent: in steady state each tick is one GET per distinct seller with no
- * writes. Per-seller failures are isolated and logged so one bad seller never
- * blocks the others, and the tick wrapper keeps the worker from ever crashing.
+ * Idempotent: in steady state each tick is one GET per distinct seller, with no
+ * ingress probe and no writes. Per-seller failures are isolated and logged
+ * so one bad seller never blocks the others, and the tick wrapper keeps the
+ * worker from ever crashing.
  *
  * Trendyol webhooks are per-seller-per-environment (one subscription set per
  * `externalAccountId` == supplierId, keyed additionally by PROD vs SANDBOX so a
@@ -31,6 +32,35 @@
  * deployment whose tunnel is down from making Trendyol email a real seller
  * about failed deliveries every hour. SANDBOX stores are never affected; the
  * hourly order poll keeps gated stores in sync.
+ *
+ * INGRESS GATE: the worker probes its own public URL (`probeIngress`, GET
+ * `${PUBLIC_API_BASE_URL}/v1/health`) only when the probe can change what a
+ * tick does: at most once per tick, and only for a seller whose plan registers
+ * a hook or would prune the hook an eligible store tracks. A steady-state tick
+ * sends no probe. While the probe fails:
+ * - registers wait, so no new hook points Trendyol at a dead tunnel or ingress
+ *   (each failed delivery makes Trendyol e-mail the seller);
+ * - updates (secret rotations) still run: the planner only rotates the live
+ *   hook at the store's own callback URL and the PUT rewrites that same URL, so
+ *   it never points Trendyol anywhere new, while deferring it would leave a hook
+ *   our DB cannot authenticate, and on a false negative probe that hook would
+ *   drift through 401s to PASSIVE and a seller e-mail instead of healing;
+ * - the hook a store tracks (`hook.id === store.webhookId`) is kept even when
+ *   PASSIVE, so the store's pointer names a hook that exists for the whole
+ *   outage: rotating the secret by hand can PUT to it and deleting the store
+ *   can DELETE it. Once the probe passes, the planner prunes it again and the
+ *   same tick registers a fresh one.
+ * Nothing is deleted because of the probe: orphan, duplicate and untracked
+ * PASSIVE hooks are pruned whatever it says, and so are the hooks of stores the
+ * production-store gate keeps out of the plan (their release runs unchanged).
+ * A PASSIVE hook is replaced by a prune plus a fresh register, which passes
+ * through this gate and mints new credentials, rather than revived in place
+ * with Trendyol's PUT .../activate. The gate covers this reconciler only:
+ * connecting a store and rotating its webhook secret by hand in the API are
+ * user-initiated and do not pass through it. `WEBHOOK_INGRESS_PROBE` set to
+ * "false" (`isIngressProbeEnabled`) skips the probe and treats the ingress as
+ * reachable, for networks where the worker cannot reach its own public URL even
+ * though Trendyol can.
  */
 
 import { prisma } from '@pazarsync/db';
@@ -53,6 +83,9 @@ import {
 } from '@pazarsync/marketplace';
 import { syncLog } from '@pazarsync/sync-core';
 
+import { isIngressProbeEnabled } from '../lib/env';
+import { probeIngress, type IngressProbeResult } from '../lib/ingress-probe';
+
 /** Trendyol caps a seller at this many webhook subscriptions (PASSIVE ones included). */
 const TRENDYOL_WEBHOOK_CAP = 15;
 /**
@@ -61,6 +94,19 @@ const TRENDYOL_WEBHOOK_CAP = 15;
  * accumulation is visible before a register starts failing with cap-exceeded.
  */
 const WEBHOOK_SELLER_CAP_WARN_AT = 13;
+
+/**
+ * Consecutive failed ingress probes at which the "unreachable" warning first
+ * fires. Logging only: a single failed probe already holds back that tick's
+ * registers.
+ */
+const INGRESS_UNREACHABLE_WARN_AFTER_FAILURES = 2;
+/**
+ * While the probe keeps failing, the "unreachable" warning repeats at most this
+ * often per base URL, so a long outage stays visible without a warning every
+ * tick.
+ */
+const INGRESS_UNREACHABLE_REWARN_INTERVAL_MS = 60 * 60_000;
 
 /**
  * Our public base URL, normalized. `null` when unset or non-HTTPS — Trendyol
@@ -96,6 +142,91 @@ const gatedReleaseDeferredWarned = new Set<string>();
 // condition, so warning every 5 minutes would drown the log. The key is removed
 // once the list comes back complete, so a recurrence warns again.
 const listIncompleteWarned = new Set<string>();
+
+// Consecutive failed ingress probes, and when the "unreachable" warning last
+// fired (Date.now() ms), both keyed by base URL. Kept for the life of the
+// process; a passing probe, or a tick with the probe switched off, clears both.
+const ingressProbeFailures = new Map<string, number>();
+const ingressUnreachableWarnedAt = new Map<string, number>();
+
+/** Log fields of a failed probe: why it failed, and the HTTP status when there is one. */
+function probeFailureFields(
+  probe: Extract<IngressProbeResult, { ok: false }>,
+): Record<string, string | number> {
+  return probe.httpStatus === undefined
+    ? { reason: probe.reason }
+    : { reason: probe.reason, httpStatus: probe.httpStatus };
+}
+
+/**
+ * Probe our own ingress once and report whether it answered. Every failed probe
+ * is logged with its running count. Reaching
+ * `INGRESS_UNREACHABLE_WARN_AFTER_FAILURES` warns, and while the probe keeps
+ * failing the warning repeats at most once per
+ * `INGRESS_UNREACHABLE_REWARN_INTERVAL_MS`. The first passing probe after a
+ * warning logs the recovery; a pass after fewer failures logs nothing.
+ */
+async function probeAndRecord(baseUrl: string): Promise<boolean> {
+  const probe = await probeIngress(baseUrl);
+  if (probe.ok) {
+    ingressProbeFailures.delete(baseUrl);
+    if (ingressUnreachableWarnedAt.delete(baseUrl)) {
+      syncLog.info('webhook.ingress-recovered', { syncType: 'webhook-reconcile', baseUrl });
+    }
+    return true;
+  }
+
+  const consecutiveFailures = (ingressProbeFailures.get(baseUrl) ?? 0) + 1;
+  ingressProbeFailures.set(baseUrl, consecutiveFailures);
+  syncLog.info('webhook.ingress-probe-failed', {
+    syncType: 'webhook-reconcile',
+    baseUrl,
+    consecutiveFailures,
+    ...probeFailureFields(probe),
+  });
+
+  if (consecutiveFailures < INGRESS_UNREACHABLE_WARN_AFTER_FAILURES) return false;
+  const now = Date.now();
+  const lastWarnedAt = ingressUnreachableWarnedAt.get(baseUrl);
+  if (lastWarnedAt !== undefined && now - lastWarnedAt < INGRESS_UNREACHABLE_REWARN_INTERVAL_MS) {
+    return false;
+  }
+  ingressUnreachableWarnedAt.set(baseUrl, now);
+  syncLog.warn('webhook.ingress-unreachable', {
+    syncType: 'webhook-reconcile',
+    baseUrl,
+    consecutiveFailures,
+    ...probeFailureFields(probe),
+    hint: 'The worker cannot reach its own PUBLIC_API_BASE_URL (tunnel or ingress down). New webhook registrations are on hold and each store keeps its current subscription; nothing is deleted because of the probe. Set WEBHOOK_INGRESS_PROBE=false only if Trendyol can reach that URL while the worker cannot.',
+  });
+  return false;
+}
+
+/** Answers "is our ingress reachable?" for one tick; see `createTickIngressCheck`. */
+type IngressCheck = () => Promise<boolean>;
+
+/**
+ * Build the tick's lazy ingress check, shared by every seller group. The first
+ * call probes (`probeAndRecord`); later calls in the same tick reuse that
+ * answer, so a tick sends at most one probe, and a tick that never calls it
+ * sends none. With the probe switched off (`WEBHOOK_INGRESS_PROBE=false`, read
+ * here once per tick) nothing is probed or logged, the ingress counts as
+ * reachable, and the count and warning time for `baseUrl` are cleared right
+ * away, whether or not any seller asks, so switching the probe back on starts
+ * from zero instead of jumping straight to the warning on one failure.
+ */
+function createTickIngressCheck(baseUrl: string): IngressCheck {
+  if (!isIngressProbeEnabled()) {
+    ingressProbeFailures.delete(baseUrl);
+    ingressUnreachableWarnedAt.delete(baseUrl);
+    return () => Promise.resolve(true);
+  }
+  let reachable: Promise<boolean> | undefined;
+  return () => {
+    reachable ??= probeAndRecord(baseUrl);
+    return reachable;
+  };
+}
 
 /**
  * Parse `WEBHOOK_PRUNE_EXTRA_BASE_URLS` — a comma-separated list of RETIRED
@@ -154,6 +285,9 @@ export async function processWebhookReconcile(): Promise<void> {
   const extraPruneBaseUrls = readExtraPruneBaseUrls(baseUrl);
   // Raw flag, read once per tick so every seller group sees the same policy.
   const registerProductionStores = process.env[WEBHOOK_REGISTER_PRODUCTION_STORES_ENV];
+  // At most one probe per tick, sent only if a seller group needs the answer
+  // (see INGRESS GATE above).
+  const isIngressReachable = createTickIngressCheck(baseUrl);
 
   const stores = await prisma.store.findMany({
     where: { platform: 'TRENDYOL', status: 'ACTIVE' },
@@ -175,7 +309,13 @@ export async function processWebhookReconcile(): Promise<void> {
     const first = sellerStores[0];
     if (first === undefined) continue;
     try {
-      await reconcileSeller(sellerStores, baseUrl, extraPruneBaseUrls, registerProductionStores);
+      await reconcileSeller(
+        sellerStores,
+        baseUrl,
+        extraPruneBaseUrls,
+        registerProductionStores,
+        isIngressReachable,
+      );
     } catch (err) {
       // Isolate per-seller failures: a Trendyol error or an all-credentials-dead
       // seller must not block the others; retried next tick.
@@ -194,6 +334,7 @@ async function reconcileSeller(
   baseUrl: string,
   extraPruneBaseUrls: string[],
   registerProductionStores: string | undefined,
+  isIngressReachable: IngressCheck,
 ): Promise<void> {
   // Deterministic order: never rely on findMany's ordering. A stable sort by id
   // makes the credential-fallback sequence and the register order reproducible.
@@ -317,6 +458,33 @@ async function reconcileSeller(
 
   const storeById = new Map(stores.map((store) => [store.id, store]));
 
+  // INGRESS GATE (see the header): the probe only matters for registers and for
+  // pruning a hook an eligible store tracks, so only then is it consulted. Gated
+  // stores are not in `eligibleStores`, so their hooks never count as tracked
+  // here and are pruned whatever the probe says.
+  const trackedWebhookIds = new Set(
+    eligibleStores.flatMap((store) => (store.webhookId === null ? [] : [store.webhookId])),
+  );
+  const trackedPrunes = plan.toPrune.filter((hook) => trackedWebhookIds.has(hook.id));
+  const needsIngressAnswer = plan.toRegister.length > 0 || trackedPrunes.length > 0;
+  const ingressReachable = needsIngressAnswer ? await isIngressReachable() : true;
+  // Unreachable: each tracked hook stays, so its store's pointer keeps naming a
+  // hook that exists, and the registers wait for a tick whose probe passes.
+  // Updates are never held back.
+  const keptTrackedIds = new Set(ingressReachable ? [] : trackedPrunes.map((hook) => hook.id));
+  const toPrune = plan.toPrune.filter((hook) => !keptTrackedIds.has(hook.id));
+  const toRegister = ingressReachable ? plan.toRegister : [];
+  const withheldRegisters = plan.toRegister.length - toRegister.length;
+  if (withheldRegisters + keptTrackedIds.size > 0) {
+    syncLog.info('webhook.reconcile-withheld', {
+      syncType: 'webhook-reconcile',
+      sellerId,
+      environment: env,
+      withheldRegisters,
+      keptTrackedHooks: keptTrackedIds.size,
+    });
+  }
+
   // PRUNE FIRST — before register/update. Trendyol caps a seller at 15 webhook
   // subscriptions (PASSIVE ones included). The reconciler's primary job is to
   // heal a seller that accumulated orphans across db resets — exactly the case
@@ -326,9 +494,10 @@ async function reconcileSeller(
   // only ever puts unclaimed orphan / duplicate / PASSIVE hooks in toPrune: the
   // live hook of a store handed to the planner is never pruned, while the hooks
   // of stores the production-store gate keeps out of the plan are deliberately
-  // deleted. Either way, pruning before registering is safe.
+  // deleted. Either way, pruning before registering is safe. `toPrune` is the
+  // plan's list minus the tracked hooks the ingress gate keeps this tick.
   const prunedWebhookIds = new Set<string>();
-  for (const hook of plan.toPrune) {
+  for (const hook of toPrune) {
     try {
       await unregisterStoreWebhook({
         credentials: sellerCredentials,
@@ -358,13 +527,13 @@ async function reconcileSeller(
     remoteHooks,
     listComplete,
     prunedWebhookIds,
-    attemptedPruneIds: new Set(plan.toPrune.map((hook) => hook.id)),
+    attemptedPruneIds: new Set(toPrune.map((hook) => hook.id)),
     baseUrl,
     sellerId,
     env,
   });
 
-  for (const target of plan.toRegister) {
+  for (const target of toRegister) {
     const store = storeById.get(target.id);
     if (store === undefined) continue;
 

@@ -1,6 +1,11 @@
 import { prisma } from '@pazarsync/db';
 import type { StoreEnvironment } from '@pazarsync/db';
-import { decryptCredentials, encryptCredentials, syncLog } from '@pazarsync/sync-core';
+import {
+  decryptCredentials,
+  encryptCredentials,
+  syncLog,
+  type LogContext,
+} from '@pazarsync/sync-core';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { processWebhookReconcile } from '../../src/handlers/webhook-reconcile';
@@ -20,6 +25,7 @@ const ENV_KEYS = [
   'TRENDYOL_SANDBOX_BASE_URL',
   'PUBLIC_API_BASE_URL',
   'WEBHOOK_PRUNE_EXTRA_BASE_URLS',
+  'WEBHOOK_INGRESS_PROBE',
   'ENCRYPTION_KEY',
 ] as const;
 const savedEnv: Record<string, string | undefined> = {};
@@ -68,6 +74,16 @@ interface SellerMock {
 }
 
 /**
+ * How the worker's own ingress probe (GET `${PUBLIC_API_BASE_URL}/v1/health`)
+ * is answered: 'ok' gives 200 `{ status: 'ok' }`, 'not-found' gives 404,
+ * 'reject' fails with a network error. Mutable, so a test can flip it between
+ * ticks.
+ */
+interface IngressMock {
+  probe: 'ok' | 'not-found' | 'reject';
+}
+
+/**
  * Routing fetch mock standing in for Trendyol's webhook API, keyed by the
  * supplierId embedded in `/sellers/{supplierId}/webhooks`:
  *   GET    → that seller's `getBody` if set, else its `rawEntries` followed by
@@ -76,16 +92,43 @@ interface SellerMock {
  *   DELETE → 200 after awaiting `onDelete` (or 500 for `failDeleteWebhookId`)
  *   PUT    → 200
  * Records every call (url+method+supplierId) so a test can assert per-seller
- * behaviour and action ordering.
+ * behaviour and action ordering. The worker's ingress probe is answered from
+ * `ingress` (passing by default) and recorded in `probes`, never in `calls`.
+ * The mock keeps no state: a DELETE or POST does not change the `remote` list,
+ * so a multi-tick test updates `remote` itself between ticks.
  */
-function installTrendyolWebhookMock(sellers: SellerMock[]): { calls: RecordedCall[] } {
+function installTrendyolWebhookMock(
+  sellers: SellerMock[],
+  ingress: IngressMock = { probe: 'ok' },
+): { calls: RecordedCall[]; probes: string[] } {
   const calls: RecordedCall[] = [];
+  const probes: string[] = [];
   const bySupplier = new Map(sellers.map((s) => [s.supplierId, s]));
   const getCounts = new Map<string, number>();
   let registerSeq = 0;
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const url = input instanceof Request ? input.url : input.toString();
     const method = (init?.method ?? 'GET').toUpperCase();
+    if (method === 'GET' && url.endsWith('/v1/health')) {
+      probes.push(url);
+      switch (ingress.probe) {
+        case 'ok':
+          return Promise.resolve(
+            new Response(JSON.stringify({ status: 'ok' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          );
+        case 'not-found':
+          return Promise.resolve(new Response('tunnel not found', { status: 404 }));
+        case 'reject':
+          return Promise.reject(new TypeError('fetch failed'));
+        default: {
+          const _exhaustive: never = ingress.probe;
+          throw new Error(`Unhandled probe mode: ${String(_exhaustive)}`);
+        }
+      }
+    }
     const supplierId = /\/sellers\/([^/]+)\/webhooks/.exec(url)?.[1];
     calls.push({ url, method, supplierId });
     const cfg = supplierId === undefined ? undefined : bySupplier.get(supplierId);
@@ -130,7 +173,7 @@ function installTrendyolWebhookMock(sellers: SellerMock[]): { calls: RecordedCal
     }
     return Promise.resolve(new Response(null, { status: 200 }));
   });
-  return { calls };
+  return { calls, probes };
 }
 
 async function seedTrendyolStore(
@@ -180,6 +223,8 @@ describe('processWebhookReconcile', () => {
     process.env['PUBLIC_API_BASE_URL'] = PUBLIC_BASE;
     // Keep a developer's shell value from leaking into the retired-prune path.
     delete process.env['WEBHOOK_PRUNE_EXTRA_BASE_URLS'];
+    // Same for the ingress probe switch: unset is the default (probe on).
+    delete process.env['WEBHOOK_INGRESS_PROBE'];
     process.env['ENCRYPTION_KEY'] = FAKE_ENCRYPTION_KEY;
   });
 
@@ -1452,6 +1497,634 @@ describe('processWebhookReconcile', () => {
           cap: 15,
         });
       });
+    });
+  });
+
+  describe('ingress reachability gate', () => {
+    // The worker probes GET ${PUBLIC_API_BASE_URL}/v1/health at most once per
+    // tick, and only when a seller's plan registers a hook or would prune the
+    // hook an eligible store tracks. While the probe fails, registers wait and
+    // the tracked hooks stay; rotations still run and nothing is deleted because
+    // of the probe. The failure count and the last unreachable warning are kept
+    // per base URL for the life of the module, so each test stubs its OWN base:
+    // the counts never depend on test order. Hook URLs are built from that base
+    // too, otherwise they would not be "ours" and every negative assertion would
+    // pass for the wrong reason.
+    const hookUrl = (base: string, storeId: string): string =>
+      `${base}/v1/webhooks/orders/${storeId}`;
+    const seededActiveAt = new Date(Date.now() - 60_000);
+    const MINUTE_MS = 60_000;
+    const UNREACHABLE_HINT =
+      'The worker cannot reach its own PUBLIC_API_BASE_URL (tunnel or ingress down). New webhook registrations are on hold and each store keeps its current subscription; nothing is deleted because of the probe. Set WEBHOOK_INGRESS_PROBE=false only if Trendyol can reach that URL while the worker cannot.';
+    /** Context of every `event` call a syncLog spy recorded, in call order. */
+    const contextsOf = (
+      spy: { mock: { calls: Array<[string, LogContext?]> } },
+      event: string,
+    ): Array<LogContext | undefined> =>
+      spy.mock.calls.filter(([name]) => name === event).map(([, ctx]) => ctx);
+    const liveSecret = (): string => encryptCredentials({ username: 'u', password: 'p' });
+
+    beforeEach(() => {
+      // The stores below are PRODUCTION (the factory default); keep the
+      // production-store gate open whatever the developer's shell exports.
+      vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'true');
+    });
+
+    afterEach(() => {
+      // Undo vi.setSystemTime (the hourly re-warn test); restoreAllMocks does not.
+      vi.useRealTimers();
+    });
+
+    it('on a failed probe keeps the tracked PASSIVE hook and its store pointer, still prunes an orphan and an untracked PASSIVE hook, and registers nothing', async () => {
+      const base = 'https://ingress-keep-tracked.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const orgA = await createOrganization();
+      const orgB = await createOrganization();
+      const passiveSecret = liveSecret();
+      const passiveStore = await seedTrendyolStore(orgA.id, SUPPLIER_ID, {
+        webhookId: 'wh-passive',
+        webhookSecret: passiveSecret,
+        webhookActiveAt: seededActiveAt,
+      });
+      const healthySecret = liveSecret();
+      const healthyStore = await seedTrendyolStore(orgB.id, SUPPLIER_ID, {
+        webhookId: 'wh-healthy',
+        webhookSecret: healthySecret,
+      });
+      const { calls, probes } = installTrendyolWebhookMock(
+        [
+          {
+            supplierId: SUPPLIER_ID,
+            remote: [
+              { id: 'wh-passive', url: hookUrl(base, passiveStore.id), status: 'PASSIVE' },
+              { id: 'wh-healthy', url: hookUrl(base, healthyStore.id), status: 'ACTIVE' },
+              // An older PASSIVE duplicate no store tracks.
+              { id: 'wh-healthy-old', url: hookUrl(base, healthyStore.id), status: 'PASSIVE' },
+              { id: 'orphan-wh', url: hookUrl(base, 'dead-store'), status: 'ACTIVE' },
+            ],
+          },
+        ],
+        { probe: 'not-found' },
+      );
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+
+      await processWebhookReconcile();
+
+      expect(probes).toEqual([`${base}/v1/health`]);
+      // The orphan and the untracked PASSIVE hook go whatever the probe says;
+      // the PASSIVE hook the store tracks stays.
+      const deletedIds = calls
+        .filter((c) => c.method === 'DELETE')
+        .map((c) => c.url.split('/').pop() ?? '');
+      expect([...deletedIds].sort()).toEqual(['orphan-wh', 'wh-healthy-old']);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+      // The store's pointer keeps naming a hook that exists on Trendyol.
+      const passiveRow = await prisma.store.findUniqueOrThrow({ where: { id: passiveStore.id } });
+      expect(passiveRow.webhookId).toBe('wh-passive');
+      expect(passiveRow.webhookSecret).toBe(passiveSecret);
+      expect(passiveRow.webhookActiveAt?.getTime()).toBe(seededActiveAt.getTime());
+      const healthyRow = await prisma.store.findUniqueOrThrow({ where: { id: healthyStore.id } });
+      expect(healthyRow.webhookId).toBe('wh-healthy');
+      expect(healthyRow.webhookSecret).toBe(healthySecret);
+      // What waits is reported per seller, at info level.
+      expect(contextsOf(infoSpy, 'webhook.reconcile-withheld')).toEqual([
+        {
+          syncType: 'webhook-reconcile',
+          sellerId: SUPPLIER_ID,
+          environment: 'PRODUCTION',
+          withheldRegisters: 1,
+          keptTrackedHooks: 1,
+        },
+      ]);
+      expect(contextsOf(warnSpy, 'webhook.reconcile-withheld')).toEqual([]);
+      // The log carries why the probe failed.
+      expect(contextsOf(infoSpy, 'webhook.ingress-probe-failed')).toEqual([
+        {
+          syncType: 'webhook-reconcile',
+          baseUrl: base,
+          consecutiveFailures: 1,
+          reason: 'http-status',
+          httpStatus: 404,
+        },
+      ]);
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toEqual([]);
+    });
+
+    it('replaces the kept PASSIVE hook in the tick the probe passes again: deletes it, then registers a fresh one', async () => {
+      const base = 'https://ingress-replace-kept.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        webhookId: 'wh-passive',
+        webhookSecret: liveSecret(),
+      });
+      const ingress: IngressMock = { probe: 'reject' };
+      const { calls } = installTrendyolWebhookMock(
+        [
+          {
+            supplierId: SUPPLIER_ID,
+            remote: [{ id: 'wh-passive', url: hookUrl(base, store.id), status: 'PASSIVE' }],
+          },
+        ],
+        ingress,
+      );
+
+      // Tick 1, probe failing: the tracked PASSIVE hook is kept.
+      await processWebhookReconcile();
+      expect(calls.every((c) => c.method === 'GET')).toBe(true);
+
+      // Tick 2, probe passing: prune it first, then register in the same tick.
+      ingress.probe = 'ok';
+      const tick2Start = calls.length;
+      await processWebhookReconcile();
+      const tick2 = calls.slice(tick2Start);
+      const deleteIdx = tick2.findIndex(
+        (c) => c.method === 'DELETE' && c.url.endsWith('/webhooks/wh-passive'),
+      );
+      const postIdx = tick2.findIndex((c) => c.method === 'POST');
+      expect(deleteIdx).toBeGreaterThanOrEqual(0);
+      expect(postIdx).toBeGreaterThan(deleteIdx);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBe('new-wh-1');
+      expect(row.webhookSecret).not.toBeNull();
+    });
+
+    it('never defers a rotation: on a failed probe the secretless live hook is still re-credentialed while the register waits', async () => {
+      const base = 'https://ingress-rotate-anyway.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const orgA = await createOrganization();
+      const orgB = await createOrganization();
+      const secretlessStore = await seedTrendyolStore(orgA.id, SUPPLIER_ID, {
+        webhookId: 'wh-secretless',
+        webhookSecret: null,
+      });
+      // Needs a register, so this seller's tick does send the probe.
+      const hooklessStore = await seedTrendyolStore(orgB.id, SUPPLIER_ID, {
+        webhookId: null,
+        webhookSecret: null,
+      });
+      const { calls, probes } = installTrendyolWebhookMock(
+        [
+          {
+            supplierId: SUPPLIER_ID,
+            remote: [
+              { id: 'wh-secretless', url: hookUrl(base, secretlessStore.id), status: 'ACTIVE' },
+            ],
+          },
+        ],
+        { probe: 'not-found' },
+      );
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      expect(probes).toHaveLength(1);
+      expect(
+        calls.filter((c) => c.method === 'PUT').map((c) => c.url.split('/').pop() ?? ''),
+      ).toEqual(['wh-secretless']);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      const secretlessRow = await prisma.store.findUniqueOrThrow({
+        where: { id: secretlessStore.id },
+      });
+      expect(secretlessRow.webhookId).toBe('wh-secretless');
+      expect(decryptCredentials(secretlessRow.webhookSecret ?? '')).toMatchObject({
+        username: expect.stringMatching(/^pazarsync-/),
+      });
+      const hooklessRow = await prisma.store.findUniqueOrThrow({ where: { id: hooklessStore.id } });
+      expect(hooklessRow.webhookId).toBeNull();
+      expect(contextsOf(infoSpy, 'webhook.reconcile-withheld')).toEqual([
+        {
+          syncType: 'webhook-reconcile',
+          sellerId: SUPPLIER_ID,
+          environment: 'PRODUCTION',
+          withheldRegisters: 1,
+          keptTrackedHooks: 0,
+        },
+      ]);
+    });
+
+    it('deletes the hook of a gated PRODUCTION store and clears its fields even while the probe fails', async () => {
+      vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+      const base = 'https://ingress-gated-delete.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const sandboxSupplierId = '5555';
+      const orgA = await createOrganization();
+      const orgB = await createOrganization();
+      const gatedStore = await seedTrendyolStore(orgA.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-gated',
+        webhookSecret: liveSecret(),
+        webhookActiveAt: seededActiveAt,
+      });
+      // A SANDBOX store (never gated) that needs a register, so the tick does
+      // send the probe and it fails.
+      await seedTrendyolStore(orgB.id, sandboxSupplierId, {
+        environment: 'SANDBOX',
+        webhookId: null,
+        webhookSecret: null,
+      });
+      const { calls, probes } = installTrendyolWebhookMock(
+        [
+          {
+            supplierId: SUPPLIER_ID,
+            remote: [{ id: 'wh-gated', url: hookUrl(base, gatedStore.id), status: 'ACTIVE' }],
+          },
+          { supplierId: sandboxSupplierId, remote: [] },
+        ],
+        { probe: 'not-found' },
+      );
+
+      await processWebhookReconcile();
+
+      expect(probes).toHaveLength(1);
+      expect(
+        calls.filter((c) => c.method === 'DELETE').map((c) => c.url.split('/').pop() ?? ''),
+      ).toEqual(['wh-gated']);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: gatedStore.id } });
+      expect(row.webhookId).toBeNull();
+      expect(row.webhookSecret).toBeNull();
+      expect(row.webhookActiveAt).toBeNull();
+    });
+
+    it('over three consecutive failed probes within the hour warns unreachable only once, withholds on every tick and never deletes the live hook', async () => {
+      const base = 'https://ingress-unreachable.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const orgA = await createOrganization();
+      const orgB = await createOrganization();
+      const seededSecret = liveSecret();
+      const liveStore = await seedTrendyolStore(orgA.id, SUPPLIER_ID, {
+        webhookId: 'wh-live',
+        webhookSecret: seededSecret,
+        webhookActiveAt: seededActiveAt,
+      });
+      await seedTrendyolStore(orgB.id, SUPPLIER_ID, { webhookId: null, webhookSecret: null });
+      const { calls, probes } = installTrendyolWebhookMock(
+        [
+          {
+            supplierId: SUPPLIER_ID,
+            remote: [{ id: 'wh-live', url: hookUrl(base, liveStore.id), status: 'ACTIVE' }],
+          },
+        ],
+        { probe: 'not-found' },
+      );
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+
+      await processWebhookReconcile();
+      await processWebhookReconcile();
+      await processWebhookReconcile();
+
+      expect(probes).toHaveLength(3);
+      // The probe never deletes, and nothing is registered or rotated.
+      expect(calls.every((c) => c.method === 'GET')).toBe(true);
+      // Every failed probe is logged with its running count ...
+      expect(
+        contextsOf(infoSpy, 'webhook.ingress-probe-failed').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([1, 2, 3]);
+      // ... while the lasting condition is warned about once, at the threshold.
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toEqual([
+        {
+          syncType: 'webhook-reconcile',
+          baseUrl: base,
+          consecutiveFailures: 2,
+          reason: 'http-status',
+          httpStatus: 404,
+          hint: UNREACHABLE_HINT,
+        },
+      ]);
+      // The withheld register is reported on every tick, not once, at info level.
+      expect(
+        contextsOf(infoSpy, 'webhook.reconcile-withheld').map((ctx) => ctx?.withheldRegisters),
+      ).toEqual([1, 1, 1]);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: liveStore.id } });
+      expect(row.webhookId).toBe('wh-live');
+      expect(row.webhookSecret).toBe(seededSecret);
+      expect(row.webhookActiveAt?.getTime()).toBe(seededActiveAt.getTime());
+    });
+
+    it('repeats the unreachable warning at most once an hour while the probe keeps failing', async () => {
+      const base = 'https://ingress-hourly-rewarn.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const org = await createOrganization();
+      // Needs a register on every tick, so every tick sends the probe.
+      await seedTrendyolStore(org.id, SUPPLIER_ID, { webhookId: null, webhookSecret: null });
+      const { probes } = installTrendyolWebhookMock([{ supplierId: SUPPLIER_ID, remote: [] }], {
+        probe: 'reject',
+      });
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+      // Freeze the clock (Date only; no timers are faked, so the pg pool is
+      // unaffected). The afterEach restores the real clock.
+      const warnedAt = Date.now();
+      vi.setSystemTime(warnedAt);
+
+      // Ticks 1 and 2: the second consecutive failure warns.
+      await processWebhookReconcile();
+      await processWebhookReconcile();
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toEqual([
+        {
+          syncType: 'webhook-reconcile',
+          baseUrl: base,
+          consecutiveFailures: 2,
+          reason: 'network',
+          hint: UNREACHABLE_HINT,
+        },
+      ]);
+
+      // 30 minutes after the warning: still failing, no repeat.
+      vi.setSystemTime(warnedAt + 30 * MINUTE_MS);
+      await processWebhookReconcile();
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toHaveLength(1);
+
+      // 61 minutes after the warning: still failing, warned again.
+      vi.setSystemTime(warnedAt + 61 * MINUTE_MS);
+      await processWebhookReconcile();
+      expect(probes).toHaveLength(4);
+      expect(
+        contextsOf(warnSpy, 'webhook.ingress-unreachable').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([2, 4]);
+    });
+
+    it('logs no recovery when the probe passes after fewer failures than the warning needs', async () => {
+      const base = 'https://ingress-no-recovery-log.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        webhookId: null,
+        webhookSecret: null,
+      });
+      const ingress: IngressMock = { probe: 'reject' };
+      const { calls, probes } = installTrendyolWebhookMock(
+        [{ supplierId: SUPPLIER_ID, remote: [] }],
+        ingress,
+      );
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+
+      // Tick 1: one failure, below the warning threshold.
+      await processWebhookReconcile();
+      // Tick 2: the probe passes and the register goes through.
+      ingress.probe = 'ok';
+      await processWebhookReconcile();
+
+      expect(probes).toHaveLength(2);
+      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBe('new-wh-1');
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toEqual([]);
+      expect(contextsOf(infoSpy, 'webhook.ingress-recovered')).toEqual([]);
+    });
+
+    it('with WEBHOOK_INGRESS_PROBE="false" never probes, registers and clears the failure count and warning', async () => {
+      const base = 'https://ingress-probe-off.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const orgA = await createOrganization();
+      const orgB = await createOrganization();
+      const hookedStore = await seedTrendyolStore(orgA.id, SUPPLIER_ID, {
+        webhookId: 'wh-live',
+        webhookSecret: liveSecret(),
+      });
+      const hooklessStore = await seedTrendyolStore(orgB.id, SUPPLIER_ID, {
+        webhookId: null,
+        webhookSecret: null,
+      });
+      const liveHook = { id: 'wh-live', url: hookUrl(base, hookedStore.id), status: 'ACTIVE' };
+      const seller: SellerMock = { supplierId: SUPPLIER_ID, remote: [liveHook] };
+      // The probe fails whenever it is sent.
+      const { calls, probes } = installTrendyolWebhookMock([seller], { probe: 'reject' });
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+
+      // Ticks 1 and 2, probe on: two failures reach the unreachable warning and
+      // the register is withheld.
+      await processWebhookReconcile();
+      await processWebhookReconcile();
+      expect(probes).toHaveLength(2);
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toHaveLength(1);
+
+      // Tick 3, probe off: no probe is sent and the hookless store registers.
+      vi.stubEnv('WEBHOOK_INGRESS_PROBE', 'false');
+      const tick3InfoStart = infoSpy.mock.calls.length;
+      await processWebhookReconcile();
+      expect(probes).toHaveLength(2);
+      expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      expect(
+        infoSpy.mock.calls
+          .slice(tick3InfoStart)
+          .some(([event]) => event === 'webhook.reconcile-withheld'),
+      ).toBe(false);
+      const hooklessRow = await prisma.store.findUniqueOrThrow({
+        where: { id: hooklessStore.id },
+      });
+      expect(hooklessRow.webhookId).toBe('new-wh-1');
+
+      // Tick 4, probe back on and failing: the count was cleared while the probe
+      // was off, so this failure is the first again and nothing is warned. A new
+      // store that needs a register makes the tick send the probe at all.
+      vi.stubEnv('WEBHOOK_INGRESS_PROBE', undefined);
+      seller.remote = [
+        liveHook,
+        { id: 'new-wh-1', url: hookUrl(base, hooklessStore.id), status: 'ACTIVE' },
+      ];
+      const orgC = await createOrganization();
+      await seedTrendyolStore(orgC.id, SUPPLIER_ID, { webhookId: null, webhookSecret: null });
+      await processWebhookReconcile();
+      expect(probes).toHaveLength(3);
+      expect(
+        contextsOf(infoSpy, 'webhook.ingress-probe-failed').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([1, 2, 1]);
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toHaveLength(1);
+
+      // Tick 5, failing again: the warning was cleared too, so reaching the
+      // threshold again warns again.
+      await processWebhookReconcile();
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toHaveLength(2);
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      const hookedRow = await prisma.store.findUniqueOrThrow({ where: { id: hookedStore.id } });
+      expect(hookedRow.webhookId).toBe('wh-live');
+    });
+
+    it('probes once per tick, however many seller groups need a register', async () => {
+      const base = 'https://ingress-one-probe.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const otherSupplierId = '9999';
+      const orgA = await createOrganization();
+      const orgB = await createOrganization();
+      await seedTrendyolStore(orgA.id, SUPPLIER_ID, { webhookId: null, webhookSecret: null });
+      await seedTrendyolStore(orgB.id, otherSupplierId, { webhookId: null, webhookSecret: null });
+      const { calls, probes } = installTrendyolWebhookMock(
+        [
+          { supplierId: SUPPLIER_ID, remote: [] },
+          { supplierId: otherSupplierId, remote: [] },
+        ],
+        { probe: 'reject' },
+      );
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      // One probe, and its failed answer is reused by the second seller.
+      expect(probes).toEqual([`${base}/v1/health`]);
+      expect(contextsOf(infoSpy, 'webhook.ingress-probe-failed')).toHaveLength(1);
+      // Both seller groups were reconciled in that tick, and both registers wait.
+      const listedSellers = calls.filter((c) => c.method === 'GET').map((c) => c.supplierId);
+      expect([...listedSellers].sort()).toEqual([SUPPLIER_ID, otherSupplierId].sort());
+      expect(calls.some((c) => c.method === 'POST')).toBe(false);
+      expect(
+        contextsOf(infoSpy, 'webhook.reconcile-withheld')
+          .map((ctx) => ctx?.sellerId)
+          .sort(),
+      ).toEqual([SUPPLIER_ID, otherSupplierId].sort());
+    });
+
+    it('sends no probe for a seller whose only stores are gated, even with a failing ingress', async () => {
+      vi.stubEnv('WEBHOOK_REGISTER_PRODUCTION_STORES', 'false');
+      const base = 'https://ingress-gated-no-probe.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const org = await createOrganization();
+      const store = await seedTrendyolStore(org.id, SUPPLIER_ID, {
+        environment: 'PRODUCTION',
+        webhookId: 'wh-gated',
+        webhookSecret: liveSecret(),
+        webhookActiveAt: seededActiveAt,
+      });
+      const { calls, probes } = installTrendyolWebhookMock(
+        [
+          {
+            supplierId: SUPPLIER_ID,
+            remote: [{ id: 'wh-gated', url: hookUrl(base, store.id), status: 'ACTIVE' }],
+          },
+        ],
+        { probe: 'not-found' },
+      );
+      const infoSpy = vi.spyOn(syncLog, 'info');
+
+      await processWebhookReconcile();
+
+      expect(probes).toEqual([]);
+      expect(contextsOf(infoSpy, 'webhook.ingress-probe-failed')).toEqual([]);
+      // The gated hook goes as usual.
+      expect(
+        calls.filter((c) => c.method === 'DELETE').map((c) => c.url.split('/').pop() ?? ''),
+      ).toEqual(['wh-gated']);
+      const row = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      expect(row.webhookId).toBeNull();
+    });
+
+    it('sends no probe and logs nothing in the steady state, when every store is healthy', async () => {
+      const base = 'https://ingress-nothing-withheld.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const orgA = await createOrganization();
+      const orgB = await createOrganization();
+      const storeA = await seedTrendyolStore(orgA.id, SUPPLIER_ID, {
+        webhookId: 'wh-a',
+        webhookSecret: liveSecret(),
+      });
+      const storeB = await seedTrendyolStore(orgB.id, SUPPLIER_ID, {
+        webhookId: 'wh-b',
+        webhookSecret: liveSecret(),
+      });
+      const { calls, probes } = installTrendyolWebhookMock(
+        [
+          {
+            supplierId: SUPPLIER_ID,
+            remote: [
+              { id: 'wh-a', url: hookUrl(base, storeA.id), status: 'ACTIVE' },
+              { id: 'wh-b', url: hookUrl(base, storeB.id), status: 'ACTIVE' },
+            ],
+          },
+        ],
+        { probe: 'not-found' },
+      );
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+
+      await processWebhookReconcile();
+
+      // Nothing to register and no tracked hook to prune: the probe is not sent.
+      expect(probes).toEqual([]);
+      expect(calls.every((c) => c.method === 'GET')).toBe(true);
+      expect(contextsOf(infoSpy, 'webhook.ingress-probe-failed')).toEqual([]);
+      expect(contextsOf(infoSpy, 'webhook.reconcile-withheld')).toEqual([]);
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toEqual([]);
+    });
+
+    it('registers the withheld hook once the probe passes again, logs the recovery and counts failures afresh', async () => {
+      const base = 'https://ingress-recovery.example';
+      vi.stubEnv('PUBLIC_API_BASE_URL', base);
+      const orgA = await createOrganization();
+      const orgB = await createOrganization();
+      const liveStore = await seedTrendyolStore(orgA.id, SUPPLIER_ID, {
+        webhookId: 'wh-live',
+        webhookSecret: liveSecret(),
+      });
+      const hooklessStore = await seedTrendyolStore(orgB.id, SUPPLIER_ID, {
+        webhookId: null,
+        webhookSecret: null,
+      });
+      const liveHook = { id: 'wh-live', url: hookUrl(base, liveStore.id), status: 'ACTIVE' };
+      const seller: SellerMock = { supplierId: SUPPLIER_ID, remote: [liveHook] };
+      const ingress: IngressMock = { probe: 'reject' };
+      const { calls } = installTrendyolWebhookMock([seller], ingress);
+      const infoSpy = vi.spyOn(syncLog, 'info');
+      const warnSpy = vi.spyOn(syncLog, 'warn');
+
+      // Ticks 1 and 2: the ingress goes unreachable and the register is withheld.
+      await processWebhookReconcile();
+      await processWebhookReconcile();
+      expect(calls.every((c) => c.method === 'GET')).toBe(true);
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toHaveLength(1);
+      expect(contextsOf(infoSpy, 'webhook.reconcile-withheld')).toHaveLength(2);
+      // A failed fetch is a network failure, with no HTTP status.
+      expect(contextsOf(infoSpy, 'webhook.ingress-probe-failed')).toEqual([
+        { syncType: 'webhook-reconcile', baseUrl: base, consecutiveFailures: 1, reason: 'network' },
+        { syncType: 'webhook-reconcile', baseUrl: base, consecutiveFailures: 2, reason: 'network' },
+      ]);
+      expect(contextsOf(infoSpy, 'webhook.ingress-recovered')).toEqual([]);
+
+      // Tick 3: the tunnel is back, so the withheld register goes through.
+      ingress.probe = 'ok';
+      const tick3Start = calls.length;
+      await processWebhookReconcile();
+      const tick3 = calls.slice(tick3Start);
+      expect(tick3.filter((c) => c.method === 'POST')).toHaveLength(1);
+      expect(tick3.some((c) => c.method === 'DELETE' || c.method === 'PUT')).toBe(false);
+      const hooklessRow = await prisma.store.findUniqueOrThrow({
+        where: { id: hooklessStore.id },
+      });
+      expect(hooklessRow.webhookId).toBe('new-wh-1');
+      expect(hooklessRow.webhookSecret).not.toBeNull();
+      expect(hooklessRow.webhookActiveAt).not.toBeNull();
+      expect(contextsOf(infoSpy, 'webhook.ingress-recovered')).toEqual([
+        { syncType: 'webhook-reconcile', baseUrl: base },
+      ]);
+      expect(contextsOf(infoSpy, 'webhook.reconcile-withheld')).toHaveLength(2);
+
+      // Tick 4: the passing probe reset the count, so one new failure is the
+      // first again: no second unreachable warning, and the live hooks stay. A
+      // new store that needs a register makes the tick send the probe at all.
+      seller.remote = [
+        liveHook,
+        { id: 'new-wh-1', url: hookUrl(base, hooklessStore.id), status: 'ACTIVE' },
+      ];
+      const orgC = await createOrganization();
+      await seedTrendyolStore(orgC.id, SUPPLIER_ID, { webhookId: null, webhookSecret: null });
+      ingress.probe = 'not-found';
+      await processWebhookReconcile();
+      expect(
+        contextsOf(infoSpy, 'webhook.ingress-probe-failed').map((ctx) => ctx?.consecutiveFailures),
+      ).toEqual([1, 2, 1]);
+      expect(contextsOf(warnSpy, 'webhook.ingress-unreachable')).toHaveLength(1);
+      expect(contextsOf(infoSpy, 'webhook.ingress-recovered')).toHaveLength(1);
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      const liveRow = await prisma.store.findUniqueOrThrow({ where: { id: liveStore.id } });
+      expect(liveRow.webhookId).toBe('wh-live');
     });
   });
 });

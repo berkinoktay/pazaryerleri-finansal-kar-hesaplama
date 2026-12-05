@@ -39,6 +39,17 @@
  * makes the reconciler remove the ones it created; unset keeps the default
  * (registration on). validateRequiredEnv() only logs the gated state at boot.
  *
+ * WEBHOOK_INGRESS_PROBE: optional, read once per tick by the webhook-reconcile
+ * handler (`isIngressProbeEnabled`). Before registering a subscription the
+ * reconciler probes its own public URL (at most once per tick) and, while the
+ * probe fails, holds new registrations back and keeps each store's tracked
+ * subscription; secret rotations still run and nothing is deleted because of
+ * the probe. Only the literal "false" (trimmed, case-insensitive) turns the
+ * probe off; unset or any other value keeps it on. Turn it off only where the
+ * worker cannot reach its own PUBLIC_API_BASE_URL even though Trendyol can
+ * (restricted egress): subscriptions are then registered as if the probe always
+ * passed. validateRequiredEnv() only logs the disabled state at boot.
+ *
  * WEBHOOK_EVENT_RETENTION_DAYS — how many days of `webhook_events` rows
  * the daily cleanup tick keeps. Optional; defaults to 90. Read directly by
  * the webhook-event-cleanup handler (not via readSyncEnv), so it is not
@@ -56,6 +67,17 @@ import { requireEnv } from '@pazarsync/utils';
 interface SyncEnv {
   historicalBackfillDays: number;
   safetyNetHours: number;
+}
+
+/** Switch for the webhook reconciler's ingress probe; see the header above. */
+export const WEBHOOK_INGRESS_PROBE_ENV = 'WEBHOOK_INGRESS_PROBE';
+
+/**
+ * Whether the webhook reconciler probes its own ingress. False only for the
+ * literal "false" (trimmed, case-insensitive) in `WEBHOOK_INGRESS_PROBE`.
+ */
+export function isIngressProbeEnabled(): boolean {
+  return process.env[WEBHOOK_INGRESS_PROBE_ENV]?.trim().toLowerCase() !== 'false';
 }
 
 function parseNonNegativeInt(varName: string, value: string | undefined, fallback: number): number {
@@ -179,6 +201,12 @@ export function validateRequiredEnv(): void {
   ) {
     syncLog.info('worker.config.webhook-production-stores-disabled', {
       hint: `${WEBHOOK_REGISTER_PRODUCTION_STORES_ENV}=false: this deployment registers no Trendyol webhook for PRODUCTION stores. While PUBLIC_API_BASE_URL is an https URL the webhook reconciler also removes the ones it created; the hourly order poll keeps those stores in sync.`,
+    });
+  }
+
+  if (!isIngressProbeEnabled()) {
+    syncLog.info('worker.config.webhook-ingress-probe-disabled', {
+      hint: `${WEBHOOK_INGRESS_PROBE_ENV}=false: the webhook reconciler skips its ingress probe and registers subscriptions even when the public URL is unreachable.`,
     });
   }
 }
