@@ -15578,6 +15578,26 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Costs of the store are being written by another request, or the server is too busy to write them now (COST_WRITE_BUSY)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -15700,6 +15720,26 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Costs of the store are being written by another request, or the server is too busy to write them now (COST_WRITE_BUSY)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -15805,6 +15845,26 @@
           },
           "429": {
             "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Costs of the store are being written by another request, or the server is too busy to write them now (COST_WRITE_BUSY)",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -16253,6 +16313,26 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Costs of the store are being written by another request, or the server is too busy to write them now (COST_WRITE_BUSY)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -16263,7 +16343,7 @@
           "CostProfileAttachments"
         ],
         "summary": "Detach cost profiles from product variants",
-        "description": "Removes all links between the provided profileIds and variantIds. Non-existent links are silently ignored. Returns the count of removed rows. All profileIds and variantIds must belong to the organization.",
+        "description": "Removes all links between the provided profileIds and variantIds. Non-existent links are silently ignored. Returns the count of removed rows. All profileIds and variantIds must belong to the organization and to one store.",
         "security": [
           {
             "bearerAuth": []
@@ -16368,7 +16448,7 @@
             }
           },
           "422": {
-            "description": "One or more variants belong to a different organization, or validation failed",
+            "description": "One or more variants belong to a different organization, the profiles and variants span more than one store, or validation failed",
             "content": {
               "application/json": {
                 "schema": {
@@ -16379,6 +16459,26 @@
           },
           "429": {
             "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Costs of the store are being written by another request, or the server is too busy to write them now (COST_WRITE_BUSY)",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -16522,6 +16622,26 @@
           },
           "429": {
             "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Costs of the store are being written by another request, or the server is too busy to write them now (COST_WRITE_BUSY)",
             "headers": {
               "Retry-After": {
                 "schema": {

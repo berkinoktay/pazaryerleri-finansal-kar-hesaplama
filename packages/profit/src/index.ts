@@ -258,6 +258,13 @@ export {
   type OpenWriterLogEntry,
   type SettledCutoff,
 } from './persistence/db-clock';
+// The per-store cost lock every seller cost writer takes first (cost entry redesign, slice 1)
+export {
+  acquireStoreCostLock,
+  StoreCostLockStraddleError,
+  type StoreCostLockMode,
+  type StoreCostLockOptions,
+} from './persistence/store-cost-lock';
 // Batch scenario input loader (rebuild, phase 4B) -- docs/plans/2026-11-04-profit-engine-faz-4b-plan.md
 export {
   loadTrendyolScenarioBases,

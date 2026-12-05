@@ -1,7 +1,8 @@
 import { isPrismaKnownRequestError, mapPrismaError, syncLog } from '@pazarsync/sync-core';
 
+import { COST_WRITE_BUSY_RETRY_AFTER_SECONDS } from '../config/cost-write-limits';
 import { IMPORT_BUSY_RETRY_AFTER_SECONDS } from '../config/workbook-limits';
-import { ImportBusyError } from './errors';
+import { CostWriteBusyError, ImportBusyError } from './errors';
 import {
   DEADLOCK_DETECTED_SQLSTATE,
   LOCK_NOT_AVAILABLE_SQLSTATE,
@@ -62,6 +63,27 @@ const LOCK_CONFLICT_SQLSTATES: ReadonlySet<string> = new Set([
   DEADLOCK_DETECTED_SQLSTATE,
 ]);
 
+/** The SQLSTATE of `err` when it is a lock conflict (`LOCK_CONFLICT_SQLSTATES`), else null. */
+function lockConflictSqlState(err: unknown): string | null {
+  const sqlState = postgresSqlState(err);
+  return sqlState !== null && LOCK_CONFLICT_SQLSTATES.has(sqlState) ? sqlState : null;
+}
+
+/** The Prisma code of `err` when it is a capacity failure (`BUSY_PRISMA_CODES`), else null. */
+function busyPrismaCode(err: unknown): string | null {
+  return isPrismaKnownRequestError(err) && BUSY_PRISMA_CODES.has(err.code) ? err.code : null;
+}
+
+/**
+ * True when a retry can clear `err`: a lock conflict (SQLSTATE 55P03 or 40P01, also
+ * under a Prisma error) or a capacity failure (Prisma P2028 or P2024). The lock
+ * conflict is checked first, so a Prisma error that wraps one is classified by its
+ * SQLSTATE.
+ */
+export function isRetryableTransactionFailure(err: unknown): boolean {
+  return lockConflictSqlState(err) !== null || busyPrismaCode(err) !== null;
+}
+
 /**
  * `mapTransactionError` for a transaction whose row lock waits are bounded by
  * `lock_timeout` and whose row locks can meet another writer's in the other order: a
@@ -69,16 +91,44 @@ const LOCK_CONFLICT_SQLSTATES: ReadonlySet<string> = new Set([
  * `ImportBusyError` (503 + Retry-After) after a warning carrying only the SQLSTATE (the
  * driver's message can name rows). Everything else goes to `mapTransactionError`, so a
  * transaction or pool timeout is still a 503 and a domain error passes through untouched.
+ * Together the two branches answer exactly `isRetryableTransactionFailure` with a 503.
  *
  *   try { await prisma.$transaction(fn, IMPORT_TX_OPTIONS) } catch (err) { mapLockConflictTransactionError(err); }
  */
 export function mapLockConflictTransactionError(err: unknown): never {
-  const sqlState = postgresSqlState(err);
-  if (sqlState !== null && LOCK_CONFLICT_SQLSTATES.has(sqlState)) {
+  const sqlState = lockConflictSqlState(err);
+  if (sqlState !== null) {
     syncLog.warn('import.lock-conflict', { sqlState });
     throw new ImportBusyError(IMPORT_BUSY_RETRY_AFTER_SECONDS);
   }
   mapTransactionError(err);
+}
+
+/** The `meta` of a Prisma known request error, else undefined. */
+function readMeta(err: unknown): unknown {
+  return isPrismaKnownRequestError(err) ? err.meta : undefined;
+}
+
+/**
+ * Catch-side guard for the seller cost writes (`runStoreCostWrite`): a failure a retry
+ * can clear (`isRetryableTransactionFailure`) becomes `CostWriteBusyError` (503 +
+ * Retry-After) after a warning carrying only the SQLSTATE, or the Prisma code with its
+ * numeric timing hints so a recurring transaction timeout stays visible in the logs (the
+ * driver's message can name rows, so no message text is logged). Any other error returns untouched, so the caller
+ * rethrows the same instance and the service-level catches keep working.
+ *
+ *   catch (err) { throwIfCostWriteBusy(err); throw err; }
+ */
+export function throwIfCostWriteBusy(err: unknown): void {
+  if (!isRetryableTransactionFailure(err)) return;
+  const sqlState = lockConflictSqlState(err);
+  syncLog.warn(
+    'cost-write.busy',
+    sqlState !== null
+      ? { sqlState }
+      : { prismaCode: busyPrismaCode(err), numericMeta: numericMetaFields(readMeta(err)) },
+  );
+  throw new CostWriteBusyError(COST_WRITE_BUSY_RETRY_AFTER_SECONDS);
 }
 
 /**

@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
 import { ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { acquireStoreCostLock } from '@pazarsync/profit';
 
 import {
   attachCostProfiles,
@@ -82,6 +83,92 @@ async function seedVariant(orgId: string, storeId: string) {
       listPrice: new Decimal('249.99'),
     },
   });
+}
+
+// --- Store cost lock helpers ---
+
+/** The holder transaction's own timeout: well past every wait in the test. */
+const HOLDER_TX_OPTIONS = { maxWait: 5_000, timeout: 30_000 } as const;
+/** How long a test waits for the writer to show up as a waiter in pg_locks. */
+const WAITER_DEADLINE_MS = 3_000;
+const WAITER_POLL_MS = 25;
+
+const NEVER_STRADDLES = (): boolean => false;
+
+interface HeldStoreCostLock {
+  /** The backend pid of the holder transaction. */
+  readonly pid: number;
+  /** Opens the gate and waits for the holder to commit (safe to call twice). */
+  readonly release: () => Promise<void>;
+}
+
+/**
+ * Opens a transaction on another pooled connection, takes the store cost lock of
+ * `storeId` EXCLUSIVE and keeps it until `release`.
+ */
+async function holdStoreCostLock(storeId: string): Promise<HeldStoreCostLock> {
+  let signalHeld: (pid: number) => void = () => undefined;
+  const held = new Promise<number>((resolve) => {
+    signalHeld = resolve;
+  });
+  let openGate: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    openGate = resolve;
+  });
+  const holder = prisma.$transaction(async (tx) => {
+    await acquireStoreCostLock(tx, storeId, 'EXCLUSIVE', { straddles: NEVER_STRADDLES });
+    const backend = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    signalHeld(backend[0]?.pid ?? -1);
+    await gate;
+  }, HOLDER_TX_OPTIONS);
+  try {
+    const pid = await Promise.race([
+      held,
+      holder.then(() => {
+        throw new Error('the holder transaction ended before it took the lock');
+      }),
+    ]);
+    return {
+      pid,
+      release: async () => {
+        openGate();
+        await holder;
+      },
+    };
+  } catch (err) {
+    // Ends the holder before the next test truncates; the first failure is the one reported.
+    openGate();
+    await holder.catch(() => undefined);
+    throw err;
+  }
+}
+
+/** Ungranted advisory lock requests on the exact lock the holder `pid` has granted. */
+async function waitersOnHeldLock(holderPid: number): Promise<number> {
+  const rows = await prisma.$queryRaw<Array<{ waiting: number }>>`
+    SELECT count(*)::int AS waiting
+      FROM pg_locks w
+      JOIN pg_locks h
+        ON h.locktype = 'advisory'
+       AND h.granted
+       AND h.pid = ${holderPid}
+       AND w.database = h.database
+       AND w.classid = h.classid
+       AND w.objid = h.objid
+       AND w.objsubid = h.objsubid
+     WHERE w.locktype = 'advisory'
+       AND NOT w.granted`;
+  return rows[0]?.waiting ?? 0;
+}
+
+/** Resolves once a writer waits on the held lock; fails past the deadline. */
+async function waitUntilWaitingOn(holderPid: number): Promise<void> {
+  const deadline = Date.now() + WAITER_DEADLINE_MS;
+  while (Date.now() < deadline) {
+    if ((await waitersOnHeldLock(holderPid)) > 0) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, WAITER_POLL_MS));
+  }
+  throw new Error('the writer never waited on the held store cost lock');
 }
 
 // ─── Test suite ───────────────────────────────────────────────────────────────
@@ -583,6 +670,97 @@ describe('cost-profile-attachment service', () => {
       await replaceCostProfilesForVariants(org.id, [variant.id], [profile.id], user.id, ALL_STORES);
       expect(await requestReason(order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
       expect(await requestReason(finalOrder.id)).toBeUndefined();
+    });
+  });
+
+  // --- store cost lock ---
+
+  describe('store cost lock', () => {
+    it('an attach waits while another transaction holds the store cost lock and commits after its release', async () => {
+      const user = await createUserProfile();
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const profile = await seedProfile(org.id, { storeId: store.id });
+      const variant = await seedVariant(org.id, store.id);
+
+      const held = await holdStoreCostLock(store.id);
+      const outcome = attachCostProfiles(
+        org.id,
+        [profile.id],
+        [variant.id],
+        user.id,
+        ALL_STORES,
+      ).then(
+        (result) => result,
+        (err: unknown) => err,
+      );
+      try {
+        // Barrier: the attach is a waiter on the very lock the holder has.
+        await waitUntilWaitingOn(held.pid);
+        expect(
+          await prisma.productVariantCostProfile.count({
+            where: { productVariantId: variant.id, organizationId: org.id },
+          }),
+        ).toBe(0);
+      } finally {
+        // Release first, then drain the writer, so no transaction outlives the test.
+        await held.release();
+        await outcome;
+      }
+
+      expect(await outcome).toEqual({ attached: 1, bufferEntriesPromoted: 0 });
+      const links = await prisma.productVariantCostProfile.findMany({
+        where: { productVariantId: variant.id, organizationId: org.id },
+      });
+      expect(links.map((link) => link.profileId)).toEqual([profile.id]);
+    });
+
+    it('an attach whose profile was archived while it waited for the lock answers CostProfileArchivedCannotAttachError and writes nothing', async () => {
+      const user = await createUserProfile();
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const profile = await seedProfile(org.id, { storeId: store.id });
+      const variant = await seedVariant(org.id, store.id);
+      const order = await createOrder(org.id, store.id);
+      await createOrderItem(order.id, org.id, { productVariantId: variant.id });
+
+      const held = await holdStoreCostLock(store.id);
+      const outcome = attachCostProfiles(
+        org.id,
+        [profile.id],
+        [variant.id],
+        user.id,
+        ALL_STORES,
+      ).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      try {
+        // The guards passed before the transaction; the attach now waits on the lock.
+        await waitUntilWaitingOn(held.pid);
+        const archivedRows = await prisma.$executeRaw`
+          UPDATE cost_profiles
+             SET archived_at = now(), updated_at = now()
+           WHERE id = ${profile.id}::uuid
+             AND organization_id = ${org.id}::uuid`;
+        expect(archivedRows).toBe(1);
+      } finally {
+        await held.release();
+        await outcome;
+      }
+
+      const error = await outcome;
+      expect(error).toBeInstanceOf(CostProfileArchivedCannotAttachError);
+      expect(
+        await prisma.productVariantCostProfile.count({
+          where: { productVariantId: variant.id, organizationId: org.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.profitRecomputeRequest.count({
+          where: { organizationId: org.id, orderId: order.id },
+        }),
+      ).toBe(0);
     });
   });
 });

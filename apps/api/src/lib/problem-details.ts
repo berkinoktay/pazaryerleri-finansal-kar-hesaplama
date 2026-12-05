@@ -14,6 +14,7 @@ import {
   CostProfileNameTakenError,
   CostProfileNotFoundError,
   CostProfileVariantOrgMismatchError,
+  CostWriteBusyError,
   ForbiddenError,
   ImportBusyError,
   InvalidReferenceError,
@@ -435,6 +436,19 @@ function classify(err: unknown): ProblemDetailsResult {
         title: 'Import busy',
         status: 503,
         code: 'IMPORT_BUSY',
+        detail: err.message,
+      },
+    };
+  }
+  if (err instanceof CostWriteBusyError) {
+    return {
+      status: 503,
+      headers: { 'Retry-After': err.retryAfterSeconds.toString() },
+      body: {
+        type: `${TYPE_BASE}/cost-write-busy`,
+        title: 'Cost write busy',
+        status: 503,
+        code: 'COST_WRITE_BUSY',
         detail: err.message,
       },
     };

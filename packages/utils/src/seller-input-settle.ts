@@ -33,6 +33,27 @@ export const SELLER_INPUT_SETTLE_CAP_MS = 900_000;
 /** Options of every transaction that can stamp seller-input history. */
 export const SELLER_INPUT_TX_OPTIONS = { maxWait: 5_000, timeout: 15_000 } as const;
 
+/**
+ * The server-side bound on a seller cost writer's wait for its store cost lock
+ * (`lock_timeout` for the lock statement only): half of `SELLER_INPUT_TX_OPTIONS.timeout`,
+ * so a writer that waited the whole bound still has time to run its writes.
+ */
+export const SELLER_INPUT_LOCK_TIMEOUT_MS = 7_500;
+
+/**
+ * True when an Istanbul business-day end lies between a transaction's start instant
+ * (`txStart`, the stamp its seller-input rows carry) and a later clock read
+ * (`clockNow`). Such a write would be stamped into the closing day while acting on what
+ * it read after that day ended, so the caller restarts it with a fresh start instant.
+ *
+ * The day is taken from `txStart - 1 ms`: a stamp equal to a day end belongs to the
+ * closing day ("attached on or before"), so a transaction that starts exactly at
+ * 00:00:00.000 stamps the closing day and straddles once it reads any later instant.
+ */
+export function straddlesBusinessDayEnd(txStart: Date, clockNow: Date): boolean {
+  return getBusinessDayRange(new Date(txStart.getTime() - 1)).end.getTime() < clockNow.getTime();
+}
+
 /** Clock-only cutoff: start of the business day that contains dbNow - SETTLE. */
 export function clockSettledCutoff(dbNow: Date): Date {
   return getBusinessDayRange(new Date(dbNow.getTime() - SELLER_INPUT_SETTLE_MS)).start;

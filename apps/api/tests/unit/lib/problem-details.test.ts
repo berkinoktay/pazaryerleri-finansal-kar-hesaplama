@@ -2,9 +2,12 @@ import { HTTPException } from 'hono/http-exception';
 import { describe, expect, it } from 'vitest';
 
 import { EncryptionKeyError } from '@pazarsync/sync-core';
+
+import { COST_WRITE_BUSY_RETRY_AFTER_SECONDS } from '@/config/cost-write-limits';
 import {
   AdminAccessError,
   ConflictError,
+  CostWriteBusyError,
   ForbiddenError,
   ImportBusyError,
   InvalidReferenceError,
@@ -190,6 +193,20 @@ describe('problemDetailsForError — extended error classes', () => {
       type: 'https://api.pazarsync.com/errors/import-busy',
       status: 503,
       code: 'IMPORT_BUSY',
+    });
+    expect(body.detail.length).toBeGreaterThan(0);
+  });
+
+  it('maps CostWriteBusyError to 503 COST_WRITE_BUSY with Retry-After', () => {
+    const { body, status, headers } = problemDetailsForError(
+      new CostWriteBusyError(COST_WRITE_BUSY_RETRY_AFTER_SECONDS),
+    );
+    expect(status).toBe(503);
+    expect(headers).toEqual({ 'Retry-After': '2' });
+    expect(body).toMatchObject({
+      type: 'https://api.pazarsync.com/errors/cost-write-busy',
+      status: 503,
+      code: 'COST_WRITE_BUSY',
     });
     expect(body.detail.length).toBeGreaterThan(0);
   });

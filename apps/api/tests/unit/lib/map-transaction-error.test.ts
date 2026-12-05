@@ -2,13 +2,21 @@ import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import { syncLog } from '@pazarsync/sync-core';
 
+import { COST_WRITE_BUSY_RETRY_AFTER_SECONDS } from '@/config/cost-write-limits';
 import { IMPORT_BUSY_RETRY_AFTER_SECONDS } from '@/config/workbook-limits';
-import { ConflictError, ImportBusyError } from '@/lib/errors';
+import {
+  ConflictError,
+  CostProfileNotFoundError,
+  CostWriteBusyError,
+  ImportBusyError,
+} from '@/lib/errors';
 import {
   isForeignKeyViolationOn,
+  isRetryableTransactionFailure,
   isUniqueViolationOn,
   mapLockConflictTransactionError,
   mapTransactionError,
+  throwIfCostWriteBusy,
 } from '@/lib/map-transaction-error';
 
 function fakePrismaError(code: string, meta?: Record<string, unknown>): Error {
@@ -156,6 +164,82 @@ describe('mapLockConflictTransactionError', () => {
   it('passes a domain error through untouched', () => {
     const err = new ImportBusyError(IMPORT_BUSY_RETRY_AFTER_SECONDS);
     expect(captureThrow(() => mapLockConflictTransactionError(err))).toBe(err);
+  });
+});
+
+describe('isRetryableTransactionFailure', () => {
+  it.each([
+    ['55P03', fakeDriverAdapterError('55P03')],
+    ['40P01', fakeDriverAdapterError('40P01')],
+    ['55P03 under a Prisma error', fakeWrappedDriverError('P2010', '55P03')],
+    ['P2028', fakePrismaError('P2028')],
+    ['P2024', fakePrismaError('P2024')],
+  ])('is true for %s', (_label, err) => {
+    expect(isRetryableTransactionFailure(err)).toBe(true);
+  });
+
+  it.each([
+    ['P2002', fakePrismaError('P2002', { target: ['slug'] })],
+    ['another SQLSTATE', fakeDriverAdapterError('23514')],
+    ['a domain error', new CostProfileNotFoundError('profile-1')],
+    ['a plain error', new Error('boom')],
+  ])('is false for %s', (_label, err) => {
+    expect(isRetryableTransactionFailure(err)).toBe(false);
+  });
+});
+
+describe('throwIfCostWriteBusy', () => {
+  it.each([
+    ['55P03 (lock wait past lock_timeout)', fakeDriverAdapterError('55P03'), '55P03'],
+    ['40P01 (deadlock)', fakeDriverAdapterError('40P01'), '40P01'],
+    ['55P03 under a Prisma error', fakeWrappedDriverError('P2010', '55P03'), '55P03'],
+  ])('maps %s to CostWriteBusyError and logs only the SQLSTATE', (_label, err, sqlState) => {
+    const warnSpy = silenceWarn();
+    const thrown = captureThrow(() => throwIfCostWriteBusy(err));
+    expect(thrown).toBeInstanceOf(CostWriteBusyError);
+    if (!(thrown instanceof CostWriteBusyError)) return;
+    expect(thrown.retryAfterSeconds).toBe(COST_WRITE_BUSY_RETRY_AFTER_SECONDS);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith('cost-write.busy', { sqlState });
+  });
+
+  it.each([
+    ['P2028 (transaction API error / timeout)', 'P2028'],
+    ['P2024 (connection pool wait timeout)', 'P2024'],
+  ])(
+    'maps %s to CostWriteBusyError and logs the Prisma code with its numeric hints',
+    (_label, prismaCode) => {
+      const warnSpy = silenceWarn();
+      const err = fakePrismaError(prismaCode, { timeout: 5000, timeTaken: 5012 });
+      const thrown = captureThrow(() => throwIfCostWriteBusy(err));
+      expect(thrown).toBeInstanceOf(CostWriteBusyError);
+      if (!(thrown instanceof CostWriteBusyError)) return;
+      expect(thrown.retryAfterSeconds).toBe(COST_WRITE_BUSY_RETRY_AFTER_SECONDS);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith('cost-write.busy', {
+        prismaCode,
+        numericMeta: { timeout: 5000, timeTaken: 5012 },
+      });
+    },
+  );
+
+  it('returns for a P2002, so the caller rethrows it unchanged', () => {
+    const warnSpy = silenceWarn();
+    const err = fakePrismaError('P2002', { target: ['name'] });
+    expect(() => throwIfCostWriteBusy(err)).not.toThrow();
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns for a domain error, so the caller rethrows it unchanged', () => {
+    const warnSpy = silenceWarn();
+    expect(() => throwIfCostWriteBusy(new CostProfileNotFoundError('profile-1'))).not.toThrow();
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns for another SQLSTATE', () => {
+    const warnSpy = silenceWarn();
+    expect(() => throwIfCostWriteBusy(fakeDriverAdapterError('23514'))).not.toThrow();
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 });
 

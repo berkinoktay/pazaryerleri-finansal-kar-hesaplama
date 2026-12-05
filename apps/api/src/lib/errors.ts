@@ -235,6 +235,24 @@ export class ImportBusyError extends Error {
   }
 }
 
+/**
+ * Thrown when a seller cost write cannot run now: the store cost lock stayed held past
+ * its bound, Postgres broke a deadlock, the transaction or pool timed out, or the
+ * transaction straddled a business-day end twice. Transient: paired with a
+ * `Retry-After` header so the client can retry after `retryAfterSeconds`.
+ */
+export class CostWriteBusyError extends Error {
+  readonly status = 503 as const;
+  readonly code = 'COST_WRITE_BUSY' as const;
+  readonly retryAfterSeconds: number;
+
+  constructor(retryAfterSeconds: number) {
+    super('Costs are being updated by another request');
+    this.name = 'CostWriteBusyError';
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 // --- Workbook import / export conflicts --------------------------------------
 // The 409 conditions of the workbook pipeline. Each leaves with its reason as its own
 // wire code, taken from the literal table in problem-details.ts. The class still

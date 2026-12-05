@@ -167,6 +167,40 @@ describe('Tenant isolation — cost-profile attachment routes', () => {
     expect(err.code).toBe('COST_PROFILE_NOT_FOUND');
   });
 
+  // --- Cross-store detach within one org ---
+  // A detach takes the cost lock of one store, so its profiles and variants must
+  // share one store, like attach. Expected: 422 and no link removed.
+
+  it('detach whose profile and variants span two stores of the org is a 422 COST_PROFILE_VARIANT_ORG_MISMATCH', async () => {
+    const { userA, orgA, storeA } = await setupOrgAUser();
+    const storeA2 = await createStore(orgA.id);
+
+    const profile = await seedProfile(orgA.id, storeA.id);
+    const variantInStore = await seedVariant(orgA.id, storeA.id);
+    const variantInOtherStore = await seedVariant(orgA.id, storeA2.id);
+    await prisma.productVariantCostProfile.create({
+      data: { profileId: profile.id, productVariantId: variantInStore.id, organizationId: orgA.id },
+    });
+
+    const res = await app.request(`/v1/organizations/${orgA.id}/cost-profile-attachments/detach`, {
+      method: 'POST',
+      headers: { Authorization: bearer(userA.accessToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        profileIds: [profile.id],
+        variantIds: [variantInStore.id, variantInOtherStore.id],
+      }),
+    });
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ code: 'COST_PROFILE_VARIANT_ORG_MISMATCH' });
+
+    // Refused before the transaction: the in-store link is still there.
+    const links = await prisma.productVariantCostProfile.findMany({
+      where: { productVariantId: variantInStore.id, organizationId: orgA.id },
+    });
+    expect(links.map((link) => link.profileId)).toEqual([profile.id]);
+  });
+
   // ─── §9.3 Case 4: Org A cannot read Org B variant's cost profiles ─────────────
   // GET /variants/:variantId/cost-profiles — Org B variant is invisible to Org A
   // Expected: 422 COST_PROFILE_VARIANT_ORG_MISMATCH (variant not found for org)

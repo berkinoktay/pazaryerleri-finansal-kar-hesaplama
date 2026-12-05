@@ -34,6 +34,20 @@ section "Versioning" for details.
 
 ### Changed
 
+- **Cost writes are serialized per store and can answer 503 `COST_WRITE_BUSY`**
+  (`POST /v1/organizations/{orgId}/cost-profile-attachments/attach`, `.../detach` and
+  `.../replace`; `PATCH /v1/organizations/{orgId}/cost-profiles/{id}`;
+  `POST .../cost-profiles/{id}/archive` and `.../restore`). Every write that links, unlinks or
+  changes a cost profile now takes a per-store lock first, so two cost writes on the same store
+  run one after the other. A write that waits too long for the lock, or meets a deadlock, answers
+  503 with code `COST_WRITE_BUSY` and a `Retry-After` header (seconds); the request did nothing
+  and can be sent again. The new `CostWrite503Response` component describes it. Creating a
+  profile is unchanged.
+- **Detaching cost profiles requires one store** (`POST .../cost-profile-attachments/detach`).
+  The profiles and the variants in one request must all belong to the same store, as attach and
+  replace already required. A request that spans two stores used to remove the links that matched; it now
+  answers 422 `COST_PROFILE_VARIANT_ORG_MISMATCH` and changes nothing. Breaking for a client that
+  sent such a request; the web client only ever detaches within one store.
 - **The Trendyol order webhook receiver parses its body as JSON whatever the content type**
   (`POST /v1/webhooks/orders/{storeId}`). The request body is now marked `required`. A delivery
   with no `Content-Type` header, or with a content type that is not JSON (e.g. `text/plain`), is

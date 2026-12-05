@@ -7,6 +7,7 @@ import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
 import { SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
 
 import { CostProfileNameTakenError, CostProfileNotFoundError } from '../lib/errors';
+import { runStoreCostWrite } from '../lib/store-cost-write';
 import type {
   CreateCostProfileInput,
   UpdateCostProfileInput,
@@ -119,6 +120,24 @@ function diffFields(before: CostProfile, after: Partial<CostProfile>): string[] 
     }
   }
   return changed;
+}
+
+/**
+ * The store of a profile in the organization, read before the write's transaction so
+ * the write can take that store's cost lock first. `store_id` never changes, so the
+ * read cannot go stale; the write still re-reads the row `FOR UPDATE` under the lock.
+ *
+ * Throws `CostProfileNotFoundError` when the profile is not in the organization.
+ */
+async function resolveProfileStoreId(orgId: string, profileId: string): Promise<string> {
+  const row = await prisma.costProfile.findFirst({
+    where: { id: profileId, organizationId: orgId },
+    select: { storeId: true },
+  });
+  if (row === null) {
+    throw new CostProfileNotFoundError(profileId);
+  }
+  return row.storeId;
 }
 
 /** The ids of the variants this profile is attached to, within the organization. */
@@ -288,7 +307,8 @@ export async function createCostProfile(
 }
 
 /**
- * Update an existing cost profile. Uses SELECT ... FOR UPDATE inside the
+ * Update an existing cost profile. Runs under the store cost lock of the profile's
+ * store (runStoreCostWrite), and uses SELECT ... FOR UPDATE inside the
  * transaction to prevent (profileId, version) collisions under concurrent
  * PATCH requests (spec §8.4). Computes changedFields diff between the
  * current row and the patch, then appends a new version row.
@@ -299,8 +319,9 @@ export async function updateCostProfile(
   patch: UpdateCostProfileInput,
   actorId: string,
 ): Promise<CostProfile> {
+  const storeId = await resolveProfileStoreId(orgId, profileId);
   try {
-    const updated = await prisma.$transaction(async (tx) => {
+    const updated = await runStoreCostWrite(storeId, async (tx) => {
       // Take a row-level lock for concurrency: $queryRaw with FOR UPDATE
       // acquires the lock; the subsequent Prisma findFirst inside the same
       // tx reads the locked row with proper camelCase mapping + Decimal
@@ -375,7 +396,7 @@ export async function updateCostProfile(
       await enqueueProfileVariants(tx, orgId, profileId);
 
       return row;
-    }, SELLER_INPUT_TX_OPTIONS);
+    });
 
     return toWireProfile(updated);
   } catch (err) {
@@ -386,14 +407,16 @@ export async function updateCostProfile(
 
 /**
  * Archive a cost profile: sets archivedAt to now, appends a version with
- * changedFields: ['archivedAt'].
+ * changedFields: ['archivedAt']. Runs under the store cost lock of the profile's
+ * store, so an attach or replace waiting on that lock sees the archive.
  */
 export async function archiveCostProfile(
   orgId: string,
   profileId: string,
   actorId: string,
 ): Promise<CostProfile> {
-  const archived = await prisma.$transaction(async (tx) => {
+  const storeId = await resolveProfileStoreId(orgId, profileId);
+  const archived = await runStoreCostWrite(storeId, async (tx) => {
     const [locked] = await tx.$queryRaw<CostProfile[]>`
       SELECT * FROM cost_profiles
       WHERE id = ${profileId}::uuid
@@ -436,7 +459,7 @@ export async function archiveCostProfile(
     await enqueueProfileVariants(tx, orgId, profileId);
 
     return row;
-  }, SELLER_INPUT_TX_OPTIONS);
+  });
 
   return toWireProfile(archived);
 }
@@ -451,13 +474,16 @@ export async function archiveCostProfile(
  * (flipBufferForVariants). Archive, detach and version edits need no such call: they
  * can never make an order calculable, and the promote worker re-runs the gate under
  * the row lock before it writes an entry to `orders`.
+ *
+ * Runs under the store cost lock of the profile's store (runStoreCostWrite).
  */
 export async function restoreCostProfile(
   orgId: string,
   profileId: string,
   actorId: string,
 ): Promise<CostProfile> {
-  const restored = await prisma.$transaction(async (tx) => {
+  const storeId = await resolveProfileStoreId(orgId, profileId);
+  const restored = await runStoreCostWrite(storeId, async (tx) => {
     const [locked] = await tx.$queryRaw<CostProfile[]>`
       SELECT * FROM cost_profiles
       WHERE id = ${profileId}::uuid
@@ -504,7 +530,7 @@ export async function restoreCostProfile(
     await enqueueVariantsRecompute(tx, orgId, variantIds);
 
     return row;
-  }, SELLER_INPUT_TX_OPTIONS);
+  });
 
   return toWireProfile(restored);
 }
