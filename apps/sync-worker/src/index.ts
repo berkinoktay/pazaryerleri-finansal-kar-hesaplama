@@ -46,6 +46,7 @@ import { processVariantResolution } from './handlers/variant-resolution';
 import { processWebhookEventCleanup } from './handlers/webhook-event-cleanup';
 import { processWebhookEventsBatch } from './handlers/webhook-events-consumer';
 import { processWebhookReconcile } from './handlers/webhook-reconcile';
+import { processWebhookSilenceCheck } from './handlers/webhook-silence-check';
 import { dbConnectivity } from './lib/db-connectivity';
 import { assertCriticalDdl, MissingCriticalDdlError } from './lib/ddl-assertions';
 import { readWorkerConcurrency, validateRequiredEnv } from './lib/env';
@@ -101,6 +102,13 @@ const VARIANT_RESOLUTION_INTERVAL_MS = 60_000;
 // the table is an idempotency + raw-audit log that only grows, and nothing reads
 // rows past the retention window, so a once-a-day batched delete is ample.
 const WEBHOOK_EVENT_CLEANUP_INTERVAL_MS = 24 * 60 * 60_000;
+// Webhook silence check: warns once when a store this deployment holds a
+// Trendyol webhook for got orders inside the last window only through the hourly
+// poll (no webhook event received), i.e. the real-time path is silently dead.
+// Hourly cadence: the window is several hours long, so a finer tick adds nothing.
+const WEBHOOK_SILENCE_CHECK_INTERVAL_MS = 60 * 60_000;
+// First silence check runs this long after boot, not at boot (see main()).
+const WEBHOOK_SILENCE_CHECK_FIRST_DELAY_MS = 15 * 60_000;
 const IDLE_LOG_THROTTLE_MS = 30_000;
 
 let shuttingDown = false;
@@ -310,6 +318,28 @@ async function main(): Promise<void> {
     });
   }, WEBHOOK_EVENT_CLEANUP_INTERVAL_MS);
 
+  // Webhook silence check: first run a short delay after boot, then hourly (the
+  // interval counts from boot). Not run at boot itself: the worker has only just
+  // started and the reconciler may not have set the webhooks up yet. A webhook
+  // held for less than a full window is never judged anyway (the hold is counted
+  // from the check's first sighting), so the delay only skips a pointless first
+  // pass. Wrapped like the other ticks so a DB hiccup never crashes the worker.
+  const runWebhookSilenceCheck = (): void => {
+    void processWebhookSilenceCheck().catch((err: unknown) => {
+      dbConnectivity.logBackgroundError('webhook.silence-check-tick-error', err, {
+        workerId: WORKER_ID,
+      });
+    });
+  };
+  const webhookSilenceCheckFirstTimer = setTimeout(
+    runWebhookSilenceCheck,
+    WEBHOOK_SILENCE_CHECK_FIRST_DELAY_MS,
+  );
+  const webhookSilenceCheckTimer = setInterval(
+    runWebhookSilenceCheck,
+    WEBHOOK_SILENCE_CHECK_INTERVAL_MS,
+  );
+
   // Webhook-events consumer: once on boot so a restarted worker drains any
   // outstanding queue rows immediately (e.g. deliveries received while the worker
   // was down), then on the 5 s interval. Wrapped like the other ticks so a
@@ -445,6 +475,8 @@ async function main(): Promise<void> {
   clearInterval(dayCloseTimer);
   clearInterval(webhookReconcileTimer);
   clearInterval(webhookEventCleanupTimer);
+  clearTimeout(webhookSilenceCheckFirstTimer);
+  clearInterval(webhookSilenceCheckTimer);
   clearInterval(webhookEventsConsumerTimer);
   clearInterval(variantResolutionTimer);
   clearInterval(profitRecomputeTimer);
