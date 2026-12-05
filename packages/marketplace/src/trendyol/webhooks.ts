@@ -136,13 +136,30 @@ export async function registerTrendyolWebhook(
 
   if (!res.ok) mapTrendyolResponseToDomainError(res, opts.env);
 
-  const parsed = (await res.json()) as { id?: string };
-  if (parsed.id === undefined || parsed.id.length === 0) {
-    throw new Error(
-      `Trendyol webhook register response missing id field. body=${JSON.stringify(parsed)}`,
-    );
+  // Neither error below carries the response body: callers log `err.message`.
+  let parsed: unknown;
+  try {
+    parsed = await res.json();
+  } catch (err) {
+    // The SyntaxError message quotes the start of the body, so it is not carried
+    // over. Anything else (an abort during the body read) is rethrown.
+    if (err instanceof SyntaxError) {
+      throw new Error(`Trendyol webhook register response is not valid JSON (HTTP ${res.status})`);
+    }
+    throw err;
   }
-  return { webhookId: parsed.id };
+  const webhookId = readRegisteredWebhookId(parsed);
+  if (webhookId === null) {
+    throw new Error(`Trendyol webhook register response missing id field (HTTP ${res.status})`);
+  }
+  return { webhookId };
+}
+
+/** The non-empty string `id` of a register response body, or null when it has none. */
+function readRegisteredWebhookId(body: unknown): string | null {
+  if (typeof body !== 'object' || body === null || !('id' in body)) return null;
+  const { id } = body;
+  return typeof id === 'string' && id.length > 0 ? id : null;
 }
 
 /**

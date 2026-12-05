@@ -71,6 +71,7 @@ import {
 } from '@pazarsync/webhook-ingest';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { createMiddleware } from 'hono/factory';
 import { HTTPException } from 'hono/http-exception';
 
 import { RATE_LIMITS } from '../../config/rate-limits';
@@ -97,6 +98,21 @@ interface WebhookIdempotencyKey {
 
 /** Max webhook body Trendyol should ever send us; larger = malformed/hostile. */
 const WEBHOOK_BODY_LIMIT_BYTES = 1024 * 1024;
+
+/**
+ * Verbatim copy of `jsonRegex` in hono's JSON validator (hono
+ * src/validator/validator.ts, shipped as dist/validator/validator.js): the test
+ * that decides whether the validator reads the body at all. A content type it
+ * rejects leaves the body unread and hands the schema `{}`. Kept identical, so
+ * the relabel below never touches a content type hono already accepts; re-copy
+ * it when a hono upgrade changes the original.
+ */
+const HONO_JSON_CONTENT_TYPE_REGEX =
+  // eslint-disable-next-line no-useless-escape -- verbatim copy of hono's regex
+  /^application\/([a-z-\.]+\+)?json(;\s*[a-zA-Z0-9\-]+\=([^;]+))*$/i;
+
+/** Longest original Content-Type value the relabel log carries. */
+const RELABEL_LOG_CONTENT_TYPE_MAX_CHARS = 100;
 
 // The webhook payload schema now lives in `@pazarsync/webhook-ingest`
 // (payload-schema.ts) so the route and the sync-worker consumer tick validate
@@ -128,6 +144,30 @@ function webhookValidationHook(
   return undefined;
 }
 
+/**
+ * Parse the body as JSON whatever the Content-Type says. A delivery with no
+ * Content-Type, or one hono's JSON validator rejects (text/plain,
+ * `application/json;` with a trailing semicolon), is relabelled
+ * `application/json` before the validators run, so the payload schema sees the
+ * real body instead of `{}`. An accepted content type is left untouched. Runs
+ * after Basic Auth, so only authenticated deliveries are relabelled; the log
+ * carries the store id and the original header value, never the body.
+ */
+const relabelNonJsonContentType = createMiddleware<WebhookEnv>(async (c, next) => {
+  const original = c.req.header('content-type');
+  if (original !== undefined && HONO_JSON_CONTENT_TYPE_REGEX.test(original)) {
+    await next();
+    return;
+  }
+  c.req.raw.headers.set('content-type', 'application/json');
+  syncLog.info('webhook.content-type-relabeled', {
+    storeId: c.get('store').id,
+    originalContentType:
+      original === undefined ? null : original.slice(0, RELABEL_LOG_CONTENT_TYPE_MAX_CHARS),
+  });
+  await next();
+});
+
 const webhookApp = createSubApp<WebhookEnv>({ defaultHook: webhookValidationHook });
 
 const trendyolOrderWebhookRoute = createRoute({
@@ -151,6 +191,15 @@ const trendyolOrderWebhookRoute = createRoute({
   request: {
     params: z.object({ storeId: z.string().uuid('INVALID_STORE_ID') }),
     body: {
+      // Required, so the JSON validator always runs; an optional body skipped it
+      // for a non-JSON content type and handed the handler an empty object, which
+      // failed with 500. The body is parsed as JSON whatever the Content-Type
+      // says: `relabelNonJsonContentType` (after Basic Auth, before the
+      // validators) relabels a missing or non-JSON content type as
+      // `application/json`. A body that is not valid JSON is still dropped with
+      // 200 by the sub-app's onError, and one that fails the schema by
+      // `webhookValidationHook`.
+      required: true,
       content: {
         'application/json': {
           schema: TrendyolWebhookPayloadSchema,
@@ -181,6 +230,10 @@ const trendyolOrderWebhookRoute = createRoute({
 //      falling back to the forwarded client IP). Overflow → 429 (transient for
 //      Trendyol; it retries in 5 minutes).
 //   3. verifyTrendyolWebhookMiddleware — store-scoped Basic Auth.
+//   4. relabelNonJsonContentType — a missing or non-JSON content type becomes
+//      `application/json`. Registered with `use` before `openapi()`, so it runs
+//      ahead of the route's validators (@hono/zod-openapi registers them with
+//      the handler).
 const routingPath = trendyolOrderWebhookRoute.getRoutingPath();
 webhookApp.use(
   routingPath,
@@ -208,6 +261,7 @@ webhookApp.use(
   }),
 );
 webhookApp.use(routingPath, verifyTrendyolWebhookMiddleware);
+webhookApp.use(routingPath, relabelNonJsonContentType);
 
 webhookApp.openapi(trendyolOrderWebhookRoute, async (c) => {
   const store = c.get('store');

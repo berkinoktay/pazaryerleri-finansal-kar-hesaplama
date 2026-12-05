@@ -168,6 +168,55 @@ describe('registerTrendyolWebhook', () => {
     ).rejects.toThrow(/missing id field/);
   });
 
+  // A string no error message may carry: the response body never reaches one.
+  const BODY_MARKER = 'mk7f3a';
+
+  async function registerRejectionMessage(): Promise<string> {
+    try {
+      await registerTrendyolWebhook({
+        credentials: CREDENTIALS,
+        env: ENV,
+        callbackUrl: 'https://api.pazarsync.com/v1/webhooks/orders/abc',
+        username: 'u',
+        password: 'p',
+      });
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    throw new Error('expected registerTrendyolWebhook to reject');
+  }
+
+  it.each([
+    ['an object with no id', { message: BODY_MARKER }],
+    ['a numeric id', { id: 12345, note: BODY_MARKER }],
+    ['a null body', null],
+    ['an array body', [{ id: BODY_MARKER }]],
+  ])(
+    'throws for a 200 response with %s, without echoing the body',
+    async (_label, responseBody) => {
+      fetchSpy.mockResolvedValueOnce(jsonResponse(responseBody));
+
+      const message = await registerRejectionMessage();
+
+      expect(message).toMatch(/missing id field/);
+      expect(message).not.toContain(BODY_MARKER);
+    },
+  );
+
+  it('throws for a 200 response whose body is not JSON, without echoing the body', async () => {
+    fetchSpy.mockResolvedValueOnce(
+      new Response(`${BODY_MARKER} not json`, {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain' },
+      }),
+    );
+
+    const message = await registerRejectionMessage();
+
+    expect(message).toMatch(/not valid JSON/);
+    expect(message).not.toContain(BODY_MARKER);
+  });
+
   it('wraps network errors in MarketplaceUnreachable', async () => {
     fetchSpy.mockRejectedValueOnce(new Error('ECONNREFUSED'));
 

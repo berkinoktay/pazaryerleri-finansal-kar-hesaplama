@@ -1,4 +1,4 @@
-
+<!-- Kaynak: https://developers.trendyol.com/docs/webhook-model · Trendyol güncelleme: 2026-12-02 · yerele alındı: 2026-12-05 -->
 
 # Webhook Model
 
@@ -50,6 +50,7 @@ Pasife alınan webhooklarınızı servisinizdeki sorunu giderdikten sonra aktife
   * Örneğin sipariş datası için bir webhook isteği oluşturduysanız, getshipmentpackage servisini kullanarak periyodik olarak datalarınızı eşitlemenizi öneririz.
 * Webhook servislerinizin endpointi "Trendyol", "Dolap", "Localhost" ibareleri içermemelidir.
 * 1 satıcı için oluşturulabileceek maksimum webhook sayısı 15 dir. Pasife alınan webhooklarda burdaki sayıya dahildir. Maksimum webhook sayısını aşarsanız var olan webhooklarınızdan uygun olanı silip yeniden webhook tanımlayabilirsiniz
+* İletim Garantisi (At-least-once):\*\* Bildirimler en az bir kez iletilme garantisine sahiptir; ağ veya yeniden deneme senaryolarında aynı pakete ait bildirim birden fazla kez gelebileceğinden uç noktanızın **idempotent** olarak tasarlanması zorunludur.
 
 ### Webhook Request Modeli
 
@@ -83,11 +84,11 @@ Pasife alınan webhooklarınızı servisinizdeki sorunu giderdikten sonra aktife
         {
             "shipmentAddress": {
                 "id": 11111111,
-                "firstName": "Trendyol",
-                "lastName": "Customer",
+                "firstName": "John",
+                "lastName": "Doe",
                 "company": "",
-                "address1": "DSM Grup Danışmanlık İletişim ve Satış Ticaret A.Ş. Maslak Mahallesi Saat Sokak Spine Tower No:5 İç Kapı No:19 Sarıyer/İstanbul",
-                "address2": "",
+                "address1": "John Doe's House",
+                "address2": "John Doe's House",
                 "city": "İstanbul",
                 "cityCode": 34,
                 "district": "Sarıyer",
@@ -97,18 +98,20 @@ Pasife alınan webhooklarınızı servisinizdeki sorunu giderdikten sonra aktife
                 "shortAddress": "", // GULF bölgesi için gelecektir.
                 "stateName": "", // GULF bölgesi için gelecektir.
                 "addressLines": {
-                    "addressLine1": "",
-                    "addressLine2": ""
+                    "addressLine1": "John Doe's House",
+                    "addressLine2": "John Doe's House"
                 },
                 "postalCode": "34200",
                 "countryCode": "TR",
                 "neighborhoodId": 21111,
                 "neighborhood": "Maslak Mahallesi",
-                "phone": null,
-                "fullAddress": "DSM Grup Danışmanlık İletişim ve Satış Ticaret A.Ş. Maslak Mahallesi Saat Sokak Spine Tower No:5 İç Kapı No:19 Sarıyer/İstanbul",
-                "fullName": "Trendyol Customer"
+                "phone": "333333333",
+                "fullAddress": "John Doe's House",
+                "fullName": "John Doe"
             },
             "orderNumber": "10654411111",
+            "paymentMethod": "Alışveriş Kredisi", //  "Alışveriş Kredisi", "Banka Kartı", "Kredi Kartı", "Cüzdan - Trendpay", "Şimdi Al Sonra Öde - Trendpay" veya "-" değerlerinden birini alabilir
+            "orderCountryCode": "TR", // müşterinin bulunduğu , sipariş verdiği ülke
             "packageGrossAmount": 498.90, // Paketin toplam brüt tutarı (indirimsiz)
             "packageSellerDiscount": 0.00, // Satıcı indirim tutarı
             "packageTyDiscount": 0.00, // commercial true olduğu durumda dolu gelebilir, false olduğu durumda 0 dönecektir.
@@ -122,11 +125,11 @@ Pasife alınan webhooklarınızı servisinizdeki sorunu giderdikten sonra aktife
             "taxNumber": null,
             "invoiceAddress": { // Trendyol Yurt Dışı Aracılığı siparişleri için "DSM Grup Danışmanlık" bilgileri dönecektir.
                 "id": 11111112,
-                "firstName": "Trendyol",
-                "lastName": "Customer",
+                "firstName": "John",
+                "lastName": "Doe",
                 "company": "", // GULF bölgesi siparişlerinde boş gelebilir.
-                "address1": "DSM Grup Danışmanlık İletişim ve Satış Ticaret A.Ş. Maslak Mahallesi Saat Sokak Spine Tower No:5 İç Kapı No:19 Sarıyer/İstanbul",
-                "address2": "",
+                "address1": "John Doe's House",
+                "address2": "John Doe's House",
                 "city": "İstanbul",
                 "cityCode": 0,
                 "district": "Sarıyer", // GULF bölgesi siparişlerinde boş gelebilir.
@@ -136,31 +139,33 @@ Pasife alınan webhooklarınızı servisinizdeki sorunu giderdikten sonra aktife
                 "shortAddress": "", // GULF bölgesi için gelecektir.
                 "stateName": "", // GULF bölgesi için gelecektir.
                 "addressLines": {
-                    "addressLine1": "",
-                    "addressLine2": ""
+                    "addressLine1": "John Doe's House",
+                    "addressLine2": "John Doe's House"
                 },
                 "postalCode": "", // GULF bölgesi siparişlerinde boş gelebilir.
                 "sector": "",
                 "countryCode": "TR",
                 "neighborhoodId": 0,
-                "phone": null,
+                "phone": "333333333",
                 "latitude": "11.111111",
                 "longitude": "22.222222",
-                "fullAddress": "DSM Grup Danışmanlık İletişim ve Satış Ticaret A.Ş. Maslak Mahallesi Saat Sokak Spine Tower No:5 İç Kapı No:19 Sarıyer/İstanbul",
-                "fullName": "Trendyol Customer",
+                "fullAddress": "John Doe's House",
+                "fullName": "John Doe",
                 "taxOffice": "Company of OMS's Tax Office", // Kurumsal fatura olmadığı durumda (commercial=false ise) body içerisinde dönmeyecektir.
                 "taxNumber": "Company of OMS's Tax Number" // Kurumsal fatura olmadığı durumda (commercial=false ise) body içerisinde dönmeyecektir.
             },
-            "customerFirstName": "Trendyol",
-            "customerEmail": "pf+j1jm1x11@trendyolmail.com",
-            "customerId": 1451111111,
-            "supplierId": 2738,
-            "customerLastName": "Customer",
+            "customerFirstName": "John",
+            "customerEmail": "pf+j2jm8x99@trendyolmail.com",
+            "customerId": 888888888,
+            "supplierId": 99999999,
+            "customerLastName": "Doe",
             "channelId": 25, // 1 ise TR core,25 ise luxury kanalından gelen sipariştir.
             "shipmentPackageId": 3330111111, // Paket ID'si
             "cargoTrackingNumber": 7280027504111111,
             "cargoTrackingLink": "https://tracking.trendyol.com/?id=111111111-1111-1111-1111-11111111",
             "cargoSenderNumber": "210090111111",
+            "sellerDeliveryMethod": "", // Türkiye marketplace için her zaman null gelir
+            "sellerOtpCode": "", // Türkiye marketplace için her zaman null gelir
             "cargoProviderName": "Trendyol Express",
             "lines": [
                 {
@@ -178,6 +183,7 @@ Pasife alınan webhooklarınızı servisinizdeki sorunu giderdikten sonra aktife
                     "lineTyDiscount": 0.00, // Birim Trendyol indirimi (item'ların ortalaması)
                     "discountDetails": [ // Her bir adet (item) için ayrı indirim detayı
                         {
+                            "lineItemId": "11111111",
                             "lineItemPrice": 498.90, // İndirimli birim fiyat (lineGrossAmount - lineItemSellerDiscount - lineItemTyDiscount)
                             "lineItemSellerDiscount": 0.00, // Bu item'a uygulanan satıcı indirimi
                             "lineItemTyDiscount": 0.00 // Bu item'a uygulanan Trendyol indirimi
@@ -216,27 +222,34 @@ Pasife alınan webhooklarınızı servisinizdeki sorunu giderdikten sonra aktife
             "timeSlotId": 0,
             "estimatedDeliveryStartDate": 1762858136000,
             "estimatedDeliveryEndDate": 1763030936000,
-            "packageTotalPrice": 498.90, // Paketin toplam net fiyatı (indirimli)
+            "packageTotalPrice": 498.90, // Paketin toplam net fiyatı (indirimli), Faturalanacak tutar
             "deliveryAddressType": "Shipment",
             "agreedDeliveryDate": 1762376340000,
             "fastDelivery": false,
             "originShipmentDate": 1762242537619,
+            "isPacked": false, // her zaman "false" döner
+            "packedDate": null, // her zaman null döner
             "lastModifiedDate": 1762865408581,
             "commercial": false,
             "fastDeliveryType": "",
             "deliveredByService": false,
             "warehouseId": 372389,
-            "invoiceLink": "https://efatura01.evidea.com/11111111111",
+            "invoiceLink": "https://developers.trendyolefaturam.com/11111111111",
             "invoiceNumber": "1255141",
             "invoiceStatus": "NotInvoiced",
-            "invoiceRejectedReasonKeys: "" // Yalnızca Trendyol Yurt Dışı Aracılığı modelindeki siparişler için bu alan dönecektir.
+            "invoiceRejectedReasonKeys": "" ,// Yalnızca Trendyol Yurt Dışı Aracılığı modelindeki siparişler için bu alan dönecektir.
             "micro": true, // micro ihracat siparişleri için true olarak dönecektir.
             "giftBoxRequested": false,
             "3pByTrendyol": false,
             "etgbNo": "25341453EX025864", // micro true olduğunda etgbNo alanı için bilgi dönecektir.
             "etgbDate": 1762646400000, // micro true olduğunda etgbDate alanı için bilgi dönecektir.
             "containsDangerousProduct": false, // micro ihracat siparişlerinde satıcıya gelen siparişte paket içerisinde herhangi bir tehlikeli ürün varsa pil, parfüm vb. gibi, true dönecektir.
-            "cargoDeci": 10,
+            "cargoDeci": 10, // Bu bilgi sonradan değişebilmektedir
+            "boxQuantity": 4,
+            "deci": 4.4,
+            "width": "", // Bu bilgi Türkiye Pazaryeri için null olarak dönmektedir
+            "length": "", // Bu bilgi Türkiye Pazaryeri için null olarak dönmektedir
+            "height": "", // Bu bilgi Türkiye Pazaryeri için null olarak dönmektedir
             "isCod": false,
             "createdBy": "order-creation", // Paketin nasıl oluşturulduğunu gösterir, "order-creation", "split", "cancel" veya "transfer" olabilir
             "originPackageIds": null, // Bu alan iptal veya bölme işlemlerinden sonra doldurulur ve bu işlemlerden sonra ilk paketin packageid'sini verir.
@@ -288,5 +301,3 @@ Pasife alınan webhooklarınızı servisinizdeki sorunu giderdikten sonra aktife
 | **INVOICE\_SCENARIO\_MISMATCH**      | Faturanızdaki fatura senaryosu temel veya ticari olmalıdır.                                                                                       |
 | **INVOICE\_NOT\_FOUND\_IN\_MAILBOX** | Fatura Trendyol gelen kutusunda bulunamamaktadır. Yeni bir fatura iletmeniz beklenmektedir.                                                       |
 | **INVOICE\_NUMBER\_ALREADY\_EXISTS** | Daha önce gönderilen bir "invoiceNumber" farklı bir sipariş paketi için tekrar gönderilmektedir. Fatura numarasının değiştirilmesi gerekmektedir. |
-
-<br />

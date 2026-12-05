@@ -49,7 +49,10 @@
  *   PASSIVE, so the store's pointer names a hook that exists for the whole
  *   outage: rotating the secret by hand can PUT to it and deleting the store
  *   can DELETE it. Once the probe passes, the planner prunes it again and the
- *   same tick registers a fresh one.
+ *   same tick registers a fresh one. The same holds for a tracked ACTIVE hook
+ *   under a retired base listed in `WEBHOOK_PRUNE_EXTRA_BASE_URLS`: the planner
+ *   puts it in the prune list as a retired-base orphan and registers the store
+ *   afresh, and the gate keeps it, holding that register, until the probe passes.
  * Nothing is deleted because of the probe: orphan, duplicate and untracked
  * PASSIVE hooks are pruned whatever it says, and so are the hooks of stores the
  * production-store gate keeps out of the plan (their release runs unchanged).
@@ -104,7 +107,8 @@ const INGRESS_UNREACHABLE_WARN_AFTER_FAILURES = 2;
 /**
  * While the probe keeps failing, the "unreachable" warning repeats at most this
  * often per base URL, so a long outage stays visible without a warning every
- * tick.
+ * tick. Also the staleness bound of a failure: a failed probe more than this
+ * long after the previous one opens a new episode (see `probeAndRecord`).
  */
 const INGRESS_UNREACHABLE_REWARN_INTERVAL_MS = 60 * 60_000;
 
@@ -143,19 +147,33 @@ const gatedReleaseDeferredWarned = new Set<string>();
 // once the list comes back complete, so a recurrence warns again.
 const listIncompleteWarned = new Set<string>();
 
-// Consecutive failed ingress probes, and when the "unreachable" warning last
-// fired (Date.now() ms), both keyed by base URL. Kept for the life of the
-// process; a passing probe, or a tick with the probe switched off, clears both.
+// Consecutive failed ingress probes, when the last of them happened, and when
+// the "unreachable" warning last fired (Date.now() ms), all keyed by base URL.
+// Kept for the life of the process; a passing probe, or a tick with the probe
+// switched off, clears all three.
 const ingressProbeFailures = new Map<string, number>();
+const ingressLastFailureAt = new Map<string, number>();
 const ingressUnreachableWarnedAt = new Map<string, number>();
 
-/** Log fields of a failed probe: why it failed, and the HTTP status when there is one. */
+/** Forget the failure episode of `baseUrl`: its count, last failure and last warning. */
+function clearIngressEpisode(baseUrl: string): void {
+  ingressProbeFailures.delete(baseUrl);
+  ingressLastFailureAt.delete(baseUrl);
+  ingressUnreachableWarnedAt.delete(baseUrl);
+}
+
+/**
+ * Log fields of a failed probe: why it failed, the HTTP status when there is
+ * one, and the fetch error message for a network or timeout failure.
+ */
 function probeFailureFields(
   probe: Extract<IngressProbeResult, { ok: false }>,
 ): Record<string, string | number> {
-  return probe.httpStatus === undefined
-    ? { reason: probe.reason }
-    : { reason: probe.reason, httpStatus: probe.httpStatus };
+  return {
+    reason: probe.reason,
+    ...(probe.httpStatus === undefined ? {} : { httpStatus: probe.httpStatus }),
+    ...(probe.errorMessage === undefined ? {} : { errorMessage: probe.errorMessage }),
+  };
 }
 
 /**
@@ -165,19 +183,34 @@ function probeFailureFields(
  * failing the warning repeats at most once per
  * `INGRESS_UNREACHABLE_REWARN_INTERVAL_MS`. The first passing probe after a
  * warning logs the recovery; a pass after fewer failures logs nothing.
+ *
+ * The probe is lazy, so hours can pass between two failed probes with no probe
+ * in between, and nothing says the ingress stayed down meanwhile. A failure
+ * more than `INGRESS_UNREACHABLE_REWARN_INTERVAL_MS` after the previous one
+ * therefore opens a new episode: the count restarts at 1 instead of counting
+ * the two as consecutive. The last warning time is kept, so a pass that follows
+ * still logs the recovery of a warned episode; it is older than that failure
+ * gap, so it never holds back the new episode's warning.
  */
 async function probeAndRecord(baseUrl: string): Promise<boolean> {
   const probe = await probeIngress(baseUrl);
   if (probe.ok) {
-    ingressProbeFailures.delete(baseUrl);
-    if (ingressUnreachableWarnedAt.delete(baseUrl)) {
+    const wasWarned = ingressUnreachableWarnedAt.has(baseUrl);
+    clearIngressEpisode(baseUrl);
+    if (wasWarned) {
       syncLog.info('webhook.ingress-recovered', { syncType: 'webhook-reconcile', baseUrl });
     }
     return true;
   }
 
+  const now = Date.now();
+  const lastFailureAt = ingressLastFailureAt.get(baseUrl);
+  if (lastFailureAt !== undefined && now - lastFailureAt > INGRESS_UNREACHABLE_REWARN_INTERVAL_MS) {
+    ingressProbeFailures.delete(baseUrl);
+  }
   const consecutiveFailures = (ingressProbeFailures.get(baseUrl) ?? 0) + 1;
   ingressProbeFailures.set(baseUrl, consecutiveFailures);
+  ingressLastFailureAt.set(baseUrl, now);
   syncLog.info('webhook.ingress-probe-failed', {
     syncType: 'webhook-reconcile',
     baseUrl,
@@ -186,7 +219,6 @@ async function probeAndRecord(baseUrl: string): Promise<boolean> {
   });
 
   if (consecutiveFailures < INGRESS_UNREACHABLE_WARN_AFTER_FAILURES) return false;
-  const now = Date.now();
   const lastWarnedAt = ingressUnreachableWarnedAt.get(baseUrl);
   if (lastWarnedAt !== undefined && now - lastWarnedAt < INGRESS_UNREACHABLE_REWARN_INTERVAL_MS) {
     return false;
@@ -211,14 +243,14 @@ type IngressCheck = () => Promise<boolean>;
  * answer, so a tick sends at most one probe, and a tick that never calls it
  * sends none. With the probe switched off (`WEBHOOK_INGRESS_PROBE=false`, read
  * here once per tick) nothing is probed or logged, the ingress counts as
- * reachable, and the count and warning time for `baseUrl` are cleared right
- * away, whether or not any seller asks, so switching the probe back on starts
- * from zero instead of jumping straight to the warning on one failure.
+ * reachable, and the count, last failure and warning time for `baseUrl` are
+ * cleared right away, whether or not any seller asks, so switching the probe
+ * back on starts from zero instead of jumping straight to the warning on one
+ * failure.
  */
 function createTickIngressCheck(baseUrl: string): IngressCheck {
   if (!isIngressProbeEnabled()) {
-    ingressProbeFailures.delete(baseUrl);
-    ingressUnreachableWarnedAt.delete(baseUrl);
+    clearIngressEpisode(baseUrl);
     return () => Promise.resolve(true);
   }
   let reachable: Promise<boolean> | undefined;

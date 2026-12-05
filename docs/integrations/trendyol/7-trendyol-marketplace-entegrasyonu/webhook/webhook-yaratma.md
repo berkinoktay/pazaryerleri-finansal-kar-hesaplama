@@ -1,4 +1,4 @@
-
+<!-- Kaynak: https://developers.trendyol.com/docs/webhook-yaratma · Trendyol güncelleme: 2026-01-22 · yerele alındı: 2026-12-05 -->
 
 # Webhook Yaratma
 

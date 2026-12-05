@@ -23,14 +23,26 @@ export const INGRESS_PROBE_TIMEOUT_MS = 5_000;
  *     carries it);
  *   - 'body': a 200 whose body is not JSON or not `{ status: 'ok' }` (e.g. a
  *     tunnel provider's HTML page);
- *   - 'network': fetch failed (DNS, refused connection, TLS);
+ *   - 'network': fetch failed (DNS, refused connection, TLS), or the connection
+ *     dropped while the body was arriving;
  *   - 'timeout': no complete answer within `INGRESS_PROBE_TIMEOUT_MS`.
  */
 export type IngressProbeFailureReason = 'http-status' | 'body' | 'network' | 'timeout';
 
 export type IngressProbeResult =
   | { ok: true }
-  | { ok: false; reason: IngressProbeFailureReason; httpStatus?: number };
+  | {
+      ok: false;
+      reason: IngressProbeFailureReason;
+      httpStatus?: number;
+      /**
+       * Only for 'network' and 'timeout': the message of the fetch or body-read
+       * error, with the undici cause code appended when there is one
+       * (`fetch failed (ENOTFOUND)`, `terminated (UND_ERR_SOCKET)`).
+       * Never set for 'body', whose parse error would quote the response.
+       */
+      errorMessage?: string;
+    };
 
 function isHealthyBody(body: unknown): boolean {
   return typeof body === 'object' && body !== null && 'status' in body && body.status === 'ok';
@@ -39,6 +51,35 @@ function isHealthyBody(body: unknown): boolean {
 /** The error `AbortSignal.timeout` (or any abort) rejects fetch and body reads with. */
 function isTimeoutError(err: unknown): boolean {
   return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+}
+
+/**
+ * The log text of a failed fetch. undici rejects with a bare `TypeError('fetch
+ * failed')` and keeps the actual reason in `cause.code` ('ENOTFOUND',
+ * 'ECONNREFUSED', 'CERT_HAS_EXPIRED', ...), so that code is appended when the
+ * cause carries a string one.
+ */
+function describeFetchError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  if (
+    'cause' in err &&
+    typeof err.cause === 'object' &&
+    err.cause !== null &&
+    'code' in err.cause &&
+    typeof err.cause.code === 'string'
+  ) {
+    return `${err.message} (${err.cause.code})`;
+  }
+  return err.message;
+}
+
+/** A probe that got no complete answer: the request failed or timed out. */
+function transportFailure(err: unknown): IngressProbeResult {
+  return {
+    ok: false,
+    reason: isTimeoutError(err) ? 'timeout' : 'network',
+    errorMessage: describeFetchError(err),
+  };
 }
 
 /**
@@ -66,7 +107,7 @@ export async function probeIngress(
       signal: AbortSignal.timeout(INGRESS_PROBE_TIMEOUT_MS),
     });
   } catch (err) {
-    return { ok: false, reason: isTimeoutError(err) ? 'timeout' : 'network' };
+    return transportFailure(err);
   }
 
   if (res.status !== 200) {
@@ -86,9 +127,12 @@ export async function probeIngress(
   try {
     body = await res.json();
   } catch (err) {
-    // The timeout can fire while the body is still arriving; anything else
-    // here means the body is not JSON.
-    return { ok: false, reason: isTimeoutError(err) ? 'timeout' : 'body' };
+    // Only a SyntaxError means the body arrived and is not JSON; its parse error
+    // is not logged. Anything else failed the read itself: the timeout firing
+    // while the body was still arriving, or the connection dropping mid-body
+    // (undici's `TypeError('terminated')` with cause code UND_ERR_SOCKET).
+    if (err instanceof SyntaxError) return { ok: false, reason: 'body' };
+    return transportFailure(err);
   }
   return isHealthyBody(body) ? { ok: true } : { ok: false, reason: 'body' };
 }

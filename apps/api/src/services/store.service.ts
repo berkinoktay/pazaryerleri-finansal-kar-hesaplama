@@ -251,7 +251,10 @@ export async function connect(organizationId: string, input: ConnectStoreInput):
         storeId: row.id,
         errorMessage: err instanceof Error ? err.message : String(err),
       });
-      // Store fields stay null → UI will show "webhook bağlı değil" badge.
+      // The webhook fields stay null; on a later tick, when the registration
+      // policy allows it, the sync-worker webhook reconciler registers the hook,
+      // or adopts the one Trendyol already created (a 200 with no id still
+      // creates it; the planner adopts that hook and rotates it with a PUT).
     }
   }
 
