@@ -18,11 +18,18 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
+import { CostProfileType } from '@pazarsync/db/enums';
 
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
-import { createMembership, createOrganization, createStore } from '../../helpers/factories';
+import {
+  createCostProfile,
+  createMembership,
+  createOrganization,
+  createQuickCost,
+  createStore,
+} from '../../helpers/factories';
 
 const app = createApp();
 
@@ -103,6 +110,8 @@ async function setup(): Promise<TestCtx> {
 interface VariantBody {
   id: string;
   profileCount: number;
+  sharedProfileCount: number;
+  quickAmount: { amountGross: string; vatRate: number } | null;
   costStatus: string;
   currentCostTry: string | null;
 }
@@ -138,6 +147,34 @@ describe('GET /products — cost aggregate fields', () => {
     expect(variants[0]?.profileCount).toBe(0);
     expect(variants[0]?.costStatus).toBe('NO_PROFILES');
     expect(variants[0]?.currentCostTry).toBeNull();
+    expect(variants[0]?.sharedProfileCount).toBe(0);
+    expect(variants[0]?.quickAmount).toBeNull();
+  });
+
+  it('quick amount + shared packaging profile: both counted, quick amount split out', async () => {
+    const ctx = await setup();
+    const product = await seedProduct(ctx.orgId, ctx.storeId);
+    const variant = await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    await createQuickCost(ctx.orgId, ctx.storeId, variant.id, {
+      amountGross: '50.00',
+      vatRate: 10,
+    });
+    const packaging = await createCostProfile(ctx.orgId, {
+      storeId: ctx.storeId,
+      type: CostProfileType.PACKAGING,
+      amountGross: '2.50',
+    });
+    await attachProfile(ctx.orgId, packaging.id, variant.id);
+
+    const variants = await getVariants(ctx);
+    expect(variants[0]).toMatchObject({
+      profileCount: 2,
+      sharedProfileCount: 1,
+      quickAmount: { amountGross: '50.00', vatRate: 10 },
+      costStatus: 'OK',
+      // 50.00 + 2.50 = 52.50
+      currentCostTry: '52.50',
+    });
   });
 
   it('1 profile → OK, currentCostTry = profile amount', async () => {

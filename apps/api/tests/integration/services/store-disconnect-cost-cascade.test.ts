@@ -7,6 +7,11 @@
  * which is checked immediately and deadlocked the store-delete cascade — so a
  * store that had ANY real cost data could never be disconnected (P2003 → 422).
  * The FK is now `onDelete: Cascade`; this test locks that in.
+ *
+ * A quick amount (a LISTING_OWN profile owned by a variant, cost entry redesign
+ * slice 1) adds a second path: its owner_variant_id is ON DELETE SET NULL from the
+ * variant, while the store cascade deletes the profile itself. Both run in the
+ * one store delete, and the quick amount's profile, versions and link must go too.
  */
 
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -21,6 +26,7 @@ import {
   createOrganization,
   createProduct,
   createProductVariant,
+  createQuickCost,
   createStore,
 } from '../../helpers/factories';
 
@@ -46,6 +52,12 @@ describe('store disconnect — cost-profile cascade', () => {
       data: { organizationId: org.id, productVariantId: variant.id, profileId: profile.id },
     });
 
+    // A second variant carries a quick amount (its own profile, version and link). The
+    // first variant links a SHARED COGS profile, which the purchase-source trigger
+    // forbids next to a quick amount, so the quick amount needs its own variant.
+    const quickVariant = await createProductVariant(org.id, store.id, product.id);
+    const quick = await createQuickCost(org.id, store.id, quickVariant.id);
+
     // Previously this threw (RESTRICT deadlock); it must now succeed.
     await expect(disconnect(org.id, store.id)).resolves.toBeUndefined();
 
@@ -55,5 +67,22 @@ describe('store disconnect — cost-profile cascade', () => {
     expect(await prisma.productVariantCostProfile.count({ where: { profileId: profile.id } })).toBe(
       0,
     );
+    // The quick amount's profile, its versions and its link are gone as well.
+    expect(
+      await prisma.costProfile.count({ where: { id: quick.id, organizationId: org.id } }),
+    ).toBe(0);
+    expect(
+      await prisma.costProfileVersion.count({
+        where: { profileId: quick.id, organizationId: org.id },
+      }),
+    ).toBe(0);
+    expect(
+      await prisma.productVariantCostProfile.count({
+        where: { profileId: quick.id, organizationId: org.id },
+      }),
+    ).toBe(0);
+    expect(
+      await prisma.productVariant.count({ where: { id: quickVariant.id, organizationId: org.id } }),
+    ).toBe(0);
   });
 });

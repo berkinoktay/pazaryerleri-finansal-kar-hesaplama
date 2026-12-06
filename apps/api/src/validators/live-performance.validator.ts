@@ -2,6 +2,8 @@ import { z } from '@hono/zod-openapi';
 
 import { OrderStatus } from '@pazarsync/db/enums';
 
+import { QuickAmountSchema } from './product.validator';
+
 // All monetary values are Decimal strings (services preserve precision via
 // decimal.js + toFixed(2)); the frontend re-parses with decimal.js. Never floats.
 
@@ -182,6 +184,22 @@ const TodayProductRowSchema = z.object({
         'unresolved row.',
       example: 1,
     }),
+  sharedProfileCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .openapi({
+      description:
+        'Number of active (non-archived) listed (shared) cost profiles attached to this ' +
+        'variant. The quick amount is not among them; it is included in profileCount and ' +
+        'currentCostTry. 0 on an unresolved row.',
+      example: 0,
+    }),
+  quickAmount: QuickAmountSchema.nullable().openapi({
+    description:
+      "The variant's quick amount, or null when it has none. It is included in profileCount " +
+      'and currentCostTry. Null on an unresolved row.',
+  }),
   unresolved: z.boolean().openapi({
     description:
       'Barcode resolves to no catalog variant — identity falls back to the raw barcode; ' +

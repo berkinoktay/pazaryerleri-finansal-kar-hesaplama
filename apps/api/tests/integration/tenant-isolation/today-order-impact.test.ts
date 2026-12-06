@@ -30,6 +30,7 @@ import {
   createOrganization,
   createProduct,
   createProductVariant,
+  createQuickCost,
   createStore,
 } from '../../helpers/factories';
 
@@ -72,6 +73,17 @@ async function bareVariantSoldToday(
   const order = await createOrder(orgId, storeId, { orderDate: openBusinessDayInstant() });
   await createOrderItem(order.id, orgId, { productVariantId: variant.id });
   return variant.id;
+}
+
+/**
+ * A variant of the store sold once today whose only cost is a quick amount (bare on a
+ * quick clear). A quick amount never sits next to a purchase profile, so this is a
+ * variant of its own, not one of bareVariantSoldToday's linked ones.
+ */
+async function quickCostedVariantSoldToday(orgId: string, storeId: string): Promise<string> {
+  const variantId = await bareVariantSoldToday(orgId, storeId);
+  await createQuickCost(orgId, storeId, variantId);
+  return variantId;
 }
 
 describe('Tenant isolation: today-order impact preview', () => {
@@ -201,12 +213,42 @@ describe('Tenant isolation: today-order impact preview', () => {
     const foreignVariants = [foreignOrgVariant, foreignStoreVariant];
     const profileIds = [profileA.id, profileOtherStore.id, profileB.id];
 
-    const changes = [
-      (variantIds: string[]) => ({ kind: 'COST_DETACH', profileIds, variantIds }),
-      (variantIds: string[]) => ({ kind: 'DESI_CLEAR', variantIds }),
+    // The same shape for the quick kinds, costed by a quick amount instead of a profile.
+    const quickForeignVariants = [
+      await quickCostedVariantSoldToday(orgB.id, storeB.id),
+      await quickCostedVariantSoldToday(orgA.id, otherStoreA.id),
     ];
-    for (const change of changes) {
-      const foreign = await post(userA.accessToken, orgA.id, storeA.id, change(foreignVariants));
+    const quickOwnVariant = await quickCostedVariantSoldToday(orgA.id, storeA.id);
+
+    const cases = [
+      {
+        change: (variantIds: string[]) => ({ kind: 'COST_DETACH', profileIds, variantIds }),
+        foreignIds: foreignVariants,
+        ownId: ownVariant,
+        ownUncalculable: 1,
+      },
+      {
+        change: (variantIds: string[]) => ({ kind: 'DESI_CLEAR', variantIds }),
+        foreignIds: foreignVariants,
+        ownId: ownVariant,
+        ownUncalculable: 1,
+      },
+      {
+        change: (variantIds: string[]) => ({ kind: 'QUICK_COST_SET', variantIds }),
+        foreignIds: quickForeignVariants,
+        ownId: quickOwnVariant,
+        // A quick set never leaves a variant without a cost.
+        ownUncalculable: 0,
+      },
+      {
+        change: (variantIds: string[]) => ({ kind: 'QUICK_COST_CLEAR', variantIds }),
+        foreignIds: quickForeignVariants,
+        ownId: quickOwnVariant,
+        ownUncalculable: 1,
+      },
+    ];
+    for (const { change, foreignIds, ownId, ownUncalculable } of cases) {
+      const foreign = await post(userA.accessToken, orgA.id, storeA.id, change(foreignIds));
       expect(foreign.status).toBe(200);
       const foreignBody: ImpactBody = await foreign.json();
       expect(foreignBody.changedOrderCount).toBe(0);
@@ -217,12 +259,12 @@ describe('Tenant isolation: today-order impact preview', () => {
         userA.accessToken,
         orgA.id,
         storeA.id,
-        change([...foreignVariants, ownVariant]),
+        change([...foreignIds, ownId]),
       );
       expect(mixed.status).toBe(200);
       const mixedBody: ImpactBody = await mixed.json();
       expect(mixedBody.changedOrderCount).toBe(1);
-      expect(mixedBody.uncalculableOrderCount).toBe(1);
+      expect(mixedBody.uncalculableOrderCount).toBe(ownUncalculable);
     }
   });
 

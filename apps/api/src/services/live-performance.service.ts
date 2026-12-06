@@ -10,7 +10,11 @@ import { resolveVendorMissingBarcodes } from '../lib/catalog-barcode-miss-lookup
 import { NotFoundError } from '../lib/errors';
 import { toPromotionDisplays, type PromotionDisplayWire } from '../lib/promotion-displays';
 import type { LiveOrdersFilter } from '../validators/live-performance.validator';
-import { toVariantDesiFields, type VariantDesiFields } from '../validators/product.validator';
+import {
+  toVariantDesiFields,
+  type QuickAmount,
+  type VariantDesiFields,
+} from '../validators/product.validator';
 import { fetchCostAggregates } from './cost-aggregate.service';
 import { computeParcelProfitForRead } from './profit-compute-fallback.service';
 import { createRequestFailureLog } from './scenario-screen-commons';
@@ -507,6 +511,10 @@ export interface TodayProductRow extends VariantDesiFields {
   currentCostTry: string | null;
   /** Number of active (non-archived) cost profiles linked to the variant; 0 on an unresolved row. */
   profileCount: number;
+  /** Active SHARED profiles only (the quick amount is counted in profileCount); 0 on an unresolved row. */
+  sharedProfileCount: number;
+  /** The variant's quick amount (included in profileCount and currentCostTry); null when it has none. */
+  quickAmount: QuickAmount | null;
   /** Barcode resolves to no catalog variant — identity falls back to the raw
    *  barcode; rare after eager repair (spec 2026-06-12 §7). */
   unresolved: boolean;
@@ -611,7 +619,8 @@ function identityForBarcode(
  * included, per unit -- the cost today's orders of the variant carry until the day ends
  * (the cost rule prices an open day's orders with the current links and versions);
  * profileCount counts those profiles and costStatus is 'costed' when it is above zero.
- * No profit line or estimate statement is read for this table, so a product shows its
+ * The variant's quick amount is one of them; sharedProfileCount and quickAmount split it
+ * out. No profit line or estimate statement is read for this table, so a product shows its
  * cost before any of its orders is calculated. An unresolved row is 'missing' with a
  * null cost and a zero count. There is NO per-product profit (an order's net profit
  * can't be cleanly attributed to one line). Rows are returned sorted by unitsSold desc
@@ -811,6 +820,8 @@ export async function getTodayProducts(args: {
         costStatus: profileCount > 0 ? 'costed' : 'missing',
         currentCostTry: aggregate?.currentCostTry ?? null,
         profileCount,
+        sharedProfileCount: aggregate?.sharedProfileCount ?? 0,
+        quickAmount: aggregate?.quickAmount ?? null,
         unresolved: acc.unresolved,
         vendorMissing: acc.variantId === null && vendorMissingBarcodes.has(acc.barcode),
         ...acc.desi,

@@ -32,7 +32,11 @@ const replaceResponseSchema = z
     finalProfilesPerVariant: z
       .number()
       .int()
-      .openapi({ description: 'Number of cost profiles now attached to each variant.' }),
+      .openapi({
+        description:
+          'Number of shared cost profiles now attached to each variant. A quick amount ' +
+          'the replace keeps is not counted.',
+      }),
     bufferEntriesPromoted: z.number().int().openapi({
       description:
         'Live Performance buffer entries flipped PENDING → PROMOTING because this replace made their order fully calculable.',
@@ -46,10 +50,13 @@ const replaceRoute = createRoute({
   tags: ['CostProfileAttachments'],
   summary: 'Replace cost profiles for product variants',
   description:
-    'Atomically replaces the full set of cost profiles for each listed variant. ' +
-    'After this call each variant in `variantIds` will be attached to exactly ' +
-    '`profileIds` (and nothing else). Pass an empty `profileIds` array to clear all ' +
-    'profiles from the listed variants.',
+    'Atomically replaces the set of shared cost profiles for each listed variant. ' +
+    'After this call the shared profiles of each variant in `variantIds` are exactly ' +
+    '`profileIds`. A variant has one purchase cost source: a set holding a purchase ' +
+    'cost (COGS) profile also deletes the quick amount of the target variants. A set ' +
+    'without one, the empty set included, keeps the quick amount and changes only the ' +
+    'shared links: an empty `profileIds` array clears every shared profile from the ' +
+    'listed variants, not their quick amount.',
   security: [{ bearerAuth: [] }],
   request: {
     params: orgIdParam,

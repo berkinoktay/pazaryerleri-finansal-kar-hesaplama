@@ -241,6 +241,97 @@ CREATE TRIGGER trg_log_variant_desi_change
         OR OLD.synced_dimensional_weight IS DISTINCT FROM NEW.synced_dimensional_weight)
   EXECUTE FUNCTION public.log_variant_desi_change();
 
+-- --- guard_cost_link_purchase_source ----------------------------------------
+-- One purchase source per variant (cost entry redesign, spec 5.4): a variant's
+-- purchase cost (COGS) comes either from its quick amount (the link to its own
+-- LISTING_OWN profile) or from SHARED COGS profiles, never from both. Refused,
+-- with check_violation:
+--   (a) a link to a LISTING_OWN profile on any variant but its owner;
+--   (b) a link to a LISTING_OWN profile on a variant that already links a SHARED
+--       COGS profile, archived or not;
+--   (c) a link to a SHARED COGS profile on a variant that already links a
+--       LISTING_OWN profile.
+-- A SHARED non-COGS link (an extra expense) next to a quick amount is allowed.
+--
+-- The cost writers take the store cost lock and delete the other source first,
+-- so no service write ever reaches these refusals; the trigger is the backstop
+-- for operator scripts and future writers. It does not lock: two concurrent
+-- transactions that each insert one source do not see each other's row, so
+-- only writers serialized by the store cost lock (or running one after the
+-- other) are covered. A type change of a linked profile across the COGS
+-- boundary is not checked here; the profile service refuses it.
+--
+-- The probes read product_variant_cost_profiles through its
+-- (product_variant_id, profile_id) unique index and cost_profiles by primary
+-- key. The row itself is excluded (l.id <> NEW.id), so an UPDATE that re-points
+-- a link does not see its own old version. The function stays VOLATILE (the
+-- default): its queries then also see the rows an earlier row of the same
+-- multi-row INSERT wrote. The messages carry no ids.
+--
+-- Not SECURITY DEFINER: its only job is to deny, so it runs with the caller's
+-- privileges (the API and the worker write as the service role; `authenticated`
+-- has no write policy on product_variant_cost_profiles). The empty search_path
+-- is safe because every object is schema-qualified.
+CREATE OR REPLACE FUNCTION public.guard_cost_link_purchase_source()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+  profile_scope text;
+  profile_type text;
+  profile_owner uuid;
+BEGIN
+  SELECT p.scope::text, p.type::text, p.owner_variant_id
+    INTO profile_scope, profile_type, profile_owner
+    FROM public.cost_profiles p
+   WHERE p.id = NEW.profile_id;
+
+  -- A SHARED non-COGS profile (or a missing one, which the foreign key refuses)
+  -- needs no probe.
+  IF profile_scope = 'LISTING_OWN' THEN
+    IF profile_owner IS DISTINCT FROM NEW.product_variant_id THEN
+      RAISE EXCEPTION 'an own cost profile links only to its owner variant'
+        USING ERRCODE = 'check_violation';
+    END IF;
+    IF EXISTS (
+      SELECT 1
+        FROM public.product_variant_cost_profiles l
+        JOIN public.cost_profiles p ON p.id = l.profile_id
+       WHERE l.product_variant_id = NEW.product_variant_id
+         AND l.id <> NEW.id
+         AND p.scope::text = 'SHARED'
+         AND p.type::text = 'COGS'
+    ) THEN
+      RAISE EXCEPTION 'a variant with a shared purchase cost profile cannot take a quick amount'
+        USING ERRCODE = 'check_violation';
+    END IF;
+  ELSIF profile_scope = 'SHARED' AND profile_type = 'COGS' THEN
+    IF EXISTS (
+      SELECT 1
+        FROM public.product_variant_cost_profiles l
+        JOIN public.cost_profiles p ON p.id = l.profile_id
+       WHERE l.product_variant_id = NEW.product_variant_id
+         AND l.id <> NEW.id
+         AND p.scope::text = 'LISTING_OWN'
+    ) THEN
+      RAISE EXCEPTION 'a variant with a quick amount cannot take a shared purchase cost profile'
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- UPDATE OF keeps an update of any other column (an operator script backdating
+-- attached_at, for example) from running it: only a write that names the
+-- variant or the profile can change which purchase sources a variant has.
+DROP TRIGGER IF EXISTS trg_guard_cost_link_purchase_source ON product_variant_cost_profiles;
+CREATE TRIGGER trg_guard_cost_link_purchase_source
+  BEFORE INSERT OR UPDATE OF product_variant_id, profile_id ON product_variant_cost_profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION public.guard_cost_link_purchase_source();
+
 -- --- reject_admin_audit_log_change ------------------------------------------
 -- admin_audit_logs is append-only (spec 6.9): a row records who did what to
 -- which platform value and why, and must never be rewritten or removed. RLS and

@@ -2373,6 +2373,15 @@
                   "description": "Number of active (non-archived) cost profiles attached to this variant. 0 on an unresolved row.",
                   "example": 1
                 },
+                "sharedProfileCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Number of active (non-archived) listed (shared) cost profiles attached to this variant. The quick amount is not among them; it is included in profileCount and currentCostTry. 0 on an unresolved row.",
+                  "example": 0
+                },
+                "quickAmount": {
+                  "$ref": "#/components/schemas/QuickAmount"
+                },
                 "unresolved": {
                   "type": "boolean",
                   "description": "Barcode resolves to no catalog variant — identity falls back to the raw barcode; rare after eager repair (spec 2026-06-12 §7).",
@@ -2422,6 +2431,8 @@
                 "costStatus",
                 "currentCostTry",
                 "profileCount",
+                "sharedProfileCount",
+                "quickAmount",
                 "unresolved",
                 "vendorMissing",
                 "dimensionalWeight",
@@ -2435,6 +2446,29 @@
         "required": [
           "data"
         ]
+      },
+      "QuickAmount": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "amountGross": {
+            "type": "string",
+            "description": "Quick amount, VAT included, per unit. Decimal string with two fraction digits.",
+            "example": "150.00"
+          },
+          "vatRate": {
+            "type": "number",
+            "description": "VAT rate of the quick amount as a whole-number percentage (0-100).",
+            "example": 20
+          }
+        },
+        "required": [
+          "amountGross",
+          "vatRate"
+        ],
+        "description": "The variant's quick amount, or null when it has none. It is included in profileCount and currentCostTry. Null on an unresolved row."
       },
       "LivePerformanceOrders": {
         "type": "object",
@@ -2994,9 +3028,65 @@
               "kind",
               "variantIds"
             ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "QUICK_COST_SET"
+                ]
+              },
+              "variantIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 500,
+                "description": "UUIDs of product variants of the store. At least 1, max 500. Ids outside the store are dropped and contribute nothing.",
+                "example": [
+                  "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "variantIds"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "QUICK_COST_CLEAR"
+                ]
+              },
+              "variantIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 500,
+                "description": "UUIDs of product variants of the store. At least 1, max 500. Ids outside the store are dropped and contribute nothing.",
+                "example": [
+                  "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "variantIds"
+            ]
           }
         ],
-        "description": "The change to preview: an amount, VAT or type edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), detaching cost profiles from variants (COST_DETACH) or clearing the seller desi of variants (DESI_CLEAR).",
+        "description": "The change to preview: an amount, VAT or type edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), detaching cost profiles from variants (COST_DETACH), clearing the seller desi of variants (DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of the store in the list is recalculated and none is left without a cost, also when its purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants that have a quick amount are recalculated, and those left with no other active cost profile are left without a cost).",
         "example": {
           "kind": "COST_PROFILE_EDIT",
           "profileId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
@@ -3546,6 +3636,22 @@
             "description": "Number of active (non-archived) cost profiles attached to this variant.",
             "example": 2
           },
+          "sharedProfileCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of active (non-archived) listed (shared) cost profiles attached to this variant. The quick amount is not among them; it is included in profileCount and currentCostTry.",
+            "example": 1
+          },
+          "quickAmount": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/QuickAmount"
+              },
+              {
+                "description": "The variant's quick amount, or null when it has none. It is included in profileCount and currentCostTry."
+              }
+            ]
+          },
           "costStatus": {
             "type": "string",
             "enum": [
@@ -3619,6 +3725,8 @@
           "delistedAt",
           "currentCostTry",
           "profileCount",
+          "sharedProfileCount",
+          "quickAmount",
           "costStatus",
           "estimatedShippingNet",
           "shippingCarrierCode",
@@ -4847,7 +4955,7 @@
           },
           "finalProfilesPerVariant": {
             "type": "integer",
-            "description": "Number of cost profiles now attached to each variant."
+            "description": "Number of shared cost profiles now attached to each variant. A quick amount the replace keeps is not counted."
           },
           "bufferEntriesPromoted": {
             "type": "integer",
@@ -4883,7 +4991,7 @@
               "format": "uuid"
             },
             "maxItems": 100,
-            "description": "UUIDs of cost profiles to assign. Empty array clears all profiles for the listed variants.",
+            "description": "UUIDs of shared cost profiles to assign. Empty array clears every shared profile of the listed variants; their quick amount stays.",
             "example": [
               "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
             ]
@@ -4894,6 +5002,137 @@
           "profileIds"
         ]
       },
+      "SetQuickCostResponse": {
+        "type": "object",
+        "properties": {
+          "changedVariantCount": {
+            "type": "integer",
+            "description": "Targets whose purchase cost changed: a purchase cost profile link removed, a quick amount created or changed, or a quick amount link created. 0 when the targets already had this amount and VAT rate."
+          },
+          "bufferEntriesPromoted": {
+            "type": "integer",
+            "description": "Live Performance buffer entries flipped from PENDING to PROMOTING because this write made their order fully calculable."
+          }
+        },
+        "required": [
+          "changedVariantCount",
+          "bufferEntriesPromoted"
+        ]
+      },
+      "SetQuickCostInput": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/QuickCostTarget"
+          },
+          "amountGross": {
+            "type": "string",
+            "pattern": "^\\d+(\\.\\d{1,2})?$",
+            "description": "The purchase cost per unit, VAT included. Decimal string, at most 2 fraction digits; \"0\" is a valid amount.",
+            "example": "150.00"
+          },
+          "vatRate": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "VAT rate of the amount as a whole-number percentage (0-100). Omitted: each target keeps its quick amount's rate, else takes its marketplace sale VAT rate; a target with neither answers 422 QUICK_COST_VAT_RATE_REQUIRED on `vatRate`.",
+            "example": 20
+          },
+          "detachPurchaseProfiles": {
+            "type": "boolean",
+            "default": false,
+            "description": "Detach the targets from their non-archived purchase cost (COGS) profiles. False: a target with such a link answers 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT. Links to archived purchase cost profiles are always removed.",
+            "example": false
+          }
+        },
+        "required": [
+          "target",
+          "amountGross"
+        ]
+      },
+      "QuickCostTarget": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "VARIANTS"
+                ]
+              },
+              "variantIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 500,
+                "description": "UUIDs of the product variants. At least 1, max 500, all in one store. A variant outside the organization, outside an accessible store or in a second store answers 422 COST_PROFILE_VARIANT_ORG_MISMATCH.",
+                "example": [
+                  "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "variantIds"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "PRODUCT"
+                ]
+              },
+              "productId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "A product of an accessible store; every one of its variants is a target. Another id answers 404. A product with more than 500 variants answers 422 QUICK_COST_TOO_MANY_VARIANTS on `target`.",
+                "example": "c7d8e9f0-1a2b-4c3d-9e4f-5a6b7c8d9e0f"
+              }
+            },
+            "required": [
+              "kind",
+              "productId"
+            ]
+          }
+        ],
+        "description": "The variants to write: listed variants (VARIANTS) or every variant of one product (PRODUCT).",
+        "example": {
+          "kind": "VARIANTS",
+          "variantIds": [
+            "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+          ]
+        }
+      },
+      "ClearQuickCostResponse": {
+        "type": "object",
+        "properties": {
+          "clearedVariantCount": {
+            "type": "integer",
+            "description": "Targets whose quick amount link was removed. The quick amount and its history stay; a later write reuses them."
+          }
+        },
+        "required": [
+          "clearedVariantCount"
+        ]
+      },
+      "ClearQuickCostInput": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/QuickCostTarget"
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
       "ListVariantCostProfilesResponse": {
         "type": "object",
         "properties": {
@@ -4902,10 +5141,21 @@
             "items": {
               "$ref": "#/components/schemas/CostProfile"
             }
+          },
+          "quickAmount": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/QuickAmount"
+              },
+              {
+                "description": "The variant's quick amount, or null when it has none. It is never one of the profiles in data."
+              }
+            ]
           }
         },
         "required": [
-          "data"
+          "data",
+          "quickAmount"
         ]
       },
       "ListCommissionRatesResponse": {
@@ -15436,7 +15686,7 @@
           "CostProfiles"
         ],
         "summary": "Update a cost profile",
-        "description": "Partial update. Only the provided fields are changed. Appends a version row with the diff of changed fields. Uses SELECT FOR UPDATE to serialize concurrent PATCHes.",
+        "description": "Partial update. Only the provided fields are changed. Appends a version row with the diff of changed fields. Uses SELECT FOR UPDATE to serialize concurrent PATCHes. A type change that crosses the COGS role boundary (COGS to another type, or another type to COGS) is refused with 409 COST_PROFILE_ROLE_IMMUTABLE; changes among the non-COGS types are allowed.",
         "security": [
           {
             "bearerAuth": []
@@ -15540,7 +15790,7 @@
             }
           },
           "409": {
-            "description": "New name is already taken within the store",
+            "description": "New name is already taken within the store (COST_PROFILE_NAME_TAKEN), or the type change crosses the COGS role boundary (COST_PROFILE_ROLE_IMMUTABLE)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16180,7 +16430,7 @@
           "CostProfileAttachments"
         ],
         "summary": "Attach cost profiles to product variants",
-        "description": "Links every profileId to every variantId (Cartesian product). Idempotent — duplicate pairs are silently skipped. Returns the count of new link rows created. All profileIds must belong to the organization and must not be archived. All variantIds must belong to the organization.",
+        "description": "Links every profileId to every variantId (Cartesian product). Idempotent — duplicate pairs are silently skipped. Returns the count of new link rows created. All profileIds must belong to the organization and must not be archived. All variantIds must belong to the organization. A variant has one purchase cost source: a set holding a purchase cost (COGS) profile deletes the quick amount of the target variants; a set without one leaves their quick amount untouched.",
         "security": [
           {
             "bearerAuth": []
@@ -16506,7 +16756,7 @@
           "CostProfileAttachments"
         ],
         "summary": "Replace cost profiles for product variants",
-        "description": "Atomically replaces the full set of cost profiles for each listed variant. After this call each variant in `variantIds` will be attached to exactly `profileIds` (and nothing else). Pass an empty `profileIds` array to clear all profiles from the listed variants.",
+        "description": "Atomically replaces the set of shared cost profiles for each listed variant. After this call the shared profiles of each variant in `variantIds` are exactly `profileIds`. A variant has one purchase cost source: a set holding a purchase cost (COGS) profile also deletes the quick amount of the target variants. A set without one, the empty set included, keeps the quick amount and changes only the shared links: an empty `profileIds` array clears every shared profile from the listed variants, not their quick amount.",
         "security": [
           {
             "bearerAuth": []
@@ -16663,13 +16913,339 @@
         }
       }
     },
+    "/v1/organizations/{orgId}/quick-costs": {
+      "put": {
+        "tags": [
+          "QuickCosts"
+        ],
+        "summary": "Set the quick amount of product variants",
+        "description": "Writes a quick amount (the purchase cost per unit, VAT included) on the target's variants: listed variants, or every variant of one product. A variant without a quick amount gets one; a variant whose quick amount differs gets a new version of it; a cleared one is linked again. Idempotent: writing the same amount and VAT rate again changes nothing and returns zeros. A variant linked to a non-archived purchase cost (COGS) profile is refused with 409 unless `detachPurchaseProfiles` is true; links to archived purchase cost profiles are always removed. Links to other cost profiles are never touched.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetQuickCostInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Quick amount written (or already in place)",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetQuickCostResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid auth token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this organization, or a read-only role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The target product was not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A target variant is linked to a non-archived purchase cost profile (QUICK_COST_PURCHASE_PROFILE_CONFLICT, with `meta.profileIds`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A target variant is outside the organization or an accessible store, the variants span two stores, no VAT rate resolves for a variant, the product has too many variants, or validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Costs of the store are being written by another request, or the server is too busy to write them now (COST_WRITE_BUSY)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/organizations/{orgId}/quick-costs/clear": {
+      "post": {
+        "tags": [
+          "QuickCosts"
+        ],
+        "summary": "Clear the quick amount of product variants",
+        "description": "Removes the quick amount of the target's variants (listed variants, or every variant of one product): their link to it is deleted, so the quick amount no longer applies. Its history stays, and a later write reuses it. A variant without a quick amount is left as it is. Links to cost profiles are never touched.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearQuickCostInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Quick amount cleared (or none was set)",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearQuickCostResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid auth token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this organization, or a read-only role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The target product was not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The write conflicts with the stored state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A target variant is outside the organization or an accessible store, the variants span two stores, the product has too many variants, or validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Costs of the store are being written by another request, or the server is too busy to write them now (COST_WRITE_BUSY)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/organizations/{orgId}/variants/{variantId}/cost-profiles": {
       "get": {
         "tags": [
           "Variants"
         ],
         "summary": "List cost profiles attached to a product variant",
-        "description": "Returns all non-archived cost profiles currently linked to the product variant, ordered by most-recently-attached first. The variant must belong to the organization.",
+        "description": "Returns all non-archived cost profiles currently linked to the product variant, ordered by most-recently-attached first, and the variant quick amount (a purchase cost for this variant only, never listed as a profile) or null. The variant must belong to the organization.",
         "security": [
           {
             "bearerAuth": []

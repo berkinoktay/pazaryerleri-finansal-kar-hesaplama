@@ -4,6 +4,7 @@ import { CAPABILITIES } from '@pazarsync/utils';
 import { assertProfileStoreAccess } from '../../lib/cost-profile-store-access';
 import { createSubApp } from '../../lib/create-hono-app';
 import { requireCapability } from '../../lib/require-capability';
+import { requireSharedProfileName } from '../../lib/shared-cost-profile';
 import {
   Common429Response,
   CostWrite503Response,
@@ -36,7 +37,10 @@ const updateCostProfileRoute = createRoute({
   summary: 'Update a cost profile',
   description:
     'Partial update. Only the provided fields are changed. Appends a version row with the ' +
-    'diff of changed fields. Uses SELECT FOR UPDATE to serialize concurrent PATCHes.',
+    'diff of changed fields. Uses SELECT FOR UPDATE to serialize concurrent PATCHes. ' +
+    'A type change that crosses the COGS role boundary (COGS to another type, or another ' +
+    'type to COGS) is refused with 409 COST_PROFILE_ROLE_IMMUTABLE; changes among the ' +
+    'non-COGS types are allowed.',
   security: [{ bearerAuth: [] }],
   request: {
     params: profileParams,
@@ -65,7 +69,9 @@ const updateCostProfileRoute = createRoute({
     },
     409: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },
-      description: 'New name is already taken within the store',
+      description:
+        'New name is already taken within the store (COST_PROFILE_NAME_TAKEN), or the type ' +
+        'change crosses the COGS role boundary (COST_PROFILE_ROLE_IMMUTABLE)',
     },
     422: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },
@@ -92,7 +98,7 @@ app.openapi(updateCostProfileRoute, async (c) => {
     id: profile.id,
     organizationId: profile.organizationId,
     storeId: profile.storeId,
-    name: profile.name,
+    name: requireSharedProfileName(profile),
     type: profile.type,
     amountGross: profile.amountGross.toString(),
     vatRate: Number(profile.vatRate),

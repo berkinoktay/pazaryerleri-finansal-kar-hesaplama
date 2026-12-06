@@ -17,7 +17,14 @@ import { prisma } from '@pazarsync/db';
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
-import { createMembership, createOrganization, createStore } from '../../helpers/factories';
+import {
+  createMembership,
+  createOrganization,
+  createProduct,
+  createProductVariant,
+  createQuickCost,
+  createStore,
+} from '../../helpers/factories';
 
 describe('Tenant isolation — cost-profile routes', () => {
   const app = createApp();
@@ -109,6 +116,24 @@ describe('Tenant isolation — cost-profile routes', () => {
     });
     expect(res.status).toBe(404);
     const err = (await res.json()) as { code: string };
+    expect(err.code).toBe('COST_PROFILE_NOT_FOUND');
+  });
+
+  // ─── GET /cost-profiles/:id — Org B's own (quick amount) profile, 404 ────────
+
+  it("Org A user gets 404 when reading Org B's own (quick amount) profile", async () => {
+    const { userA, orgA } = await setupOrgAUser();
+    const orgB = await createOrganization();
+    const storeB = await createStore(orgB.id);
+    const productB = await createProduct(orgB.id, storeB.id);
+    const variantB = await createProductVariant(orgB.id, storeB.id, productB.id);
+    const ownB = await createQuickCost(orgB.id, storeB.id, variantB.id);
+
+    const res = await app.request(`/v1/organizations/${orgA.id}/cost-profiles/${ownB.id}`, {
+      headers: { Authorization: bearer(userA.accessToken) },
+    });
+    expect(res.status).toBe(404);
+    const err: { code?: string } = await res.json();
     expect(err.code).toBe('COST_PROFILE_NOT_FOUND');
   });
 

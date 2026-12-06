@@ -18,6 +18,7 @@
 // The shipping reference catalog (carriers + tariffs) is NOT truncated —
 // it is ensured once by globalSetup — so SENDEOMP is always present.
 
+import { z } from '@hono/zod-openapi';
 import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,7 +31,7 @@ import { listProductPricing } from '@/services/product-pricing.service';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { countingTransactionClient } from '../../helpers/counting-transaction-client';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
-import { createMembership, createOrganization } from '../../helpers/factories';
+import { createMembership, createOrganization, createQuickCost } from '../../helpers/factories';
 import { ensureFeeDefinitions } from '../../helpers/seed-fee-definitions';
 
 const app = createApp();
@@ -1725,5 +1726,90 @@ describe('GET .../product-pricing -- zero sale price', () => {
     expect(calculableIndex).toBeGreaterThan(-1);
     expect(zeroIndex).toBeGreaterThan(calculableIndex);
     expect(sorted.slice(zeroIndex).every((r) => r.netProfit === null)).toBe(true);
+  });
+});
+
+// -- Quick amount ------------------------------------------------------------
+//
+// A variant whose only cost is a quick amount (its own COGS profile) prices like one
+// with a SHARED COGS profile of the same amount and VAT. Built on the fully-configured
+// store: a third variant with the calculable variant's inputs and a 200.00 / VAT 20
+// quick amount, so its quote must equal the calculable variant's golden 588.74.
+
+interface QuickCostCtx extends FullySetupCtx {
+  quickCostVariantId: string;
+}
+
+async function setupQuickCostFixture(): Promise<QuickCostCtx> {
+  const base = await setupFullyConfiguredStore();
+
+  const calculable = await prisma.productVariant.findFirst({
+    where: { id: base.calculableVariantId, organizationId: base.orgId, storeId: base.storeId },
+    select: { productId: true },
+  });
+  if (calculable === null) {
+    throw new Error('fully-configured fixture is missing the calculable variant');
+  }
+
+  const quickCosted = await prisma.productVariant.create({
+    data: {
+      organizationId: base.orgId,
+      storeId: base.storeId,
+      productId: calculable.productId,
+      platformVariantId: 80013n,
+      barcode: 'BC-QUICK',
+      stockCode: 'STK-QUICK',
+      salePrice: new Decimal('500.00'),
+      listPrice: new Decimal('500.00'),
+      vatRate: 20,
+      dimensionalWeightOverride: new Decimal('3.0'),
+    },
+  });
+  await createQuickCost(base.orgId, base.storeId, quickCosted.id, {
+    amountGross: '200.00',
+    vatRate: 20,
+  });
+
+  return { ...base, quickCostVariantId: quickCosted.id };
+}
+
+const QuickQuoteBodySchema = z.object({
+  calculable: z.boolean(),
+  variantId: z.string(),
+  price: z.string().optional(),
+  breakdown: z.object({ costGross: z.string() }).optional(),
+});
+
+describe('.../product-pricing -- quick amount', () => {
+  let qctx: QuickCostCtx;
+
+  beforeAll(async () => {
+    await truncateAll();
+    qctx = await setupQuickCostFixture();
+  });
+
+  it('the quote of a quick-costed variant includes the quick amount', async () => {
+    const res = await app.request(
+      `/v1/organizations/${qctx.orgId}/stores/${qctx.storeId}/product-pricing/quote`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: bearer(qctx.accessToken),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          variantId: qctx.quickCostVariantId,
+          target: { type: 'margin', value: '20' },
+        }),
+      },
+    );
+    expect(res.status).toBe(200);
+
+    const body = QuickQuoteBodySchema.parse(await res.json());
+    expect(body.calculable).toBe(true);
+    expect(body.variantId).toBe(qctx.quickCostVariantId);
+    expect(body.breakdown?.costGross).toBe('200.00');
+    // Same inputs as the calculable variant's golden margin case.
+    expect(body.price).toBe('588.74');
   });
 });

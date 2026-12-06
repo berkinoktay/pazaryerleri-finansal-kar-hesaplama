@@ -13,6 +13,7 @@ import {
   CostProfileArchivedCannotAttachError,
   CostProfileNameTakenError,
   CostProfileNotFoundError,
+  CostProfileRoleImmutableError,
   CostProfileVariantOrgMismatchError,
   CostWriteBusyError,
   ForbiddenError,
@@ -24,6 +25,7 @@ import {
   MarketplaceWriteFailedError,
   NotFoundError,
   PayloadTooLargeError,
+  QuickCostPurchaseProfileConflictError,
   RateLimitedError,
   ShippingCarrierPlatformMismatchError,
   SyncInProgressError,
@@ -214,6 +216,31 @@ function classify(err: unknown): ProblemDetailsResult {
         status: 409,
         code: 'COST_PROFILE_ARCHIVED_CANNOT_ATTACH',
         detail: err.message,
+      },
+    };
+  }
+  if (err instanceof CostProfileRoleImmutableError) {
+    return {
+      status: 409,
+      body: {
+        type: `${TYPE_BASE}/cost-profile-role-immutable`,
+        title: 'Cost profile role cannot change',
+        status: 409,
+        code: 'COST_PROFILE_ROLE_IMMUTABLE',
+        detail: err.message,
+      },
+    };
+  }
+  if (err instanceof QuickCostPurchaseProfileConflictError) {
+    return {
+      status: 409,
+      body: {
+        type: `${TYPE_BASE}/quick-cost-purchase-profile-conflict`,
+        title: 'Purchase cost comes from a cost profile',
+        status: 409,
+        code: 'QUICK_COST_PURCHASE_PROFILE_CONFLICT',
+        detail: err.message,
+        meta: { profileIds: [...err.meta.profileIds] },
       },
     };
   }

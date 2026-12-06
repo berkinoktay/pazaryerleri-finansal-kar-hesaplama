@@ -56,7 +56,11 @@ export function useDetachCostProfiles(options?: {
         snapshots.push([key, prev] as SnapshotEntry);
         queryClient.setQueryData<ListVariantCostProfilesResponse>(key, (old) => {
           if (old === undefined) return old;
-          return { data: old.data.filter((p) => !removeIds.has(p.id)) };
+          // Detach removes shared links only; the variant's quick amount stays.
+          return {
+            data: old.data.filter((p) => !removeIds.has(p.id)),
+            quickAmount: old.quickAmount,
+          };
         });
       }
       return { snapshots };

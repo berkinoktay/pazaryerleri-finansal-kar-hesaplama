@@ -1,6 +1,6 @@
 import { prisma } from '@pazarsync/db';
 import type { CostProfile, Prisma } from '@pazarsync/db';
-import { ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { CostProfileScope, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
 
 import {
@@ -8,7 +8,9 @@ import {
   CostProfileNotFoundError,
   CostProfileVariantOrgMismatchError,
 } from '../lib/errors';
+import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { runStoreCostWrite } from '../lib/store-cost-write';
+import { toQuickAmount, type QuickAmount } from '../validators/product.validator';
 import { flipBufferForVariants } from './live-performance-buffer-flip.service';
 
 // ─── Cross-org guard helpers ─────────────────────────────────────────────────
@@ -23,11 +25,12 @@ import { flipBufferForVariants } from './live-performance-buffer-flip.service';
  * a nonexistent/cross-org profile. This keeps non-disclosure uniform with the
  * by-id routes: without it, attaching a real in-org/ungranted-store profile
  * returned 422 (via assertSameStore) while a nonexistent one returned 404, a
- * bounded existence oracle over profile UUIDs.
+ * bounded existence oracle over profile UUIDs. An own (quick amount) profile is
+ * filtered out the same way: attach, detach and replace address SHARED profiles only.
  *
  * Throws:
  *  - `CostProfileArchivedCannotAttachError` for the first archived profile found.
- *  - `CostProfileNotFoundError` for the first missing, cross-org, or
+ *  - `CostProfileNotFoundError` for the first missing, cross-org, own or
  *    ungranted-store profile.
  *
  * The backend uses the postgres service role which bypasses RLS, so this
@@ -42,6 +45,7 @@ async function guardProfiles(
     where: {
       id: { in: profileIds },
       organizationId: orgId,
+      ...SHARED_COST_PROFILE_WHERE,
       ...(accessibleStoreIds !== null ? { storeId: { in: accessibleStoreIds } } : {}),
     },
     select: { id: true, archivedAt: true },
@@ -117,7 +121,7 @@ async function assertSameStore(
 ): Promise<string> {
   const [profiles, variants] = await Promise.all([
     prisma.costProfile.findMany({
-      where: { id: { in: profileIds }, organizationId: orgId },
+      where: { id: { in: profileIds }, organizationId: orgId, ...SHARED_COST_PROFILE_WHERE },
       select: { storeId: true },
       distinct: ['storeId'],
     }),
@@ -162,6 +166,39 @@ async function assertProfilesStillActive(
   }
 }
 
+/**
+ * Single purchase source (plan D10, spec 5.4): a variant's purchase cost comes either
+ * from its quick amount or from COGS profiles, never both. When `profileIds` holds a
+ * COGS profile, this deletes the quick amount links of `variantIds` (their links to a
+ * LISTING_OWN profile), without confirmation. Runs under the store cost lock, before the
+ * COGS links are created: the purchase-source trigger refuses a SHARED COGS link next
+ * to an own link. trg_log_cost_link_removal writes one cost_link_removals row per
+ * deleted link; the own profile and its versions stay, so a later quick set reuses them.
+ * A set without a COGS profile never touches the quick amount.
+ */
+async function deleteQuickCostLinksForPurchaseSet(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  profileIds: string[],
+  variantIds: string[],
+): Promise<void> {
+  if (profileIds.length === 0) return;
+  // A profile's role never crosses the COGS boundary (updateCostProfile refuses it),
+  // so this read cannot go stale within the transaction.
+  const purchaseProfile = await tx.costProfile.findFirst({
+    where: { id: { in: profileIds }, organizationId: orgId, type: CostProfileType.COGS },
+    select: { id: true },
+  });
+  if (purchaseProfile === null) return;
+  await tx.productVariantCostProfile.deleteMany({
+    where: {
+      productVariantId: { in: variantIds },
+      organizationId: orgId,
+      profile: { organizationId: orgId, scope: CostProfileScope.LISTING_OWN },
+    },
+  });
+}
+
 // ─── Service functions ───────────────────────────────────────────────────────
 
 /**
@@ -170,6 +207,9 @@ async function assertProfilesStillActive(
  * Cross-org guard: verifies all profileIds and variantIds belong to `orgId`
  * before inserting. Archived profiles are rejected (409). Cross-org IDs are
  * rejected (422).
+ *
+ * Single purchase source: when the set holds a COGS profile, the variants' quick
+ * amount links are deleted first (deleteQuickCostLinksForPurchaseSet).
  *
  * Returns `{ attached }` — the number of new link rows created (skipDuplicates
  * means re-attaching the same pair counts as 0).
@@ -195,13 +235,15 @@ export async function attachCostProfiles(
     })),
   );
 
-  // One transaction under the store cost lock: re-check the profiles, create the links,
-  // flip any now-calculable buffer entries, then queue a profit recompute for the
-  // affected variants' orders (COST_CHANGED). Every link transaction in this file stamps
-  // seller-input history (link attach or removal), so each runs through
-  // runStoreCostWrite: the store lock first, under SELLER_INPUT_TX_OPTIONS.
+  // One transaction under the store cost lock: re-check the profiles, drop the quick
+  // amount links a COGS set replaces, create the links, flip any now-calculable buffer
+  // entries, then queue a profit recompute for the affected variants' orders
+  // (COST_CHANGED). Every link transaction in this file stamps seller-input history
+  // (link attach or removal), so each runs through runStoreCostWrite: the store lock
+  // first, under SELLER_INPUT_TX_OPTIONS.
   return await runStoreCostWrite(storeId, async (tx) => {
     await assertProfilesStillActive(tx, orgId, profileIds);
+    await deleteQuickCostLinksForPurchaseSet(tx, orgId, profileIds, variantIds);
     const result = await tx.productVariantCostProfile.createMany({
       data,
       skipDuplicates: true,
@@ -267,12 +309,16 @@ export async function detachCostProfiles(
  * Replace cost profiles for a set of variants atomically.
  *
  * For each variant in `variantIds`:
- *   1. Delete its links within `orgId` whose profile is not in `profileIds`.
- *   2. Insert the links for each profileId in `profileIds` it does not have yet.
+ *   1. Delete its links within `orgId` to a SHARED profile not in `profileIds`.
+ *   2. When `profileIds` holds a COGS profile, delete its quick amount link
+ *      (single purchase source, deleteQuickCostLinksForPurchaseSet).
+ *   3. Insert the links for each profileId in `profileIds` it does not have yet.
  * A link that stays keeps its `attachedAt`, so the cost rule keeps judging it from
  * the instant it was first attached.
  *
- * `profileIds` may be empty — this clears all profiles for the listed variants.
+ * `profileIds` may be empty — this clears all SHARED profiles for the listed
+ * variants. A set without a COGS profile (empty included) never touches the quick
+ * amount link.
  *
  * Cross-org guard: verifies all profileIds (if any) and variantIds belong to
  * `orgId` before the transaction begins.
@@ -300,16 +346,22 @@ export async function replaceCostProfilesForVariants(
     // Under the store cost lock: refuse a profile archived while the replace waited.
     await assertProfilesStillActive(tx, orgId, profileIds);
 
-    // Delete only the links whose profile leaves the set, within the org. A link
+    // Delete only the SHARED links whose profile leaves the set, within the org. A link
     // that stays keeps its row and its attachedAt (the cost rule judges a link by
-    // it); an empty set clears every link of these variants.
+    // it); an empty set clears every SHARED link of these variants. The quick amount
+    // link (to the variant's own profile) is never in this delete.
     await tx.productVariantCostProfile.deleteMany({
       where: {
         productVariantId: { in: variantIds },
         organizationId: orgId,
+        profile: SHARED_COST_PROFILE_WHERE,
         ...(profileIds.length > 0 ? { profileId: { notIn: profileIds } } : {}),
       },
     });
+
+    // Single purchase source: a COGS set replaces the quick amount, before its links
+    // are created.
+    await deleteQuickCostLinksForPurchaseSet(tx, orgId, profileIds, variantIds);
 
     // Insert the pairs not linked yet (skipDuplicates leaves the kept links as they
     // are; skipped when clearing all profiles).
@@ -326,7 +378,8 @@ export async function replaceCostProfilesForVariants(
     }
 
     // Re-evaluate buffer calculability after the final link state is set. A
-    // clear (empty profileIds) leaves variants cost-missing → flip is a no-op.
+    // clear (empty profileIds) only removes links, so it makes no order calculable
+    // → flip is a no-op.
     const promoted = await flipBufferForVariants(tx, {
       organizationId: orgId,
       storeId,
@@ -354,14 +407,17 @@ export async function replaceCostProfilesForVariants(
  * store the caller was granted (non-disclosure: returns
  * `CostProfileVariantOrgMismatchError` if the variant doesn't exist for the org
  * or lives in an ungranted store). `accessibleStoreIds` is `null` for
- * OWNER/ADMIN (every store, no narrowing). Returns non-archived profiles
- * ordered by `attachedAt` DESC.
+ * OWNER/ADMIN (every store, no narrowing). Returns non-archived SHARED profiles
+ * ordered by `attachedAt` DESC as `profiles`; the variant's own (quick amount)
+ * profile is never among them. `quickAmount` is that own profile's amount and VAT,
+ * read through the variant's own LINK (a clear deletes the link and keeps the
+ * profile), or null when the variant has no own link.
  */
 export async function listCostProfilesForVariant(
   orgId: string,
   variantId: string,
   accessibleStoreIds: string[] | null,
-): Promise<CostProfile[]> {
+): Promise<{ profiles: CostProfile[]; quickAmount: QuickAmount | null }> {
   const variant = await prisma.productVariant.findFirst({
     where: {
       id: variantId,
@@ -375,15 +431,35 @@ export async function listCostProfilesForVariant(
     throw new CostProfileVariantOrgMismatchError('(unknown)', variantId);
   }
 
-  const links = await prisma.productVariantCostProfile.findMany({
-    where: {
-      productVariantId: variantId,
-      organizationId: orgId,
-      profile: { archivedAt: null },
-    },
-    include: { profile: true },
-    orderBy: { attachedAt: 'desc' },
-  });
+  const [links, ownLink] = await Promise.all([
+    prisma.productVariantCostProfile.findMany({
+      where: {
+        productVariantId: variantId,
+        organizationId: orgId,
+        profile: { archivedAt: null, ...SHARED_COST_PROFILE_WHERE },
+      },
+      include: { profile: true },
+      orderBy: { attachedAt: 'desc' },
+    }),
+    prisma.productVariantCostProfile.findFirst({
+      where: {
+        productVariantId: variantId,
+        organizationId: orgId,
+        profile: {
+          organizationId: orgId,
+          archivedAt: null,
+          scope: CostProfileScope.LISTING_OWN,
+        },
+      },
+      select: { profile: { select: { amountGross: true, vatRate: true } } },
+    }),
+  ]);
 
-  return links.map((link) => link.profile);
+  return {
+    profiles: links.map((link) => link.profile),
+    quickAmount:
+      ownLink === null
+        ? null
+        : toQuickAmount(ownLink.profile.amountGross.toString(), ownLink.profile.vatRate.toString()),
+  };
 }

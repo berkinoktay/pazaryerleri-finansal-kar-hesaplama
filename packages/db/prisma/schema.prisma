@@ -115,6 +115,17 @@ enum CostProfileType {
   OTHER
 }
 
+// SHARED = a named profile the seller lists, edits and attaches to any variant of
+// its store. LISTING_OWN = the hidden, nameless COGS profile behind a variant's quick
+// amount: it belongs to one variant (owner_variant_id) and never appears in a profile
+// listing or by-id route. cost_profiles_scope_shape_check (check-constraints.sql) and
+// guard_cost_link_purchase_source (triggers.sql) hold the shape and the single
+// purchase source per variant.
+enum CostProfileScope {
+  SHARED
+  LISTING_OWN
+}
+
 enum ShippingTariffSource {
   TRENDYOL_CONTRACT
   OWN_CONTRACT
@@ -697,6 +708,8 @@ model ProductVariant {
   store            Store                       @relation(fields: [storeId], references: [id], onDelete: Cascade)
   orderItems       OrderItem[]
   costProfileLinks ProductVariantCostProfile[]
+  // The variant's own (LISTING_OWN) cost profile, behind its quick amount.
+  quickCostProfile CostProfile?                @relation("CostProfileOwnerVariant")
   priceChangeLogs  PriceChangeLog[]
   desiChanges      VariantDesiChange[]
 
@@ -1015,8 +1028,15 @@ model CostProfile {
   // organizationId is kept for the org-boundary RLS check (is_org_member); store
   // isolation is enforced in the backend service (store-access + attach guard).
   storeId        String          @map("store_id") @db.Uuid
-  name           String
+  // Null only on a LISTING_OWN profile (a quick amount has no name); a SHARED
+  // profile always has one (cost_profiles_scope_shape_check).
+  name           String?
   type           CostProfileType
+  scope          CostProfileScope @default(SHARED)
+  // The variant a LISTING_OWN profile belongs to; always null on a SHARED profile.
+  // SetNull, not Cascade: a deleted variant's frozen orders still pin this
+  // profile's versions, so the profile and its versions outlive the variant.
+  ownerVariantId String?         @unique @map("owner_variant_id") @db.Uuid
   // GROSS konvansiyon (2026-06-16): maliyet artık GROSS (KDV-dahil) girilir ve saklanır.
   // Eski amount(net) + vatAmount → amountGross + vatRate. Net = amountGross × 100/(100+vatRate).
   // KDV oranı satış KDV'sinden bağımsız olabilir (tedarikçi %20 / satış %10).
@@ -1032,13 +1052,15 @@ model CostProfile {
 
   organization       Organization                     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   store              Store                            @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  ownerVariant       ProductVariant?                  @relation("CostProfileOwnerVariant", fields: [ownerVariantId], references: [id], onDelete: SetNull)
   versions           CostProfileVersion[]
   variantLinks       ProductVariantCostProfile[]
 
   // Names are unique PER STORE (not per org): two stores may each have a "Kargo
-  // Kutusu" profile. Deleting a store cascades its profiles.
+  // Kutusu" profile. Deleting a store cascades its profiles. Postgres treats NULLs
+  // as distinct, so the nameless LISTING_OWN profiles never collide.
   @@unique([storeId, name])
-  @@index([storeId, archivedAt])
+  @@index([storeId, scope, archivedAt])
   @@index([storeId, type])
   @@map("cost_profiles")
 }
@@ -1048,7 +1070,8 @@ model CostProfileVersion {
   profileId      String          @map("profile_id") @db.Uuid
   organizationId String          @map("organization_id") @db.Uuid
   version        Int
-  name           String
+  // Null = this version was a quick amount (a LISTING_OWN profile's version).
+  name           String?
   type           CostProfileType
   // GROSS konvansiyon (2026-06-16): CostProfile mirror — versiyonlar da GROSS saklar.
   // @default(0): dev truncate+re-sync için (pre-launch).

@@ -4,7 +4,7 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
-import { ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { acquireStoreCostLock } from '@pazarsync/profit';
 
 import {
@@ -21,9 +21,12 @@ import {
 
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
+  COST_FIXTURE_EPOCH,
+  createCostProfile,
   createOrder,
   createOrderItem,
   createOrganization,
+  createQuickCost,
   createStore,
   createUserProfile,
 } from '../../helpers/factories';
@@ -498,6 +501,210 @@ describe('cost-profile-attachment service', () => {
     });
   });
 
+  // ─── single purchase source (quick amount vs COGS profiles, plan D10) ──────
+  // A variant's purchase cost comes from its quick amount (the link to its own
+  // LISTING_OWN profile) or from COGS profiles, never both. Attach and replace drop
+  // the quick amount link only when their set holds a COGS profile; the own profile
+  // and its versions always stay.
+
+  describe('single purchase source', () => {
+    interface QuickCostedVariant {
+      readonly orgId: string;
+      readonly storeId: string;
+      readonly userId: string;
+      readonly variantId: string;
+      readonly ownProfileId: string;
+    }
+
+    async function seedQuickCostedVariant(): Promise<QuickCostedVariant> {
+      const user = await createUserProfile();
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variant = await seedVariant(org.id, store.id);
+      const own = await createQuickCost(org.id, store.id, variant.id);
+      return {
+        orgId: org.id,
+        storeId: store.id,
+        userId: user.id,
+        variantId: variant.id,
+        ownProfileId: own.id,
+      };
+    }
+
+    async function seedSharedProfile(fixture: QuickCostedVariant, type: CostProfileType) {
+      return createCostProfile(fixture.orgId, { storeId: fixture.storeId, type });
+    }
+
+    /** The profile ids the variant links, sorted. */
+    async function linkedProfileIds(fixture: QuickCostedVariant): Promise<string[]> {
+      const links = await prisma.productVariantCostProfile.findMany({
+        where: { organizationId: fixture.orgId, productVariantId: fixture.variantId },
+        select: { profileId: true },
+      });
+      return links.map((link) => link.profileId).sort();
+    }
+
+    async function removalsOf(fixture: QuickCostedVariant) {
+      return prisma.costLinkRemoval.findMany({
+        where: { organizationId: fixture.orgId, productVariantId: fixture.variantId },
+        orderBy: { id: 'asc' },
+      });
+    }
+
+    /** The own profile row and its versions, to prove a write left them untouched. */
+    async function ownProfileState(fixture: QuickCostedVariant) {
+      const [profile, versions] = await Promise.all([
+        prisma.costProfile.findUniqueOrThrow({ where: { id: fixture.ownProfileId } }),
+        prisma.costProfileVersion.findMany({
+          where: { profileId: fixture.ownProfileId },
+          orderBy: { version: 'asc' },
+        }),
+      ]);
+      return { profile, versions };
+    }
+
+    it('attach of a COGS profile deletes the quick amount link, logs its removal and keeps the own profile', async () => {
+      const fixture = await seedQuickCostedVariant();
+      const cogs = await seedSharedProfile(fixture, CostProfileType.COGS);
+      const before = await ownProfileState(fixture);
+
+      const result = await attachCostProfiles(
+        fixture.orgId,
+        [cogs.id],
+        [fixture.variantId],
+        fixture.userId,
+        ALL_STORES,
+      );
+
+      expect(result.attached).toBe(1);
+      expect(await linkedProfileIds(fixture)).toEqual([cogs.id]);
+      const removals = await removalsOf(fixture);
+      expect(removals).toHaveLength(1);
+      expect(removals[0]).toMatchObject({
+        profileId: fixture.ownProfileId,
+        attachedAt: COST_FIXTURE_EPOCH,
+      });
+      expect(await ownProfileState(fixture)).toEqual(before);
+      expect(before.versions).toHaveLength(1);
+    });
+
+    it('attach of a set holding a COGS profile next to a PACKAGING one deletes the quick amount link', async () => {
+      const fixture = await seedQuickCostedVariant();
+      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
+      const cogs = await seedSharedProfile(fixture, CostProfileType.COGS);
+
+      await attachCostProfiles(
+        fixture.orgId,
+        [packaging.id, cogs.id],
+        [fixture.variantId],
+        fixture.userId,
+        ALL_STORES,
+      );
+
+      expect(await linkedProfileIds(fixture)).toEqual([packaging.id, cogs.id].sort());
+      const removals = await removalsOf(fixture);
+      expect(removals.map((removal) => removal.profileId)).toEqual([fixture.ownProfileId]);
+    });
+
+    it('attach of a PACKAGING profile keeps the quick amount link', async () => {
+      const fixture = await seedQuickCostedVariant();
+      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
+
+      const result = await attachCostProfiles(
+        fixture.orgId,
+        [packaging.id],
+        [fixture.variantId],
+        fixture.userId,
+        ALL_STORES,
+      );
+
+      expect(result.attached).toBe(1);
+      expect(await linkedProfileIds(fixture)).toEqual([fixture.ownProfileId, packaging.id].sort());
+      expect(await removalsOf(fixture)).toHaveLength(0);
+    });
+
+    it('replace with an empty set deletes the shared links and keeps the quick amount link', async () => {
+      const fixture = await seedQuickCostedVariant();
+      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
+      const shipping = await seedSharedProfile(fixture, CostProfileType.SHIPPING);
+      await attachCostProfiles(
+        fixture.orgId,
+        [packaging.id, shipping.id],
+        [fixture.variantId],
+        fixture.userId,
+        ALL_STORES,
+      );
+
+      await replaceCostProfilesForVariants(
+        fixture.orgId,
+        [fixture.variantId],
+        [],
+        fixture.userId,
+        ALL_STORES,
+      );
+
+      expect(await linkedProfileIds(fixture)).toEqual([fixture.ownProfileId]);
+      const removals = await removalsOf(fixture);
+      expect(removals.map((removal) => removal.profileId).sort()).toEqual(
+        [packaging.id, shipping.id].sort(),
+      );
+    });
+
+    it('replace with a PACKAGING-only set keeps the quick amount link', async () => {
+      const fixture = await seedQuickCostedVariant();
+      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
+      const shipping = await seedSharedProfile(fixture, CostProfileType.SHIPPING);
+      await attachCostProfiles(
+        fixture.orgId,
+        [shipping.id],
+        [fixture.variantId],
+        fixture.userId,
+        ALL_STORES,
+      );
+
+      await replaceCostProfilesForVariants(
+        fixture.orgId,
+        [fixture.variantId],
+        [packaging.id],
+        fixture.userId,
+        ALL_STORES,
+      );
+
+      expect(await linkedProfileIds(fixture)).toEqual([fixture.ownProfileId, packaging.id].sort());
+      const removals = await removalsOf(fixture);
+      expect(removals.map((removal) => removal.profileId)).toEqual([shipping.id]);
+    });
+
+    it('replace with a COGS set deletes the quick amount link and keeps the own profile', async () => {
+      const fixture = await seedQuickCostedVariant();
+      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
+      const cogs = await seedSharedProfile(fixture, CostProfileType.COGS);
+      await attachCostProfiles(
+        fixture.orgId,
+        [packaging.id],
+        [fixture.variantId],
+        fixture.userId,
+        ALL_STORES,
+      );
+      const before = await ownProfileState(fixture);
+
+      await replaceCostProfilesForVariants(
+        fixture.orgId,
+        [fixture.variantId],
+        [cogs.id],
+        fixture.userId,
+        ALL_STORES,
+      );
+
+      expect(await linkedProfileIds(fixture)).toEqual([cogs.id]);
+      const removals = await removalsOf(fixture);
+      expect(removals.map((removal) => removal.profileId).sort()).toEqual(
+        [fixture.ownProfileId, packaging.id].sort(),
+      );
+      expect(await ownProfileState(fixture)).toEqual(before);
+    });
+  });
+
   // ─── store-access narrowing (MEMBER/VIEWER granted-store gate) ─────────────
   // A MEMBER granted only store A must not attach/detach/replace cost profiles
   // on store B's variants — even though both stores belong to the same org.
@@ -600,8 +807,13 @@ describe('cost-profile-attachment service', () => {
       await attachCostProfiles(org.id, [profile1!.id], [variant.id], user.id, ALL_STORES);
       await attachCostProfiles(org.id, [profile2!.id], [variant.id], user.id, ALL_STORES);
 
-      const profiles = await listCostProfilesForVariant(org.id, variant.id, ALL_STORES);
+      const { profiles, quickAmount } = await listCostProfilesForVariant(
+        org.id,
+        variant.id,
+        ALL_STORES,
+      );
 
+      expect(quickAmount).toBeNull();
       expect(profiles).toHaveLength(2);
       // Results ordered by attachedAt DESC — profile2 was attached later
       expect(profiles[0]?.id).toBe(profile2!.id);
@@ -613,8 +825,33 @@ describe('cost-profile-attachment service', () => {
       const store = await createStore(org.id);
       const variant = await seedVariant(org.id, store.id);
 
-      const profiles = await listCostProfilesForVariant(org.id, variant.id, ALL_STORES);
+      const { profiles, quickAmount } = await listCostProfilesForVariant(
+        org.id,
+        variant.id,
+        ALL_STORES,
+      );
       expect(profiles).toHaveLength(0);
+      expect(quickAmount).toBeNull();
+    });
+
+    it("returns the variant's quick amount apart from its listed profiles", async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variant = await seedVariant(org.id, store.id);
+      const own = await createQuickCost(org.id, store.id, variant.id, {
+        amountGross: '0',
+        vatRate: 10,
+      });
+
+      const { profiles, quickAmount } = await listCostProfilesForVariant(
+        org.id,
+        variant.id,
+        ALL_STORES,
+      );
+
+      // The own profile is never listed; a zero quick amount is still an entry.
+      expect(profiles.map((profile) => profile.id)).not.toContain(own.id);
+      expect(quickAmount).toEqual({ amountGross: '0.00', vatRate: 10 });
     });
 
     it('throws CostProfileVariantOrgMismatchError for a cross-org variant', async () => {

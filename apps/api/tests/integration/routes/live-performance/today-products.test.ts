@@ -19,6 +19,7 @@ import {
   createProductVariant,
   createProfitLine,
   createProfitStatement,
+  createQuickCost,
   createStore,
   type CreateOrderOverrides,
 } from '../../../helpers/factories';
@@ -41,6 +42,8 @@ interface TodayProductsBody {
     costStatus: 'costed' | 'missing';
     currentCostTry: string | null;
     profileCount: number;
+    sharedProfileCount: number;
+    quickAmount: { amountGross: string; vatRate: number } | null;
     unresolved: boolean;
     vendorMissing: boolean;
     dimensionalWeight: string | null;
@@ -361,6 +364,8 @@ describe('GET /v1/.../live-performance/today-products', () => {
     expect(row?.costStatus).toBe('missing');
     expect(row?.currentCostTry).toBeNull();
     expect(row?.profileCount).toBe(0);
+    expect(row?.sharedProfileCount).toBe(0);
+    expect(row?.quickAmount).toBeNull();
     // No variant, so no desi state: the row is never counted as missing desi.
     expect(row?.dimensionalWeight).toBeNull();
     expect(row?.syncedDimensionalWeight).toBeNull();
@@ -778,7 +783,72 @@ describe('GET /v1/.../live-performance/today-products', () => {
       costStatus: 'costed',
       currentCostTry: '42.50',
       profileCount: 2,
+      sharedProfileCount: 2,
+      quickAmount: null,
     });
+  });
+
+  it('a quick amount alone makes the variant costed, with one quickAmount shape on every surface', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+
+    const quickId = await createVariant(org.id, store.id, {
+      title: 'Quick Costed Variant',
+      barcode: 'BC-QUICK',
+      seq: 30,
+    });
+    const bareId = await createVariant(org.id, store.id, {
+      title: 'Bare Variant',
+      barcode: 'BC-QUICK-BARE',
+      seq: 31,
+    });
+    await createQuickCost(org.id, store.id, quickId, { amountGross: '149.9', vatRate: 10 });
+    await sellInOrders(org.id, store.id, quickId, { count: 1, lineSaleGross: '300.00' });
+    await sellInOrders(org.id, store.id, bareId, { count: 1, lineSaleGross: '100.00' });
+
+    const rows = await fetchTodayProducts(app, {
+      orgId: org.id,
+      storeId: store.id,
+      accessToken: user.accessToken,
+    });
+    const expectedQuickAmount = { amountGross: '149.90', vatRate: 10 };
+    expect(rows.find((row) => row.variantId === quickId)).toMatchObject({
+      costStatus: 'costed',
+      currentCostTry: '149.90',
+      profileCount: 1,
+      sharedProfileCount: 0,
+      quickAmount: expectedQuickAmount,
+    });
+    expect(rows.find((row) => row.variantId === bareId)).toMatchObject({
+      costStatus: 'missing',
+      currentCostTry: null,
+      profileCount: 0,
+      sharedProfileCount: 0,
+      quickAmount: null,
+    });
+
+    // The products list and the variant cost-profile list serialize the same quick amount.
+    const productsRes = await app.request(
+      `/v1/organizations/${org.id}/stores/${store.id}/products`,
+      { headers: { Authorization: bearer(user.accessToken) } },
+    );
+    expect(productsRes.status).toBe(200);
+    const productsBody: { data: { variants: { id: string; quickAmount: unknown }[] }[] } =
+      await productsRes.json();
+    const listed = productsBody.data
+      .flatMap((product) => product.variants)
+      .find((variant) => variant.id === quickId);
+    expect(listed?.quickAmount).toEqual(expectedQuickAmount);
+
+    const variantRes = await app.request(
+      `/v1/organizations/${org.id}/variants/${quickId}/cost-profiles`,
+      { headers: { Authorization: bearer(user.accessToken) } },
+    );
+    expect(variantRes.status).toBe(200);
+    const variantBody: { quickAmount: unknown } = await variantRes.json();
+    expect(variantBody.quickAmount).toEqual(expectedQuickAmount);
   });
 
   it('an archived profile is not summed and does not make the variant costed', async () => {

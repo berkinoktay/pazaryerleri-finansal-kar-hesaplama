@@ -11,6 +11,42 @@ section "Versioning" for details.
 
 ## [Unreleased]
 
+### Added
+
+- **Quick costs** (`PUT /v1/organizations/{orgId}/quick-costs`,
+  `POST /v1/organizations/{orgId}/quick-costs/clear`). A seller can write a purchase cost straight
+  onto a variant without creating a profile. The target is either up to 500 variant ids of one store
+  (`kind: VARIANTS`) or every variant of one product (`kind: PRODUCT`); the set body takes
+  `amountGross`, an optional `vatRate` and `detachPurchaseProfiles`. The amount is stored as a
+  hidden, variant-owned raw material (COGS) profile that never appears in any profile list or
+  by-id route, and it is priced like any COGS cost. A set answers
+  `{ changedVariantCount, bufferEntriesPromoted }`; repeating the same amount and VAT changes
+  nothing. A clear removes the amount (`{ clearedVariantCount }`) and keeps its history. New
+  components: `QuickCostTarget`, `SetQuickCostInput`, `SetQuickCostResponse`, `ClearQuickCostInput`,
+  `ClearQuickCostResponse`, `QuickAmount`.
+  - 409 `QUICK_COST_PURCHASE_PROFILE_CONFLICT` (with `meta.profileIds`) when a target variant's
+    purchase cost comes from an active shared raw material profile and `detachPurchaseProfiles` is
+    false. With `detachPurchaseProfiles: true` those links are removed; links to archived raw
+    material profiles are always removed.
+  - 422 `VALIDATION_ERROR` with field code `QUICK_COST_VAT_RATE_REQUIRED` on `vatRate` when no VAT
+    rate can be resolved (body, then the existing amount, then the variant's own rate), and
+    `QUICK_COST_TOO_MANY_VARIANTS` on `target` when a product has more than 500 variants. Variants of
+    two stores answer 422 `COST_PROFILE_VARIANT_ORG_MISMATCH`; an unknown product answers 404.
+  - Both routes can answer 503 `COST_WRITE_BUSY`.
+- **Quick-cost fields on cost reads (additive).** The products list variants
+  (`GET /v1/organizations/{orgId}/stores/{storeId}/products`) and live-performance today products
+  (`GET .../live-performance/today-products`) gain `sharedProfileCount` (active shared profiles
+  only) and `quickAmount` (`{ amountGross, vatRate }` or null). `profileCount` and `currentCostTry`
+  keep their meaning and already include the quick amount. `GET
+  /v1/organizations/{orgId}/variants/{variantId}/cost-profiles` gains a top-level `quickAmount`;
+  its `data` still lists shared profiles only.
+- **Today-impact kinds `QUICK_COST_SET` and `QUICK_COST_CLEAR`**
+  (`POST .../live-performance/today-order-impact`), each with `variantIds`. Ids outside the store are
+  dropped.
+- **`COST_PROFILE_ROLE_IMMUTABLE` (409)** on `PATCH /v1/organizations/{orgId}/cost-profiles/{id}`
+  when a `type` change would turn a raw material (COGS) profile into another type, or another type
+  into raw material. Changes among the other types are still allowed.
+
 ### Removed
 
 - **FX rates endpoint** (`GET /v1/organizations/{orgId}/fx-rates/latest`). The platform now works
@@ -43,6 +79,11 @@ section "Versioning" for details.
   503 with code `COST_WRITE_BUSY` and a `Retry-After` header (seconds); the request did nothing
   and can be sent again. The new `CostWrite503Response` component describes it. Creating a
   profile is unchanged.
+- **Attaching a raw material profile replaces a variant's quick cost**
+  (`POST .../cost-profile-attachments/attach` and `.../replace`). A variant has one purchase cost
+  source: attaching or replacing with a set that contains a raw material (COGS) profile removes the
+  target variants' quick costs. A replace whose set has no raw material profile, an empty one
+  included, keeps the quick cost and replaces only the shared links.
 - **Detaching cost profiles requires one store** (`POST .../cost-profile-attachments/detach`).
   The profiles and the variants in one request must all belong to the same store, as attach and
   replace already required. A request that spans two stores used to remove the links that matched; it now
