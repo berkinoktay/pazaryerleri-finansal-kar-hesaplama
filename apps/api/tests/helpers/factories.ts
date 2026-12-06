@@ -4,6 +4,7 @@ import type {
   AdminAuditAction,
   BaremTier,
   BufferEntryStatus,
+  CostProfile,
   CostProfileType,
   FeeCalculationKind,
   FinanceRecordFamily,
@@ -379,6 +380,57 @@ export async function createCostProfile(
       },
     });
   }
+  return profile;
+}
+
+/**
+ * A quick amount on one variant (cost entry redesign, slice 1): the variant's own
+ * LISTING_OWN profile (nameless, COGS, owned by the variant), its version 1 (nameless,
+ * same amount and rate, effective from COST_FIXTURE_EPOCH) and the variant's link to it
+ * (attached at COST_FIXTURE_EPOCH), so the quick amount is in force for any test order.
+ * Returns the own profile. The variant must not link a SHARED COGS profile: the
+ * purchase-source trigger refuses a quick amount next to one.
+ */
+export async function createQuickCost(
+  organizationId: string,
+  storeId: string,
+  variantId: string,
+  overrides: { amountGross?: string; vatRate?: number } = {},
+): Promise<CostProfile> {
+  const profile = await prisma.costProfile.create({
+    data: {
+      organizationId,
+      storeId,
+      scope: 'LISTING_OWN',
+      ownerVariantId: variantId,
+      name: null,
+      type: 'COGS',
+      amountGross: overrides.amountGross ?? '60.00',
+      vatRate: overrides.vatRate ?? 20,
+    },
+  });
+  await prisma.costProfileVersion.create({
+    data: {
+      profileId: profile.id,
+      organizationId,
+      version: 1,
+      name: null,
+      type: profile.type,
+      amountGross: profile.amountGross,
+      vatRate: profile.vatRate,
+      changedFields: [],
+      changedAt: COST_FIXTURE_EPOCH,
+      effectiveFrom: COST_FIXTURE_EPOCH,
+    },
+  });
+  await prisma.productVariantCostProfile.create({
+    data: {
+      organizationId,
+      productVariantId: variantId,
+      profileId: profile.id,
+      attachedAt: COST_FIXTURE_EPOCH,
+    },
+  });
   return profile;
 }
 

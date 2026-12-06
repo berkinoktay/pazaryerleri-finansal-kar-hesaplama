@@ -6,6 +6,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
+import { CostProfileType } from '@pazarsync/db/enums';
 
 import { fetchCostAggregates } from '@/services/cost-aggregate.service';
 
@@ -15,6 +16,7 @@ import {
   createOrganization,
   createProduct,
   createProductVariant,
+  createQuickCost,
   createStore,
 } from '../../helpers/factories';
 
@@ -58,6 +60,91 @@ describe('fetchCostAggregates', () => {
       currentCostTry: '40.00',
       profileCount: 1,
       costStatus: 'OK',
+    });
+  });
+
+  it('a quick amount alone counts as one active cost', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    const product = await createProduct(org.id, store.id);
+    const variantId = (await createProductVariant(org.id, store.id, product.id)).id;
+    await createQuickCost(org.id, store.id, variantId, { amountGross: '75.50', vatRate: 10 });
+
+    const aggregates = await fetchCostAggregates({
+      organizationId: org.id,
+      storeId: store.id,
+      variantIds: [variantId],
+    });
+
+    expect(aggregates.get(variantId)).toEqual({
+      currentCostTry: '75.50',
+      profileCount: 1,
+      sharedProfileCount: 0,
+      quickAmount: { amountGross: '75.50', vatRate: 10 },
+      costStatus: 'OK',
+    });
+  });
+
+  it('a quick amount next to a SHARED packaging profile is summed with it', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    const product = await createProduct(org.id, store.id);
+    const variantId = (await createProductVariant(org.id, store.id, product.id)).id;
+    await createQuickCost(org.id, store.id, variantId, { amountGross: '75.50', vatRate: 10 });
+    const packaging = await createCostProfile(org.id, {
+      storeId: store.id,
+      type: CostProfileType.PACKAGING,
+      amountGross: '4.25',
+    });
+    await prisma.productVariantCostProfile.create({
+      data: { organizationId: org.id, productVariantId: variantId, profileId: packaging.id },
+    });
+
+    const aggregates = await fetchCostAggregates({
+      organizationId: org.id,
+      storeId: store.id,
+      variantIds: [variantId],
+    });
+
+    expect(aggregates.get(variantId)).toEqual({
+      currentCostTry: '79.75',
+      profileCount: 2,
+      sharedProfileCount: 1,
+      quickAmount: { amountGross: '75.50', vatRate: 10 },
+      costStatus: 'OK',
+    });
+  });
+
+  it('a variant without a quick amount reports null and counts only its SHARED profiles', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    const product = await createProduct(org.id, store.id);
+    const variantId = (await createProductVariant(org.id, store.id, product.id)).id;
+    const bareId = (await createProductVariant(org.id, store.id, product.id)).id;
+    const cogs = await createCostProfile(org.id, { storeId: store.id, amountGross: '30.00' });
+    await prisma.productVariantCostProfile.create({
+      data: { organizationId: org.id, productVariantId: variantId, profileId: cogs.id },
+    });
+
+    const aggregates = await fetchCostAggregates({
+      organizationId: org.id,
+      storeId: store.id,
+      variantIds: [variantId, bareId],
+    });
+
+    expect(aggregates.get(variantId)).toEqual({
+      currentCostTry: '30.00',
+      profileCount: 1,
+      sharedProfileCount: 1,
+      quickAmount: null,
+      costStatus: 'OK',
+    });
+    expect(aggregates.get(bareId)).toEqual({
+      currentCostTry: null,
+      profileCount: 0,
+      sharedProfileCount: 0,
+      quickAmount: null,
+      costStatus: 'NO_PROFILES',
     });
   });
 });

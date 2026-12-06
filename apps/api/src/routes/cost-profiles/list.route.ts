@@ -2,6 +2,7 @@ import { createRoute, z } from '@hono/zod-openapi';
 
 import { createSubApp } from '../../lib/create-hono-app';
 import { requireStoreAccess } from '../../lib/require-store-access';
+import { requireSharedProfileName } from '../../lib/shared-cost-profile';
 import { Common429Response, ProblemDetailsSchema, RateLimitHeaders } from '../../openapi';
 import * as costProfileService from '../../services/cost-profile.service';
 import {
@@ -76,7 +77,7 @@ app.openapi(listCostProfilesRoute, async (c) => {
       id: p.id,
       organizationId: p.organizationId,
       storeId: p.storeId,
-      name: p.name,
+      name: requireSharedProfileName(p),
       type: p.type,
       amountGross: p.amountGross.toString(),
       vatRate: Number(p.vatRate),

@@ -423,6 +423,40 @@ const CostStatusSchema = z.enum(COST_STATUSES).openapi({
   example: 'OK',
 });
 
+// The variant's quick amount: a purchase cost entered for this variant only (a
+// hidden single-variant COGS profile). One wire shape for every surface that shows
+// it: the products list, live performance and the variant cost-profile list.
+export const QuickAmountSchema = z
+  .object({
+    amountGross: z.string().openapi({
+      description: 'Quick amount, VAT included, per unit. Decimal string with two fraction digits.',
+      example: '150.00',
+    }),
+    vatRate: z.number().openapi({
+      description: 'VAT rate of the quick amount as a whole-number percentage (0-100).',
+      example: 20,
+    }),
+  })
+  .openapi('QuickAmount', {
+    description:
+      "The variant's quick amount: a purchase cost entered for this variant only. It is " +
+      'not a listed cost profile, but it counts as one active cost on the variant.',
+  });
+
+export type QuickAmount = z.infer<typeof QuickAmountSchema>;
+
+/**
+ * Wire shape of a quick amount from its stored decimals (amount_gross
+ * DECIMAL(12,2), vat_rate DECIMAL(5,2)), given as decimal strings. Every surface
+ * maps through here so the same quick amount serializes identically everywhere.
+ */
+export function toQuickAmount(amountGross: string, vatRate: string): QuickAmount {
+  return {
+    amountGross: new Decimal(amountGross).toFixed(2),
+    vatRate: new Decimal(vatRate).toNumber(),
+  };
+}
+
 // ─── Shipping estimate (per spec §5.4 / §6.2) ──────────────────────────
 // Inlined into the per-variant response by `SHIPPING_ESTIMATE_CTE_SQL` —
 // the raw-SQL mirror of `shipping-estimator.service.ts`. Equivalence is
@@ -562,6 +596,22 @@ const VariantSummarySchema = z
     profileCount: z.number().int().nonnegative().openapi({
       description: 'Number of active (non-archived) cost profiles attached to this variant.',
       example: 2,
+    }),
+    sharedProfileCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .openapi({
+        description:
+          'Number of active (non-archived) listed (shared) cost profiles attached to this ' +
+          'variant. The quick amount is not among them; it is included in profileCount and ' +
+          'currentCostTry.',
+        example: 1,
+      }),
+    quickAmount: QuickAmountSchema.nullable().openapi({
+      description:
+        "The variant's quick amount, or null when it has none. It is included in " +
+        'profileCount and currentCostTry.',
     }),
     costStatus: CostStatusSchema,
     estimatedShippingNet: z
@@ -718,6 +768,9 @@ type VariantRow = ProductWithRelations['variants'][number];
 export interface VariantCostAggregate {
   currentCostTry: string | null;
   profileCount: number;
+  /** Active SHARED profiles only; the quick amount is counted in profileCount. */
+  sharedProfileCount: number;
+  quickAmount: QuickAmount | null;
   costStatus: CostStatus;
 }
 
@@ -778,6 +831,8 @@ export function toVariantSummary(
     delistedAt: variant.delistedAt?.toISOString() ?? null,
     currentCostTry: cost.currentCostTry,
     profileCount: cost.profileCount,
+    sharedProfileCount: cost.sharedProfileCount,
+    quickAmount: cost.quickAmount,
     costStatus: cost.costStatus,
     estimatedShippingNet: shipping.estimatedShippingNet,
     shippingCarrierCode: shipping.shippingCarrierCode,
@@ -794,6 +849,8 @@ export function toProductWithVariantsResponse(
   const defaultCost: VariantCostAggregate = {
     currentCostTry: null,
     profileCount: 0,
+    sharedProfileCount: 0,
+    quickAmount: null,
     costStatus: 'NO_PROFILES',
   };
   // Default mirrors the service fn's STORE_NOT_FOUND behaviour: a variant

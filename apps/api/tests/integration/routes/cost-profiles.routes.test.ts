@@ -2,11 +2,26 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
+import { CostProfileType } from '@pazarsync/db/enums';
 
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
+import { openBusinessDayInstant } from '../../helpers/completed-day';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
-import { createMembership, createOrganization, createStore } from '../../helpers/factories';
+import {
+  COST_FIXTURE_EPOCH,
+  createCostProfile,
+  createMemberStoreAccess,
+  createMembership,
+  createOrder,
+  createOrderItem,
+  createOrganization,
+  createProduct,
+  createProductVariant,
+  createQuickCost,
+  createStore,
+  type MemberRole,
+} from '../../helpers/factories';
 
 describe('Cost profile routes', () => {
   const app = createApp();
@@ -289,6 +304,98 @@ describe('Cost profile routes', () => {
       expect(versions[0]?.changedFields).toEqual(['amountGross']);
       expect(versions[1]?.changedFields).toEqual(['name']);
     });
+
+    // Role lock (plan D10): a type change may not cross the COGS boundary.
+    describe('role lock', () => {
+      async function patchProfile(
+        accessToken: string,
+        orgId: string,
+        profileId: string,
+        body: Record<string, unknown>,
+      ): Promise<Response> {
+        return app.request(`/v1/organizations/${orgId}/cost-profiles/${profileId}`, {
+          method: 'PATCH',
+          headers: { Authorization: bearer(accessToken), 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      }
+
+      it('refuses COGS -> PACKAGING and PACKAGING -> COGS with 409 COST_PROFILE_ROLE_IMMUTABLE and writes nothing', async () => {
+        const user = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, user.id);
+        const cogs = await createCostProfile(org.id, { type: CostProfileType.COGS });
+        const packaging = await createCostProfile(org.id, { type: CostProfileType.PACKAGING });
+
+        const crossings = [
+          { profile: cogs, patchType: CostProfileType.PACKAGING },
+          { profile: packaging, patchType: CostProfileType.COGS },
+        ];
+        for (const { profile, patchType } of crossings) {
+          const res = await patchProfile(user.accessToken, org.id, profile.id, {
+            type: patchType,
+            amountGross: '99.00',
+          });
+          expect(res.status).toBe(409);
+          expect(await res.json()).toMatchObject({
+            status: 409,
+            code: 'COST_PROFILE_ROLE_IMMUTABLE',
+          });
+
+          const stored = await prisma.costProfile.findUniqueOrThrow({
+            where: { id: profile.id },
+          });
+          expect(stored.type).toBe(profile.type);
+          expect(stored.amountGross.toString()).toBe(profile.amountGross.toString());
+          expect(await prisma.costProfileVersion.count({ where: { profileId: profile.id } })).toBe(
+            1,
+          );
+        }
+      });
+
+      it('allows PACKAGING -> SHIPPING with 200', async () => {
+        const user = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, user.id);
+        const packaging = await createCostProfile(org.id, { type: CostProfileType.PACKAGING });
+
+        const res = await patchProfile(user.accessToken, org.id, packaging.id, {
+          type: CostProfileType.SHIPPING,
+        });
+
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ type: CostProfileType.SHIPPING });
+        const versions = await prisma.costProfileVersion.findMany({
+          where: { profileId: packaging.id },
+          orderBy: { version: 'asc' },
+        });
+        expect(versions).toHaveLength(2);
+        expect(versions[1]?.type).toBe(CostProfileType.SHIPPING);
+        expect(versions[1]?.changedFields).toEqual(['type']);
+      });
+
+      it('accepts a COGS PATCH without a type, and one that keeps the COGS type, with 200', async () => {
+        const user = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, user.id);
+        const cogs = await createCostProfile(org.id, { type: CostProfileType.COGS });
+
+        const amountRes = await patchProfile(user.accessToken, org.id, cogs.id, {
+          amountGross: '30.00',
+        });
+        expect(amountRes.status).toBe(200);
+        expect(await amountRes.json()).toMatchObject({
+          type: CostProfileType.COGS,
+          amountGross: '30',
+        });
+
+        const sameTypeRes = await patchProfile(user.accessToken, org.id, cogs.id, {
+          type: CostProfileType.COGS,
+        });
+        expect(sameTypeRes.status).toBe(200);
+        expect(await sameTypeRes.json()).toMatchObject({ type: CostProfileType.COGS });
+      });
+    });
   });
 
   // ─── POST .../archive ────────────────────────────────────────────────────────
@@ -409,6 +516,258 @@ describe('Cost profile routes', () => {
         { headers: { Authorization: bearer(user.accessToken) } },
       );
       expect(res.status).toBe(404);
+    });
+  });
+
+  // ─── Own (quick amount) profiles are hidden (cost entry slice 1, plan D9) ───
+
+  describe('own (quick amount) profiles', () => {
+    interface OwnProfileFixture {
+      accessToken: string;
+      orgId: string;
+      storeId: string;
+      variantId: string;
+      ownProfileId: string;
+    }
+
+    /**
+     * A caller of `role` (granted the store when MEMBER/VIEWER) and a store with one
+     * variant whose only cost is a quick amount (its own LISTING_OWN profile).
+     */
+    async function seedOwnProfile(role: MemberRole = 'OWNER'): Promise<OwnProfileFixture> {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      const membership = await createMembership(org.id, user.id, role);
+      const store = await createStore(org.id);
+      if (role === 'MEMBER' || role === 'VIEWER') {
+        await createMemberStoreAccess(org.id, membership.id, store.id);
+      }
+      const product = await createProduct(org.id, store.id);
+      const variant = await createProductVariant(org.id, store.id, product.id);
+      const own = await createQuickCost(org.id, store.id, variant.id);
+      return {
+        accessToken: user.accessToken,
+        orgId: org.id,
+        storeId: store.id,
+        variantId: variant.id,
+        ownProfileId: own.id,
+      };
+    }
+
+    /** A request under `/v1/organizations/:orgId` as the fixture's caller. */
+    function call(
+      fixture: OwnProfileFixture,
+      path: string,
+      init: { method?: 'GET' | 'POST' | 'PATCH'; body?: unknown } = {},
+    ): Promise<Response> {
+      return Promise.resolve(
+        app.request(`/v1/organizations/${fixture.orgId}${path}`, {
+          method: init.method ?? 'GET',
+          headers: {
+            Authorization: bearer(fixture.accessToken),
+            ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+        }),
+      );
+    }
+
+    async function expectProfileNotFound(res: Response): Promise<void> {
+      expect(res.status).toBe(404);
+      const body: { code?: string } = await res.json();
+      expect(body.code).toBe('COST_PROFILE_NOT_FOUND');
+    }
+
+    it('never lists an own profile, whatever the archive and type filters', async () => {
+      const fixture = await seedOwnProfile();
+      // A second own profile, archived, so the archived filter has an own row to skip.
+      const product = await createProduct(fixture.orgId, fixture.storeId);
+      const variant = await createProductVariant(fixture.orgId, fixture.storeId, product.id);
+      const archivedOwn = await createQuickCost(fixture.orgId, fixture.storeId, variant.id);
+      await prisma.costProfile.update({
+        where: { id: archivedOwn.id },
+        data: { archivedAt: new Date() },
+      });
+      const active = await seedProfile(fixture.orgId, {
+        storeId: fixture.storeId,
+        name: 'Active COGS',
+      });
+      const archived = await seedProfile(fixture.orgId, {
+        storeId: fixture.storeId,
+        name: 'Archived COGS',
+      });
+      await prisma.costProfile.update({
+        where: { id: archived.id },
+        data: { archivedAt: new Date() },
+      });
+
+      const cases = [
+        { query: '', expected: [active.id] },
+        { query: '&archived=false', expected: [active.id] },
+        { query: '&archived=true', expected: [archived.id] },
+        { query: '&type=COGS', expected: [active.id] },
+        { query: '&type=COGS&archived=true', expected: [archived.id] },
+      ];
+      for (const { query, expected } of cases) {
+        const res = await call(fixture, `/cost-profiles?storeId=${fixture.storeId}${query}`);
+        expect(res.status, query).toBe(200);
+        const body: { data: { id: string }[] } = await res.json();
+        expect(
+          body.data.map((profile) => profile.id),
+          query,
+        ).toEqual(expected);
+      }
+    });
+
+    it('answers 404 for an own profile id on get, versions and attached-variants', async () => {
+      const fixture = await seedOwnProfile();
+      for (const suffix of ['', '/versions', '/attached-variants']) {
+        await expectProfileNotFound(
+          await call(fixture, `/cost-profiles/${fixture.ownProfileId}${suffix}`),
+        );
+      }
+    });
+
+    it('answers 404 for an own profile id to a member granted its store', async () => {
+      const fixture = await seedOwnProfile('MEMBER');
+      await expectProfileNotFound(await call(fixture, `/cost-profiles/${fixture.ownProfileId}`));
+    });
+
+    it('answers 404 for an own profile id on PATCH, archive and restore and changes nothing', async () => {
+      const fixture = await seedOwnProfile();
+      const path = `/cost-profiles/${fixture.ownProfileId}`;
+
+      await expectProfileNotFound(
+        await call(fixture, path, { method: 'PATCH', body: { amountGross: '99.00' } }),
+      );
+      await expectProfileNotFound(await call(fixture, `${path}/archive`, { method: 'POST' }));
+      // Archived first, so a restore that reached the row would have something to undo.
+      await prisma.costProfile.update({
+        where: { id: fixture.ownProfileId },
+        data: { archivedAt: new Date() },
+      });
+      await expectProfileNotFound(await call(fixture, `${path}/restore`, { method: 'POST' }));
+
+      const stored = await prisma.costProfile.findUniqueOrThrow({
+        where: { id: fixture.ownProfileId },
+      });
+      expect(stored.amountGross.toString()).toBe('60');
+      expect(stored.archivedAt).not.toBeNull();
+      expect(await prisma.costProfileVersion.count({ where: { profileId: stored.id } })).toBe(1);
+    });
+
+    it('answers 404 for an own profile id on attach, detach and replace and keeps the own link', async () => {
+      const fixture = await seedOwnProfile();
+      const body = { profileIds: [fixture.ownProfileId], variantIds: [fixture.variantId] };
+
+      for (const action of ['attach', 'detach', 'replace']) {
+        await expectProfileNotFound(
+          await call(fixture, `/cost-profile-attachments/${action}`, { method: 'POST', body }),
+        );
+      }
+
+      const links = await prisma.productVariantCostProfile.findMany({
+        where: { productVariantId: fixture.variantId },
+        select: { profileId: true },
+      });
+      expect(links).toEqual([{ profileId: fixture.ownProfileId }]);
+    });
+
+    it('answers 404 for an own profile id in the today-impact preview and drops it from a detach', async () => {
+      const fixture = await seedOwnProfile();
+      // An order of today whose only cost is the quick amount: a detach that reached
+      // the own link would count it as changed and as left without a cost.
+      const order = await createOrder(fixture.orgId, fixture.storeId, {
+        orderDate: openBusinessDayInstant(),
+      });
+      await createOrderItem(order.id, fixture.orgId, { productVariantId: fixture.variantId });
+      const path = `/stores/${fixture.storeId}/live-performance/today-order-impact`;
+
+      for (const kind of ['COST_PROFILE_EDIT', 'COST_PROFILE_ARCHIVE']) {
+        await expectProfileNotFound(
+          await call(fixture, path, {
+            method: 'POST',
+            body: { kind, profileId: fixture.ownProfileId },
+          }),
+        );
+      }
+
+      const res = await call(fixture, path, {
+        method: 'POST',
+        body: {
+          kind: 'COST_DETACH',
+          profileIds: [fixture.ownProfileId],
+          variantIds: [fixture.variantId],
+        },
+      });
+      expect(res.status).toBe(200);
+      const impact: { changedOrderCount: number; uncalculableOrderCount: number } =
+        await res.json();
+      expect(impact.changedOrderCount).toBe(0);
+      expect(impact.uncalculableOrderCount).toBe(0);
+    });
+
+    it('keeps the own link pricing the variant when a detach names it next to a shared profile', async () => {
+      const fixture = await seedOwnProfile();
+      // PACKAGING: the purchase-source trigger refuses a SHARED COGS link next to an own one.
+      const packaging = await createCostProfile(fixture.orgId, {
+        storeId: fixture.storeId,
+        type: 'PACKAGING',
+      });
+      await prisma.productVariantCostProfile.create({
+        data: {
+          organizationId: fixture.orgId,
+          productVariantId: fixture.variantId,
+          profileId: packaging.id,
+          attachedAt: COST_FIXTURE_EPOCH,
+        },
+      });
+      const order = await createOrder(fixture.orgId, fixture.storeId, {
+        orderDate: openBusinessDayInstant(),
+      });
+      await createOrderItem(order.id, fixture.orgId, { productVariantId: fixture.variantId });
+      const path = `/stores/${fixture.storeId}/live-performance/today-order-impact`;
+
+      // The own id must count exactly like an id that names no profile at all: the
+      // detach changes today's order, and the quick amount still prices it.
+      const missingProfileId = '11111111-1111-4111-8111-111111111111';
+      for (const secondId of [fixture.ownProfileId, missingProfileId]) {
+        const res = await call(fixture, path, {
+          method: 'POST',
+          body: {
+            kind: 'COST_DETACH',
+            profileIds: [packaging.id, secondId],
+            variantIds: [fixture.variantId],
+          },
+        });
+        expect(res.status, secondId).toBe(200);
+        const impact: { changedOrderCount: number; uncalculableOrderCount: number } =
+          await res.json();
+        expect(impact.changedOrderCount, secondId).toBe(1);
+        expect(impact.uncalculableOrderCount, secondId).toBe(0);
+      }
+    });
+
+    it("leaves the own profile out of the variant's cost profile list", async () => {
+      const fixture = await seedOwnProfile();
+      // PACKAGING: the purchase-source trigger refuses a SHARED COGS link next to an own one.
+      const packaging = await createCostProfile(fixture.orgId, {
+        storeId: fixture.storeId,
+        type: 'PACKAGING',
+      });
+      await prisma.productVariantCostProfile.create({
+        data: {
+          organizationId: fixture.orgId,
+          productVariantId: fixture.variantId,
+          profileId: packaging.id,
+          attachedAt: COST_FIXTURE_EPOCH,
+        },
+      });
+
+      const res = await call(fixture, `/variants/${fixture.variantId}/cost-profiles`);
+      expect(res.status).toBe(200);
+      const body: { data: { id: string }[] } = await res.json();
+      expect(body.data.map((profile) => profile.id)).toEqual([packaging.id]);
     });
   });
 });

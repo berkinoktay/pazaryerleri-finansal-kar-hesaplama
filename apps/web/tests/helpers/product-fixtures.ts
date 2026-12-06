@@ -51,6 +51,8 @@ export function makeVariantSummary(overrides: Partial<VariantSummary> = {}): Var
     delistedAt: null,
     currentCostTry: null,
     profileCount: 0,
+    sharedProfileCount: 0,
+    quickAmount: null,
     costStatus: 'NO_PROFILES',
     estimatedShippingNet: null,
     shippingCarrierCode: null,

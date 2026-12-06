@@ -44,9 +44,9 @@ export type AttachmentBody = z.infer<typeof attachmentBodySchema>;
 /**
  * Validated body for POST /organizations/:orgId/cost-profile-attachments/replace.
  *
- * Replace atomically sets each listed variant's cost profiles to exactly
- * `profileIds`. An empty `profileIds` array is valid and means "clear all
- * profiles for the listed variants".
+ * Replace atomically sets each listed variant's shared cost profiles to exactly
+ * `profileIds`. An empty `profileIds` array is valid and means "clear every
+ * shared profile of the listed variants"; their quick amount stays.
  */
 export const replaceBodySchema = z
   .object({
@@ -63,7 +63,8 @@ export const replaceBodySchema = z
       .max(ATTACHMENT_PROFILE_IDS_MAX)
       .openapi({
         description:
-          'UUIDs of cost profiles to assign. Empty array clears all profiles for the listed variants.',
+          'UUIDs of shared cost profiles to assign. Empty array clears every shared profile ' +
+          'of the listed variants; their quick amount stays.',
         example: ['a1b2c3d4-e5f6-7890-abcd-ef1234567890'],
       }),
   })

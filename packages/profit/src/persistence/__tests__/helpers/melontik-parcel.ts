@@ -943,3 +943,61 @@ export async function attachCostProfile(params: {
   });
   return profile.id;
 }
+
+/** The rows a quick amount consists of. */
+export interface QuickCostRows {
+  readonly profileId: string;
+  readonly versionId: string;
+}
+
+/**
+ * Gives a variant a quick amount (cost entry redesign, slice 1): its own LISTING_OWN
+ * profile (nameless COGS, owned by the variant), that profile's version 1 (nameless)
+ * and the variant's link to it. The version's `effectiveFrom` and the link's
+ * `attachedAt` are COST_FIXTURE_EPOCH, so the amount is in force at any order date.
+ * The variant must not link a SHARED COGS profile any more: the purchase-source
+ * trigger refuses a quick amount next to one.
+ */
+export async function attachQuickCost(params: {
+  readonly organizationId: string;
+  readonly storeId: string;
+  readonly productVariantId: string;
+  readonly amountGross: string;
+  readonly vatRate: string;
+}): Promise<QuickCostRows> {
+  const profile = await prisma.costProfile.create({
+    data: {
+      organizationId: params.organizationId,
+      storeId: params.storeId,
+      scope: 'LISTING_OWN',
+      ownerVariantId: params.productVariantId,
+      name: null,
+      type: 'COGS',
+      amountGross: params.amountGross,
+      vatRate: params.vatRate,
+    },
+  });
+  const version = await prisma.costProfileVersion.create({
+    data: {
+      profileId: profile.id,
+      organizationId: params.organizationId,
+      version: 1,
+      name: null,
+      type: 'COGS',
+      amountGross: params.amountGross,
+      vatRate: params.vatRate,
+      changedFields: [],
+      changedAt: COST_FIXTURE_EPOCH,
+      effectiveFrom: COST_FIXTURE_EPOCH,
+    },
+  });
+  await prisma.productVariantCostProfile.create({
+    data: {
+      organizationId: params.organizationId,
+      productVariantId: params.productVariantId,
+      profileId: profile.id,
+      attachedAt: COST_FIXTURE_EPOCH,
+    },
+  });
+  return { profileId: profile.id, versionId: version.id };
+}

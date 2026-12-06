@@ -4,6 +4,7 @@ import { CAPABILITIES } from '@pazarsync/utils';
 import { createSubApp } from '../../lib/create-hono-app';
 import { assertCapability } from '../../lib/require-capability';
 import { requireStoreAccess } from '../../lib/require-store-access';
+import { requireSharedProfileName } from '../../lib/shared-cost-profile';
 import { Common429Response, ProblemDetailsSchema, RateLimitHeaders } from '../../openapi';
 import * as costProfileService from '../../services/cost-profile.service';
 import {
@@ -77,7 +78,7 @@ app.openapi(createCostProfileRoute, async (c) => {
     id: profile.id,
     organizationId: profile.organizationId,
     storeId: profile.storeId,
-    name: profile.name,
+    name: requireSharedProfileName(profile),
     type: profile.type,
     amountGross: profile.amountGross.toString(),
     vatRate: Number(profile.vatRate),

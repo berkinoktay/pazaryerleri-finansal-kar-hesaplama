@@ -22,6 +22,7 @@ import discountListRoutes from './routes/discount-lists/index';
 import marketplaceCampaignRoutes from './routes/marketplace-campaigns/index';
 import costProfileRoutes from './routes/cost-profiles/index';
 import costProfileAttachmentRoutes from './routes/cost-profile-attachments/index';
+import quickCostRoutes from './routes/quick-costs/index';
 import livePerformanceRoutes from './routes/live-performance/index';
 import orderRoutes from './routes/orders/index';
 import productPricingRoutes from './routes/product-pricing/index';
@@ -167,6 +168,7 @@ export function createApp(): OpenAPIHono {
   app.route('/', syncLogRoutes);
   app.route('/', costProfileRoutes);
   app.route('/', costProfileAttachmentRoutes);
+  app.route('/', quickCostRoutes);
   app.route('/', variantRoutes);
   app.route('/', commissionRateRoutes);
   app.route('/', commissionTariffRoutes);

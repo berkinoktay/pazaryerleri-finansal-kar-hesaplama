@@ -9,7 +9,11 @@ import {
   type AttachCostProfilesArgs,
   type AttachResponse,
 } from '../api/attach-cost-profiles.api';
-import type { CostProfile, ListVariantCostProfilesResponse } from '../types/cost-profile.types';
+import {
+  CostProfileType,
+  type CostProfile,
+  type ListVariantCostProfilesResponse,
+} from '../types/cost-profile.types';
 
 import { costsKeys } from './costs-keys';
 
@@ -62,6 +66,9 @@ export function useAttachCostProfiles(options?: {
       if (variables.optimisticProfiles === undefined) return { snapshots };
 
       const newProfiles = variables.optimisticProfiles;
+      // Mirrors the server's single purchase source: a set holding a purchase cost
+      // (COGS) profile deletes the variants' quick amount; any other set keeps it.
+      const clearsQuickAmount = newProfiles.some((p) => p.type === CostProfileType.COGS);
       for (const variantId of variables.variantIds) {
         const key = costsKeys.variantAttachments(variantId);
         await queryClient.cancelQueries({ queryKey: key });
@@ -73,7 +80,10 @@ export function useAttachCostProfiles(options?: {
           for (const p of newProfiles) {
             if (!merged.some((m) => m.id === p.id)) merged.push(p);
           }
-          return { data: merged };
+          return {
+            data: merged,
+            quickAmount: clearsQuickAmount ? null : (old?.quickAmount ?? null),
+          };
         });
       }
       return { snapshots };

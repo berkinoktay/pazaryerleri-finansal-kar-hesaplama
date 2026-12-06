@@ -1,9 +1,10 @@
 import { prisma } from '@pazarsync/db';
 import type { Prisma } from '@pazarsync/db';
-import { OrderStatus } from '@pazarsync/db/enums';
+import { CostProfileScope, OrderStatus } from '@pazarsync/db/enums';
 
 import { completedDaysScope } from '../lib/completed-days';
 import { CostProfileNotFoundError, NotFoundError } from '../lib/errors';
+import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { MISSING_DESI_VARIANT_WHERE } from '../validators/product.validator';
 import { readLineBarcodes } from './live-performance-buffer-flip.service';
 import { FINALIZING_BUFFER_STATUSES } from './order.service';
@@ -40,6 +41,8 @@ export const TODAY_ORDER_IMPACT_KINDS = [
   'COST_PROFILE_ARCHIVE',
   'COST_DETACH',
   'DESI_CLEAR',
+  'QUICK_COST_SET',
+  'QUICK_COST_CLEAR',
 ] as const;
 
 export type TodayOrderImpactKind = (typeof TODAY_ORDER_IMPACT_KINDS)[number];
@@ -48,7 +51,9 @@ export type TodayOrderImpactChange =
   | { kind: 'COST_PROFILE_EDIT'; profileId: string; originVariantId?: string }
   | { kind: 'COST_PROFILE_ARCHIVE'; profileId: string }
   | { kind: 'COST_DETACH'; profileIds: readonly string[]; variantIds: readonly string[] }
-  | { kind: 'DESI_CLEAR'; variantIds: readonly string[] };
+  | { kind: 'DESI_CLEAR'; variantIds: readonly string[] }
+  | { kind: 'QUICK_COST_SET'; variantIds: readonly string[] }
+  | { kind: 'QUICK_COST_CLEAR'; variantIds: readonly string[] };
 
 export interface TodayOrderImpactProduct {
   productId: string;
@@ -218,13 +223,21 @@ async function countTodayWaitingBufferEntriesForVariants(
   return count;
 }
 
-/** The profile of the store, or 404 (same answer for a missing, foreign-org or foreign-store id). */
+/**
+ * The SHARED profile of the store, or 404 (same answer for a missing, foreign-org,
+ * foreign-store or own (quick amount) profile id).
+ */
 async function findStoreProfile(
   scope: StoreScope,
   profileId: string,
 ): Promise<{ archivedAt: Date | null }> {
   const profile = await prisma.costProfile.findFirst({
-    where: { id: profileId, organizationId: scope.organizationId, storeId: scope.storeId },
+    where: {
+      id: profileId,
+      organizationId: scope.organizationId,
+      storeId: scope.storeId,
+      ...SHARED_COST_PROFILE_WHERE,
+    },
     select: { archivedAt: true },
   });
   if (profile === null) {
@@ -377,7 +390,8 @@ async function resolveDetach(
   change: ChangeOfKind<'COST_DETACH'>,
 ): Promise<ResolvedChange> {
   // Ids outside the store are dropped and contribute nothing. Only an active profile
-  // prices an order, so detaching an archived one changes none.
+  // prices an order, so detaching an archived one changes none. A detach addresses
+  // SHARED profiles only, so an own (quick amount) profile id is dropped too.
   const rows = await prisma.productVariant.findMany({
     where: {
       organizationId: scope.organizationId,
@@ -391,6 +405,7 @@ async function resolveDetach(
             organizationId: scope.organizationId,
             storeId: scope.storeId,
             ...ACTIVE_COST_PROFILE_WHERE,
+            ...SHARED_COST_PROFILE_WHERE,
           },
         },
       },
@@ -398,9 +413,25 @@ async function resolveDetach(
     select: { id: true },
   });
   const changed = rows.map((row) => row.id);
+  // Only the store's SHARED ids stop counting: an own (quick amount) profile id is
+  // answered like a missing id here too, so the own link it names keeps pricing the
+  // variant. variantsLeftWithoutCost counts every scope and takes no SHARED filter.
+  const sharedProfiles = await prisma.costProfile.findMany({
+    where: {
+      id: { in: [...change.profileIds] },
+      organizationId: scope.organizationId,
+      storeId: scope.storeId,
+      ...SHARED_COST_PROFILE_WHERE,
+    },
+    select: { id: true },
+  });
   return {
     changed,
-    bare: await variantsLeftWithoutCost(scope, changed, change.profileIds),
+    bare: await variantsLeftWithoutCost(
+      scope,
+      changed,
+      sharedProfiles.map((profile) => profile.id),
+    ),
     products: noProductImpact(),
   };
 }
@@ -434,6 +465,59 @@ async function resolveDesiClear(
   };
 }
 
+async function resolveQuickCostSet(
+  scope: StoreScope,
+  change: ChangeOfKind<'QUICK_COST_SET'>,
+): Promise<ResolvedChange> {
+  // Every variant of the store in the list changes, and none is left without a cost:
+  // the quick amount is its own purchase cost (also when it replaces a purchase profile).
+  // The preview is an upper bound: a variant resubmitted with the amount and VAT its
+  // quick amount already holds is counted here, though the real write may leave it
+  // unchanged (setQuickCost counts only variants it actually writes).
+  const rows = await prisma.productVariant.findMany({
+    where: {
+      organizationId: scope.organizationId,
+      storeId: scope.storeId,
+      id: { in: [...change.variantIds] },
+    },
+    select: { id: true },
+  });
+  return { changed: rows.map((row) => row.id), bare: [], products: noProductImpact() };
+}
+
+async function resolveQuickCostClear(
+  scope: StoreScope,
+  change: ChangeOfKind<'QUICK_COST_CLEAR'>,
+): Promise<ResolvedChange> {
+  // Only a variant of the store with an own (quick amount) link changes: the clear
+  // deletes that link. The variant is bare when no other active profile remains
+  // (variantsLeftWithoutCost counts every scope). The link row carries no store, so
+  // both of its relations are filtered by the store.
+  const ownLinks = await prisma.productVariantCostProfile.findMany({
+    where: {
+      organizationId: scope.organizationId,
+      productVariantId: { in: [...change.variantIds] },
+      productVariant: { organizationId: scope.organizationId, storeId: scope.storeId },
+      profile: {
+        organizationId: scope.organizationId,
+        storeId: scope.storeId,
+        scope: CostProfileScope.LISTING_OWN,
+      },
+    },
+    select: { productVariantId: true, profileId: true },
+  });
+  const changed = ownLinks.map((ownLink) => ownLink.productVariantId);
+  return {
+    changed,
+    bare: await variantsLeftWithoutCost(
+      scope,
+      changed,
+      ownLinks.map((ownLink) => ownLink.profileId),
+    ),
+    products: noProductImpact(),
+  };
+}
+
 function resolveChange(scope: StoreScope, change: TodayOrderImpactChange): Promise<ResolvedChange> {
   switch (change.kind) {
     case 'COST_PROFILE_EDIT':
@@ -444,6 +528,10 @@ function resolveChange(scope: StoreScope, change: TodayOrderImpactChange): Promi
       return resolveDetach(scope, change);
     case 'DESI_CLEAR':
       return resolveDesiClear(scope, change);
+    case 'QUICK_COST_SET':
+      return resolveQuickCostSet(scope, change);
+    case 'QUICK_COST_CLEAR':
+      return resolveQuickCostClear(scope, change);
     default: {
       const _exhaustive: never = change;
       throw new Error(`Unhandled today-order impact change: ${JSON.stringify(_exhaustive)}`);

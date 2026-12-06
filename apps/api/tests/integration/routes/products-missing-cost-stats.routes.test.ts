@@ -19,7 +19,12 @@ import type { ProductVariantStatus } from '@pazarsync/db';
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
-import { createMembership, createOrganization, createStore } from '../../helpers/factories';
+import {
+  createMembership,
+  createOrganization,
+  createQuickCost,
+  createStore,
+} from '../../helpers/factories';
 
 const app = createApp();
 
@@ -174,6 +179,20 @@ describe('GET /v1/organizations/:orgId/products/missing-cost-stats', () => {
     const costed = await seedVariant(orgId, store.id);
     await seedVariant(orgId, store.id);
     await attachProfile(orgId, store.id, costed.id);
+
+    const { body } = await callStats(accessToken, orgId);
+
+    expect(body.count).toBe(1);
+    expect(body.missingProductCount).toBe(1);
+    expect(body.totalVariants).toBe(2);
+  });
+
+  it('does not count a variant whose only cost is a quick amount', async () => {
+    const { accessToken, orgId } = await setupOrg();
+    const store = await createStore(orgId);
+    const quickCosted = await seedVariant(orgId, store.id);
+    await seedVariant(orgId, store.id);
+    await createQuickCost(orgId, store.id, quickCosted.id);
 
     const { body } = await callStats(accessToken, orgId);
 

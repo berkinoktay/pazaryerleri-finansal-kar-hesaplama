@@ -18,7 +18,14 @@ import {
  * a read-only preview of how many of today's orders a cost or desi change reaches.
  */
 
-const [COST_PROFILE_EDIT, COST_PROFILE_ARCHIVE, COST_DETACH, DESI_CLEAR] = TODAY_ORDER_IMPACT_KINDS;
+const [
+  COST_PROFILE_EDIT,
+  COST_PROFILE_ARCHIVE,
+  COST_DETACH,
+  DESI_CLEAR,
+  QUICK_COST_SET,
+  QUICK_COST_CLEAR,
+] = TODAY_ORDER_IMPACT_KINDS;
 
 // Placeholder ids for the OpenAPI examples (never real data).
 const EXAMPLE_PROFILE_ID = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
@@ -77,12 +84,25 @@ export const TodayOrderImpactChangeSchema = z
       kind: z.literal(DESI_CLEAR),
       variantIds: variantIdsSchema,
     }),
+    z.object({
+      kind: z.literal(QUICK_COST_SET),
+      variantIds: variantIdsSchema,
+    }),
+    z.object({
+      kind: z.literal(QUICK_COST_CLEAR),
+      variantIds: variantIdsSchema,
+    }),
   ])
   .openapi('TodayOrderImpactChange', {
     description:
       'The change to preview: an amount, VAT or type edit of a cost profile ' +
       '(COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), detaching cost ' +
-      'profiles from variants (COST_DETACH) or clearing the seller desi of variants (DESI_CLEAR).',
+      'profiles from variants (COST_DETACH), clearing the seller desi of variants ' +
+      '(DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of ' +
+      'the store in the list is recalculated and none is left without a cost, also when its ' +
+      'purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants ' +
+      'that have a quick amount are recalculated, and those left with no other active cost ' +
+      'profile are left without a cost).',
     example: { kind: COST_PROFILE_EDIT, profileId: EXAMPLE_PROFILE_ID },
   });
 

@@ -187,3 +187,19 @@ ALTER TABLE own_shipping_tariff_rows ADD CONSTRAINT own_shipping_tariff_rows_des
 ALTER TABLE own_shipping_tariff_rows DROP CONSTRAINT IF EXISTS own_shipping_tariff_rows_price_net_nonneg_check;
 ALTER TABLE own_shipping_tariff_rows ADD CONSTRAINT own_shipping_tariff_rows_price_net_nonneg_check
   CHECK (price_net >= 0);
+
+-- --- cost_profiles: scope shape (cost entry redesign, quick amount) ---------
+-- A SHARED profile is the named one a seller lists and attaches: it has a name
+-- and no owner variant. A LISTING_OWN profile is the hidden profile behind one
+-- variant's quick amount: it is always COGS (its name is null by the writers'
+-- convention, not by this check). An own profile whose owner variant was deleted
+-- (owner_variant_id set to NULL by the foreign key) stays valid, because frozen
+-- orders still pin its versions. type::text keeps the check independent of the
+-- CostProfileType enum's other labels; the slice that rewrites that enum must
+-- re-verify this constraint. The quick-cost service writes only valid rows; this
+-- is the backstop for any other writer.
+-- Mirror: prisma/migrations/20261206001824_cost_profile_scope_quick_amount.
+ALTER TABLE cost_profiles DROP CONSTRAINT IF EXISTS cost_profiles_scope_shape_check;
+ALTER TABLE cost_profiles ADD CONSTRAINT cost_profiles_scope_shape_check
+  CHECK ((scope = 'SHARED' AND name IS NOT NULL AND owner_variant_id IS NULL)
+         OR (scope = 'LISTING_OWN' AND type::text = 'COGS'));

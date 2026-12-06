@@ -9,7 +9,11 @@ import {
   type ReplaceCostProfilesArgs,
   type ReplaceResponse,
 } from '../api/replace-cost-profiles.api';
-import type { CostProfile, ListVariantCostProfilesResponse } from '../types/cost-profile.types';
+import {
+  CostProfileType,
+  type CostProfile,
+  type ListVariantCostProfilesResponse,
+} from '../types/cost-profile.types';
 
 import { costsKeys } from './costs-keys';
 
@@ -49,12 +53,19 @@ export function useReplaceCostProfiles() {
       if (variables.optimisticProfiles === undefined) return { snapshots };
 
       const replacement = variables.optimisticProfiles;
+      // Mirrors the server's single purchase source: a set holding a purchase cost
+      // (COGS) profile deletes the variants' quick amount; any other set, the empty
+      // one included, keeps it and replaces only the shared profiles.
+      const clearsQuickAmount = replacement.some((p) => p.type === CostProfileType.COGS);
       for (const variantId of variables.variantIds) {
         const key = costsKeys.variantAttachments(variantId);
         await queryClient.cancelQueries({ queryKey: key });
         const prev = queryClient.getQueryData<ListVariantCostProfilesResponse>(key);
         snapshots.push([key, prev] as SnapshotEntry);
-        queryClient.setQueryData<ListVariantCostProfilesResponse>(key, { data: replacement });
+        queryClient.setQueryData<ListVariantCostProfilesResponse>(key, (old) => ({
+          data: replacement,
+          quickAmount: clearsQuickAmount ? null : (old?.quickAmount ?? null),
+        }));
       }
       return { snapshots };
     },

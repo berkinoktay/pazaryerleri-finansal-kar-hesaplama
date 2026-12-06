@@ -14,17 +14,27 @@
 // transaction with DB-clock stamps, so for an open day the two agree. A profile
 // row with no version (no writer creates one) would count here but not in the
 // rule.
+//
+// Scopes: the sum, the count and the status cover every scope, so a variant's
+// quick amount (its LISTING_OWN profile) is a cost like any other. Two additive
+// fields split it out: sharedProfileCount counts the SHARED profiles only, and
+// quickAmount carries the own profile's amount and VAT.
 
 import { Decimal } from 'decimal.js';
 
 import { prisma } from '@pazarsync/db';
+import { CostProfileScope } from '@pazarsync/db/enums';
 
+import { toQuickAmount } from '../validators/product.validator';
 import type { CostStatus, VariantCostAggregate } from '../validators/product.validator';
 
 interface CostAggregateRow {
   variant_id: string;
   current_cost_try: unknown; // Decimal from PG, coerced below
   profile_count: bigint; // Prisma $queryRaw returns bigint for COUNT
+  shared_profile_count: bigint;
+  quick_amount_gross: unknown; // Decimal from PG, or null when the variant has no quick amount
+  quick_vat_rate: unknown; // Decimal from PG, or null when the variant has no quick amount
 }
 
 function deriveCostStatus(profileCount: number): CostStatus {
@@ -34,8 +44,9 @@ function deriveCostStatus(profileCount: number): CostStatus {
 /**
  * Cost aggregate per variant id, keyed by variant id. A variant outside the
  * (organizationId, storeId) scope is absent from the map. Status is OK when the
- * variant has at least one active profile, NO_PROFILES otherwise (then
- * `currentCostTry` is null).
+ * variant has at least one active profile of any scope, NO_PROFILES otherwise
+ * (then `currentCostTry` is null). `sharedProfileCount` counts the SHARED
+ * profiles only; `quickAmount` is the own profile's amount and VAT, or null.
  */
 export async function fetchCostAggregates(args: {
   organizationId: string;
@@ -47,12 +58,24 @@ export async function fetchCostAggregates(args: {
 
   // The organization predicates sit in the ON clauses, not in WHERE, so a variant
   // with no matching link or profile still yields a row (count 0). Cast to uuid[]
-  // so Postgres can match against the typed column.
+  // so Postgres can match against the typed column. A variant has at most one own
+  // link (owner_variant_id is unique and the purchase-source trigger refuses an own
+  // link on another variant), so the two MAX(...) FILTER columns read that one
+  // profile; both are NULL when it has none.
   const rows = await prisma.$queryRaw<CostAggregateRow[]>`
     SELECT
-      pv.id                                             AS variant_id,
-      COALESCE(SUM(cp.amount_gross), 0)::DECIMAL(12,2)  AS current_cost_try,
-      COUNT(cp.id)                                      AS profile_count
+      pv.id                                                         AS variant_id,
+      COALESCE(SUM(cp.amount_gross), 0)::DECIMAL(12,2)              AS current_cost_try,
+      COUNT(cp.id)                                                  AS profile_count,
+      COUNT(cp.id) FILTER (
+        WHERE cp.scope = ${CostProfileScope.SHARED}::"CostProfileScope"
+      )                                                             AS shared_profile_count,
+      MAX(cp.amount_gross) FILTER (
+        WHERE cp.scope = ${CostProfileScope.LISTING_OWN}::"CostProfileScope"
+      )                                                             AS quick_amount_gross,
+      MAX(cp.vat_rate) FILTER (
+        WHERE cp.scope = ${CostProfileScope.LISTING_OWN}::"CostProfileScope"
+      )                                                             AS quick_vat_rate
     FROM product_variants pv
     LEFT JOIN product_variant_cost_profiles pvcp
       ON pvcp.product_variant_id = pv.id
@@ -74,9 +97,22 @@ export async function fetchCostAggregates(args: {
     const rawCost = row.current_cost_try;
     const costDecimal =
       rawCost !== null && rawCost !== undefined ? new Decimal(String(rawCost)) : new Decimal(0);
+    // Presence is the SQL NULL of the own columns, never the amount: a quick
+    // amount of 0 is a real entry.
+    const rawQuickAmount = row.quick_amount_gross;
+    const rawQuickVat = row.quick_vat_rate;
+    const hasQuickAmount =
+      rawQuickAmount !== null &&
+      rawQuickAmount !== undefined &&
+      rawQuickVat !== null &&
+      rawQuickVat !== undefined;
     result.set(row.variant_id, {
       currentCostTry: profileCount > 0 ? costDecimal.toFixed(2) : null,
       profileCount,
+      sharedProfileCount: Number(row.shared_profile_count),
+      quickAmount: hasQuickAmount
+        ? toQuickAmount(String(rawQuickAmount), String(rawQuickVat))
+        : null,
       costStatus,
     });
   }

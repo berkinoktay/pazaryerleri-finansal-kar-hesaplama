@@ -42,7 +42,9 @@ const attachRoute = createRoute({
     'Links every profileId to every variantId (Cartesian product). Idempotent — ' +
     'duplicate pairs are silently skipped. Returns the count of new link rows created. ' +
     'All profileIds must belong to the organization and must not be archived. ' +
-    'All variantIds must belong to the organization.',
+    'All variantIds must belong to the organization. A variant has one purchase cost ' +
+    'source: a set holding a purchase cost (COGS) profile deletes the quick amount of ' +
+    'the target variants; a set without one leaves their quick amount untouched.',
   security: [{ bearerAuth: [] }],
   request: {
     params: orgIdParam,

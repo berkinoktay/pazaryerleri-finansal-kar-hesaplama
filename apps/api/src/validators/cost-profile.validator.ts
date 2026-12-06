@@ -13,12 +13,17 @@ const CostProfileTypeSchema = z.enum(CostProfileType).openapi({
 
 // The VAT rate field WITHOUT a default. Zod 4 still applies a default inside
 // `.partial()`, so a default on the shared base object would make a PATCH that
-// omits vatRate store 0. Only the create payload defaults it.
-const vatRateSchema = z
+// omits vatRate store 0. Only the create payload defaults it. The quick-cost
+// validator reuses it.
+export const vatRateSchema = z
   .number()
   .int('VAT_RATE_MUST_BE_INTEGER')
   .min(0, 'VAT_RATE_TOO_SMALL')
   .max(100, 'VAT_RATE_TOO_LARGE');
+
+// The gross (VAT-included) amount field: a decimal string with at most two
+// fraction digits. The quick-cost validator reuses it.
+export const amountGrossSchema = z.string().regex(/^\d+(\.\d{1,2})?$/, 'AMOUNT_INVALID_FORMAT');
 
 const VAT_RATE_OPENAPI = {
   description: 'VAT rate as a whole-number percentage (0–100).',
@@ -35,13 +40,10 @@ const costProfileBaseObject = z.object({
     example: 'Hammadde COGS',
   }),
   type: CostProfileTypeSchema,
-  amountGross: z
-    .string()
-    .regex(/^\d+(\.\d{1,2})?$/, 'AMOUNT_INVALID_FORMAT')
-    .openapi({
-      description: 'KDV-dahil tutar. Ondalık string, en fazla 2 basamak.',
-      example: '25.50',
-    }),
+  amountGross: amountGrossSchema.openapi({
+    description: 'KDV-dahil tutar. Ondalık string, en fazla 2 basamak.',
+    example: '25.50',
+  }),
   vatRate: vatRateSchema.openapi(VAT_RATE_OPENAPI),
   note: z.string().trim().max(500, 'NOTE_TOO_LONG').optional().openapi({
     description: 'Optional free-text note for the profile.',

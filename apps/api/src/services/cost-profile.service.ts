@@ -2,11 +2,16 @@ import { Decimal } from 'decimal.js';
 
 import { prisma } from '@pazarsync/db';
 import type { CostProfile, CostProfileVersion, Prisma } from '@pazarsync/db';
-import { ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { CostProfileScope, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
 import { SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
 
-import { CostProfileNameTakenError, CostProfileNotFoundError } from '../lib/errors';
+import {
+  CostProfileNameTakenError,
+  CostProfileNotFoundError,
+  CostProfileRoleImmutableError,
+} from '../lib/errors';
+import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { runStoreCostWrite } from '../lib/store-cost-write';
 import type {
   CreateCostProfileInput,
@@ -68,6 +73,8 @@ function toWireProfile(row: CostProfile): CostProfile {
     storeId: row.storeId,
     name: row.name,
     type: row.type,
+    scope: row.scope,
+    ownerVariantId: row.ownerVariantId,
     amountGross: row.amountGross,
     vatRate: row.vatRate,
     note: row.note,
@@ -127,11 +134,12 @@ function diffFields(before: CostProfile, after: Partial<CostProfile>): string[] 
  * the write can take that store's cost lock first. `store_id` never changes, so the
  * read cannot go stale; the write still re-reads the row `FOR UPDATE` under the lock.
  *
- * Throws `CostProfileNotFoundError` when the profile is not in the organization.
+ * Throws `CostProfileNotFoundError` when the profile is not a SHARED profile of the
+ * organization: an own (quick amount) profile id is refused before any store lock.
  */
 async function resolveProfileStoreId(orgId: string, profileId: string): Promise<string> {
   const row = await prisma.costProfile.findFirst({
-    where: { id: profileId, organizationId: orgId },
+    where: { id: profileId, organizationId: orgId, ...SHARED_COST_PROFILE_WHERE },
     select: { storeId: true },
   });
   if (row === null) {
@@ -192,7 +200,8 @@ async function enqueueProfileVariants(
 /**
  * List cost profiles for an organization with optional filters and cursor
  * pagination. Returns active (non-archived) profiles by default when the
- * `archived` filter is omitted.
+ * `archived` filter is omitted. Lists SHARED profiles only: an own (quick amount)
+ * profile never appears, whatever the filters.
  */
 export async function listCostProfiles(
   orgId: string,
@@ -209,6 +218,7 @@ export async function listCostProfiles(
       organizationId: orgId,
       // Cost profiles are store-scoped: list only the active store's profiles.
       storeId,
+      ...SHARED_COST_PROFILE_WHERE,
       ...(filters.type !== undefined ? { type: filters.type } : {}),
       // archived filter: undefined → only active (archivedAt IS NULL)
       ...(filters.archived === true
@@ -237,12 +247,13 @@ export async function listCostProfiles(
 }
 
 /**
- * Get a single cost profile by id. Returns the profile if it belongs to the
- * given organization; throws `CostProfileNotFoundError` otherwise (non-disclosure).
+ * Get a single cost profile by id. Returns the profile if it is a SHARED profile of
+ * the given organization; throws `CostProfileNotFoundError` otherwise (non-disclosure:
+ * an own profile id is answered like a missing one).
  */
 export async function getCostProfile(orgId: string, profileId: string): Promise<CostProfile> {
   const row = await prisma.costProfile.findFirst({
-    where: { id: profileId, organizationId: orgId },
+    where: { id: profileId, organizationId: orgId, ...SHARED_COST_PROFILE_WHERE },
   });
   if (row === null) {
     throw new CostProfileNotFoundError(profileId);
@@ -328,11 +339,13 @@ export async function updateCostProfile(
       // boxing. Reading directly via $queryRaw<CostProfile[]> is wrong —
       // it returns raw snake_case columns (`vat_rate`, ...), and the camelCase
       // property accesses in diffFields silently resolve to `undefined`, which
-      // then flags every mapped field as changed.
+      // then flags every mapped field as changed. SHARED only: an own (quick amount)
+      // profile is never edited through this route.
       const lockRows = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM cost_profiles
         WHERE id = ${profileId}::uuid
           AND organization_id = ${orgId}::uuid
+          AND scope = ${CostProfileScope.SHARED}::"CostProfileScope"
         FOR UPDATE
       `;
 
@@ -341,10 +354,20 @@ export async function updateCostProfile(
       }
 
       const locked = await tx.costProfile.findFirst({
-        where: { id: profileId, organizationId: orgId },
+        where: { id: profileId, organizationId: orgId, ...SHARED_COST_PROFILE_WHERE },
       });
       if (locked === null) {
         throw new CostProfileNotFoundError(profileId);
+      }
+
+      // Role lock (plan D10): a type change may not cross the purchase cost (COGS)
+      // boundary, judged on the locked row. A patch without a type, or one that moves
+      // among the non-COGS types, passes. Refused before any write.
+      if (
+        patch.type !== undefined &&
+        (locked.type === CostProfileType.COGS) !== (patch.type === CostProfileType.COGS)
+      ) {
+        throw new CostProfileRoleImmutableError(profileId);
       }
 
       // Compute next version number atomically inside the tx
@@ -421,6 +444,7 @@ export async function archiveCostProfile(
       SELECT * FROM cost_profiles
       WHERE id = ${profileId}::uuid
         AND organization_id = ${orgId}::uuid
+        AND scope = ${CostProfileScope.SHARED}::"CostProfileScope"
       FOR UPDATE
     `;
 
@@ -488,6 +512,7 @@ export async function restoreCostProfile(
       SELECT * FROM cost_profiles
       WHERE id = ${profileId}::uuid
         AND organization_id = ${orgId}::uuid
+        AND scope = ${CostProfileScope.SHARED}::"CostProfileScope"
       FOR UPDATE
     `;
 
@@ -544,9 +569,9 @@ export async function getCostProfileVersions(
   profileId: string,
   opts: PaginationOpts,
 ): Promise<{ items: CostProfileVersion[]; nextCursor: string | null }> {
-  // Verify org ownership first (non-disclosure)
+  // Verify org ownership first (non-disclosure; an own profile id is a 404 too)
   const profileExists = await prisma.costProfile.findFirst({
-    where: { id: profileId, organizationId: orgId },
+    where: { id: profileId, organizationId: orgId, ...SHARED_COST_PROFILE_WHERE },
     select: { id: true },
   });
   if (profileExists === null) {
@@ -582,9 +607,9 @@ export async function getAttachedVariants(
 ): Promise<{ items: AttachedVariantDTO[]; nextCursor: string | null }> {
   // Verify org ownership first (non-disclosure). Store-access narrowing for a
   // MEMBER/VIEWER is enforced one layer up by requireCostProfileStoreAccess in
-  // the route, against the profile's own store.
+  // the route, against the profile's own store. An own profile id is a 404 too.
   const profileExists = await prisma.costProfile.findFirst({
-    where: { id: profileId, organizationId: orgId },
+    where: { id: profileId, organizationId: orgId, ...SHARED_COST_PROFILE_WHERE },
     select: { id: true },
   });
   if (profileExists === null) {

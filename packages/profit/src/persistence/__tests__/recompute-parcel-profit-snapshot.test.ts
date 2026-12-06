@@ -44,7 +44,9 @@ import { profitContentHash } from '../content-hash';
 import { recomputeParcelProfit, type RecomputeParcelResult } from '../recompute-parcel-profit';
 import {
   attachCostProfile,
+  attachQuickCost,
   backdateSellerInputHistory,
+  clearSellerInputHistory,
   ensureDbReachable,
   insertFinanceRecord,
   MELONTIK,
@@ -846,6 +848,41 @@ describe('recomputeParcelProfit with the order profit snapshot', () => {
     expect(reattached.bestKnown.status).toBe(ProfitStatus.ESTIMATED);
     const costA = await readStoredItemLine(parcel, ProfitLineType.COST_COGS, parcel.itemA);
     expect(costA?.amountGross.toString()).toBe('233');
+  });
+
+  // Cost entry redesign, slice 1: a quick amount is the variant's link to its own
+  // LISTING_OWN profile; the engine prices it like any COGS profile.
+  it("today's order of a variant whose only cost is a quick amount gets amount x quantity as COST_COGS and pins the own version", async () => {
+    const parcel = await seedSnapshotParcel();
+    await setOrderDate(parcel, new Date());
+    // Item A's variant loses its SHARED COGS profile; the removal is fixture setup, not
+    // history. Then the variant gets a quick amount, and item A sells three units.
+    await prisma.productVariantCostProfile.deleteMany({
+      where: { organizationId: parcel.organizationId, productVariantId: parcel.variantA },
+    });
+    await clearSellerInputHistory(parcel.organizationId);
+    const quick = await attachQuickCost({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      productVariantId: parcel.variantA,
+      amountGross: '41.50',
+      vatRate: MELONTIK.costVatRate,
+    });
+    await prisma.orderItem.update({
+      where: { id: parcel.itemA, organizationId: parcel.organizationId },
+      data: { quantity: 3 },
+    });
+
+    const result = await recompute(parcel);
+
+    expect(result.bestKnown.status).toBe(ProfitStatus.ESTIMATED);
+    const costA = await readStoredItemLine(parcel, ProfitLineType.COST_COGS, parcel.itemA);
+    expect(costA?.amountGross.toString()).toBe('124.5');
+    const itemA = await prisma.orderItem.findFirstOrThrow({
+      where: { id: parcel.itemA, organizationId: parcel.organizationId },
+      select: { snapshotCostProfileVersionIds: true },
+    });
+    expect(itemA.snapshotCostProfileVersionIds).toEqual([quick.versionId]);
   });
 
   // Owner decision 4: a final order's seller inputs never move again, while

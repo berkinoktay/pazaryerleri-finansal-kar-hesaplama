@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { BufferEntryStatus, OrderStatus } from '@pazarsync/db/enums';
+import { BufferEntryStatus, CostProfileType, OrderStatus } from '@pazarsync/db/enums';
 import { drainProfitRecomputeQueue, recomputeParcelProfit } from '@pazarsync/profit';
 import { getBusinessDateAnchor } from '@pazarsync/utils';
 
@@ -26,6 +26,7 @@ import {
   createOrganization,
   createProduct,
   createProductVariant,
+  createQuickCost,
   createStore,
   createUserProfile,
   type CreateOrderOverrides,
@@ -727,6 +728,151 @@ describe('today-order impact service', () => {
     const archive = await impactOf(shop, { kind: 'COST_PROFILE_ARCHIVE', profileId: profile.id });
     expect(archive.changedOrderCount).toBe(1);
     expect(archive.uncalculableOrderCount).toBe(2);
+  });
+
+  // --- quick amount ------------------------------------------------------------
+
+  it("quick set: counts today's orders of the variants and leaves none without a cost", async () => {
+    const shop = await newStore();
+    const purchase = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    // No cost yet, a quick amount already in force, and a purchase profile the set
+    // would detach: each is recalculated by the set.
+    const uncosted = await productWithVariant(shop, 'Uncosted');
+    const quick = await productWithVariant(shop, 'Quick');
+    const profiled = await productWithVariant(shop, 'Profiled');
+    const notInList = await productWithVariant(shop, 'Not in the list');
+    await createQuickCost(shop.orgId, shop.storeId, quick.variantId);
+    await link(shop.orgId, purchase.id, profiled.variantId);
+    await sellVariantToday(shop, uncosted.variantId);
+    await sellVariantToday(shop, uncosted.variantId);
+    await sellVariantToday(shop, quick.variantId);
+    await sellVariantToday(shop, profiled.variantId);
+    await sellVariantToday(shop, notInList.variantId);
+    // A waiting entry of today on the uncosted variant: the set gives it a cost.
+    await bufferOrder(shop, [await barcodeOf(uncosted.variantId)]);
+
+    const impact = await impactOf(shop, {
+      kind: 'QUICK_COST_SET',
+      variantIds: [uncosted.variantId, quick.variantId, profiled.variantId],
+    });
+
+    expect(impact.changedOrderCount).toBe(4);
+    expect(impact.uncalculableOrderCount).toBe(0);
+    expect(impact.linkedProductCount).toBe(0);
+    expect(impact.sharedAcrossProducts).toBe(false);
+    expect(impact.otherProducts).toEqual([]);
+  });
+
+  it("quick clear: today's orders and waiting entries of a variant costed only by the quick amount are left without a cost", async () => {
+    const shop = await newStore();
+    const bare = await productWithVariant(shop);
+    const shared = await variantsSharingBarcode(shop);
+    await createQuickCost(shop.orgId, shop.storeId, bare.variantId);
+    await createQuickCost(shop.orgId, shop.storeId, shared.highId);
+    await sellVariantToday(shop, bare.variantId);
+    await bufferAroundBareVariant(shop, await barcodeOf(bare.variantId));
+
+    const impact = await impactOf(shop, {
+      kind: 'QUICK_COST_CLEAR',
+      variantIds: [bare.variantId, shared.highId],
+    });
+
+    expect(impact.changedOrderCount).toBe(1); // stored orders only
+    expect(impact.uncalculableOrderCount).toBe(4); // 1 stored order + 3 waiting entries
+  });
+
+  it('quick clear: a variant without a quick amount is not changed', async () => {
+    const shop = await newStore();
+    const purchase = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const profiled = await productWithVariant(shop, 'Profiled');
+    const uncosted = await productWithVariant(shop, 'Uncosted');
+    const quick = await productWithVariant(shop, 'Quick');
+    await link(shop.orgId, purchase.id, profiled.variantId);
+    await createQuickCost(shop.orgId, shop.storeId, quick.variantId);
+    for (const variantId of [profiled.variantId, uncosted.variantId, quick.variantId]) {
+      await sellVariantToday(shop, variantId);
+    }
+
+    const impact = await impactOf(shop, {
+      kind: 'QUICK_COST_CLEAR',
+      variantIds: [profiled.variantId, uncosted.variantId],
+    });
+    expect(impact.changedOrderCount).toBe(0);
+    expect(impact.uncalculableOrderCount).toBe(0);
+
+    // Positive control: the quick-costed variant in the same list is changed and left bare.
+    const control = await impactOf(shop, {
+      kind: 'QUICK_COST_CLEAR',
+      variantIds: [profiled.variantId, uncosted.variantId, quick.variantId],
+    });
+    expect(control.changedOrderCount).toBe(1);
+    expect(control.uncalculableOrderCount).toBe(1);
+  });
+
+  it('quick clear: a variant that keeps a shared packaging profile is changed, not bare', async () => {
+    const shop = await newStore();
+    const packaging = await createCostProfile(shop.orgId, {
+      storeId: shop.storeId,
+      type: CostProfileType.PACKAGING,
+    });
+    const a = await productWithVariant(shop);
+    await createQuickCost(shop.orgId, shop.storeId, a.variantId);
+    await link(shop.orgId, packaging.id, a.variantId);
+    await sellVariantToday(shop, a.variantId);
+    await bufferOrder(shop, [await barcodeOf(a.variantId)]);
+    const change: TodayOrderImpactChange = { kind: 'QUICK_COST_CLEAR', variantIds: [a.variantId] };
+
+    const keptActive = await impactOf(shop, change);
+    expect(keptActive.changedOrderCount).toBe(1);
+    expect(keptActive.uncalculableOrderCount).toBe(0);
+
+    // The packaging profile is already archived: it covers nothing.
+    await prisma.costProfile.update({
+      where: { id: packaging.id },
+      data: { archivedAt: new Date() },
+    });
+    const keptArchived = await impactOf(shop, change);
+    expect(keptArchived.changedOrderCount).toBe(1);
+    expect(keptArchived.uncalculableOrderCount).toBe(2); // 1 stored order + 1 waiting entry
+  });
+
+  it('quick set and clear: variant ids of another store or organization are dropped', async () => {
+    const shop = await newStore();
+    const otherStore = await newStore(shop.orgId);
+    const foreignShop = await newStore();
+    // A quick-costed variant of another store of the organization, and one filed under
+    // another organization but in this store (so the store predicate cannot hide a
+    // missing organization predicate). Each is sold today in an order of this store,
+    // so an id that leaked through would be counted.
+    const otherStoreVariant = (await productWithVariant(otherStore)).variantId;
+    await createQuickCost(otherStore.orgId, otherStore.storeId, otherStoreVariant);
+    const foreignProduct = await createProduct(foreignShop.orgId, foreignShop.storeId);
+    const foreignOrgVariant = (
+      await createProductVariant(foreignShop.orgId, shop.storeId, foreignProduct.id)
+    ).id;
+    await createQuickCost(foreignShop.orgId, shop.storeId, foreignOrgVariant);
+    const own = await productWithVariant(shop);
+    await createQuickCost(shop.orgId, shop.storeId, own.variantId);
+    for (const variantId of [otherStoreVariant, foreignOrgVariant, own.variantId]) {
+      await sellVariantToday(shop, variantId);
+    }
+    const foreignIds = [otherStoreVariant, foreignOrgVariant];
+
+    const foreignSet = await impactOf(shop, { kind: 'QUICK_COST_SET', variantIds: foreignIds });
+    expect(foreignSet.changedOrderCount).toBe(0);
+    expect(foreignSet.uncalculableOrderCount).toBe(0);
+    const foreignClear = await impactOf(shop, { kind: 'QUICK_COST_CLEAR', variantIds: foreignIds });
+    expect(foreignClear.changedOrderCount).toBe(0);
+    expect(foreignClear.uncalculableOrderCount).toBe(0);
+
+    // Positive control: the store's own variant in the same list counts.
+    const mixedIds = [...foreignIds, own.variantId];
+    const mixedSet = await impactOf(shop, { kind: 'QUICK_COST_SET', variantIds: mixedIds });
+    expect(mixedSet.changedOrderCount).toBe(1);
+    expect(mixedSet.uncalculableOrderCount).toBe(0);
+    const mixedClear = await impactOf(shop, { kind: 'QUICK_COST_CLEAR', variantIds: mixedIds });
+    expect(mixedClear.changedOrderCount).toBe(1);
+    expect(mixedClear.uncalculableOrderCount).toBe(1);
   });
 
   // --- not found -------------------------------------------------------------

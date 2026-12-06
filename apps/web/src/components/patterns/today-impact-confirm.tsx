@@ -48,6 +48,8 @@ const UNCALCULABLE_MESSAGE_KEY: Record<TodayOrderImpactChange['kind'], Uncalcula
   COST_PROFILE_ARCHIVE: 'uncalculableCost',
   COST_DETACH: 'uncalculableCost',
   DESI_CLEAR: 'uncalculableDesi',
+  QUICK_COST_SET: 'uncalculableCost',
+  QUICK_COST_CLEAR: 'uncalculableCost',
 };
 
 export function TodayImpactConfirm({

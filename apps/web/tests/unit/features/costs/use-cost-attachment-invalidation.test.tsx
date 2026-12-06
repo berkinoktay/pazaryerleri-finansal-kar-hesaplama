@@ -7,6 +7,11 @@ import { costsKeys } from '@/features/costs/hooks/costs-keys';
 import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-profiles';
 import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-profiles';
 import { useReplaceCostProfiles } from '@/features/costs/hooks/use-replace-cost-profiles';
+import {
+  CostProfileType,
+  type CostProfile,
+  type ListVariantCostProfilesResponse,
+} from '@/features/costs/types/cost-profile.types';
 
 import { HttpResponse, http, server } from '../../../helpers/msw';
 
@@ -129,5 +134,72 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
     // The settle-time invalidation still ran; only the live refresh is held back.
     expectCostCountsInvalidated(client);
     expect(invalidateSpy).not.toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
+  });
+});
+
+// The server keeps one purchase cost source per variant: attaching a purchase cost
+// (COGS) profile deletes the variant's quick amount, any other type leaves it. The
+// optimistic patch of the variant's attachment cache mirrors that rule.
+const STORE_ID = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+const QUICK_AMOUNT = { amountGross: '150.00', vatRate: 20 };
+
+function makeProfile(type: CostProfile['type']): CostProfile {
+  return {
+    id: PROFILE_ID,
+    organizationId: ORG_ID,
+    storeId: STORE_ID,
+    name: 'Profile',
+    type,
+    amountGross: '10.00',
+    vatRate: 20,
+    note: null,
+    archivedAt: null,
+    createdBy: null,
+    updatedBy: null,
+    createdAt: '2026-05-01T00:00:00Z',
+    updatedAt: '2026-05-01T00:00:00Z',
+  };
+}
+
+// Attaches `profile` optimistically to a variant that has a quick amount and returns
+// the variant's attachment cache once the attach succeeded. No observer is mounted,
+// so the settle-time invalidation does not refetch over the optimistic value.
+async function attachAndReadCache(
+  profile: CostProfile,
+): Promise<ListVariantCostProfilesResponse | undefined> {
+  server.use(
+    http.post(`${ATTACHMENTS_URL}/attach`, () =>
+      HttpResponse.json({ attached: 1, bufferEntriesPromoted: 0 }),
+    ),
+  );
+  const client = makeQueryClient();
+  const key = costsKeys.variantAttachments(VARIANT_ID);
+  client.setQueryData<ListVariantCostProfilesResponse>(key, {
+    data: [],
+    quickAmount: QUICK_AMOUNT,
+  });
+  const { result } = renderHook(() => useAttachCostProfiles(), {
+    wrapper: makeWrapper(client),
+  });
+
+  result.current.mutate({ ...ARGS, optimisticProfiles: [profile] });
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  return client.getQueryData<ListVariantCostProfilesResponse>(key);
+}
+
+describe('attach mirrors the quick amount rule in its optimistic update', () => {
+  it('attaching a purchase cost (COGS) profile clears the cached quick amount', async () => {
+    const cogs = makeProfile(CostProfileType.COGS);
+
+    expect(await attachAndReadCache(cogs)).toEqual({ data: [cogs], quickAmount: null });
+  });
+
+  it('attaching a packaging profile keeps the cached quick amount', async () => {
+    const packaging = makeProfile(CostProfileType.PACKAGING);
+
+    expect(await attachAndReadCache(packaging)).toEqual({
+      data: [packaging],
+      quickAmount: QUICK_AMOUNT,
+    });
   });
 });

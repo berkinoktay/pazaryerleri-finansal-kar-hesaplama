@@ -4,9 +4,11 @@ import { createSubApp } from '../../lib/create-hono-app';
 import { ForbiddenError } from '../../lib/errors';
 import { getMembershipRole } from '../../lib/org-member-lookup';
 import { accessibleStoreIds } from '../../lib/require-store-access';
+import { requireSharedProfileName } from '../../lib/shared-cost-profile';
 import { Common429Response, ProblemDetailsSchema, RateLimitHeaders } from '../../openapi';
 import * as attachmentService from '../../services/cost-profile-attachment.service';
 import { CostProfileSchema } from '../../validators/cost-profile.validator';
+import { QuickAmountSchema } from '../../validators/product.validator';
 
 const app = createSubApp<{ Variables: { userId: string } }>();
 
@@ -22,7 +24,14 @@ const variantParams = z.object({
 });
 
 const listVariantCostProfilesResponseSchema = z
-  .object({ data: z.array(CostProfileSchema) })
+  .object({
+    data: z.array(CostProfileSchema),
+    quickAmount: QuickAmountSchema.nullable().openapi({
+      description:
+        "The variant's quick amount, or null when it has none. It is never one of the " +
+        'profiles in data.',
+    }),
+  })
   .openapi('ListVariantCostProfilesResponse');
 
 const listVariantCostProfilesRoute = createRoute({
@@ -32,7 +41,9 @@ const listVariantCostProfilesRoute = createRoute({
   summary: 'List cost profiles attached to a product variant',
   description:
     'Returns all non-archived cost profiles currently linked to the product variant, ' +
-    'ordered by most-recently-attached first. The variant must belong to the organization.',
+    'ordered by most-recently-attached first, and the variant quick amount (a purchase ' +
+    'cost for this variant only, never listed as a profile) or null. The variant must ' +
+    'belong to the organization.',
   security: [{ bearerAuth: [] }],
   request: { params: variantParams },
   responses: {
@@ -71,14 +82,18 @@ app.openapi(listVariantCostProfilesRoute, async (c) => {
   }
   const storeIds = await accessibleStoreIds(userId, orgId, role);
 
-  const profiles = await attachmentService.listCostProfilesForVariant(orgId, variantId, storeIds);
+  const { profiles, quickAmount } = await attachmentService.listCostProfilesForVariant(
+    orgId,
+    variantId,
+    storeIds,
+  );
 
   const data = profiles.map(
     (profile): z.infer<typeof CostProfileSchema> => ({
       id: profile.id,
       organizationId: profile.organizationId,
       storeId: profile.storeId,
-      name: profile.name,
+      name: requireSharedProfileName(profile),
       type: profile.type,
       amountGross: profile.amountGross.toString(),
       vatRate: Number(profile.vatRate),
@@ -91,7 +106,7 @@ app.openapi(listVariantCostProfilesRoute, async (c) => {
     }),
   );
 
-  return c.json({ data }, 200);
+  return c.json({ data, quickAmount }, 200);
 });
 
 export default app;

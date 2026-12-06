@@ -4,6 +4,7 @@ import type { MemberRole } from '@pazarsync/db';
 import { CostProfileNotFoundError } from './errors';
 import { ForbiddenError } from './errors';
 import { getMembershipRole } from './org-member-lookup';
+import { SHARED_COST_PROFILE_WHERE } from './shared-cost-profile';
 
 /**
  * Store-access gate for a single cost profile, addressed by id.
@@ -21,6 +22,9 @@ import { getMembershipRole } from './org-member-lookup';
  * `CostProfileNotFoundError` (404). The backend runs as the postgres role and
  * bypasses RLS, so this is the API-layer enforcement — the counterpart to
  * `can_access_store()` for the by-id cost-profile routes.
+ *
+ * SHARED profiles only: an own (quick amount) profile id is the same 404 as a missing
+ * one. OWNER/ADMIN skip this read; the service's own SHARED filter answers them.
  */
 export async function assertProfileStoreAccess(
   userId: string,
@@ -33,7 +37,7 @@ export async function assertProfileStoreAccess(
   }
 
   const profile = await prisma.costProfile.findFirst({
-    where: { id: profileId, organizationId },
+    where: { id: profileId, organizationId, ...SHARED_COST_PROFILE_WHERE },
     select: { storeId: true },
   });
   if (profile === null) {
