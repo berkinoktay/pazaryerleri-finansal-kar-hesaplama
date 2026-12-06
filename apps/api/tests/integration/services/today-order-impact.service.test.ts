@@ -511,6 +511,96 @@ describe('today-order impact service', () => {
     ]);
   });
 
+  // --- variants of a cost edit ----------------------------------------------
+
+  it('linkedVariantCount counts two sizes of one product plus one other product as 3', async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const a = await productWithVariant(shop, 'Product A');
+    const secondSizeOfA = await addSize(shop, a.productId);
+    const b = await productWithVariant(shop, 'Product B');
+    for (const variantId of [a.variantId, secondSizeOfA, b.variantId]) {
+      await link(shop.orgId, profile.id, variantId);
+    }
+
+    const impact = await impactOf(shop, {
+      kind: 'COST_PROFILE_EDIT',
+      profileId: profile.id,
+      originVariantId: secondSizeOfA,
+    });
+
+    expect(impact.linkedVariantCount).toBe(3);
+    expect(impact.linkedProductCount).toBe(2);
+    expect(impact.otherProductCount).toBe(1);
+  });
+
+  it('linkedVariantCount counts the two sizes of the only linked product as 2', async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const a = await productWithVariant(shop, 'Product A');
+    const secondSizeOfA = await addSize(shop, a.productId);
+    await link(shop.orgId, profile.id, a.variantId);
+    await link(shop.orgId, profile.id, secondSizeOfA);
+
+    const impact = await impactOf(shop, {
+      kind: 'COST_PROFILE_EDIT',
+      profileId: profile.id,
+      originVariantId: a.variantId,
+    });
+
+    expect(impact.linkedVariantCount).toBe(2);
+    expect(impact.linkedProductCount).toBe(1);
+    expect(impact.otherProductCount).toBe(0);
+  });
+
+  it('linkedVariantCount is 0 for an archived profile', async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const a = await productWithVariant(shop, 'Product A');
+    const secondSizeOfA = await addSize(shop, a.productId);
+    await link(shop.orgId, profile.id, a.variantId);
+    await link(shop.orgId, profile.id, secondSizeOfA);
+    const change: TodayOrderImpactChange = {
+      kind: 'COST_PROFILE_EDIT',
+      profileId: profile.id,
+      originVariantId: a.variantId,
+    };
+
+    // Positive control: while active, both sizes are counted.
+    expect((await impactOf(shop, change)).linkedVariantCount).toBe(2);
+
+    await prisma.costProfile.update({
+      where: { id: profile.id },
+      data: { archivedAt: new Date() },
+    });
+    const impact = await impactOf(shop, change);
+
+    expect(impact.linkedVariantCount).toBe(0);
+  });
+
+  it('linkedVariantCount is 0 for a kind without a product impact, though it reaches variants', async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const a = await productWithVariant(shop, 'Product A');
+    const secondSizeOfA = await addSize(shop, a.productId);
+    await link(shop.orgId, profile.id, a.variantId);
+    await link(shop.orgId, profile.id, secondSizeOfA);
+    await sellVariantToday(shop, a.variantId);
+    await sellVariantToday(shop, secondSizeOfA);
+
+    const archive = await impactOf(shop, { kind: 'COST_PROFILE_ARCHIVE', profileId: profile.id });
+    const quickSet = await impactOf(shop, {
+      kind: 'QUICK_COST_SET',
+      variantIds: [a.variantId, secondSizeOfA],
+    });
+
+    // Both kinds reach the two sold sizes, yet neither computes a product impact.
+    expect(archive.changedOrderCount).toBe(2);
+    expect(archive.linkedVariantCount).toBe(0);
+    expect(quickSet.changedOrderCount).toBe(2);
+    expect(quickSet.linkedVariantCount).toBe(0);
+  });
+
   // --- archive and detach ----------------------------------------------------
 
   it("archiving the only profile leaves today's orders bare", async () => {

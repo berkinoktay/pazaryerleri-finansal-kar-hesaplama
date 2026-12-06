@@ -7,11 +7,12 @@
  */
 
 import type { components } from '@pazarsync/api-client';
+import { CostProfileType } from '@pazarsync/db/enums';
 
 // ─── Domain enums (from Prisma-generated enums) ────────────────────────
 // Never redeclare as string literals — the enum VALUES live exactly once
 // in schema.prisma and flow here after `pnpm db:generate`.
-export { CostProfileType } from '@pazarsync/db/enums';
+export { CostProfileType };
 
 export type { CostProfileType as CostProfileTypeValue } from '@pazarsync/db/enums';
 
@@ -30,7 +31,19 @@ export type DetachResponse = components['schemas']['DetachResponse'];
 export type ReplaceResponse = components['schemas']['ReplaceResponse'];
 export type ListVariantCostProfilesResponse =
   components['schemas']['ListVariantCostProfilesResponse'];
+export type SetQuickCostResponse = components['schemas']['SetQuickCostResponse'];
+export type ClearQuickCostResponse = components['schemas']['ClearQuickCostResponse'];
 export type CursorMeta = components['schemas']['CursorMeta'];
+
+// ─── Profile role ──────────────────────────────────────────────────────
+/**
+ * True when the profile carries the purchase cost (its wire `type` is COGS);
+ * every other type is an extra expense. The one place a profile's role is read,
+ * so the coming role collapse changes this helper only.
+ */
+export function isPurchaseProfile(profile: Pick<CostProfile, 'type'>): boolean {
+  return profile.type === CostProfileType.COGS;
+}
 
 // ─── List filter shape ─────────────────────────────────────────────────
 export interface ListCostProfileFilters {

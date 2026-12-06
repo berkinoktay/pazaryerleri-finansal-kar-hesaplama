@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import type { BufferDetailLine } from '@/features/live-performance/api/get-buffer-detail.api';
 import { BufferOrderDetail } from '@/features/live-performance/components/buffer-order-detail';
 
 import trMessages from '../../../../messages/tr.json';
+import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { http, HttpResponse, server } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -19,21 +21,15 @@ const API = 'http://localhost:3001/v1';
 const URL = `${API}/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/buffer/${BUFFER_ID}`;
 
 // One store profile the cost popover can attach (mirrors cost-cell-popover.test.tsx).
-const PACKAGING_PROFILE = {
+const PACKAGING_PROFILE = makeCostProfile({
   id: 'profile-uuid-002',
   organizationId: ORG_ID,
   storeId: STORE_ID,
   name: 'Paketleme',
-  type: 'PACKAGING',
+  type: CostProfileType.PACKAGING,
   amountGross: '10.00',
   vatRate: 18,
-  note: null,
-  archivedAt: null,
-  createdBy: null,
-  updatedBy: null,
-  createdAt: '2026-05-01T00:00:00Z',
-  updatedAt: '2026-05-01T00:00:00Z',
-};
+});
 
 // A resolved line with a cost profile and a desi: nothing missing.
 function makeLine(overrides: Partial<BufferDetailLine>): BufferDetailLine {
@@ -348,7 +344,7 @@ describe('BufferOrderDetail', () => {
     ]);
     server.use(
       http.get(`${API}/organizations/${ORG_ID}/variants/v-1/cost-profiles`, () =>
-        HttpResponse.json({ data: [] }),
+        HttpResponse.json(makeVariantCostProfilesResponse()),
       ),
       http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, () =>
         HttpResponse.json({

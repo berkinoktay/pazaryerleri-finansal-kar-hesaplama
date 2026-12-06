@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { Prisma, prisma } from '@pazarsync/db';
+import type { PrismaClient } from '@pazarsync/db';
 import { CostProfileScope, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
 
@@ -252,42 +253,82 @@ async function lockOwnProfiles(
   return byVariant;
 }
 
+// --- Default VAT rate --------------------------------------------------------
+
 /**
- * The VAT rate each target's quick amount takes: the request's rate, else the rate of
- * the variant's own profile, else the variant's marketplace sale VAT rate. Throws a 422
- * on `vatRate` when any target resolves to none.
+ * The VAT rate a quick-cost set without a request rate applies to each variant: the
+ * rate of the variant's own (LISTING_OWN) profile, found by its owner variant whether or
+ * not it is linked (a clear keeps the profile), else the variant's marketplace sale VAT
+ * rate, else null. Keyed by the database's variant id; a variant outside the
+ * (orgId, storeId) scope is absent. The one resolver of that precedence: the set
+ * (`resolveTargetVatRates`, inside its transaction, where the own profiles are already
+ * row-locked) and the variant cost-profile read (`defaultQuickVatRate`) both call it,
+ * with the same organization and store filters, so the read shows the rate the set saves.
+ */
+export async function readDefaultQuickVatRates(
+  client: Prisma.TransactionClient | PrismaClient,
+  orgId: string,
+  storeId: string,
+  variantIds: readonly string[],
+): Promise<Map<string, number | null>> {
+  const rates = new Map<string, number | null>();
+  if (variantIds.length === 0) return rates;
+
+  const ids = [...variantIds];
+  // Sequential, not Promise.all: inside an interactive transaction the client runs one
+  // statement at a time anyway.
+  const ownProfiles = await client.costProfile.findMany({
+    where: {
+      organizationId: orgId,
+      storeId,
+      scope: CostProfileScope.LISTING_OWN,
+      ownerVariantId: { in: ids },
+    },
+    select: { ownerVariantId: true, vatRate: true },
+  });
+  const variants = await client.productVariant.findMany({
+    where: { id: { in: ids }, organizationId: orgId, storeId },
+    select: { id: true, vatRate: true },
+  });
+
+  const ownRateByVariant = new Map<string, Prisma.Decimal>();
+  for (const profile of ownProfiles) {
+    if (profile.ownerVariantId !== null) {
+      ownRateByVariant.set(profile.ownerVariantId, profile.vatRate);
+    }
+  }
+  for (const variant of variants) {
+    const ownRate = ownRateByVariant.get(variant.id);
+    rates.set(variant.id, ownRate !== undefined ? ownRate.toNumber() : variant.vatRate);
+  }
+  return rates;
+}
+
+/**
+ * The VAT rate each target's quick amount takes: the request's rate, else the default of
+ * `readDefaultQuickVatRates` (own profile rate, else marketplace sale VAT rate). Throws
+ * a 422 on `vatRate` when any target resolves to none.
  */
 async function resolveTargetVatRates(
   tx: Prisma.TransactionClient,
   orgId: string,
   storeId: string,
   variantIds: readonly string[],
-  ownProfiles: ReadonlyMap<string, OwnProfileState>,
   requestVatRate: Prisma.Decimal | undefined,
 ): Promise<Map<string, Prisma.Decimal>> {
   const resolved = new Map<string, Prisma.Decimal>();
-  const needSaleRate: string[] = [];
-  for (const variantId of variantIds) {
-    const rate = requestVatRate ?? ownProfiles.get(variantId)?.vatRate;
-    if (rate === undefined) {
-      needSaleRate.push(variantId);
-    } else {
-      resolved.set(variantId, rate);
-    }
+  if (requestVatRate !== undefined) {
+    for (const variantId of variantIds) resolved.set(variantId, requestVatRate);
+    return resolved;
   }
-  if (needSaleRate.length === 0) return resolved;
 
-  const variants = await tx.productVariant.findMany({
-    where: { id: { in: needSaleRate }, organizationId: orgId, storeId },
-    select: { id: true, vatRate: true },
-  });
-  for (const variant of variants) {
-    if (variant.vatRate !== null) {
-      resolved.set(variant.id, new Prisma.Decimal(variant.vatRate));
+  const defaults = await readDefaultQuickVatRates(tx, orgId, storeId, variantIds);
+  for (const variantId of variantIds) {
+    const rate = defaults.get(variantId);
+    if (rate === undefined || rate === null) {
+      throw new ValidationError([{ field: 'vatRate', code: 'QUICK_COST_VAT_RATE_REQUIRED' }]);
     }
-  }
-  if (resolved.size !== variantIds.length) {
-    throw new ValidationError([{ field: 'vatRate', code: 'QUICK_COST_VAT_RATE_REQUIRED' }]);
+    resolved.set(variantId, new Prisma.Decimal(rate));
   }
   return resolved;
 }
@@ -386,15 +427,8 @@ export async function setQuickCost(args: SetQuickCostArgs): Promise<SetQuickCost
     });
     const linkedVariantIds = new Set(ownLinks.map((link) => link.productVariantId));
 
-    // 3. VAT rate per target.
-    const vatRates = await resolveTargetVatRates(
-      tx,
-      orgId,
-      storeId,
-      variantIds,
-      ownProfiles,
-      requestVatRate,
-    );
+    // 3. VAT rate per target (the own profiles it reads are the rows locked in step 2).
+    const vatRates = await resolveTargetVatRates(tx, orgId, storeId, variantIds, requestVatRate);
 
     // Plan the profile writes from the reads.
     const creates: Array<{ id: string; variantId: string; vatRate: Prisma.Decimal }> = [];

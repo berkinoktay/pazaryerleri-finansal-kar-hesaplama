@@ -2,9 +2,11 @@ import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CostCellPopover } from '@/features/costs/components/cost-cell-popover';
+import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
 import trMessages from '../../../../messages/tr.json';
+import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
@@ -38,59 +40,33 @@ const TEST_API_BASE = 'http://localhost:3001';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
-const attachedProfilesResponse = {
-  data: [
-    {
-      id: 'profile-uuid-001',
-      organizationId: ORG_ID,
-      storeId: STORE_ID,
-      name: 'COGS Profil',
-      type: 'COGS',
-      amountGross: '25.00',
-      vatRate: 18,
-      note: null,
-      archivedAt: null,
-      createdBy: null,
-      updatedBy: null,
-      createdAt: '2026-05-01T00:00:00Z',
-      updatedAt: '2026-05-01T00:00:00Z',
-    },
-  ],
-};
+const COGS_PROFILE = makeCostProfile({
+  id: 'profile-uuid-001',
+  organizationId: ORG_ID,
+  storeId: STORE_ID,
+  name: 'COGS Profil',
+  type: CostProfileType.COGS,
+  amountGross: '25.00',
+  vatRate: 18,
+});
+
+const PACKAGING_PROFILE = makeCostProfile({
+  id: 'profile-uuid-002',
+  organizationId: ORG_ID,
+  storeId: STORE_ID,
+  name: 'Paketleme',
+  type: CostProfileType.PACKAGING,
+  amountGross: '10.00',
+  vatRate: 18,
+});
+
+const attachedProfilesResponse = makeVariantCostProfilesResponse({
+  data: [COGS_PROFILE],
+  currentCostTry: '25.00',
+});
 
 const allProfilesResponse = {
-  data: [
-    {
-      id: 'profile-uuid-001',
-      organizationId: ORG_ID,
-      storeId: STORE_ID,
-      name: 'COGS Profil',
-      type: 'COGS',
-      amountGross: '25.00',
-      vatRate: 18,
-      note: null,
-      archivedAt: null,
-      createdBy: null,
-      updatedBy: null,
-      createdAt: '2026-05-01T00:00:00Z',
-      updatedAt: '2026-05-01T00:00:00Z',
-    },
-    {
-      id: 'profile-uuid-002',
-      organizationId: ORG_ID,
-      storeId: STORE_ID,
-      name: 'Paketleme',
-      type: 'PACKAGING',
-      amountGross: '10.00',
-      vatRate: 18,
-      note: null,
-      archivedAt: null,
-      createdBy: null,
-      updatedBy: null,
-      createdAt: '2026-05-01T00:00:00Z',
-      updatedAt: '2026-05-01T00:00:00Z',
-    },
-  ],
+  data: [COGS_PROFILE, PACKAGING_PROFILE],
   meta: { nextCursor: null, hasMore: false },
 };
 
@@ -139,6 +115,7 @@ const ZERO_IMPACT: TodayOrderImpact = {
   changedOrderCount: 0,
   uncalculableOrderCount: 0,
   linkedProductCount: 0,
+  linkedVariantCount: 0,
   otherProductCount: 0,
   sharedAcrossProducts: false,
   otherProducts: [],
@@ -149,6 +126,7 @@ const SHARED_IMPACT: TodayOrderImpact = {
   ...ZERO_IMPACT,
   changedOrderCount: 3,
   linkedProductCount: 2,
+  linkedVariantCount: 2,
   otherProductCount: 1,
   sharedAcrossProducts: true,
   otherProducts: [{ productId: 'product-b', title: 'Blue shirt', imageUrl: null }],
@@ -168,7 +146,7 @@ function serveProfilesCountingPatches(): { bodies: unknown[] } {
     http.patch(PROFILE_URL, async ({ request }) => {
       const body: unknown = await request.json();
       bodies.push(body);
-      return HttpResponse.json(attachedProfilesResponse.data[0]);
+      return HttpResponse.json(COGS_PROFILE);
     }),
   );
   return { bodies };
@@ -289,7 +267,7 @@ describe('CostCellPopover', () => {
     server.use(
       http.get(
         `${TEST_API_BASE}/v1/organizations/${ORG_ID}/variants/${VARIANT_ID}/cost-profiles`,
-        () => HttpResponse.json({ data: [] }),
+        () => HttpResponse.json(makeVariantCostProfilesResponse()),
       ),
       http.get(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`, () =>
         HttpResponse.json({ data: [], meta: { nextCursor: null, hasMore: false } }),
@@ -643,7 +621,13 @@ describe('CostCellPopover', () => {
     server.use(
       http.get(
         `${TEST_API_BASE}/v1/organizations/${ORG_ID}/variants/${VARIANT_ID}/cost-profiles`,
-        () => HttpResponse.json({ data: allProfilesResponse.data }),
+        () =>
+          HttpResponse.json(
+            makeVariantCostProfilesResponse({
+              data: [COGS_PROFILE, PACKAGING_PROFILE],
+              currentCostTry: '35.00',
+            }),
+          ),
       ),
       http.get(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`, () =>
         HttpResponse.json(allProfilesResponse),

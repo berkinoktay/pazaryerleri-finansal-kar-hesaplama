@@ -59,6 +59,7 @@ const ZERO_IMPACT: TodayOrderImpact = {
   changedOrderCount: 0,
   uncalculableOrderCount: 0,
   linkedProductCount: 0,
+  linkedVariantCount: 0,
   otherProductCount: 0,
   sharedAcrossProducts: false,
   otherProducts: [],
@@ -69,6 +70,7 @@ const SHARED_IMPACT: TodayOrderImpact = {
   ...ZERO_IMPACT,
   changedOrderCount: 3,
   linkedProductCount: 3,
+  linkedVariantCount: 3,
   otherProductCount: 2,
   sharedAcrossProducts: true,
   otherProducts: [
@@ -82,6 +84,7 @@ const SIZES_ONLY_IMPACT: TodayOrderImpact = {
   ...ZERO_IMPACT,
   changedOrderCount: 2,
   linkedProductCount: 1,
+  linkedVariantCount: 2,
 };
 
 // Serves the preview with the given impact and counts the preview requests.

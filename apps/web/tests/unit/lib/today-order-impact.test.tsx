@@ -59,6 +59,7 @@ function impact(overrides: Partial<TodayOrderImpact> = {}): TodayOrderImpact {
     changedOrderCount: 0,
     uncalculableOrderCount: 0,
     linkedProductCount: 0,
+    linkedVariantCount: 0,
     otherProductCount: 0,
     sharedAcrossProducts: false,
     otherProducts: [],
@@ -69,6 +70,7 @@ function impact(overrides: Partial<TodayOrderImpact> = {}): TodayOrderImpact {
 const SHARED_IMPACT = impact({
   changedOrderCount: 3,
   linkedProductCount: 2,
+  linkedVariantCount: 2,
   otherProductCount: 1,
   sharedAcrossProducts: true,
   otherProducts: [{ productId: OTHER_PRODUCT_ID, title: 'Other product', imageUrl: null }],

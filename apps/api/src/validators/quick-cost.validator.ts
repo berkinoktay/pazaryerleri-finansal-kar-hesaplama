@@ -1,4 +1,7 @@
 import { z } from '@hono/zod-openapi';
+import { Decimal } from 'decimal.js';
+
+import { COST_AMOUNT_GROSS_MAX } from '@pazarsync/utils';
 
 import { QUICK_COST_MAX_VARIANTS } from '../config/cost-write-limits';
 import { amountGrossSchema, vatRateSchema } from './cost-profile.validator';
@@ -58,10 +61,23 @@ export const QuickCostTargetSchema = z
 
 export type QuickCostTarget = z.infer<typeof QuickCostTargetSchema>;
 
+/**
+ * The quick amount: the shared amount format, capped at the Decimal(12,2) column's
+ * ceiling so a pasted barcode answers 422 AMOUNT_TOO_LARGE instead of overflowing the
+ * column (a 500). Zod still runs the refine after the format check has failed, and
+ * `new Decimal('abc')` throws, so the predicate passes every string the format check
+ * refuses and leaves it to that check (which reports AMOUNT_INVALID_FORMAT alone).
+ */
+const quickAmountGrossSchema = amountGrossSchema.refine(
+  (value) =>
+    !amountGrossSchema.safeParse(value).success || new Decimal(value).lte(COST_AMOUNT_GROSS_MAX),
+  'AMOUNT_TOO_LARGE',
+);
+
 export const SetQuickCostInputSchema = z
   .object({
     target: QuickCostTargetSchema,
-    amountGross: amountGrossSchema.openapi({
+    amountGross: quickAmountGrossSchema.openapi({
       description:
         'The purchase cost per unit, VAT included. Decimal string, at most 2 fraction ' +
         'digits; "0" is a valid amount.',
@@ -70,8 +86,10 @@ export const SetQuickCostInputSchema = z
     vatRate: vatRateSchema.optional().openapi({
       description:
         'VAT rate of the amount as a whole-number percentage (0-100). Omitted: each target ' +
-        "keeps its quick amount's rate, else takes its marketplace sale VAT rate; a target " +
-        'with neither answers 422 QUICK_COST_VAT_RATE_REQUIRED on `vatRate`.',
+        'takes the rate of its own quick amount profile, also after that amount was cleared, ' +
+        'else its marketplace sale VAT rate; a target with neither answers 422 ' +
+        'QUICK_COST_VAT_RATE_REQUIRED on `vatRate`. The variant cost-profile read returns ' +
+        'this rate as `defaultQuickVatRate`.',
       example: 20,
     }),
     detachPurchaseProfiles: z

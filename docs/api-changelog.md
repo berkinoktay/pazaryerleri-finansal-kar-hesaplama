@@ -46,6 +46,26 @@ section "Versioning" for details.
 - **`COST_PROFILE_ROLE_IMMUTABLE` (409)** on `PATCH /v1/organizations/{orgId}/cost-profiles/{id}`
   when a `type` change would turn a raw material (COGS) profile into another type, or another type
   into raw material. Changes among the other types are still allowed.
+- **Variant cost total and default quick VAT rate (additive)**
+  (`GET /v1/organizations/{orgId}/variants/{variantId}/cost-profiles`). The response gains two
+  required top-level fields; `data` and `quickAmount` are unchanged. `currentCostTry` (decimal
+  string or null) is the variant's live cost total, the quick amount included: the same value and
+  format as the products list field of that name, null when the variant has no active cost link.
+  `defaultQuickVatRate` (number or null) is the VAT rate a quick-cost set without `vatRate` applies
+  to the variant: the rate of its own quick amount profile (also after that amount was cleared),
+  else its marketplace sale VAT rate, else null. The read and the set resolve it the same way.
+- **Quick amount cap** (`PUT /v1/organizations/{orgId}/quick-costs`). An `amountGross` above
+  `9999999999.99` (the ceiling of the stored amount column) answers 422 `VALIDATION_ERROR` with
+  field code `AMOUNT_TOO_LARGE` on `amountGross` instead of a 500, and writes nothing. A malformed
+  amount still answers `AMOUNT_INVALID_FORMAT` alone. The `vatRate` description now states that an
+  omitted rate also takes the rate of a cleared quick amount (the behaviour is unchanged).
+- **Linked variant count on the today-impact preview (additive)**
+  (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`). The
+  response gains a required `linkedVariantCount` (integer), next to `linkedProductCount`: for
+  `COST_PROFILE_EDIT`, the distinct variants of the store the profile is linked to, the variant of
+  `originVariantId` included, so each size of a product counts once (two sizes of one product plus
+  one other product count 3); 0 for an archived profile and for every other kind. The other fields
+  are unchanged.
 
 ### Removed
 

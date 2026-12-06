@@ -13,6 +13,7 @@ import {
   type ListVariantCostProfilesResponse,
 } from '@/features/costs/types/cost-profile.types';
 
+import { makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 
 // Attaching, detaching or replacing cost profiles changes which variants miss
@@ -161,45 +162,148 @@ function makeProfile(type: CostProfile['type']): CostProfile {
   };
 }
 
-// Attaches `profile` optimistically to a variant that has a quick amount and returns
-// the variant's attachment cache once the attach succeeded. No observer is mounted,
-// so the settle-time invalidation does not refetch over the optimistic value.
+// The server's total and default VAT rate of the seeded entry. No optimistic patch
+// writes them: the web never computes a total, so they stay as cached until the
+// settle-time refetch.
+const SEEDED_TOTAL = '150.00';
+const SEEDED_DEFAULT_VAT_RATE = 20;
+
+function seededEntry(data: CostProfile[] = []): ListVariantCostProfilesResponse {
+  return makeVariantCostProfilesResponse({
+    data,
+    quickAmount: QUICK_AMOUNT,
+    currentCostTry: SEEDED_TOTAL,
+    defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
+  });
+}
+
+// A client whose variant attachment cache holds `seed`, or no entry at all.
+function makeSeededClient(seed: ListVariantCostProfilesResponse | undefined): QueryClient {
+  const client = makeQueryClient();
+  if (seed !== undefined) {
+    client.setQueryData(costsKeys.variantAttachments(VARIANT_ID), seed);
+  }
+  return client;
+}
+
+function readCache(client: QueryClient): ListVariantCostProfilesResponse | undefined {
+  return client.getQueryData<ListVariantCostProfilesResponse>(
+    costsKeys.variantAttachments(VARIANT_ID),
+  );
+}
+
+// Attaches `profile` optimistically and returns the variant's attachment cache once
+// the attach succeeded. No observer is mounted, so the settle-time invalidation does
+// not refetch over the optimistic value.
 async function attachAndReadCache(
   profile: CostProfile,
+  seed: ListVariantCostProfilesResponse | undefined,
 ): Promise<ListVariantCostProfilesResponse | undefined> {
   server.use(
     http.post(`${ATTACHMENTS_URL}/attach`, () =>
       HttpResponse.json({ attached: 1, bufferEntriesPromoted: 0 }),
     ),
   );
-  const client = makeQueryClient();
-  const key = costsKeys.variantAttachments(VARIANT_ID);
-  client.setQueryData<ListVariantCostProfilesResponse>(key, {
-    data: [],
-    quickAmount: QUICK_AMOUNT,
-  });
+  const client = makeSeededClient(seed);
   const { result } = renderHook(() => useAttachCostProfiles(), {
     wrapper: makeWrapper(client),
   });
 
   result.current.mutate({ ...ARGS, optimisticProfiles: [profile] });
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
-  return client.getQueryData<ListVariantCostProfilesResponse>(key);
+  return readCache(client);
+}
+
+// Replaces the variant's profiles with `profile` optimistically and returns the
+// variant's attachment cache once the replace succeeded.
+async function replaceAndReadCache(
+  profile: CostProfile,
+  seed: ListVariantCostProfilesResponse | undefined,
+): Promise<ListVariantCostProfilesResponse | undefined> {
+  server.use(
+    http.post(`${ATTACHMENTS_URL}/replace`, () =>
+      HttpResponse.json({
+        variantsAffected: 1,
+        finalProfilesPerVariant: 1,
+        bufferEntriesPromoted: 0,
+      }),
+    ),
+  );
+  const client = makeSeededClient(seed);
+  const { result } = renderHook(() => useReplaceCostProfiles(), {
+    wrapper: makeWrapper(client),
+  });
+
+  result.current.mutate({ ...ARGS, optimisticProfiles: [profile] });
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  return readCache(client);
 }
 
 describe('attach mirrors the quick amount rule in its optimistic update', () => {
   it('attaching a purchase cost (COGS) profile clears the cached quick amount', async () => {
     const cogs = makeProfile(CostProfileType.COGS);
 
-    expect(await attachAndReadCache(cogs)).toEqual({ data: [cogs], quickAmount: null });
+    expect(await attachAndReadCache(cogs, seededEntry())).toEqual({
+      data: [cogs],
+      quickAmount: null,
+      currentCostTry: SEEDED_TOTAL,
+      defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
+    });
   });
 
   it('attaching a packaging profile keeps the cached quick amount', async () => {
     const packaging = makeProfile(CostProfileType.PACKAGING);
 
-    expect(await attachAndReadCache(packaging)).toEqual({
+    expect(await attachAndReadCache(packaging, seededEntry())).toEqual({
       data: [packaging],
       quickAmount: QUICK_AMOUNT,
+      currentCostTry: SEEDED_TOTAL,
+      defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
+    });
+  });
+});
+
+// The optimistic writers patch only an entry the server already answered: a variant
+// without one gets none, so no half-shaped entry with a made-up total appears.
+describe('optimistic writers patch existing entries only, never the server facts', () => {
+  it('an attach on a variant with no cached entry leaves the cache undefined', async () => {
+    expect(await attachAndReadCache(makeProfile(CostProfileType.PACKAGING), undefined)).toBe(
+      undefined,
+    );
+  });
+
+  it('a replace on a variant with no cached entry leaves the cache undefined', async () => {
+    expect(await replaceAndReadCache(makeProfile(CostProfileType.PACKAGING), undefined)).toBe(
+      undefined,
+    );
+  });
+
+  it('a replace on a seeded entry keeps currentCostTry and defaultQuickVatRate as seeded', async () => {
+    const packaging = makeProfile(CostProfileType.PACKAGING);
+
+    expect(await replaceAndReadCache(packaging, seededEntry())).toEqual({
+      data: [packaging],
+      quickAmount: QUICK_AMOUNT,
+      currentCostTry: SEEDED_TOTAL,
+      defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
+    });
+  });
+
+  it('a detach on a seeded entry keeps currentCostTry and defaultQuickVatRate as seeded', async () => {
+    server.use(http.post(`${ATTACHMENTS_URL}/detach`, () => HttpResponse.json({ detached: 1 })));
+    const client = makeSeededClient(seededEntry([makeProfile(CostProfileType.PACKAGING)]));
+    const { result } = renderHook(() => useDetachCostProfiles(), {
+      wrapper: makeWrapper(client),
+    });
+
+    result.current.mutate(ARGS);
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(readCache(client)).toEqual({
+      data: [],
+      quickAmount: QUICK_AMOUNT,
+      currentCostTry: SEEDED_TOTAL,
+      defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
     });
   });
 });

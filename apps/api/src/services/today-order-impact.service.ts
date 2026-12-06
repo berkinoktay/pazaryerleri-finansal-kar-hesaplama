@@ -73,6 +73,11 @@ export interface TodayOrderImpact {
   uncalculableOrderCount: number;
   /** Distinct products of the variants the change reaches (cost edit only, else 0). */
   linkedProductCount: number;
+  /**
+   * Distinct variants of the store the change reaches, the origin included (cost edit
+   * only, else 0). Sizes of one product count one each.
+   */
+  linkedVariantCount: number;
   /** Those products except the product the edit was started from (cost edit only, else 0). */
   otherProductCount: number;
   /** True when the edit reaches another product than the one it was started from. */
@@ -88,6 +93,7 @@ interface StoreScope {
 
 interface ProductImpact {
   linkedProductCount: number;
+  linkedVariantCount: number;
   otherProductCount: number;
   sharedAcrossProducts: boolean;
   otherProducts: TodayOrderImpactProduct[];
@@ -108,6 +114,7 @@ type ChangeOfKind<K extends TodayOrderImpactKind> = Extract<TodayOrderImpactChan
 function noProductImpact(): ProductImpact {
   return {
     linkedProductCount: 0,
+    linkedVariantCount: 0,
     otherProductCount: 0,
     sharedAcrossProducts: false,
     otherProducts: [],
@@ -340,6 +347,8 @@ async function productImpact(
 
   return {
     linkedProductCount: linkedProductIds.size,
+    // linkedStoreVariants returns each linked variant once, so every entry is distinct.
+    linkedVariantCount: changed.length,
     otherProductCount: otherProductIds.length,
     sharedAcrossProducts,
     otherProducts: otherProducts.map((product) => ({
@@ -573,6 +582,7 @@ export async function getTodayOrderImpact(args: {
     changedOrderCount,
     uncalculableOrderCount: uncalculableStoredCount + uncalculableWaitingCount,
     linkedProductCount: resolved.products.linkedProductCount,
+    linkedVariantCount: resolved.products.linkedVariantCount,
     otherProductCount: resolved.products.otherProductCount,
     sharedAcrossProducts: resolved.products.sharedAcrossProducts,
     otherProducts: resolved.products.otherProducts,

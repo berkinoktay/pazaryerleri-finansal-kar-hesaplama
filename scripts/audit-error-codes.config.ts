@@ -28,6 +28,10 @@
  *   upload dialog renders it inline with its limit (the per-page list limit or
  *   the store-wide stored file limit). A toast cannot carry the limit and would
  *   vanish while the dialog stays open.
+ * - `QUICK_COST_PURCHASE_PROFILE_CONFLICT`: only the quick cost set route returns
+ *   it, and the quick cost entry answers it with its conflict dialog (only this
+ *   product, or update the profile). A toast on top would repeat the question
+ *   without the choice.
  *
  * The audit accepts these as legitimately absent from `KNOWN_CODES`.
  */
@@ -36,6 +40,7 @@ export const SILENT_CODES: ReadonlySet<string> = new Set([
   'VALIDATION_ERROR',
   'PAYLOAD_TOO_LARGE',
   'UPLOAD_QUOTA_EXCEEDED',
+  'QUICK_COST_PURCHASE_PROFILE_CONFLICT',
 ]);
 
 /**

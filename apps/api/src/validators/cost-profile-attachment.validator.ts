@@ -1,14 +1,17 @@
 import { z } from '@hono/zod-openapi';
 
+import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
+
 /**
  * Id-list bounds of the attach, detach and replace bodies. The today-order
  * impact preview reuses them, so a preview accepts every selection these
- * writes accept.
+ * writes accept. The variant id bound is the shared cost write bound, which the
+ * web quick-cost inputs read too.
  */
 export const ATTACHMENT_PROFILE_IDS_MIN = 1;
 export const ATTACHMENT_PROFILE_IDS_MAX = 100;
 export const ATTACHMENT_VARIANT_IDS_MIN = 1;
-export const ATTACHMENT_VARIANT_IDS_MAX = 500;
+export const ATTACHMENT_VARIANT_IDS_MAX = COST_WRITE_MAX_VARIANT_IDS;
 
 /**
  * Validated body for POST /organizations/:orgId/cost-profile-attachments/attach

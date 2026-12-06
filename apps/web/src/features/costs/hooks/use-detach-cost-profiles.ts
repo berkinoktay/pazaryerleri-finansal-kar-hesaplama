@@ -57,7 +57,10 @@ export function useDetachCostProfiles(options?: {
         queryClient.setQueryData<ListVariantCostProfilesResponse>(key, (old) => {
           if (old === undefined) return old;
           // Detach removes shared links only; the variant's quick amount stays.
+          // currentCostTry and defaultQuickVatRate are server facts, kept until the
+          // settle-time refetch.
           return {
+            ...old,
             data: old.data.filter((p) => !removeIds.has(p.id)),
             quickAmount: old.quickAmount,
           };

@@ -18,6 +18,13 @@ import {
 import { costsKeys } from './costs-keys';
 
 /**
+ * Mutation key of every attach. A view that shows a server total reads it through
+ * `useIsMutating` to know an attach is in flight, including the attach of an
+ * instance it does not own (the create bridge attaches through its own hook).
+ */
+export const COST_ATTACH_MUTATION_KEY = ['costs', 'attach-profiles'] as const;
+
+/**
  * Variables include an OPTIONAL `optimisticProfiles` field carrying the full
  * profile objects to graft into the per-variant attachment cache before the
  * server round-trip. The API function destructures only `orgId / profileIds /
@@ -40,8 +47,9 @@ interface MutationContext {
  * Mutation hook for attaching cost profiles to product variants.
  *
  * Optimistic UX:
- *   - Each variant's `variantAttachments(vid)` cache is patched in onMutate
- *     so the popover shows the new attached row immediately.
+ *   - Each variant's cached `variantAttachments(vid)` entry is patched in
+ *     onMutate so the popover shows the new attached row immediately; a variant
+ *     with no cached entry gets none.
  *   - On error, snapshots are restored.
  *   - On settled, the per-variant cache and the products list are invalidated
  *     so badges/aggregate values reconcile with server state.
@@ -60,6 +68,7 @@ export function useAttachCostProfiles(options?: {
   const queryClient = useQueryClient();
 
   return useMutation<AttachResponse, Error, UseAttachCostProfilesVariables, MutationContext>({
+    mutationKey: COST_ATTACH_MUTATION_KEY,
     mutationFn: attachCostProfiles,
     onMutate: async (variables) => {
       const snapshots: SnapshotEntry[] = [];
@@ -75,14 +84,19 @@ export function useAttachCostProfiles(options?: {
         const prev = queryClient.getQueryData<ListVariantCostProfilesResponse>(key);
         snapshots.push([key, prev] as SnapshotEntry);
         queryClient.setQueryData<ListVariantCostProfilesResponse>(key, (old) => {
-          const existing = old?.data ?? [];
-          const merged = [...existing];
+          // Only an existing entry is patched: the web never invents an entry whose
+          // total (currentCostTry) it does not know.
+          if (old === undefined) return old;
+          const merged = [...old.data];
           for (const p of newProfiles) {
             if (!merged.some((m) => m.id === p.id)) merged.push(p);
           }
+          // currentCostTry and defaultQuickVatRate are server facts: kept as cached
+          // until the settle-time refetch brings the new values.
           return {
+            ...old,
             data: merged,
-            quickAmount: clearsQuickAmount ? null : (old?.quickAmount ?? null),
+            quickAmount: clearsQuickAmount ? null : old.quickAmount,
           };
         });
       }

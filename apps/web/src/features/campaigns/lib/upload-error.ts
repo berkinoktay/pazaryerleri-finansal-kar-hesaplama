@@ -1,6 +1,11 @@
 import { UPLOAD_QUOTA_LIMITS } from '@pazarsync/utils';
 
-import { ApiError, PAYLOAD_TOO_LARGE, type ProblemDetails } from '@/lib/api-error';
+import {
+  ApiError,
+  PAYLOAD_TOO_LARGE,
+  problemMetaValue,
+  type ProblemDetails,
+} from '@/lib/api-error';
 
 /** One field issue of a backend `422 VALIDATION_ERROR`. */
 export type ValidationFieldIssue = NonNullable<ProblemDetails['errors']>[number];
@@ -83,11 +88,6 @@ export function extractFileIssue(error: unknown): UploadFileIssue | null {
   return { code: issue.code, meta: issue.meta ?? {} };
 }
 
-/** A key of an error's meta that its declared type does not name, read as unknown. */
-function metaValue(meta: object, key: string): unknown {
-  return Object.getOwnPropertyDescriptor(meta, key)?.value;
-}
-
 /** Code of the `409` the API answers when the store's upload quota is reached. */
 const UPLOAD_QUOTA_EXCEEDED = 'UPLOAD_QUOTA_EXCEEDED';
 
@@ -112,16 +112,15 @@ export type UploadQuotaIssue =
  */
 export function extractQuotaIssue(error: unknown): UploadQuotaIssue | null {
   if (!(error instanceof ApiError) || error.code !== UPLOAD_QUOTA_EXCEEDED) return null;
-  const meta = error.problem.meta;
-  if (meta === undefined) return { limit: null };
 
-  // The quota keys ride next to `requestId` in the problem's meta; read them as unknown.
-  const limit = metaValue(meta, 'limit');
-  const maxLists = metaValue(meta, 'maxLists');
+  // The quota keys ride next to `requestId` in the problem's meta; read them as unknown. A
+  // problem without meta reads every key as undefined and so names no limit.
+  const limit = problemMetaValue(error, 'limit');
+  const maxLists = problemMetaValue(error, 'maxLists');
   if (limit === UPLOAD_QUOTA_LIMITS.LISTS && isPositiveLimit(maxLists)) {
     return { limit: UPLOAD_QUOTA_LIMITS.LISTS, maxLists };
   }
-  const maxBytes = metaValue(meta, 'maxBytes');
+  const maxBytes = problemMetaValue(error, 'maxBytes');
   if (limit === UPLOAD_QUOTA_LIMITS.BYTES && isPositiveLimit(maxBytes)) {
     return { limit: UPLOAD_QUOTA_LIMITS.BYTES, maxBytes };
   }

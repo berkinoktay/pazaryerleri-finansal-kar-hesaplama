@@ -7,10 +7,12 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
 vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
 
+import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import type { TodayProductRow } from '@/features/live-performance/api/get-live-today-products.api';
 import { LiveTodayProducts } from '@/features/live-performance/components/live-today-products';
 
 import trMessages from '../../../../messages/tr.json';
+import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
@@ -22,21 +24,15 @@ const URL = `${API}/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/
 const MISSING_DESI_PATCH_URL = `${API}/organizations/${ORG_ID}/stores/${STORE_ID}/products/variants/v-mid/dimensional-weight`;
 
 // One store profile the cost popover can attach (mirrors cost-cell-popover.test.tsx).
-const PACKAGING_PROFILE = {
+const PACKAGING_PROFILE = makeCostProfile({
   id: 'profile-uuid-002',
   organizationId: ORG_ID,
   storeId: STORE_ID,
   name: 'Paketleme',
-  type: 'PACKAGING',
+  type: CostProfileType.PACKAGING,
   amountGross: '10.00',
   vatRate: 18,
-  note: null,
-  archivedAt: null,
-  createdBy: null,
-  updatedBy: null,
-  createdAt: '2026-05-01T00:00:00Z',
-  updatedAt: '2026-05-01T00:00:00Z',
-};
+});
 
 const desiPopover = trMessages.products.desiCell.popover;
 
@@ -209,7 +205,9 @@ function serveCostedRowPopover(): {
       return HttpResponse.json(response);
     }),
     http.get(`${API}/organizations/${ORG_ID}/variants/v-top/cost-profiles`, () =>
-      HttpResponse.json({ data: [PACKAGING_PROFILE], quickAmount: null }),
+      HttpResponse.json(
+        makeVariantCostProfilesResponse({ data: [PACKAGING_PROFILE], currentCostTry: '10.00' }),
+      ),
     ),
     http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, () =>
       HttpResponse.json({ data: [PACKAGING_PROFILE], meta: { nextCursor: null, hasMore: false } }),
@@ -590,7 +588,7 @@ describe('LiveTodayProducts', () => {
         return HttpResponse.json(response);
       }),
       http.get(`${API}/organizations/${ORG_ID}/variants/v-mid/cost-profiles`, () =>
-        HttpResponse.json({ data: [] }),
+        HttpResponse.json(makeVariantCostProfilesResponse()),
       ),
       http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, () =>
         HttpResponse.json({
@@ -682,7 +680,7 @@ describe('LiveTodayProducts', () => {
       server.use(
         http.get(URL, () => HttpResponse.json(response)),
         http.get(`${API}/organizations/${ORG_ID}/variants/v-mid/cost-profiles`, () =>
-          HttpResponse.json({ data: [] }),
+          HttpResponse.json(makeVariantCostProfilesResponse()),
         ),
         http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, () =>
           HttpResponse.json({

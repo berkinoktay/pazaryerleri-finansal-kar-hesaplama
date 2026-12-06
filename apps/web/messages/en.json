@@ -199,7 +199,7 @@
       "IMPORT_BUSY": "The server is busy and could not complete the request. Try again shortly.",
       "COST_WRITE_BUSY": "Costs are being updated by another request. Try again in a few seconds.",
       "COST_PROFILE_ROLE_IMMUTABLE": "A raw material profile cannot be changed to another type, and no other type can be changed to raw material. Create a new profile instead.",
-      "QUICK_COST_PURCHASE_PROFILE_CONFLICT": "This product's purchase cost comes from a profile. Detach the product from the profile to set an amount for this product only.",
+      "QUICK_COST_PURCHASE_PROFILE_CONFLICT": "This product's purchase cost comes from a profile. Choose whether to change only this product or the profile.",
       "INTERNAL_ERROR": "An unexpected error occurred. Please try again.",
       "SERVER_CONFIG_ERROR": "Server configuration error. Please contact our support team.",
       "NETWORK_ERROR": "Network error. Check your connection.",

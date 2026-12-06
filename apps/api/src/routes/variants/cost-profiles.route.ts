@@ -31,6 +31,27 @@ const listVariantCostProfilesResponseSchema = z
         "The variant's quick amount, or null when it has none. It is never one of the " +
         'profiles in data.',
     }),
+    currentCostTry: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          'Live TL sum of all active cost profiles of the variant, its quick amount included: ' +
+          'the same value and format as the products list field of the same name. Null when ' +
+          'the variant has no active cost link. Decimal string.',
+        example: '45.75',
+      }),
+    defaultQuickVatRate: z
+      .number()
+      .nullable()
+      .openapi({
+        description:
+          'The VAT rate (whole-number percentage) a quick-cost set without `vatRate` applies ' +
+          "to this variant: the rate of the variant's own quick amount profile, also after " +
+          'that amount was cleared, else its marketplace sale VAT rate. Null when neither ' +
+          'exists; such a set answers 422 QUICK_COST_VAT_RATE_REQUIRED.',
+        example: 20,
+      }),
   })
   .openapi('ListVariantCostProfilesResponse');
 
@@ -82,11 +103,8 @@ app.openapi(listVariantCostProfilesRoute, async (c) => {
   }
   const storeIds = await accessibleStoreIds(userId, orgId, role);
 
-  const { profiles, quickAmount } = await attachmentService.listCostProfilesForVariant(
-    orgId,
-    variantId,
-    storeIds,
-  );
+  const { profiles, quickAmount, currentCostTry, defaultQuickVatRate } =
+    await attachmentService.listCostProfilesForVariant(orgId, variantId, storeIds);
 
   const data = profiles.map(
     (profile): z.infer<typeof CostProfileSchema> => ({
@@ -106,7 +124,7 @@ app.openapi(listVariantCostProfilesRoute, async (c) => {
     }),
   );
 
-  return c.json({ data, quickAmount }, 200);
+  return c.json({ data, quickAmount, currentCostTry, defaultQuickVatRate }, 200);
 });
 
 export default app;

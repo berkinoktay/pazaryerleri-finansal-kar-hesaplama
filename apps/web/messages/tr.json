@@ -199,7 +199,7 @@
       "IMPORT_BUSY": "Sunucu şu an yoğun, işlem tamamlanamadı. Biraz sonra tekrar dene.",
       "COST_WRITE_BUSY": "Maliyetler şu an başka bir işlemle güncelleniyor. Birkaç saniye sonra tekrar dene.",
       "COST_PROFILE_ROLE_IMMUTABLE": "Hammadde türündeki bir profil başka bir türe, başka türdeki bir profil de Hammadde türüne çevrilemez. Bunun yerine yeni bir profil oluştur.",
-      "QUICK_COST_PURCHASE_PROFILE_CONFLICT": "Bu ürünün alış maliyeti bir profilden geliyor. Tutarı yalnız bu ürüne yazmak için önce ürünü profilden ayır.",
+      "QUICK_COST_PURCHASE_PROFILE_CONFLICT": "This product's purchase cost comes from a profile. Choose whether to change only this product or the profile.",
       "INTERNAL_ERROR": "Beklenmeyen bir hata oluştu. Lütfen tekrar dene.",
       "SERVER_CONFIG_ERROR": "Sunucu yapılandırma hatası. Lütfen destek ekibimize ulaş.",
       "NETWORK_ERROR": "Bağlantı hatası. İnternetini kontrol et.",
