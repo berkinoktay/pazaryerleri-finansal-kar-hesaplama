@@ -4,7 +4,12 @@ import { CAPABILITIES } from '@pazarsync/utils';
 import { assertProfileStoreAccess } from '../../lib/cost-profile-store-access';
 import { createSubApp } from '../../lib/create-hono-app';
 import { requireCapability } from '../../lib/require-capability';
-import { Common429Response, ProblemDetailsSchema, RateLimitHeaders } from '../../openapi';
+import {
+  Common429Response,
+  CostWrite503Response,
+  ProblemDetailsSchema,
+  RateLimitHeaders,
+} from '../../openapi';
 import * as costProfileService from '../../services/cost-profile.service';
 import {
   CostProfileSchema,
@@ -67,6 +72,7 @@ const updateCostProfileRoute = createRoute({
       description: 'Validation failed',
     },
     429: Common429Response,
+    503: CostWrite503Response,
   },
 });
 

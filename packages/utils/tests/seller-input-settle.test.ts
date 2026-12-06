@@ -6,9 +6,11 @@ import {
   getBusinessDayRange,
   isDaySettled,
   previousDayStart,
+  SELLER_INPUT_LOCK_TIMEOUT_MS,
   SELLER_INPUT_SETTLE_CAP_MS,
   SELLER_INPUT_SETTLE_MS,
   SELLER_INPUT_TX_OPTIONS,
+  straddlesBusinessDayEnd,
 } from '../src/index';
 
 const ONE_MS = 1;
@@ -24,6 +26,42 @@ describe('seller-input settle constants', () => {
   it('the settle wait outlasts four writer transaction timeouts, and the cap outlasts the settle wait', () => {
     expect(SELLER_INPUT_SETTLE_MS).toBeGreaterThanOrEqual(4 * SELLER_INPUT_TX_OPTIONS.timeout);
     expect(SELLER_INPUT_SETTLE_CAP_MS).toBeGreaterThan(SELLER_INPUT_SETTLE_MS);
+  });
+
+  it('the store cost lock wait is half of the writer transaction timeout', () => {
+    expect(SELLER_INPUT_LOCK_TIMEOUT_MS * 2).toBe(SELLER_INPUT_TX_OPTIONS.timeout);
+  });
+});
+
+describe('straddlesBusinessDayEnd', () => {
+  const SECOND_MS = 1_000;
+  const at = (offsetMs: number): Date => new Date(T.getTime() + offsetMs);
+
+  it('the day end under test is 00:00 Istanbul, 21:00Z of the previous UTC day', () => {
+    expect(T.getUTCHours()).toBe(21);
+    expect(T.getUTCMinutes()).toBe(0);
+    expect(T.getUTCSeconds()).toBe(0);
+    expect(T.getUTCMilliseconds()).toBe(0);
+  });
+
+  it('is false for 23:59:59.000 to 23:59:59.999 (both before the day end)', () => {
+    expect(straddlesBusinessDayEnd(at(-SECOND_MS), at(-ONE_MS))).toBe(false);
+  });
+
+  it('is false when the clock reads exactly 00:00:00.000 (the day end itself)', () => {
+    expect(straddlesBusinessDayEnd(at(-SECOND_MS), at(0))).toBe(false);
+  });
+
+  it('is true when the clock reads 00:00:00.001', () => {
+    expect(straddlesBusinessDayEnd(at(-SECOND_MS), at(ONE_MS))).toBe(true);
+  });
+
+  it('is true for a start of exactly 00:00:00.000 (it stamps the closing day) and a clock of 00:00:00.001', () => {
+    expect(straddlesBusinessDayEnd(at(0), at(ONE_MS))).toBe(true);
+  });
+
+  it('is false for a start of 00:00:00.001 and a clock of 00:00:05.000 (both in the new day)', () => {
+    expect(straddlesBusinessDayEnd(at(ONE_MS), at(5 * SECOND_MS))).toBe(false);
   });
 });
 

@@ -1,14 +1,14 @@
 import { prisma } from '@pazarsync/db';
-import type { CostProfile } from '@pazarsync/db';
+import type { CostProfile, Prisma } from '@pazarsync/db';
 import { ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
-import { SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
 
 import {
   CostProfileArchivedCannotAttachError,
   CostProfileNotFoundError,
   CostProfileVariantOrgMismatchError,
 } from '../lib/errors';
+import { runStoreCostWrite } from '../lib/store-cost-write';
 import { flipBufferForVariants } from './live-performance-buffer-flip.service';
 
 // ─── Cross-org guard helpers ─────────────────────────────────────────────────
@@ -105,14 +105,16 @@ async function guardVariants(
  * B's variant even within one org. (guardProfiles/guardVariants run first, so by
  * here every id is a real in-org profile/variant.)
  *
- * Returns the variants' single store id (null only when no variant resolved), so
- * the Live Performance buffer flip runs store-scoped on exactly that store.
+ * Returns the variants' single store id: the store whose cost lock the write takes,
+ * and the store the Live Performance buffer flip runs on. Read from immutable
+ * columns, so it is safe to resolve before the transaction. No variant resolving
+ * cannot happen after guardVariants; it is refused like a variant mismatch.
  */
 async function assertSameStore(
   orgId: string,
   profileIds: string[],
   variantIds: string[],
-): Promise<string | null> {
+): Promise<string> {
   const [profiles, variants] = await Promise.all([
     prisma.costProfile.findMany({
       where: { id: { in: profileIds }, organizationId: orgId },
@@ -129,7 +131,35 @@ async function assertSameStore(
   if (stores.size > 1) {
     throw new CostProfileVariantOrgMismatchError('(cross-store)', '(cross-store)');
   }
-  return variants[0]?.storeId ?? null;
+  const storeId = variants[0]?.storeId;
+  if (storeId === undefined) {
+    throw new CostProfileVariantOrgMismatchError('(unknown)', '(unknown)');
+  }
+  return storeId;
+}
+
+/**
+ * Re-checks, under the store cost lock, that none of `profileIds` was archived while
+ * the write waited for the lock. guardProfiles answered before the transaction; an
+ * archive takes the same lock, so after the acquire this plain read sees every
+ * archive that committed meanwhile.
+ *
+ * Throws `CostProfileArchivedCannotAttachError` for the first archived profile.
+ */
+async function assertProfilesStillActive(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  profileIds: string[],
+): Promise<void> {
+  if (profileIds.length === 0) return;
+  const archived = await tx.costProfile.findFirst({
+    where: { id: { in: profileIds }, organizationId: orgId, archivedAt: { not: null } },
+    select: { id: true },
+    orderBy: { id: 'asc' },
+  });
+  if (archived !== null) {
+    throw new CostProfileArchivedCannotAttachError(archived.id);
+  }
 }
 
 // ─── Service functions ───────────────────────────────────────────────────────
@@ -165,27 +195,29 @@ export async function attachCostProfiles(
     })),
   );
 
-  // One transaction: create the links + flip any now-calculable buffer entries +
-  // queue a profit recompute for the affected variants' orders (COST_CHANGED). Every
-  // link transaction in this file stamps seller-input history (link attach or removal),
-  // so each runs with SELLER_INPUT_TX_OPTIONS: its short timeout keeps a write stamped
-  // before a business-day end from committing after that day is settled (D6).
-  return await prisma.$transaction(async (tx) => {
+  // One transaction under the store cost lock: re-check the profiles, create the links,
+  // flip any now-calculable buffer entries, then queue a profit recompute for the
+  // affected variants' orders (COST_CHANGED). Every link transaction in this file stamps
+  // seller-input history (link attach or removal), so each runs through
+  // runStoreCostWrite: the store lock first, under SELLER_INPUT_TX_OPTIONS.
+  return await runStoreCostWrite(storeId, async (tx) => {
+    await assertProfilesStillActive(tx, orgId, profileIds);
     const result = await tx.productVariantCostProfile.createMany({
       data,
       skipDuplicates: true,
     });
-    const bufferEntriesPromoted =
-      storeId === null
-        ? 0
-        : await flipBufferForVariants(tx, { organizationId: orgId, storeId, variantIds });
+    const bufferEntriesPromoted = await flipBufferForVariants(tx, {
+      organizationId: orgId,
+      storeId,
+      variantIds,
+    });
     await enqueueProfitRecomputeForVariants(tx, {
       organizationId: orgId,
       variantIds,
       reason: ProfitRecomputeReason.COST_CHANGED,
     });
     return { attached: result.count, bufferEntriesPromoted };
-  }, SELLER_INPUT_TX_OPTIONS);
+  });
 }
 
 /**
@@ -193,7 +225,9 @@ export async function attachCostProfiles(
  *
  * Cross-org guard: verifies all profileIds and variantIds belong to `orgId`
  * before deleting. The deleteMany includes `organizationId` in the WHERE so
- * cross-org rows are never touched even if the guard somehow missed one.
+ * cross-org rows are never touched even if the guard somehow missed one. Like
+ * attach, every profile and variant must share one store (422 otherwise): that
+ * store's cost lock is the one the detach takes.
  *
  * Returns `{ detached }` — the number of link rows removed.
  */
@@ -205,12 +239,12 @@ export async function detachCostProfiles(
 ): Promise<{ detached: number }> {
   await guardProfiles(orgId, profileIds, accessibleStoreIds);
   await guardVariants(orgId, variantIds, accessibleStoreIds);
+  const storeId = await assertSameStore(orgId, profileIds, variantIds);
 
-  // One transaction: remove the links + queue a profit recompute for the
-  // detached variants' orders (COST_CHANGED). The detach ran without a
-  // transaction before this slice; wrapping it keeps the mark atomic with the
-  // delete so a crash cannot drop one without the other.
-  const result = await prisma.$transaction(async (tx) => {
+  // One transaction under the store cost lock: remove the links + queue a profit
+  // recompute for the detached variants' orders (COST_CHANGED), so a crash cannot
+  // drop one without the other.
+  const result = await runStoreCostWrite(storeId, async (tx) => {
     const deleted = await tx.productVariantCostProfile.deleteMany({
       where: {
         profileId: { in: profileIds },
@@ -224,7 +258,7 @@ export async function detachCostProfiles(
       reason: ProfitRecomputeReason.COST_CHANGED,
     });
     return deleted;
-  }, SELLER_INPUT_TX_OPTIONS);
+  });
 
   return { detached: result.count };
 }
@@ -262,7 +296,10 @@ export async function replaceCostProfilesForVariants(
   await guardVariants(orgId, variantIds, accessibleStoreIds);
   const storeId = await assertSameStore(orgId, profileIds, variantIds);
 
-  const bufferEntriesPromoted = await prisma.$transaction(async (tx) => {
+  const bufferEntriesPromoted = await runStoreCostWrite(storeId, async (tx) => {
+    // Under the store cost lock: refuse a profile archived while the replace waited.
+    await assertProfilesStillActive(tx, orgId, profileIds);
+
     // Delete only the links whose profile leaves the set, within the org. A link
     // that stays keeps its row and its attachedAt (the cost rule judges a link by
     // it); an empty set clears every link of these variants.
@@ -290,17 +327,18 @@ export async function replaceCostProfilesForVariants(
 
     // Re-evaluate buffer calculability after the final link state is set. A
     // clear (empty profileIds) leaves variants cost-missing → flip is a no-op.
-    const promoted =
-      storeId === null
-        ? 0
-        : await flipBufferForVariants(tx, { organizationId: orgId, storeId, variantIds });
+    const promoted = await flipBufferForVariants(tx, {
+      organizationId: orgId,
+      storeId,
+      variantIds,
+    });
     await enqueueProfitRecomputeForVariants(tx, {
       organizationId: orgId,
       variantIds,
       reason: ProfitRecomputeReason.COST_CHANGED,
     });
     return promoted;
-  }, SELLER_INPUT_TX_OPTIONS);
+  });
 
   return {
     variantsAffected: variantIds.length,

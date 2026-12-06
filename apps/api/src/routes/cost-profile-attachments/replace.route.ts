@@ -5,7 +5,12 @@ import { CAPABILITIES } from '@pazarsync/utils';
 import { createSubApp } from '../../lib/create-hono-app';
 import { requireCapability } from '../../lib/require-capability';
 import { accessibleStoreIds } from '../../lib/require-store-access';
-import { Common429Response, ProblemDetailsSchema, RateLimitHeaders } from '../../openapi';
+import {
+  Common429Response,
+  CostWrite503Response,
+  ProblemDetailsSchema,
+  RateLimitHeaders,
+} from '../../openapi';
 import * as attachmentService from '../../services/cost-profile-attachment.service';
 import { replaceBodySchema } from '../../validators/cost-profile-attachment.validator';
 
@@ -80,6 +85,7 @@ const replaceRoute = createRoute({
       description: 'One or more variants belong to a different organization, or validation failed',
     },
     429: Common429Response,
+    503: CostWrite503Response,
   },
 });
 

@@ -1,9 +1,11 @@
 /**
  * Lock-order guard for the seller-input writers (same-day edit window, plan P1-13;
  * notes D11 and G6). No seller-input writer locks or writes an order_items row: while
- * another transaction holds an order_items row lock, a desi write, a cost PATCH and a
- * cost detach for that item's variant each commit without waiting. The enqueue reads
- * order_items with a plain EXISTS (no lock), which a row lock never blocks.
+ * another transaction holds an order_items row lock, a desi write and every seller cost
+ * writer (PATCH, archive, restore, detach, attach, replace) for that item's variant
+ * each commit without waiting. The cost writers take the store cost lock first, which
+ * the order side never takes; the enqueue reads order_items with a plain EXISTS (no
+ * lock), which a row lock never blocks.
  *
  * Green today as well; it exists to fail the day someone adds an order_items lock or
  * write to a writer, which would re-open the deadlock cycle with order intake
@@ -18,8 +20,17 @@ import { prisma } from '@pazarsync/db';
 import { ProfitRecomputeReason } from '@pazarsync/db/enums';
 
 import { postgresSqlState } from '@/lib/postgres-sql-state';
-import { detachCostProfiles } from '@/services/cost-profile-attachment.service';
-import { createCostProfile, updateCostProfile } from '@/services/cost-profile.service';
+import {
+  attachCostProfiles,
+  detachCostProfiles,
+  replaceCostProfilesForVariants,
+} from '@/services/cost-profile-attachment.service';
+import {
+  archiveCostProfile,
+  createCostProfile,
+  restoreCostProfile,
+  updateCostProfile,
+} from '@/services/cost-profile.service';
 import { setDimensionalWeight } from '@/services/product-variant.service';
 
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
@@ -161,7 +172,7 @@ describe('seller-input writers never wait on an order_items row lock (D11, G6)',
     await truncateAll();
   });
 
-  it('a desi write, a cost PATCH and a cost detach commit while another transaction holds an order_items row lock', async () => {
+  it('a desi write and every seller cost writer commit while another transaction holds an order_items row lock', async () => {
     const user = await createUserProfile();
     const org = await createOrganization();
     await createMembership(org.id, user.id);
@@ -214,14 +225,51 @@ describe('seller-input writers never wait on an order_items row lock (D11, G6)',
       expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
       await clearQueue(org.id, order.id);
 
-      // Last: the detach removes the link the PATCH above needs to reach the order.
+      // Archive then restore: both reach the order through the link the PATCH used.
+      const costArchive = archiveCostProfile(org.id, profile.id, user.id);
+      writers.push(costArchive);
+      expect(await settlesWithin(costArchive, WRITER_DEADLINE_MS)).toBe(true);
+      expect((await costArchive).archivedAt).not.toBeNull();
+      expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
+      await clearQueue(org.id, order.id);
+
+      const costRestore = restoreCostProfile(org.id, profile.id, user.id);
+      writers.push(costRestore);
+      expect(await settlesWithin(costRestore, WRITER_DEADLINE_MS)).toBe(true);
+      expect((await costRestore).archivedAt).toBeNull();
+      expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
+      await clearQueue(org.id, order.id);
+
+      // The detach removes the link; the attach below puts it back.
       const costDetach = detachCostProfiles(org.id, [profile.id], [variant.id], null);
       writers.push(costDetach);
       expect(await settlesWithin(costDetach, WRITER_DEADLINE_MS)).toBe(true);
       expect(await costDetach).toEqual({ detached: 1 });
       expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
+      await clearQueue(org.id, order.id);
 
-      // The three writers committed while the row lock was still held.
+      const costAttach = attachCostProfiles(org.id, [profile.id], [variant.id], user.id, null);
+      writers.push(costAttach);
+      expect(await settlesWithin(costAttach, WRITER_DEADLINE_MS)).toBe(true);
+      expect((await costAttach).attached).toBe(1);
+      expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
+      await clearQueue(org.id, order.id);
+
+      // Replace with the set the variant already has: the link stays, the order is
+      // still queued.
+      const costReplace = replaceCostProfilesForVariants(
+        org.id,
+        [variant.id],
+        [profile.id],
+        user.id,
+        null,
+      );
+      writers.push(costReplace);
+      expect(await settlesWithin(costReplace, WRITER_DEADLINE_MS)).toBe(true);
+      expect((await costReplace).finalProfilesPerVariant).toBe(1);
+      expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
+
+      // Every writer committed while the row lock was still held.
       expect(await nowaitLockSqlState(org.id, item.id)).toBe(LOCK_NOT_AVAILABLE);
     } finally {
       // Release first, then drain every writer, so no transaction outlives the test.

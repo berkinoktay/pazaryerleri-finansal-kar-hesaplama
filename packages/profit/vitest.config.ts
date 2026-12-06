@@ -48,6 +48,7 @@ export default defineConfig({
       'src/persistence/__tests__/recompute-parcel-profit-snapshot.test.ts',
       'src/persistence/__tests__/seller-inputs-at.test.ts',
       'src/persistence/__tests__/db-clock.test.ts',
+      'src/persistence/__tests__/store-cost-lock.test.ts',
       'src/__tests__/build-calc-check-lines.test.ts',
     ],
   },
