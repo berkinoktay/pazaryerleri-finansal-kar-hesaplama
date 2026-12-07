@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { describe, expect, it, vi } from 'vitest';
-import { NextIntlClientProvider } from 'next-intl';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
 import {
   ProductsBulkCostActionBar,
@@ -12,8 +12,9 @@ import type {
   VariantSummary,
 } from '@/features/products/api/list-products.api';
 
+import trMessages from '../../../../messages/tr.json';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
-import { render, screen } from '../../../helpers/render';
+import { render, screen, within } from '../../../helpers/render';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -63,9 +64,16 @@ const messages = {
         description: 'Bu işlem {count} varyantın...',
         confirm: 'Evet, değiştir',
       },
+      // The quick cost action and its dialog read the catalog's copy.
+      quick: trMessages.products.bulkCost.quick,
     },
+    bulkDesi: trMessages.products.bulkDesi,
+    costCell: trMessages.products.costCell,
   },
+  costs: trMessages.costs,
+  todayImpact: trMessages.todayImpact,
   common: {
+    ...trMessages.common,
     cancel: 'İptal',
     combobox: { searchPlaceholder: 'Ara…', empty: 'Sonuç yok', trigger: 'Seç…' },
   },
@@ -93,7 +101,16 @@ function makeVariantRow(parentId: string, variantId: string): ProductRow {
   };
 }
 
-function renderBar(rows: ProductRow[], onClear = vi.fn()) {
+/** The stripped catalog's bulk cost labels (the existing actions). */
+const bulkCopy = messages.products.bulkCost;
+
+const tQuick = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.bulkCost.quick',
+});
+
+function renderBar(rows: ProductRow[], onClear = vi.fn(), canWrite = true) {
   return render(
     <NextIntlClientProvider locale="tr" messages={messages}>
       <ProductsBulkCostActionBar
@@ -101,9 +118,35 @@ function renderBar(rows: ProductRow[], onClear = vi.fn()) {
         storeId="store-1"
         selectedRows={rows}
         onClearSelection={onClear}
+        canWrite={canWrite}
       />
     </NextIntlClientProvider>,
   );
+}
+
+/** The bar's buttons in DOM order: the clear button first, then the actions. */
+function barButtons(): HTMLElement[] {
+  return within(screen.getByRole('region')).getAllByRole('button');
+}
+
+/** The shared selection bar copy ("More" trigger). */
+const selectionCopy = trMessages.common.dataTable.selection;
+
+// A viewport below the 768px breakpoint of useIsMobile.
+const PHONE_WIDTH = 375;
+
+function stubPhoneViewport(): void {
+  vi.stubGlobal('innerWidth', PHONE_WIDTH);
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: true,
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }));
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -138,6 +181,30 @@ describe('<ProductsBulkCostActionBar>', () => {
       await user.click(screen.getByRole('button', { name: 'Maliyet ekle' }));
       expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
+
+    it('the write purchase cost action is the first action and opens its dialog', async () => {
+      const { user } = renderBar([makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])]);
+      const quickAction = screen.getByRole('button', { name: tQuick('action') });
+      // Index 0 is the clear button.
+      expect(barButtons()[1]).toBe(quickAction);
+      expect(barButtons()[2]).toBe(screen.getByRole('button', { name: bulkCopy.attach }));
+
+      await user.click(quickAction);
+
+      expect(
+        await screen.findByRole('dialog', { name: tQuick('title', { count: 2 }) }),
+      ).toBeInTheDocument();
+    });
+
+    it('without canWrite the write purchase cost action is absent; the others remain', () => {
+      renderBar([makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])], vi.fn(), false);
+      expect(screen.queryByRole('button', { name: tQuick('action') })).toBeNull();
+      expect(barButtons()[1]).toBe(screen.getByRole('button', { name: bulkCopy.attach }));
+      expect(screen.getByRole('button', { name: bulkCopy.detach })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: bulkCopy.replace })).toBeInTheDocument();
+      // clear + attach + detach + replace + desi
+      expect(barButtons()).toHaveLength(5);
+    });
   });
 
   describe('clear button', () => {
@@ -149,6 +216,49 @@ describe('<ProductsBulkCostActionBar>', () => {
       );
       await user.click(screen.getByRole('button', { name: 'Seçimi temizle' }));
       expect(onClear).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('on a phone', () => {
+    beforeEach(stubPhoneViewport);
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('keeps only the write purchase cost action inline; the others move to More in order', async () => {
+      const { user } = renderBar([makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])]);
+      const more = screen.getByRole('button', { name: selectionCopy.more });
+      const buttons = barButtons();
+      // clear + write purchase cost + More
+      expect(buttons).toHaveLength(3);
+      expect(buttons[0]).toBe(screen.getByRole('button', { name: bulkCopy.clearSelection }));
+      expect(buttons[1]).toBe(screen.getByRole('button', { name: tQuick('action') }));
+      expect(buttons[2]).toBe(more);
+
+      await user.click(more);
+
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+        bulkCopy.attach,
+        bulkCopy.detach,
+        bulkCopy.replace,
+        trMessages.products.bulkDesi.actionLabel,
+      ]);
+    });
+
+    it('picking an action from More opens its dialog', async () => {
+      const { user } = renderBar([makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])]);
+
+      await user.click(screen.getByRole('button', { name: selectionCopy.more }));
+      await user.click(screen.getByRole('menuitem', { name: bulkCopy.attach }));
+
+      expect(
+        await screen.findByRole('dialog', { name: bulkCopy.attachDialog.title }),
+      ).toBeInTheDocument();
+    });
+
+    it('without canWrite the four actions stay inline and there is no More', () => {
+      renderBar([makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])], vi.fn(), false);
+      expect(screen.queryByRole('button', { name: selectionCopy.more })).toBeNull();
+      // clear + attach + detach + replace + desi
+      expect(barButtons()).toHaveLength(5);
     });
   });
 

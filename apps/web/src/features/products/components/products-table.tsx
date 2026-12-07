@@ -535,7 +535,12 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
             // Multi-variant parent: aggregate cell (PR 10).
             return (
               <span className={INTERACTIVE_NUMERIC_CELL_CLASS}>
-                <ParentRowCostCell orgId={props.orgId} storeId={props.storeId} product={p} />
+                <ParentRowCostCell
+                  orgId={props.orgId}
+                  storeId={props.storeId}
+                  product={p}
+                  canWrite={canWrite}
+                />
               </span>
             );
           }
@@ -650,6 +655,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
           storeId={props.storeId}
           selectedRows={getSelectedRowOriginals(table)}
           onClearSelection={() => table.resetRowSelection()}
+          canWrite={canWrite}
         />
       )}
     />

@@ -240,7 +240,11 @@ function classify(err: unknown): ProblemDetailsResult {
         status: 409,
         code: 'QUICK_COST_PURCHASE_PROFILE_CONFLICT',
         detail: err.message,
-        meta: { profileIds: [...err.meta.profileIds] },
+        meta: {
+          profileIds: [...err.meta.profileIds],
+          conflictingVariantCount: err.meta.conflictingVariantCount,
+          targetVariantCount: err.meta.targetVariantCount,
+        },
       },
     };
   }

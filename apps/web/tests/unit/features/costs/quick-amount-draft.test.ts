@@ -3,10 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
 import {
+  EACH_OWN_VAT,
   quickCostTargetIds,
+  quickVatRateLabel,
   quickVatRateOptions,
   readAmountDraft,
+  readVatChoice,
   sameAmount,
+  type VatRateLabelKey,
 } from '@/features/costs/lib/quick-amount-draft';
 import { VAT_RATE_OPTIONS } from '@/features/costs/validation/cost-profile.schema';
 
@@ -77,6 +81,47 @@ describe('quickVatRateOptions', () => {
 
   it('does not repeat a stored rate that is already listed', () => {
     expect(quickVatRateOptions(20)).toEqual([...VAT_RATE_OPTIONS]);
+  });
+});
+
+describe('quickVatRateLabel', () => {
+  // Fake translators whose output names the key they were asked for: the real catalogs
+  // render "18%" through both keys, so only the key tells which label was chosen.
+  const tVatRates = (key: VatRateLabelKey): string => `costs.vatRates.${key}`;
+  const tPopover = (key: 'vatOption', values: { rate: number }): string =>
+    `products.costCell.popover.${key}:${values.rate.toString()}`;
+
+  it.each([...VAT_RATE_OPTIONS])(
+    'labels the standard rate %d with its costs.vatRates key',
+    (rate) => {
+      expect(quickVatRateLabel(rate, tVatRates, tPopover)).toBe(
+        `costs.vatRates.${rate.toString()}`,
+      );
+    },
+  );
+
+  it('labels a stored rate outside the list with vatOption', () => {
+    expect(quickVatRateLabel(9, tVatRates, tPopover)).toBe('products.costCell.popover.vatOption:9');
+  });
+});
+
+describe('readVatChoice', () => {
+  const options = quickVatRateOptions(null);
+
+  it("reads each one's own rate as no rate to send", () => {
+    expect(readVatChoice(EACH_OWN_VAT, options)).toEqual({ ok: true, vatRate: undefined });
+  });
+
+  it.each([...VAT_RATE_OPTIONS])('reads the listed rate %d as that rate', (rate) => {
+    expect(readVatChoice(String(rate), options)).toEqual({ ok: true, vatRate: rate });
+  });
+
+  it('reads a stored rate outside the standard list when it is offered', () => {
+    expect(readVatChoice('9', quickVatRateOptions(9))).toEqual({ ok: true, vatRate: 9 });
+  });
+
+  it.each(['', '9', '18.0', 'each', ' 18'])('refuses %j (empty or not offered)', (value) => {
+    expect(readVatChoice(value, options)).toEqual({ ok: false });
   });
 });
 

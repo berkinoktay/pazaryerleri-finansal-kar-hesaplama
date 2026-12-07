@@ -70,7 +70,11 @@ const setQuickCostRoute = createRoute({
       content: { 'application/json': { schema: ProblemDetailsSchema } },
       description:
         'A target variant is linked to a non-archived purchase cost profile ' +
-        '(QUICK_COST_PURCHASE_PROFILE_CONFLICT, with `meta.profileIds`)',
+        '(QUICK_COST_PURCHASE_PROFILE_CONFLICT). `meta.profileIds` lists those profiles, ' +
+        'distinct and sorted; `meta.conflictingVariantCount` is the number of distinct target ' +
+        'variants with at least one such link; `meta.targetVariantCount` is the number of ' +
+        'target variants (every variant of the product for a PRODUCT target). One profile id ' +
+        'and equal counts mean every target is on that one profile.',
     },
     422: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },

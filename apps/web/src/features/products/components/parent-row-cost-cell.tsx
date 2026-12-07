@@ -1,11 +1,16 @@
 'use client';
 
-import { PlusSignIcon } from 'hugeicons-react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
+import Decimal from 'decimal.js';
+import { MoreHorizontalIcon, PlusSignIcon, Tick02Icon } from 'hugeicons-react';
+import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
+import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Currency } from '@/components/patterns/currency';
+import { MoneyInput } from '@/components/patterns/money-input';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   Command,
   CommandEmpty,
@@ -15,59 +20,93 @@ import {
   CommandList,
 } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   CostProfileTypeIconSquare,
   ProfileAmount,
 } from '@/features/costs/components/cost-profile-glyphs';
+import {
+  COST_POPOVER_CONTENT_CLASS,
+  CostPopoverSection,
+} from '@/features/costs/components/cost-cell-popover';
+import { QuickCostConflictDialog } from '@/features/costs/components/quick-cost-conflict-dialog';
 import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
-import { CostProfileType } from '@/features/costs/types/cost-profile.types';
+import {
+  useQuickCostEntry,
+  type QuickCostEntry,
+  type QuickCostSubmitInput,
+} from '@/features/costs/hooks/use-quick-cost-entry';
+import {
+  EACH_OWN_VAT,
+  quickCostTargetIds,
+  quickVatRateLabel,
+  quickVatRateOptions,
+  readAmountDraft,
+  readVatChoice,
+  sameAmount,
+} from '@/features/costs/lib/quick-amount-draft';
+import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
+import { cn } from '@/lib/utils';
 
 import type { ProductWithVariants, VariantSummary } from '../api/list-products.api';
+import {
+  parentQuickCostVariantIds,
+  parentQuickSeedAmount,
+  planParentQuickWrite,
+} from '../lib/parent-quick-cost';
 
 // ─── Aggregate helpers ─────────────────────────────────────────────────────
 
 export interface CostAggregate {
-  /** All variant cost values in TRY (null entries excluded). */
-  min: number;
-  max: number;
-  /** Whether all variants share the same cost. */
+  /** The lowest backend total among the costed variants, exactly as sent. */
+  min: string;
+  /** The highest backend total among the costed variants, exactly as sent. */
+  max: string;
+  /** Whether all costed variants share the same cost (compared by value). */
   isSame: boolean;
   /** Common value when isSame is true. */
   sameValue: string | null;
-  /** Count of variants that have ≥1 cost profile. */
+  /** Count of variants whose backend cost status is OK. */
   withProfiles: number;
-  /** Count of variants with no cost profiles. */
+  /** Count of the other variants. */
   withoutProfiles: number;
 }
 
-export function computeCostAggregate(variants: VariantSummary[]): CostAggregate | null {
-  let min = Infinity;
-  let max = -Infinity;
+/**
+ * The parent row's cost summary from its variants' backend totals. The two ends of the
+ * range are picked by value (`Decimal`) and returned exactly as the backend sent them: no
+ * arithmetic, no float. Whether a variant counts as costed is read from its status field.
+ */
+export function computeCostAggregate(variants: readonly VariantSummary[]): CostAggregate | null {
+  let min: string | null = null;
+  let max: string | null = null;
   let withProfiles = 0;
-  let firstCostTry: string | null = null;
 
   for (const v of variants) {
-    if (v.profileCount > 0) {
-      withProfiles++;
-      if (v.currentCostTry !== null) {
-        const cost = Number.parseFloat(v.currentCostTry);
-        if (cost < min) min = cost;
-        if (cost > max) max = cost;
-        if (firstCostTry === null) firstCostTry = v.currentCostTry;
-      }
-    }
+    if (v.costStatus !== 'OK') continue;
+    withProfiles++;
+    const cost = v.currentCostTry;
+    if (cost === null) continue;
+    if (min === null || new Decimal(cost).lt(min)) min = cost;
+    if (max === null || new Decimal(cost).gt(max)) max = cost;
   }
 
-  if (firstCostTry === null) return null;
+  if (min === null || max === null) return null;
 
-  const isSame = min === max;
+  const isSame = new Decimal(min).eq(max);
   return {
     min,
     max,
     isSame,
-    sameValue: isSame ? firstCostTry : null,
+    sameValue: isSame ? min : null,
     withProfiles,
     withoutProfiles: variants.length - withProfiles,
   };
@@ -80,176 +119,923 @@ export interface ParentRowCostCellProps {
   /** Active store — cost profiles are store-scoped (the product belongs to it). */
   storeId: string;
   product: ProductWithVariants;
+  /** DATA_WRITE: the amount and details buttons. Without it the cost is text only. */
+  canWrite: boolean;
 }
 
 /**
  * Cost cell for multi-variant parent rows in the products table.
  *
- * Trigger states (mirrors the variant-row CostCell rhythm):
- *   - No costs anywhere → "+ Maliyet ekle" pill
- *   - All same          → currency amount alone
- *   - Range             → "₺120 – ₺180" + small "8" chip (variant count)
+ * Display (the backend totals of the listed variants):
+ *   - No costs anywhere → "+ add cost"
+ *   - All same          → the amount alone
+ *   - Range             → "₺120 – ₺180" + a variant-count chip
  *
- * Popover content:
- *   Title row → sub-line ("X / N varyantta maliyet var")
- *   Flat search input (cmdk) — same flat treatment as CostCellPopover
- *   Result list → applies the chosen profile to ALL child variants
+ * A member who can write gets two sibling buttons. The amount button opens a purchase
+ * cost field that writes one quick amount to every variant the row lists (hidden,
+ * delisted and archived variants are not written; owner decision, 2026-12-06). The
+ * details button opens the parent popover: the same write with a VAT choice, and the
+ * picker that attaches a profile to every listed variant. A member who cannot write
+ * sees the display as text (UX only; the backend refuses the write).
  *
- * Section header is intentionally dropped — the title + sub-line plus the
- * input placeholder convey intent without an additional uppercase label.
+ * The outer element is one span in every state, so a list refetch never remounts the
+ * popover, a dialog or a typed draft.
  */
-export function ParentRowCostCell({
+export function ParentRowCostCell(props: ParentRowCostCellProps): React.ReactElement {
+  return (
+    <span className="gap-3xs inline-flex items-center">
+      {props.canWrite ? (
+        <WritableParentCost {...props} />
+      ) : (
+        <ReadOnlyParentCost variants={props.product.variants} />
+      )}
+    </span>
+  );
+}
+
+// --- Display parts ---
+
+function ParentCostAmount({ aggregate }: { aggregate: CostAggregate }): React.ReactElement {
+  if (aggregate.isSame && aggregate.sameValue !== null) {
+    return <Currency value={aggregate.sameValue} className="text-sm tabular-nums" />;
+  }
+  return (
+    <span className="text-sm tabular-nums">
+      <Currency value={aggregate.min} />
+      {' – '}
+      <Currency value={aggregate.max} />
+    </span>
+  );
+}
+
+function VariantCountChip({ count }: { count: number }): React.ReactElement {
+  return (
+    <Badge
+      tone="neutral"
+      size="sm"
+      radius="full"
+      className="text-2xs px-1.5 font-medium tabular-nums"
+    >
+      {count}
+    </Badge>
+  );
+}
+
+function ReadOnlyParentCost({
+  variants,
+}: {
+  variants: readonly VariantSummary[];
+}): React.ReactElement {
+  const t = useTranslations('products.costCell');
+  const aggregate = React.useMemo(() => computeCostAggregate(variants), [variants]);
+  if (aggregate === null) {
+    return (
+      <span className="text-muted-foreground text-xs whitespace-nowrap">
+        {t('missingReadOnly')}
+      </span>
+    );
+  }
+  return (
+    <>
+      <ParentCostAmount aggregate={aggregate} />
+      {aggregate.isSame ? null : <VariantCountChip count={variants.length} />}
+    </>
+  );
+}
+
+// --- Writable cell ---
+
+/**
+ * Why the in-cell field refuses the draft: the text itself, more listed variants than one
+ * write accepts (refused before sending), or a field issue the server named.
+ */
+type EntryError =
+  | { kind: 'AMOUNT_INVALID' }
+  | { kind: 'TOO_MANY_VARIANTS' }
+  | { kind: 'SERVER'; code: QuickCostFieldCode };
+
+/** A parent-row write held until the seller confirms overwriting different quick amounts. */
+interface PendingDifferConfirm {
+  input: QuickCostSubmitInput;
+  differingCount: number;
+}
+
+/**
+ * What the parent popover's purchase form starts from when the cell opens it: the amount
+ * typed in the row and why the form must ask for a VAT rate.
+ */
+interface ParentPurchaseDraft {
+  amountGross: string;
+  vatRequired: boolean;
+  /** Non-null when the seller already chose "write to all": the next save sends detach true. */
+  detachedProfileIds: string[] | null;
+}
+
+const AMOUNT_BUTTON_CLASS = {
+  COSTED: 'h-7 px-xs text-sm font-normal tabular-nums pointer-coarse:h-11',
+  MISSING:
+    'h-7 px-xs text-xs font-normal text-muted-foreground hover:text-primary pointer-coarse:h-11',
+} as const;
+
+function WritableParentCost({
   orgId,
   storeId,
   product,
 }: ParentRowCostCellProps): React.ReactElement {
   const t = useTranslations('products.costCell');
   const tParent = useTranslations('products.parentCostCell');
+  const tErrors = useTranslations('costs.quickCost.errors');
   const tCommon = useTranslations('common');
-  const formatter = useFormatter();
-  const [open, setOpen] = React.useState(false);
+  const errorId = React.useId();
+  const popoverTitleId = React.useId();
+
+  const variants = product.variants;
+  // The listed variants: what the seller sees is exactly what is written.
+  const { ids, overLimit } = React.useMemo(
+    () => quickCostTargetIds(parentQuickCostVariantIds(product)),
+    [product],
+  );
+  const originVariantId = ids[0];
+  const entry = useQuickCostEntry({ orgId, storeId, mode: 'PRODUCT', variantIds: ids });
+
+  const [editing, setEditing] = React.useState(false);
+  // Set by the first change event of an edit session.
+  const [dirty, setDirty] = React.useState(false);
+  const [error, setError] = React.useState<EntryError | null>(null);
+  const [differConfirm, setDifferConfirm] = React.useState<PendingDifferConfirm | null>(null);
+  const [popoverOpen, setPopoverOpen] = React.useState(false);
+  // Seed of the popover's purchase form; dropped when the popover closes and after any
+  // settled save from the popover, so a later save asks the conflict question again.
+  const [purchaseDraft, setPurchaseDraft] = React.useState<ParentPurchaseDraft | null>(null);
+  // The variants a save started from; the cell is busy while the row still lists them.
+  const [awaitingFrom, setAwaitingFrom] = React.useState<readonly VariantSummary[] | null>(null);
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const editRef = React.useRef<HTMLSpanElement | null>(null);
+  // Written only in handlers: the next mounted amount button takes the focus.
+  const focusAmountRef = React.useRef(false);
+  // The mounted amount button, written by its ref callback; read in handlers only.
+  const amountButtonNodeRef = React.useRef<HTMLButtonElement | null>(null);
+  // Written only in the differ-confirm's handlers: the field takes the focus back.
+  const focusFieldRef = React.useRef(false);
+
+  // The differ-confirm has no trigger, so its close returns the focus nowhere: once it has
+  // unmounted, the field it opened from takes the focus back (a DOM focus, nothing else).
+  React.useEffect(() => {
+    if (differConfirm !== null || !focusFieldRef.current) return;
+    focusFieldRef.current = false;
+    inputRef.current?.focus();
+  }, [differConfirm]);
+
+  // A refetched list hands the row new variants: that is the save's answer, and it ends
+  // the busy state for good. A guarded setState during render, no effect.
+  if (awaitingFrom !== null && awaitingFrom !== variants) {
+    setAwaitingFrom(null);
+  }
+  const isAwaiting = awaitingFrom !== null && awaitingFrom === variants;
+
+  const aggregate = React.useMemo(() => computeCostAggregate(variants), [variants]);
+  const seedAmountGross = React.useMemo(() => parentQuickSeedAmount(variants), [variants]);
 
   const allProfilesQuery = useCostProfiles(
-    open ? { orgId, storeId, filters: { archived: 'false' } } : null,
+    popoverOpen ? { orgId, storeId, filters: { archived: 'false' } } : null,
   );
   const attachMutation = useAttachCostProfiles();
+  const availableProfiles = allProfilesQuery.data?.data ?? [];
 
-  const allVariantIds = React.useMemo(() => product.variants.map((v) => v.id), [product.variants]);
+  const amountButtonRef = React.useCallback((node: HTMLButtonElement | null): void => {
+    amountButtonNodeRef.current = node;
+    if (node === null || !focusAmountRef.current) return;
+    focusAmountRef.current = false;
+    node.focus();
+  }, []);
 
-  const aggregate = React.useMemo(() => computeCostAggregate(product.variants), [product.variants]);
-
-  // Stats fall back to (with: 0, without: total) when no variant has profiles
-  // yet, so the user always sees "X / N varyantta maliyet var".
-  const stats =
-    aggregate !== null
-      ? {
-          withCount: aggregate.withProfiles,
-          totalCount: product.variants.length,
+  // The popover saves through this entry: a save that changed something makes the cell
+  // busy, and after any settled save the carried answer is dropped.
+  const formEntry: QuickCostEntry = {
+    ...entry,
+    submit: async (input, options) => {
+      const fromVariants = variants;
+      try {
+        const result = await entry.submit(input, options);
+        if (result.status === 'SAVED' && result.changedVariantCount > 0) {
+          setAwaitingFrom(fromVariants);
         }
-      : { withCount: 0, totalCount: product.variants.length };
+        return result;
+      } finally {
+        setPurchaseDraft(null);
+      }
+    },
+  };
 
-  function handleAttachToAll(profileId: string) {
-    const profile = allProfilesQuery.data?.data.find((p) => p.id === profileId);
+  function startEditing(): void {
+    setAwaitingFrom(null);
+    setDirty(false);
+    setError(null);
+    setEditing(true);
+  }
+
+  function leaveEditing(): void {
+    setEditing(false);
+    setDirty(false);
+    setError(null);
+  }
+
+  /** Leaves edit mode and hands the focus to the amount button, so Tab moves to the next row. */
+  function leaveEditingToAmount(): void {
+    focusAmountRef.current = true;
+    leaveEditing();
+  }
+
+  /** True while the focus is still in this cell's field (or fell to the body). */
+  function focusStayedInCell(): boolean {
+    const active = document.activeElement;
+    if (active === null || active === document.body) return true;
+    return editRef.current?.contains(active) ?? false;
+  }
+
+  /**
+   * The conflict dialog closed. The field it opened from is gone, so the amount button
+   * takes the focus; a focus that already moved on (the popover a VAT answer opened)
+   * stays where it went.
+   */
+  function handleConflictCloseAutoFocus(event: Event): void {
+    event.preventDefault();
+    const active = document.activeElement;
+    const focusLost = active === null || active === document.body || !active.isConnected;
+    if (!focusLost) return;
+    (amountButtonNodeRef.current ?? inputRef.current)?.focus();
+  }
+
+  function openPopoverWithDraft(draft: ParentPurchaseDraft): void {
+    setPurchaseDraft(draft);
+    setPopoverOpen(true);
+  }
+
+  async function commit(): Promise<void> {
+    if (entry.isBusy || differConfirm !== null) return;
+    if (!dirty) {
+      leaveEditingToAmount();
+      return;
+    }
+    const draft = readAmountDraft(inputRef.current?.value ?? '');
+    if (!draft.ok) {
+      setError({ kind: 'AMOUNT_INVALID' });
+      return;
+    }
+    if (overLimit) {
+      setError({ kind: 'TOO_MANY_VARIANTS' });
+      return;
+    }
+    setError(null);
+    // No VAT rate: every variant keeps its own default.
+    const input: QuickCostSubmitInput = { amountGross: draft.amountGross };
+    const plan = planParentQuickWrite(variants, draft.amountGross);
+    if (plan.needsConfirm) {
+      setDifferConfirm({ input, differingCount: plan.differingCount });
+      return;
+    }
+    await send(input);
+  }
+
+  async function send(input: QuickCostSubmitInput): Promise<void> {
+    // The variants of the render that saved: the list may already have refetched by the
+    // time the write answers, and then the cell must not turn busy.
+    const fromVariants = variants;
+    const result = await entry.submit(input);
+    switch (result.status) {
+      case 'SAVED': {
+        // Read before any state change, while the field is still mounted.
+        const takeFocus = focusStayedInCell();
+        if (result.changedVariantCount > 0) setAwaitingFrom(fromVariants);
+        if (takeFocus) leaveEditingToAmount();
+        else leaveEditing();
+        return;
+      }
+      case 'CONFLICT':
+        // The conflict dialog is open and takes the focus; it hands it back on close.
+        leaveEditing();
+        return;
+      case 'VAT_REQUIRED':
+        leaveEditing();
+        openPopoverWithDraft({
+          amountGross: input.amountGross,
+          vatRequired: true,
+          detachedProfileIds: result.detachedProfileIds,
+        });
+        return;
+      case 'INVALID':
+        setError({ kind: 'SERVER', code: result.code });
+        return;
+      case 'FAILED':
+        // The global toast has fired; the field keeps the draft.
+        return;
+      default: {
+        const _exhaustive: never = result;
+        throw new Error(`Unhandled quick cost result: ${JSON.stringify(_exhaustive)}`);
+      }
+    }
+  }
+
+  function cancelDiffer(): void {
+    focusFieldRef.current = true;
+    setDifferConfirm(null);
+  }
+
+  function confirmDiffer(): void {
+    if (differConfirm === null) return;
+    const { input } = differConfirm;
+    // The confirm closes first: the write's answer may open the conflict dialog.
+    focusFieldRef.current = true;
+    setDifferConfirm(null);
+    void send(input);
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commit();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (entry.isBusy) return;
+      leaveEditingToAmount();
+    }
+  }
+
+  // Blur never commits. An untouched field leaves edit mode once the focus leaves the
+  // field and its confirm button; a changed draft stays until Enter, confirm or Escape.
+  function handleEditBlur(event: React.FocusEvent<HTMLSpanElement>): void {
+    const next = event.relatedTarget;
+    if (next instanceof Node && editRef.current?.contains(next)) return;
+    if (dirty) return;
+    leaveEditing();
+  }
+
+  function handlePopoverOpenChange(next: boolean): void {
+    if (!next) setPurchaseDraft(null);
+    setPopoverOpen(next);
+  }
+
+  function handleConflictVatRequired(
+    input: QuickCostSubmitInput,
+    detachedProfileIds: string[],
+  ): void {
+    openPopoverWithDraft({ amountGross: input.amountGross, vatRequired: true, detachedProfileIds });
+  }
+
+  /**
+   * Attaches the profile to the listed variants (deduped, as the quick write sends them).
+   * Over the write cap it sends nothing: the popover closes and the cell shows the cap
+   * message, the same one the quick amount write shows.
+   */
+  function handleAttachToAll(profileId: string): void {
+    if (overLimit) {
+      handlePopoverOpenChange(false);
+      setError({ kind: 'TOO_MANY_VARIANTS' });
+      return;
+    }
+    const profile = availableProfiles.find((p) => p.id === profileId);
     attachMutation.mutate({
       orgId,
       profileIds: [profileId],
-      variantIds: allVariantIds,
+      variantIds: ids,
       ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
     });
-    setOpen(false);
+    handlePopoverOpenChange(false);
   }
 
-  const availableProfiles = allProfilesQuery.data?.data ?? [];
-
-  function renderTrigger() {
-    if (aggregate === null) {
-      return (
-        <button
-          type="button"
-          className="text-muted-foreground hover:text-primary hover:bg-primary/5 duration-fast gap-2xs inline-flex h-7 cursor-pointer items-center rounded-sm px-2 text-xs transition-colors"
-        >
-          <PlusSignIcon className="size-icon-xs" />
-          {t('addCost')}
-        </button>
-      );
+  function errorMessage(value: EntryError): string {
+    switch (value.kind) {
+      case 'AMOUNT_INVALID':
+        return t('popover.amountInvalid');
+      case 'TOO_MANY_VARIANTS':
+        return tParent('tooManyVariants', {
+          count: ids.length,
+          max: COST_WRITE_MAX_VARIANT_IDS,
+        });
+      case 'SERVER':
+        return tErrors(value.code);
+      default: {
+        const _exhaustive: never = value;
+        throw new Error(`Unhandled cost entry error: ${JSON.stringify(_exhaustive)}`);
+      }
     }
+  }
 
-    const variantCountChip = !aggregate.isSame ? (
-      <Badge
-        tone="neutral"
-        size="sm"
-        radius="full"
-        className="text-2xs px-1.5 font-medium tabular-nums"
+  // Under the field while editing; under the amount button otherwise (a refused attach).
+  const errorAlert =
+    error === null ? null : (
+      <span
+        id={errorId}
+        role="alert"
+        className="text-destructive text-2xs max-w-input-price text-right whitespace-normal"
       >
-        {product.variants.length}
-      </Badge>
-    ) : null;
-
-    const amount =
-      aggregate.isSame && aggregate.sameValue !== null ? (
-        <Currency value={aggregate.sameValue} className="text-sm tabular-nums" />
-      ) : (
-        <span className="text-foreground text-sm tabular-nums">
-          {formatter.number(aggregate.min, 'currency')}
-          {' – '}
-          {formatter.number(aggregate.max, 'currency')}
-        </span>
-      );
-
-    return (
-      <button
-        type="button"
-        className="gap-xs hover:bg-muted/60 duration-fast inline-flex h-7 cursor-pointer items-center rounded-sm px-2 transition-colors"
-      >
-        {amount}
-        {variantCountChip}
-      </button>
+        {errorMessage(error)}
+      </span>
     );
+
+  return (
+    <>
+      {editing ? (
+        <span ref={editRef} onBlur={handleEditBlur} className="gap-3xs flex flex-col items-end">
+          <span className="gap-3xs flex items-center">
+            <MoneyInput
+              ref={inputRef}
+              autoFocus
+              // The seed is selected, so typing replaces it instead of appending to it.
+              onFocus={(event) => event.currentTarget.select()}
+              size="sm"
+              aria-label={t('purchaseInput')}
+              placeholder={t('purchaseInput')}
+              defaultValue={seedAmountGross === null ? null : new Decimal(seedAmountGross)}
+              onChange={() => {
+                setDirty(true);
+                setError(null);
+              }}
+              onKeyDown={handleKeyDown}
+              readOnly={entry.isBusy}
+              autoComplete="off"
+              invalid={error !== null}
+              aria-describedby={error !== null ? errorId : undefined}
+              className="max-w-input-price pointer-coarse:h-11"
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('saveAria')}
+              disabled={entry.isBusy}
+              // Keeps the focus in the field, so a pointer save is not a blur first.
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => void commit()}
+              className="text-primary size-7 min-w-7 pointer-coarse:size-11"
+            >
+              <Tick02Icon />
+            </Button>
+          </span>
+          {errorAlert}
+        </span>
+      ) : (
+        // Same column as the field: a refused profile attach shows its message here.
+        <span className="gap-3xs flex flex-col items-end">
+          <span className="gap-3xs flex items-center">
+            <Button
+              ref={amountButtonRef}
+              type="button"
+              variant="ghost"
+              size="sm"
+              // The add-cost face is named by its visible label first (WCAG 2.5.3, label in name).
+              aria-label={
+                aggregate === null
+                  ? t('addCostAria', { product: product.title })
+                  : t('editAria', { product: product.title })
+              }
+              aria-busy={isAwaiting || undefined}
+              aria-describedby={error !== null ? errorId : undefined}
+              onClick={startEditing}
+              className={cn(
+                aggregate === null ? AMOUNT_BUTTON_CLASS.MISSING : AMOUNT_BUTTON_CLASS.COSTED,
+                isAwaiting && 'text-muted-foreground',
+              )}
+            >
+              {aggregate === null ? (
+                <>
+                  <PlusSignIcon />
+                  {t('addCost')}
+                </>
+              ) : (
+                <ParentCostAmount aggregate={aggregate} />
+              )}
+            </Button>
+            {aggregate !== null && !aggregate.isSame ? (
+              <VariantCountChip count={variants.length} />
+            ) : null}
+          </span>
+          {errorAlert}
+        </span>
+      )}
+
+      <Popover open={popoverOpen} onOpenChange={handlePopoverOpenChange}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t('detailsAria', { product: product.title })}
+            className="text-muted-foreground size-7 min-w-7 pointer-coarse:size-11"
+          >
+            <MoreHorizontalIcon />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          sideOffset={6}
+          aria-labelledby={popoverTitleId}
+          className={COST_POPOVER_CONTENT_CLASS}
+        >
+          {/* Title bar with stats sub-line */}
+          <div className="px-md pt-sm pb-2xs gap-3xs flex flex-col">
+            <h3 id={popoverTitleId} className="text-foreground text-sm font-semibold">
+              {tParent('popoverTitle')}
+            </h3>
+            <p className="text-muted-foreground text-xs">
+              {tParent('coverage', {
+                with: aggregate?.withProfiles ?? 0,
+                total: variants.length,
+              })}
+            </p>
+          </div>
+
+          {/* One purchase cost for the listed variants */}
+          <CostPopoverSection heading={tParent('purchaseTitle')} first>
+            <ParentPurchaseForm
+              entry={formEntry}
+              variants={variants}
+              targetCount={ids.length}
+              overLimit={overLimit}
+              seedAmountGross={seedAmountGross}
+              draft={purchaseDraft}
+              onConflict={() => handlePopoverOpenChange(false)}
+            />
+          </CostPopoverSection>
+
+          {/* Inline cmdk: attach a profile to every listed variant */}
+          <Command className="border-border border-t">
+            <CommandInput
+              placeholder={tParent('applyToAllSearch')}
+              className="text-sm"
+              wrapperClassName="border-0 shadow-none rounded-none m-0 border-b border-border h-9 px-md"
+            />
+            <CommandList className="max-h-56">
+              {allProfilesQuery.isLoading ? (
+                // Loading is NOT an empty catalog: skeleton option rows keep
+                // CommandEmpty ("no results") for genuinely empty responses.
+                <div
+                  role="status"
+                  aria-busy
+                  aria-label={tCommon('loading')}
+                  className="p-xs gap-3xs flex flex-col"
+                >
+                  <Skeleton className="h-8 w-full" />
+                  <Skeleton className="h-8 w-4/5" />
+                  <Skeleton className="h-8 w-full" />
+                </div>
+              ) : (
+                <CommandEmpty className="text-muted-foreground px-md py-sm text-xs">
+                  {tParent('applyToAllEmpty')}
+                </CommandEmpty>
+              )}
+              {availableProfiles.length > 0 ? (
+                <CommandGroup className="p-xs">
+                  {availableProfiles.map((profile) => (
+                    <CommandItem
+                      key={profile.id}
+                      value={`${profile.name} ${profile.amountGross}`}
+                      onSelect={() => handleAttachToAll(profile.id)}
+                      className="gap-sm flex items-center"
+                      disabled={attachMutation.isPending}
+                    >
+                      <CostProfileTypeIconSquare type={profile.type} />
+                      <span className="text-foreground min-w-0 flex-1 truncate text-sm">
+                        {profile.name}
+                      </span>
+                      <ProfileAmount
+                        amount={profile.amountGross}
+                        className="text-muted-foreground shrink-0 text-xs"
+                      />
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              ) : null}
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+
+      {differConfirm !== null ? (
+        <DifferConfirmDialog
+          pending={differConfirm}
+          onCancel={cancelDiffer}
+          onConfirm={confirmDiffer}
+        />
+      ) : null}
+
+      {entry.conflictState !== null ? (
+        <QuickCostConflictDialog
+          orgId={orgId}
+          storeId={storeId}
+          entry={entry}
+          mode="PRODUCT"
+          {...(originVariantId === undefined ? {} : { originVariantId })}
+          onVatRequired={handleConflictVatRequired}
+          onCloseAutoFocus={handleConflictCloseAutoFocus}
+        />
+      ) : null}
+    </>
+  );
+}
+
+// --- Differ-confirm ---
+
+interface DifferConfirmDialogProps {
+  pending: PendingDifferConfirm;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+/**
+ * Asks before one amount overwrites the listed variants' different quick amounts. Mounted
+ * only while a write waits for the answer; Confirm closes it before the write is sent.
+ * The owner moves the focus back once it has unmounted (it has no trigger to return to).
+ */
+function DifferConfirmDialog({
+  pending,
+  onCancel,
+  onConfirm,
+}: DifferConfirmDialogProps): React.ReactElement {
+  const t = useTranslations('products.parentCostCell.differConfirm');
+  // ConfirmDialog reports a close after its confirm handler too; that one is not a cancel.
+  const confirmedRef = React.useRef(false);
+  return (
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !confirmedRef.current) onCancel();
+      }}
+      tone="default"
+      title={t('title')}
+      description={t('description', {
+        count: pending.differingCount,
+        amount: formatCurrency(pending.input.amountGross),
+      })}
+      confirmLabel={t('confirm')}
+      onConfirm={() => {
+        confirmedRef.current = true;
+        onConfirm();
+      }}
+    />
+  );
+}
+
+// --- Popover purchase form ---
+
+interface ParentPurchaseFormProps {
+  entry: QuickCostEntry;
+  variants: readonly VariantSummary[];
+  /** The deduped count of the listed variants: what a save writes. */
+  targetCount: number;
+  /** The listed variants are more than one write accepts: the form refuses to send. */
+  overLimit: boolean;
+  /** The common quick amount of the listed variants; seeds the field when no draft is carried. */
+  seedAmountGross: string | null;
+  /** Seed of this opening only; read once when the form mounts. */
+  draft: ParentPurchaseDraft | null;
+  /** The save answered with a purchase-profile conflict: the owner closes the popover. */
+  onConflict: () => void;
+}
+
+/**
+ * The parent popover's purchase cost form: one amount (VAT included) for every listed
+ * variant, and a VAT choice whose first option keeps each variant's own rate.
+ *
+ * The amount is read from the field's own text (`readAmountDraft`). Enter submits; blur
+ * never commits; nothing is sent while neither the amount nor the rate was touched. Over
+ * different quick amounts the save asks the differ-confirm first, unless this opening
+ * carries the amount the seller already confirmed in the row. A carried "write to all"
+ * answer is sent with the first save only.
+ *
+ * Once the server could not find a rate for every variant (this opening's seed, or a save
+ * of this form), "each variant's own rate" is no longer offered until the popover closes:
+ * sending it again would be refused again and drop the carried answer.
+ *
+ * The seed is read once per mount; the popover content mounts the form once per opening.
+ */
+function ParentPurchaseForm({
+  entry,
+  variants,
+  targetCount,
+  overLimit,
+  seedAmountGross,
+  draft,
+  onConflict,
+}: ParentPurchaseFormProps): React.ReactElement {
+  const t = useTranslations('products.costCell');
+  const tPopover = useTranslations('products.costCell.popover');
+  const tVatRates = useTranslations('costs.vatRates');
+  const tParent = useTranslations('products.parentCostCell');
+  const tErrors = useTranslations('costs.quickCost.errors');
+  const amountErrorId = React.useId();
+  const vatErrorId = React.useId();
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const vatOptions = quickVatRateOptions(null);
+
+  const [seedAmount] = React.useState<string | null>(() => draft?.amountGross ?? seedAmountGross);
+  const [vatValue, setVatValue] = React.useState<string>(() =>
+    draft?.vatRequired === true ? '' : EACH_OWN_VAT,
+  );
+  const [amountTouched, setAmountTouched] = React.useState(false);
+  const [vatTouched, setVatTouched] = React.useState(false);
+  const [amountInvalid, setAmountInvalid] = React.useState(false);
+  const [vatInvalid, setVatInvalid] = React.useState(() => draft?.vatRequired === true);
+  // Never set back: only a closed popover (a new form) offers the choice again.
+  const [eachOwnOffered, setEachOwnOffered] = React.useState(() => draft?.vatRequired !== true);
+  const [tooManyVariants, setTooManyVariants] = React.useState(false);
+  const [serverError, setServerError] = React.useState<QuickCostFieldCode | null>(null);
+  const [carriedDetachIds, setCarriedDetachIds] = React.useState<string[] | null>(
+    () => draft?.detachedProfileIds ?? null,
+  );
+  // The amount the seller already agreed to write over different quick amounts.
+  const [confirmedAmount, setConfirmedAmount] = React.useState<string | null>(
+    () => draft?.amountGross ?? null,
+  );
+  const [differConfirm, setDifferConfirm] = React.useState<PendingDifferConfirm | null>(null);
+  // Written only in the differ-confirm's handlers: the amount field takes the focus back.
+  const focusFieldRef = React.useRef(false);
+
+  // The differ-confirm has no trigger, so its close returns the focus nowhere: once it has
+  // unmounted, the amount field takes the focus back, inside the open popover.
+  React.useEffect(() => {
+    if (differConfirm !== null || !focusFieldRef.current) return;
+    focusFieldRef.current = false;
+    inputRef.current?.focus();
+  }, [differConfirm]);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (entry.isBusy || differConfirm !== null) return;
+    if (!amountTouched && !vatTouched) return;
+    const amount = readAmountDraft(inputRef.current?.value ?? '');
+    const vat = readVatChoice(vatValue, vatOptions);
+    setAmountInvalid(!amount.ok);
+    setVatInvalid(!vat.ok);
+    if (!amount.ok || !vat.ok) return;
+    if (overLimit) {
+      setTooManyVariants(true);
+      return;
+    }
+    setServerError(null);
+    const input: QuickCostSubmitInput =
+      vat.vatRate === undefined
+        ? { amountGross: amount.amountGross }
+        : { amountGross: amount.amountGross, vatRate: vat.vatRate };
+    const plan = planParentQuickWrite(variants, amount.amountGross);
+    const confirmed = confirmedAmount !== null && sameAmount(confirmedAmount, amount.amountGross);
+    if (plan.needsConfirm && !confirmed) {
+      setDifferConfirm({ input, differingCount: plan.differingCount });
+      return;
+    }
+    await send(input);
+  }
+
+  async function send(input: QuickCostSubmitInput): Promise<void> {
+    const detachedProfileIds = carriedDetachIds;
+    const result = await entry.submit(
+      input,
+      detachedProfileIds === null ? undefined : { detachedProfileIds },
+    );
+    // The carried answer covers one save, whatever it answered.
+    setCarriedDetachIds(null);
+    switch (result.status) {
+      case 'SAVED':
+        // Saved as shown: another Enter sends nothing until something changes.
+        setAmountTouched(false);
+        setVatTouched(false);
+        return;
+      case 'CONFLICT':
+        onConflict();
+        return;
+      case 'VAT_REQUIRED':
+        // "Each variant's own rate" did not find a rate for every variant: pick one.
+        setVatValue('');
+        setVatInvalid(true);
+        setEachOwnOffered(false);
+        return;
+      case 'INVALID':
+        setServerError(result.code);
+        return;
+      case 'FAILED':
+        // The global toast has fired; the form keeps what was typed.
+        return;
+      default: {
+        const _exhaustive: never = result;
+        throw new Error(`Unhandled quick cost result: ${JSON.stringify(_exhaustive)}`);
+      }
+    }
+  }
+
+  function confirmDiffer(): void {
+    if (differConfirm === null) return;
+    const { input } = differConfirm;
+    setConfirmedAmount(input.amountGross);
+    // The confirm closes first: the write's answer may close the popover for a conflict.
+    focusFieldRef.current = true;
+    setDifferConfirm(null);
+    void send(input);
+  }
+
+  function cancelDiffer(): void {
+    focusFieldRef.current = true;
+    setDifferConfirm(null);
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>{renderTrigger()}</PopoverTrigger>
-      <PopoverContent align="start" sideOffset={6} className="w-dropdown-popover p-0">
-        {/* Title bar with stats sub-line */}
-        <div className="px-md pt-sm pb-2xs gap-3xs flex flex-col">
-          <h3 className="text-foreground text-sm font-semibold">{tParent('popoverTitle')}</h3>
-          <p className="text-muted-foreground text-xs">
-            {tParent('coverage', { with: stats.withCount, total: stats.totalCount })}
-          </p>
+    <>
+      <form
+        onSubmit={(event) => void handleSubmit(event)}
+        noValidate
+        className="gap-xs flex min-w-0 flex-col"
+      >
+        <div className="gap-xs grid grid-cols-2">
+          <MoneyInput
+            ref={inputRef}
+            aria-label={t('purchaseInput')}
+            placeholder={t('purchaseInput')}
+            defaultValue={seedAmount === null ? null : new Decimal(seedAmount)}
+            onChange={() => {
+              setAmountTouched(true);
+              setAmountInvalid(false);
+              setTooManyVariants(false);
+              setServerError(null);
+            }}
+            readOnly={entry.isBusy}
+            autoComplete="off"
+            invalid={amountInvalid}
+            aria-describedby={amountInvalid ? amountErrorId : undefined}
+            className="min-w-0 pointer-coarse:h-11"
+          />
+          <Select
+            value={vatValue}
+            onValueChange={(next) => {
+              setVatValue(next);
+              setVatTouched(true);
+              setVatInvalid(false);
+              setTooManyVariants(false);
+              setServerError(null);
+            }}
+            disabled={entry.isBusy}
+          >
+            <SelectTrigger
+              aria-label={t('popover.vatLabel')}
+              aria-required
+              invalid={vatInvalid}
+              aria-describedby={vatInvalid ? vatErrorId : undefined}
+              className="min-w-0"
+            >
+              <SelectValue placeholder={t('popover.vatLabel')} />
+            </SelectTrigger>
+            <SelectContent>
+              {eachOwnOffered ? (
+                <SelectItem value={EACH_OWN_VAT}>{tParent('vatEachOwn')}</SelectItem>
+              ) : null}
+              {vatOptions.map((rate) => (
+                <SelectItem key={rate} value={String(rate)}>
+                  {quickVatRateLabel(rate, tVatRates, tPopover)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
-        {/* Inline cmdk — same flat treatment as CostCellPopover */}
-        <Command className="border-border border-t">
-          <CommandInput
-            placeholder={tParent('applyToAllSearch')}
-            className="text-sm"
-            wrapperClassName="border-0 shadow-none rounded-none m-0 border-b border-border h-9 px-md"
-          />
-          <CommandList className="max-h-56">
-            {allProfilesQuery.isLoading ? (
-              // Loading is NOT an empty catalog: skeleton option rows keep
-              // CommandEmpty ("no results") for genuinely empty responses.
-              <div
-                role="status"
-                aria-busy
-                aria-label={tCommon('loading')}
-                className="p-xs gap-3xs flex flex-col"
-              >
-                <Skeleton className="h-8 w-full" />
-                <Skeleton className="h-8 w-4/5" />
-                <Skeleton className="h-8 w-full" />
-              </div>
-            ) : (
-              <CommandEmpty className="text-muted-foreground px-md py-sm text-xs">
-                {tParent('applyToAllEmpty')}
-              </CommandEmpty>
-            )}
-            {availableProfiles.length > 0 ? (
-              <CommandGroup className="p-xs">
-                {availableProfiles.map((profile) => (
-                  <CommandItem
-                    key={profile.id}
-                    value={`${profile.name} ${profile.amountGross}`}
-                    onSelect={() => handleAttachToAll(profile.id)}
-                    className="gap-sm flex items-center"
-                    disabled={attachMutation.isPending}
-                  >
-                    <CostProfileTypeIconSquare type={profile.type as CostProfileType} />
-                    <span className="text-foreground min-w-0 flex-1 truncate text-sm">
-                      {profile.name}
-                    </span>
-                    <ProfileAmount
-                      amount={profile.amountGross}
-                      className="text-muted-foreground shrink-0 text-xs"
-                    />
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            ) : null}
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
+        {amountInvalid ? (
+          <p id={amountErrorId} role="alert" className="text-destructive text-xs">
+            {t('popover.amountInvalid')}
+          </p>
+        ) : null}
+        {vatInvalid ? (
+          <p id={vatErrorId} role="alert" className="text-destructive text-xs">
+            {tErrors('QUICK_COST_VAT_RATE_REQUIRED')}
+          </p>
+        ) : null}
+        {tooManyVariants ? (
+          <p role="alert" className="text-destructive text-xs">
+            {tParent('tooManyVariants', {
+              count: targetCount,
+              max: COST_WRITE_MAX_VARIANT_IDS,
+            })}
+          </p>
+        ) : null}
+        {serverError !== null ? (
+          <p role="alert" className="text-destructive text-xs">
+            {tErrors(serverError)}
+          </p>
+        ) : null}
+
+        <div className="gap-xs flex items-center justify-end">
+          <Button type="submit" size="sm" loading={entry.isBusy}>
+            {t('popover.saveAmount')}
+          </Button>
+        </div>
+      </form>
+
+      {/* Rendered inside the popover content, so the popover stays open behind it. */}
+      {differConfirm !== null ? (
+        <DifferConfirmDialog
+          pending={differConfirm}
+          onCancel={cancelDiffer}
+          onConfirm={confirmDiffer}
+        />
+      ) : null}
+    </>
   );
 }

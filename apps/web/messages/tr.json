@@ -3141,7 +3141,10 @@
         "clearQuick": "Alış maliyetini kaldır",
         "purchaseFromProfileHint": "Alış maliyeti aşağıdaki profilden geliyor. Değiştirmek için bir tutar yaz.",
         "extrasEmpty": "Bu üründe ek gider yok.",
+        "purchaseEmpty": "Alış maliyeti yok.",
         "loadError": "Maliyetler yüklenemedi.",
+        "quickAmountLabel": "Girilen tutar",
+        "vatIncluded": "KDV %{rate} dahil",
         "total": "Toplam birim maliyet",
         "pickerPurchaseGroup": "Ürün maliyeti profilleri",
         "pickerExtrasGroup": "Ek gider profilleri",
@@ -3176,9 +3179,17 @@
       "allSame": "tümü aynı",
       "variantCount": "{count} varyant",
       "popoverTitle": "Varyant maliyetleri",
-      "coverage": "{with} / {total} varyanta maliyet profili atanmış. Seçtiğin profil tüm varyantlara uygulanır.",
-      "applyToAllSearch": "Tüm varyantlara uygulamak için profil seç…",
-      "applyToAllEmpty": "Profil bulunamadı"
+      "coverage": "{with} / {total} varyantın maliyeti girilmiş. Seçtiğin profil listelenen tüm varyantlara eklenir.",
+      "applyToAllSearch": "Listelenen varyantlara eklemek için profil seç…",
+      "applyToAllEmpty": "Profil bulunamadı",
+      "purchaseTitle": "Listelenen varyantların alış maliyeti",
+      "vatEachOwn": "Her varyantın kendi oranı",
+      "tooManyVariants": "Bu üründe {count} varyant listeleniyor; tek seferde en fazla {max} varyanta yazılabilir.",
+      "differConfirm": {
+        "title": "Listelenen varyantlara aynı maliyet yazılsın mı?",
+        "description": "Listelenen varyantlardan {count} tanesinin maliyeti farklı. Kaydedersen hepsinin alış maliyeti {amount} olur.",
+        "confirm": "Hepsine yaz"
+      }
     },
     "bulkCost": {
       "selectedCount": "{count} ürün seçili",
@@ -3213,6 +3224,15 @@
         "attached": "{count} varyanta maliyet eklendi",
         "detached": "{count} varyanttan maliyet kaldırıldı",
         "replaced": "{count} varyantın maliyet profilleri güncellendi"
+      },
+      "quick": {
+        "action": "Alış maliyeti gir",
+        "title": "{count} varyanta alış maliyeti gir",
+        "description": "Tutar KDV dahil girilir ve seçimdeki her varyanta yazılır.",
+        "vatEachOwn": "Her varyantın kendi oranı",
+        "submit": "Kaydet",
+        "tooMany": "Seçim {count} varyant içeriyor; tek seferde en fazla {max} varyanta yazılabilir. Seçimi daralt.",
+        "success": "{count} varyantın alış maliyeti kaydedildi."
       }
     },
     "bulkDesi": {

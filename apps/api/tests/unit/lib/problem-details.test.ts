@@ -96,13 +96,11 @@ describe('problemDetailsForError — extended error classes', () => {
     expect(body.detail).toContain('profile-123');
   });
 
-  it('maps QuickCostPurchaseProfileConflictError to 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT with distinct, sorted profile ids', () => {
-    const err = new QuickCostPurchaseProfileConflictError([
-      'profile-c',
-      'profile-a',
-      'profile-c',
-      'profile-b',
-    ]);
+  it('maps QuickCostPurchaseProfileConflictError to 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT with distinct, sorted profile ids and the two counts', () => {
+    const err = new QuickCostPurchaseProfileConflictError(
+      ['profile-c', 'profile-a', 'profile-c', 'profile-b'],
+      { conflictingVariantCount: 2, targetVariantCount: 3 },
+    );
     const { body, status, headers } = problemDetailsForError(err);
     expect(status).toBe(409);
     expect(headers).toBeUndefined();
@@ -112,15 +110,28 @@ describe('problemDetailsForError — extended error classes', () => {
       status: 409,
       code: 'QUICK_COST_PURCHASE_PROFILE_CONFLICT',
       detail: err.message,
-      meta: { profileIds: ['profile-a', 'profile-b', 'profile-c'] },
+      meta: {
+        profileIds: ['profile-a', 'profile-b', 'profile-c'],
+        conflictingVariantCount: 2,
+        targetVariantCount: 3,
+      },
     });
   });
 
   it('merges the request id into the meta of a QuickCostPurchaseProfileConflictError', () => {
-    const { body } = problemDetailsForError(new QuickCostPurchaseProfileConflictError(['p-1']), {
+    const { body } = problemDetailsForError(
+      new QuickCostPurchaseProfileConflictError(['p-1'], {
+        conflictingVariantCount: 1,
+        targetVariantCount: 1,
+      }),
+      { requestId: 'req-quick-cost' },
+    );
+    expect(body.meta).toEqual({
+      profileIds: ['p-1'],
+      conflictingVariantCount: 1,
+      targetVariantCount: 1,
       requestId: 'req-quick-cost',
     });
-    expect(body.meta).toEqual({ profileIds: ['p-1'], requestId: 'req-quick-cost' });
   });
 
   it('maps WorkbookConflictError to 409 with its reason as the code and the fixed detail of its reason', () => {

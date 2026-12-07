@@ -700,7 +700,7 @@ describe('ProductsTable cost entry cell', () => {
     });
   });
 
-  it('a viewer gets no cost buttons, only the cost as text', () => {
+  it('a viewer gets the cost as text, a details button on a costed row and no write button', () => {
     renderTable(
       [
         costedSolo('solo', 'Solo Shirt', '150.00'),
@@ -717,8 +717,12 @@ describe('ProductsTable cost entry cell', () => {
     for (const product of ['Solo Shirt', 'Bare Shirt']) {
       expect(screen.queryByRole('button', { name: editButtonName(product) })).toBeNull();
       expect(screen.queryByRole('button', { name: addCostButtonName(product) })).toBeNull();
-      expect(screen.queryByRole('button', { name: detailsButtonName(product) })).toBeNull();
     }
+    // The costed row opens the read-only breakdown; the missing row has no button.
+    expect(
+      within(rowOf('STK-SOLO')).getByRole('button', { name: detailsButtonName('Solo Shirt') }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: detailsButtonName('Bare Shirt') })).toBeNull();
     expect(rowOf('STK-SOLO')).toHaveTextContent(formatCurrency('150.00'));
     expect(rowOf('STK-BARE')).toHaveTextContent(tCostCell('missingReadOnly'));
   });
