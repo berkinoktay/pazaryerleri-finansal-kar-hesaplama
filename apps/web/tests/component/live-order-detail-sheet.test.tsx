@@ -4,8 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { LiveOrderDetailSheet } from '@/features/live-performance/components/live-order-detail-sheet';
 import type { LiveOrderRow } from '@/features/live-performance/api/get-live-orders.api';
 
+import { TestScope } from '../helpers/current-scope';
 import { http, HttpResponse, server } from '../helpers/msw';
 import { render, screen } from '../helpers/render';
+
+// `CurrentScopeProvider` (mounted through `TestScope`) imports the router and two server actions.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
+vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
 
 // The order detail's profit blockers alert links through the locale-aware Link, whose
 // module needs the Next.js router; a plain anchor is enough here.
@@ -65,8 +71,11 @@ describe('LiveOrderDetailSheet', () => {
           }),
       ),
     );
+    // The buffer lines gate their cost and desi inputs on the member's role.
     render(
-      <LiveOrderDetailSheet orgId={ORG} storeId={STORE} selected={bufferRow} onClose={() => {}} />,
+      <TestScope orgId={ORG} storeId={STORE}>
+        <LiveOrderDetailSheet orgId={ORG} storeId={STORE} selected={bufferRow} onClose={() => {}} />
+      </TestScope>,
     );
     expect(await screen.findByText('Tisort')).toBeInTheDocument();
   });

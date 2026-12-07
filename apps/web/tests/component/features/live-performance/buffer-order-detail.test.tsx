@@ -1,5 +1,10 @@
 import { createTranslator } from 'next-intl';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// `CurrentScopeProvider` (mounted through `TestScope`) imports the router and two server actions.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
+vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
 
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import type { BufferDetailLine } from '@/features/live-performance/api/get-buffer-detail.api';
@@ -7,6 +12,7 @@ import { BufferOrderDetail } from '@/features/live-performance/components/buffer
 
 import trMessages from '../../../../messages/tr.json';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
+import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { http, HttpResponse, server } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -97,8 +103,13 @@ async function findRow(productName: string): Promise<HTMLElement> {
   return row;
 }
 
-function renderDetail() {
-  return render(<BufferOrderDetail orgId={ORG_ID} storeId={STORE_ID} bufferId={BUFFER_ID} />);
+// The real scope provider; the role drives the write gating of the cost and desi inputs.
+function renderDetail(role: NonNullable<TestScopeProps['role']> = 'OWNER') {
+  return render(
+    <TestScope role={role} orgId={ORG_ID} storeId={STORE_ID}>
+      <BufferOrderDetail orgId={ORG_ID} storeId={STORE_ID} bufferId={BUFFER_ID} />
+    </TestScope>,
+  );
 }
 
 describe('BufferOrderDetail', () => {
@@ -141,6 +152,50 @@ describe('BufferOrderDetail', () => {
     const complete = await findRow('Complete');
     expect(within(complete).getByText(buffer.lineReady)).toBeInTheDocument();
     expect(within(complete).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('offers a MEMBER (DATA_WRITE) the add buttons, with no missing-input text', async () => {
+    serveDetail([
+      makeLine({
+        barcode: 'BC-1',
+        productName: 'Both Missing',
+        variantId: 'v-1',
+        isCostMissing: true,
+        ...MISSING_DESI,
+      }),
+    ]);
+
+    renderDetail('MEMBER');
+
+    const both = await findRow('Both Missing');
+    expect(within(both).getByRole('button', { name: buffer.addCost })).toBeInTheDocument();
+    expect(within(both).getByRole('button', { name: buffer.addDesi })).toBeInTheDocument();
+    expect(within(both).queryByText(buffer.costMissing)).toBeNull();
+    expect(within(both).queryByText(buffer.desiMissing)).toBeNull();
+  });
+
+  it('shows a VIEWER the missing inputs as text, with no button', async () => {
+    serveDetail([
+      makeLine({
+        barcode: 'BC-1',
+        productName: 'Both Missing',
+        variantId: 'v-1',
+        isCostMissing: true,
+        ...MISSING_DESI,
+      }),
+      makeLine({ barcode: 'BC-2', productName: 'Complete', variantId: 'v-2' }),
+    ]);
+
+    renderDetail('VIEWER');
+
+    const both = await findRow('Both Missing');
+    expect(within(both).getByText(buffer.costMissing)).toBeInTheDocument();
+    expect(within(both).getByText(buffer.desiMissing)).toBeInTheDocument();
+    expect(within(both).queryAllByRole('button')).toHaveLength(0);
+
+    const complete = await findRow('Complete');
+    expect(within(complete).getByText(buffer.lineReady)).toBeInTheDocument();
+    expect(within(complete).queryByText(buffer.costMissing)).toBeNull();
   });
 
   it('shows only the unmatched badge on an unresolved line', async () => {

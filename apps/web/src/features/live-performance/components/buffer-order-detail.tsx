@@ -1,5 +1,6 @@
 'use client';
 
+import { CAPABILITIES } from '@pazarsync/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { Tick02Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
@@ -22,6 +23,7 @@ import {
 import { CostCellPopover } from '@/features/costs/components/cost-cell-popover';
 import { DesiCellPopover } from '@/features/products/components/desi-cell-popover';
 import { ApiError } from '@/lib/api-error';
+import { useCan } from '@/providers/current-scope';
 
 import { useBufferDetail } from '../hooks/use-buffer-detail';
 import { liveKeys } from '../query-keys';
@@ -38,7 +40,9 @@ interface BufferOrderDetailProps {
  * quiet "ready" mark; an unresolved line shows only the unmatched badge. A
  * cost or desi saved here refreshes the live queries directly: while the
  * order still waits on another input its buffer row does not change, so no
- * realtime event arrives.
+ * realtime event arrives. Both inputs need DATA_WRITE: a member who cannot
+ * write sees what is missing as text, with no button (UX only; the backend
+ * refuses the write).
  */
 export function BufferOrderDetail({
   orgId,
@@ -48,6 +52,7 @@ export function BufferOrderDetail({
   const t = useTranslations('livePerformance.orderDetail.buffer');
   const tCommon = useTranslations('common');
   const query = useBufferDetail(orgId, storeId, bufferId);
+  const canWrite = useCan(CAPABILITIES.DATA_WRITE);
   const queryClient = useQueryClient();
   // The cost and desi write hooks already refresh the live root before this
   // callback runs; `cancelRefetch: false` joins that in-flight fetch instead
@@ -134,7 +139,7 @@ export function BufferOrderDetail({
                       <UnmatchedVariantBadge className="w-fit" />
                     ) : (
                       <div className="gap-xs flex flex-wrap items-center">
-                        {line.isCostMissing ? (
+                        {!line.isCostMissing ? null : canWrite ? (
                           <CostCellPopover
                             orgId={orgId}
                             storeId={storeId}
@@ -145,8 +150,10 @@ export function BufferOrderDetail({
                               {t('addCost')}
                             </Button>
                           </CostCellPopover>
-                        ) : null}
-                        {line.isDimensionalWeightMissing ? (
+                        ) : (
+                          <MissingInput label={t('costMissing')} />
+                        )}
+                        {!line.isDimensionalWeightMissing ? null : canWrite ? (
                           <DesiCellPopover
                             orgId={orgId}
                             storeId={storeId}
@@ -162,7 +169,9 @@ export function BufferOrderDetail({
                               {t('addDesi')}
                             </Button>
                           </DesiCellPopover>
-                        ) : null}
+                        ) : (
+                          <MissingInput label={t('desiMissing')} />
+                        )}
                         {!line.isCostMissing && !line.isDimensionalWeightMissing ? (
                           <span className="text-muted-foreground gap-3xs inline-flex items-center text-xs">
                             <Tick02Icon aria-hidden className="size-icon-xs text-success" />
@@ -187,4 +196,9 @@ export function BufferOrderDetail({
       )}
     </div>
   );
+}
+
+/** A missing input named as text, for a member who cannot write it. */
+function MissingInput({ label }: { label: string }): React.ReactElement {
+  return <span className="text-muted-foreground text-xs">{label}</span>;
 }
