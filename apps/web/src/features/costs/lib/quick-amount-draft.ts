@@ -12,40 +12,44 @@ export type AmountDraft = { ok: true; amountGross: string } | { ok: false };
 const REFUSED: AmountDraft = { ok: false };
 
 /**
- * A '.' that is not a thousands separator: one not followed by exactly three digits and then
- * the next separator or the end. It matches "12.50" (a decimal point typed the English way,
- * which the tr-TR parser would read as 1250) and "1.2"; it does not match the '.' of "1.250"
- * or "1.250,5".
+ * The only characters an amount text may hold: digits and dots, then at most one decimal
+ * comma followed by digits only. It refuses any sign ('+' or '-'), letters, inner spaces, a
+ * second comma and a dot after the comma.
  */
-const NON_GROUPING_DOT = /\.(?!\d{3}(?:[.,]|$))/;
+const AMOUNT_TEXT = /^[0-9.]*(?:,[0-9]*)?$/;
+
+/**
+ * A well-formed Turkish thousands grouping: one to three leading digits (not starting with 0),
+ * then groups of a dot and exactly three digits. It matches "1.250" and "12.500"; it does not
+ * match "12.50" (a decimal point typed the English way, which the tr-TR parser would read as
+ * 1250), "1.2", ".500", "0.500", "1250.000", "1.2345" or "1.25.000".
+ */
+const GROUPED_INTEGER = /^[1-9][0-9]{0,2}(?:\.[0-9]{3})+$/;
 
 const DECIMAL_COMMA = ',';
 
-const NON_DIGIT = /\D/g;
-
-/** The digits typed after the decimal comma, counted in the text (0 without a comma). */
-function fractionDigitCount(text: string): number {
-  const commaIndex = text.indexOf(DECIMAL_COMMA);
-  if (commaIndex === -1) return 0;
-  return text.slice(commaIndex + 1).replace(NON_DIGIT, '').length;
-}
+const GROUPING_DOT = '.';
 
 /**
  * Reads the text of a quick amount input into the amount to send. It parses the text itself
  * rather than trusting the value `MoneyInput` reported: `nonNegative` flips a negative before
  * reporting it, and a seeded input that was never typed into reports nothing.
  *
- * Refused (never rounded or corrected): empty text, any '-', a '.' that is not a thousands
- * separator, more than `AMOUNT_MAX_FRACTION_DIGITS` digits after the comma, text that does
- * not parse, and an amount above `COST_AMOUNT_GROSS_MAX`. "0" is a valid amount. An accepted
- * amount comes back as a two-decimal string ("12,5" is "12.50").
+ * Refused (never rounded or corrected): empty text, any character other than digits, dots and
+ * one decimal comma (so any '-' or '+'), a dot anywhere but in a well-formed thousands
+ * grouping of the integer part, more than `AMOUNT_MAX_FRACTION_DIGITS` digits after the comma,
+ * text that does not parse, and an amount above `COST_AMOUNT_GROSS_MAX`. "0" is a valid
+ * amount. An accepted amount comes back as a two-decimal string ("12,5" is "12.50").
  */
 export function readAmountDraft(raw: string): AmountDraft {
   const text = raw.trim();
   if (text === '') return REFUSED;
-  if (text.includes('-')) return REFUSED;
-  if (NON_GROUPING_DOT.test(text)) return REFUSED;
-  if (fractionDigitCount(text) > AMOUNT_MAX_FRACTION_DIGITS) return REFUSED;
+  if (!AMOUNT_TEXT.test(text)) return REFUSED;
+  const commaIndex = text.indexOf(DECIMAL_COMMA);
+  const integerPart = commaIndex === -1 ? text : text.slice(0, commaIndex);
+  const fractionPart = commaIndex === -1 ? '' : text.slice(commaIndex + 1);
+  if (integerPart.includes(GROUPING_DOT) && !GROUPED_INTEGER.test(integerPart)) return REFUSED;
+  if (fractionPart.length > AMOUNT_MAX_FRACTION_DIGITS) return REFUSED;
   const amount = parseTrMoney(text);
   if (amount === null) return REFUSED;
   if (amount.gt(COST_AMOUNT_GROSS_MAX)) return REFUSED;

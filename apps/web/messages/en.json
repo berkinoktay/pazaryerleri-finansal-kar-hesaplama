@@ -3111,20 +3111,42 @@
       "cta": "Filter products without costs"
     },
     "costCell": {
-      "addCost": "+ Add cost",
+      "addCost": "Add cost",
       "profileCount": "{count} profile(s)",
+      "purchaseInput": "Purchase cost",
+      "editAria": "Edit the purchase cost of {product}",
+      "addCostAria": "Add cost: {product}",
+      "detailsAria": "Open cost details of {product}",
+      "saveAria": "Save the amount",
+      "missingReadOnly": "No cost",
+      "variantLabel": "{product} ({size})",
       "popover": {
         "title": "Cost profiles",
-        "attachPlaceholder": "Select a profile…",
-        "attachSearch": "Search profiles…",
-        "attachEmpty": "No profiles found",
-        "newProfile": "+ Create new cost profile",
+        "searchPlaceholder": "Search or pick a profile…",
+        "attachedCount": "{count} attached",
+        "noResults": "No matching profile",
         "removeLabel": "Remove profile",
         "editAmountLabel": "Edit the amount of {name}",
         "amountInputLabel": "Amount (VAT included)",
         "saveAmount": "Save",
         "cancelEdit": "Cancel",
-        "amountInvalid": "Enter a valid amount, for example 12,50."
+        "amountInvalid": "Enter a valid amount with a comma for decimals, for example 12,50.",
+        "sections": {
+          "purchase": "Purchase cost",
+          "extras": "Extra expenses"
+        },
+        "vatLabel": "VAT rate",
+        "vatOption": "{rate}%",
+        "vatRequired": "Choose a VAT rate.",
+        "clearQuick": "Remove the purchase cost",
+        "purchaseFromProfileHint": "The purchase cost comes from the profile below. Type an amount to change it.",
+        "extrasEmpty": "No extra expense on this product.",
+        "loadError": "Costs could not be loaded.",
+        "total": "Total unit cost",
+        "pickerPurchaseGroup": "Product cost profiles",
+        "pickerExtrasGroup": "Extra expense profiles",
+        "newPurchaseProfile": "New product cost profile",
+        "newExtraProfile": "New extra expense"
       }
     },
     "desiCell": {
@@ -3327,6 +3349,43 @@
     "detachConfirm": {
       "title": "Remove the cost from the product?",
       "confirm": "Remove cost"
+    },
+    "quickConflict": {
+      "single": {
+        "title": "This product's purchase cost comes from a profile",
+        "description": "Change the cost only for this product, or update the profile \"{name}\"?",
+        "descriptionNoUpdate": "The amount will be written for this product only, and its purchase cost will no longer come from a profile."
+      },
+      "product": {
+        "title": "Some variants take their purchase cost from a profile",
+        "description": "{count, plural, one {# variant of this product takes its purchase cost from a profile. Writing the amount detaches it from the profile.} other {# variants of this product take their purchase cost from a profile. Writing the amount detaches them from it.}}"
+      },
+      "bulk": {
+        "title": "Some selected products take their purchase cost from a profile",
+        "description": "{count, plural, one {# of the selected products takes its purchase cost from a profile. Writing the amount detaches it from the profile.} other {# of the selected products take their purchase cost from a profile. Writing the amount detaches them from it.}}"
+      },
+      "descriptionNoCount": "Some of these products take their purchase cost from a profile. Writing the amount detaches them from it.",
+      "onlyThis": "Only this product",
+      "writeToAll": "Write to all of them",
+      "updateProfile": "Update the profile",
+      "updateProfileImpact": "{count, plural, one {Only this product uses this profile.} other {# products use this profile; updating it changes all of them.}}",
+      "profileCurrent": "{name}: currently {amount}",
+      "profileVatUnchanged": "Only the amount is updated; the profile's VAT rate stays {rate}%."
+    },
+    "quickClearConfirm": {
+      "title": "Remove the purchase cost?",
+      "confirm": "Remove"
+    },
+    "quickCost": {
+      "errors": {
+        "QUICK_COST_VAT_RATE_REQUIRED": "A VAT rate could not be found for every product. Choose one rate for all.",
+        "AMOUNT_INVALID_FORMAT": "Enter a valid amount with at most two decimals.",
+        "AMOUNT_TOO_LARGE": "The amount is too large.",
+        "VAT_RATE_MUST_BE_INTEGER": "The VAT rate must be a whole number.",
+        "VAT_RATE_TOO_SMALL": "The VAT rate cannot be below 0.",
+        "VAT_RATE_TOO_LARGE": "The VAT rate cannot be above 100.",
+        "INVALID_FIELD": "The cost could not be saved. Check the amount and try again."
+      }
     }
   },
   "features": {
@@ -3865,14 +3924,11 @@
       "rankLabel": "Rank {rank}",
       "stockCodeLabel": "Stock Code",
       "barcodeLabel": "Barcode",
-      "addCostButton": "Add Cost",
       "addDesiButton": "Add Desi",
       "emptyTitle": "No orders yet today",
       "noResultsTitle": "No results",
       "noResultsDescription": "No product matches the search or filter.",
       "clearFilters": "Clear filters",
-      "costEditAria": "Edit the cost of {product}",
-      "costMissingReadOnly": "No cost",
       "desiMissingReadOnly": "No desi"
     },
     "orders": {

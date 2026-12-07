@@ -7,14 +7,25 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
 vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
 
+import type { QueryClient } from '@tanstack/react-query';
+
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import type { TodayProductRow } from '@/features/live-performance/api/get-live-today-products.api';
 import { LiveTodayProducts } from '@/features/live-performance/components/live-today-products';
+import { liveKeys } from '@/features/live-performance/query-keys';
 
 import trMessages from '../../../../messages/tr.json';
+import { problemApiError } from '../../../helpers/api-error';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
-import { render, screen, waitFor, within } from '../../../helpers/render';
+import {
+  act,
+  createTestQueryClient,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
@@ -42,10 +53,20 @@ const tToday = createTranslator({
   messages: trMessages,
   namespace: 'livePerformance.todayProducts',
 });
+const tCostCell = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell',
+});
 const tPopover = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'products.costCell.popover',
+});
+const tConflict = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickConflict',
 });
 const tDetach = createTranslator({
   locale: 'tr',
@@ -64,6 +85,18 @@ const READ_ONLY_ROW_BUTTONS = [
 
 const IMPACT_URL = `${API}/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/today-order-impact`;
 const PACKAGING_PROFILE_URL = `${API}/organizations/${ORG_ID}/cost-profiles/${PACKAGING_PROFILE.id}`;
+const QUICK_COSTS_URL = `${API}/organizations/${ORG_ID}/quick-costs`;
+
+// The purchase profile a profile-linked row takes its cost from (the 409 names it).
+const PURCHASE_PROFILE = makeCostProfile({
+  id: 'profile-uuid-001',
+  organizationId: ORG_ID,
+  storeId: STORE_ID,
+  name: 'Purchase Profile',
+  amountGross: '12.00',
+  vatRate: 20,
+});
+const PURCHASE_PROFILE_URL = `${API}/organizations/${ORG_ID}/cost-profiles/${PURCHASE_PROFILE.id}`;
 
 // Desi fixtures (the backend owns the missing flag; the web never derives it):
 //   v-top  -> marketplace desi 2.5 (shown as "2,5")
@@ -160,13 +193,18 @@ const response = {
 };
 
 // Every render mounts the real scope provider; the role drives the table's write gating.
-function renderTable(role: NonNullable<TestScopeProps['role']> = 'OWNER') {
+// Pass a QueryClient when the test drives a refetch itself.
+function renderTable(
+  role: NonNullable<TestScopeProps['role']> = 'OWNER',
+  queryClient?: QueryClient,
+) {
   return render(
     <TestScope role={role} orgId={ORG_ID} storeId={STORE_ID}>
       <NuqsTestHarness>
         <LiveTodayProducts orgId={ORG_ID} storeId={STORE_ID} />
       </NuqsTestHarness>
     </TestScope>,
+    { queryClient },
   );
 }
 
@@ -249,11 +287,101 @@ function stubPhoneViewport(): void {
   }));
 }
 
-// The costed top seller's cost trigger, named by the product.
-function costEditButtonName(): string {
-  const top = response.data[0];
-  if (top === undefined) throw new Error('fixture has no top seller');
-  return tToday('costEditAria', { product: top.productName });
+// The fixture row of `variantId`, so a test reads names from the fixture and never types them.
+function fixtureRow(variantId: string): TodayProductRow {
+  const row = response.data.find((candidate) => candidate.variantId === variantId);
+  if (row === undefined) throw new Error(`fixture has no ${variantId}`);
+  return row;
+}
+
+function productLabelOf(variantId: string): string {
+  const row = fixtureRow(variantId);
+  return row.productName ?? row.barcode;
+}
+
+// The cost cell's amount button on a costed row: a click opens the in-row purchase cost field.
+const editName = (variantId: string): string =>
+  tCostCell('editAria', { product: productLabelOf(variantId) });
+// The same button on a cost-missing row, named by its visible add-cost label first.
+const addCostName = (variantId: string): string =>
+  tCostCell('addCostAria', { product: productLabelOf(variantId) });
+// The cost cell's details button: a click opens the cost popover.
+const detailsName = (variantId: string): string =>
+  tCostCell('detailsAria', { product: productLabelOf(variantId) });
+
+// The whole fixture with one row replaced by `overrides` (same variant id).
+function withRow(
+  variantId: string,
+  overrides: Partial<TodayProductRow>,
+): { data: TodayProductRow[] } {
+  return {
+    data: response.data.map((row) =>
+      row.variantId === variantId ? { ...row, ...overrides } : row,
+    ),
+  };
+}
+
+interface QuickReply {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+const QUICK_SAVED: QuickReply = {
+  status: 200,
+  body: { changedVariantCount: 1, bufferEntriesPromoted: 0 },
+};
+const QUICK_CONFLICT: QuickReply = {
+  status: 409,
+  body: {
+    ...problemApiError(409, 'QUICK_COST_PURCHASE_PROFILE_CONFLICT', {
+      profileIds: [PURCHASE_PROFILE.id],
+    }).problem,
+  },
+};
+
+// Serves the today-products list (a counted GET answering `list()`), the quick-cost
+// write (`reply` every time) and the conflict dialog's profile and preview reads.
+// Records every PUT body.
+function serveQuickCost(options: {
+  list?: () => { data: TodayProductRow[] };
+  reply?: QuickReply;
+}): { getCalls: () => number; puts: unknown[] } {
+  let getCalls = 0;
+  const puts: unknown[] = [];
+  const reply = options.reply ?? QUICK_SAVED;
+  server.use(
+    http.get(URL, () => {
+      getCalls += 1;
+      return HttpResponse.json(options.list?.() ?? response);
+    }),
+    http.put(QUICK_COSTS_URL, async ({ request }) => {
+      puts.push(await request.json());
+      return HttpResponse.json(reply.body, { status: reply.status });
+    }),
+    http.get(PURCHASE_PROFILE_URL, () => HttpResponse.json(PURCHASE_PROFILE)),
+    http.post(IMPACT_URL, () =>
+      HttpResponse.json({
+        businessDate: '2026-01-01',
+        changedOrderCount: 2,
+        uncalculableOrderCount: 0,
+        linkedProductCount: 1,
+        linkedVariantCount: 1,
+        otherProductCount: 0,
+        sharedAcrossProducts: false,
+        otherProducts: [],
+      }),
+    ),
+  );
+  return { getCalls: () => getCalls, puts };
+}
+
+// The PUT body of a single-row entry: no vatRate, so the server applies the default.
+function singleRowPut(variantId: string, amountGross: string): Record<string, unknown> {
+  return {
+    target: { kind: 'VARIANTS', variantIds: [variantId] },
+    amountGross,
+    detachPurchaseProfiles: false,
+  };
 }
 
 describe('LiveTodayProducts', () => {
@@ -278,7 +406,10 @@ describe('LiveTodayProducts', () => {
     expect(within(topRow).getByRole('button', { name: 'Stok Kodu kopyala' })).toBeInTheDocument();
     expect(within(topRow).getByRole('button', { name: 'Barkod kopyala' })).toBeInTheDocument();
     // Cost-missing products surface the inline add-cost action (two missing rows in the fixture).
-    expect(screen.getAllByRole('button', { name: /Maliyet Ekle/ })).toHaveLength(2);
+    const addCostButtons = screen
+      .getAllByRole('button')
+      .filter((button) => button.textContent === tCostCell('addCost'));
+    expect(addCostButtons).toHaveLength(2);
     // Rank 4+ rows show a plain number, not a medal (no rankLabel sr-only text).
     // Scope to the 4th seller's row — the FilterTabs "Tümü" count badge also reads 4.
     const rank4Row = screen.getByText('En Düşük Ürün').closest('tr');
@@ -295,19 +426,21 @@ describe('LiveTodayProducts', () => {
     const topRow = await findRow('8690000000001');
     const costCell = cellUnder(topRow, trMessages.livePerformance.todayProducts.columns.cost);
     expect(within(costCell).getByText(/42,00/)).toBeInTheDocument();
-    // For a member who can write the amount is the cost popover's trigger: one
-    // button whose text is the formatted amount (its name is the edit label).
-    const buttons = within(costCell).getAllByRole('button');
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]).toHaveTextContent(/42,00/);
+    // For a member who can write the amount is the in-row entry button (named by
+    // the edit label), next to the details button that opens the cost popover.
+    expect(within(costCell).getAllByRole('button')).toHaveLength(2);
+    expect(within(costCell).getByRole('button', { name: editName('v-top') })).toHaveTextContent(
+      /42,00/,
+    );
+    expect(within(costCell).getByRole('button', { name: detailsName('v-top') })).toBeVisible();
   });
 
-  it('a costed row opens the cost popover from its amount', async () => {
+  it('a costed row opens the cost popover from its details button', async () => {
     serveCostedRowPopover();
     const { user } = renderTable();
 
     const topRow = await findRow('8690000000001');
-    await user.click(within(topRow).getByRole('button', { name: costEditButtonName() }));
+    await user.click(within(topRow).getByRole('button', { name: detailsName('v-top') }));
 
     // The attached profile row of the popover, with its edit and remove actions.
     expect(
@@ -322,13 +455,13 @@ describe('LiveTodayProducts', () => {
     ).toBeInTheDocument();
   });
 
-  it('editing the amount from the live cell refreshes the live data', async () => {
+  it('editing a profile amount in the live cell popover refreshes the live data', async () => {
     const { getCalls, patchBodies } = serveCostedRowPopover();
     const { user } = renderTable();
 
     const topRow = await findRow('8690000000001');
     const readsBeforeSave = getCalls();
-    await user.click(within(topRow).getByRole('button', { name: costEditButtonName() }));
+    await user.click(within(topRow).getByRole('button', { name: detailsName('v-top') }));
     await user.click(
       await screen.findByRole('button', {
         name: tPopover('editAmountLabel', { name: PACKAGING_PROFILE.name }),
@@ -354,6 +487,7 @@ describe('LiveTodayProducts', () => {
           changedOrderCount: 1,
           uncalculableOrderCount: 1,
           linkedProductCount: 0,
+          linkedVariantCount: 1,
           otherProductCount: 0,
           sharedAcrossProducts: false,
           otherProducts: [],
@@ -363,7 +497,7 @@ describe('LiveTodayProducts', () => {
     const { user } = renderTable();
 
     const topRow = await findRow('8690000000001');
-    await user.click(within(topRow).getByRole('button', { name: costEditButtonName() }));
+    await user.click(within(topRow).getByRole('button', { name: detailsName('v-top') }));
     await user.click(
       await screen.findByRole('button', {
         name: tPopover('removeLabel', { name: PACKAGING_PROFILE.name }),
@@ -396,10 +530,10 @@ describe('LiveTodayProducts', () => {
     const desiColumn = trMessages.livePerformance.todayProducts.columns.desi;
     expect(within(cellUnder(costedRow, costColumn)).getByText(/42,00/)).toBeInTheDocument();
     expect(
-      within(cellUnder(missingRow, costColumn)).getByText(tToday('costMissingReadOnly')),
+      within(cellUnder(missingRow, costColumn)).getByText(tCostCell('missingReadOnly')),
     ).toBeInTheDocument();
     expect(
-      within(cellUnder(costMissingRow, costColumn)).getByText(tToday('costMissingReadOnly')),
+      within(cellUnder(costMissingRow, costColumn)).getByText(tCostCell('missingReadOnly')),
     ).toBeInTheDocument();
     expect(
       within(cellUnder(missingRow, desiColumn)).getByText(tToday('desiMissingReadOnly')),
@@ -464,7 +598,9 @@ describe('LiveTodayProducts', () => {
     const ghostRow = screen.getAllByText('GHOST-1')[0]?.closest('tr');
     if (!(ghostRow instanceof HTMLElement)) throw new Error('unresolved row not found');
     // Variant yok → maliyet bağlanamaz: CTA yerine nötr çizgi.
-    expect(within(ghostRow).queryByRole('button', { name: /Maliyet Ekle/ })).toBeNull();
+    expect(
+      within(cellUnder(ghostRow, tToday('columns.cost'))).queryAllByRole('button'),
+    ).toHaveLength(0);
     expect(within(cellUnder(ghostRow, 'Maliyet')).getByText('—')).toBeInTheDocument();
   });
 
@@ -606,7 +742,7 @@ describe('LiveTodayProducts', () => {
     // v-mid is cost-missing; its barcode keeps the lookup ASCII.
     const midRow = await findRow('8690000000002');
     expect(getCalls).toBe(1);
-    await user.click(within(midRow).getByRole('button', { name: /Maliyet Ekle/ }));
+    await user.click(within(midRow).getByRole('button', { name: detailsName('v-mid') }));
     await user.click(await screen.findByRole('option', { name: /Paketleme/ }));
 
     await waitFor(() => expect(getCalls).toBe(2));
@@ -619,14 +755,139 @@ describe('LiveTodayProducts', () => {
     // v-mid: cost and desi missing.
     const midRow = await findRow('8690000000002');
     const productCell = productCellOf(midRow, '8690000000002');
-    expect(within(productCell).queryByRole('button', { name: tToday('addCostButton') })).toBeNull();
+    expect(within(productCell).queryByRole('button', { name: addCostName('v-mid') })).toBeNull();
     expect(within(productCell).queryByRole('button', { name: tToday('addDesiButton') })).toBeNull();
-    expect(within(midRow).getAllByRole('button', { name: tToday('addCostButton') })).toHaveLength(
-      1,
-    );
+    expect(within(midRow).getAllByRole('button', { name: addCostName('v-mid') })).toHaveLength(1);
     expect(within(midRow).getAllByRole('button', { name: tToday('addDesiButton') })).toHaveLength(
       1,
     );
+  });
+
+  describe('in-row cost entry', () => {
+    it('a missing row: the alert add-cost button opens the field; Enter saves without a VAT rate and reads the list again', async () => {
+      const traffic = serveQuickCost({});
+      const { user } = renderTable();
+
+      const midRow = await findRow('8690000000002');
+      const costCell = cellUnder(midRow, tToday('columns.cost'));
+      const addCost = within(costCell).getByRole('button', { name: addCostName('v-mid') });
+      // The alert tone: the add-cost label next to the warning icon.
+      expect(addCost).toHaveTextContent(tCostCell('addCost'));
+      expect(addCost.querySelector('.text-warning')).not.toBeNull();
+      const readsBeforeSave = traffic.getCalls();
+
+      await user.click(addCost);
+      expect(
+        within(costCell).getByRole('textbox', { name: tCostCell('purchaseInput') }),
+      ).toHaveValue('');
+      await user.keyboard('150{Enter}');
+
+      await waitFor(() => expect(traffic.puts).toHaveLength(1));
+      expect(traffic.puts[0]).toEqual(singleRowPut('v-mid', '150.00'));
+      await waitFor(() => expect(traffic.getCalls()).toBeGreaterThan(readsBeforeSave));
+    });
+
+    it('a costed quick-only row edits its purchase cost in the cell', async () => {
+      const traffic = serveQuickCost({
+        list: () => withRow('v-top', { quickAmount: { amountGross: '42.00', vatRate: 20 } }),
+      });
+      const { user } = renderTable();
+
+      const topRow = await findRow('8690000000001');
+      await user.click(within(topRow).getByRole('button', { name: editName('v-top') }));
+      // Seeded with the quick amount and selected, so the typed amount replaces it.
+      expect(within(topRow).getByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
+        '42',
+      );
+      await user.keyboard('45{Enter}');
+
+      await waitFor(() => expect(traffic.puts).toHaveLength(1));
+      expect(traffic.puts[0]).toEqual(singleRowPut('v-top', '45.00'));
+    });
+
+    it('a costed row whose cost comes from a profile edits in the cell; its 409 opens the conflict dialog', async () => {
+      const traffic = serveQuickCost({ reply: QUICK_CONFLICT });
+      const { user } = renderTable();
+
+      // v-low2: costed through one profile, no quick amount.
+      const row = await findRow('8690000000005');
+      await user.click(within(row).getByRole('button', { name: editName('v-low2') }));
+      expect(within(row).getByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
+        '',
+      );
+      await user.keyboard('15{Enter}');
+
+      expect(await screen.findByRole('dialog', { name: tConflict('single.title') })).toBeVisible();
+      expect(traffic.puts).toEqual([singleRowPut('v-low2', '15.00')]);
+      // The field is gone (hidden: the modal hides the table from the accessibility tree).
+      expect(
+        within(row).queryByRole('textbox', { name: tCostCell('purchaseInput'), hidden: true }),
+      ).toBeNull();
+    });
+
+    it('a row that flips from missing to costed in a refetch keeps its open conflict dialog', async () => {
+      let flipped = false;
+      const traffic = serveQuickCost({
+        reply: QUICK_CONFLICT,
+        list: () =>
+          flipped
+            ? withRow('v-mid', {
+                costStatus: 'costed',
+                currentCostTry: '12.00',
+                profileCount: 1,
+                sharedProfileCount: 1,
+              })
+            : response,
+      });
+      const queryClient = createTestQueryClient();
+      const { user } = renderTable('OWNER', queryClient);
+
+      const midRow = await findRow('8690000000002');
+      // Read before the modal opens: it hides the table from role queries.
+      const costCell = cellUnder(midRow, tToday('columns.cost'));
+      await user.click(within(costCell).getByRole('button', { name: addCostName('v-mid') }));
+      await user.keyboard('15{Enter}');
+      const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+
+      flipped = true;
+      const readsBeforeRefetch = traffic.getCalls();
+      await act(async () => {
+        await queryClient.invalidateQueries({ queryKey: liveKeys.all });
+      });
+
+      // The refetch landed: the row is costed now and shows its amount.
+      expect(traffic.getCalls()).toBeGreaterThan(readsBeforeRefetch);
+      await waitFor(() =>
+        expect(
+          within(costCell).getByRole('button', { name: editName('v-mid'), hidden: true }),
+        ).toHaveTextContent(/12,00/),
+      );
+      expect(screen.getByRole('dialog', { name: tConflict('single.title') })).toBe(dialog);
+    });
+
+    it('a costed row without a variant shows its amount as text and no button', async () => {
+      server.use(
+        http.get(URL, () =>
+          HttpResponse.json({
+            data: [
+              {
+                ...fixtureRow('v-top'),
+                variantId: null,
+                barcode: 'GHOST-2',
+                productName: null,
+                unresolved: true,
+              },
+            ],
+          }),
+        ),
+      );
+      renderTable();
+
+      const ghostRow = await findRow('GHOST-2');
+      const costCell = cellUnder(ghostRow, tToday('columns.cost'));
+      expect(within(costCell).getByText(/42,00/)).toBeInTheDocument();
+      expect(within(costCell).queryAllByRole('button')).toHaveLength(0);
+    });
   });
 
   describe('on a phone', () => {
@@ -641,15 +902,15 @@ describe('LiveTodayProducts', () => {
       const midRow = await findRow('8690000000002');
       const productCell = productCellOf(midRow, '8690000000002');
       expect(
-        await within(productCell).findByRole('button', { name: tToday('addCostButton') }),
-      ).toBeInTheDocument();
+        await within(productCell).findByRole('button', { name: addCostName('v-mid') }),
+      ).toHaveTextContent(tCostCell('addCost'));
       expect(
         within(productCell).getByRole('button', { name: tToday('addDesiButton') }),
       ).toBeInTheDocument();
       // The columns keep their own actions.
       expect(
         within(cellUnder(midRow, tToday('columns.cost'))).getByRole('button', {
-          name: tToday('addCostButton'),
+          name: addCostName('v-mid'),
         }),
       ).toBeInTheDocument();
 
@@ -657,23 +918,42 @@ describe('LiveTodayProducts', () => {
       const costOnlyRow = await findRow('8690000000003');
       const costOnlyCell = productCellOf(costOnlyRow, '8690000000003');
       expect(
-        within(costOnlyCell).getByRole('button', { name: tToday('addCostButton') }),
-      ).toBeInTheDocument();
+        within(costOnlyCell).getByRole('button', { name: addCostName('v-low1') }),
+      ).toHaveTextContent(tCostCell('addCost'));
       expect(
         within(costOnlyCell).queryByRole('button', { name: tToday('addDesiButton') }),
       ).toBeNull();
 
       // v-top: costed with a known desi. The cost control still shows inline (its amount as
-      // the edit trigger, so a first profile attached on a phone keeps its popover); no desi.
+      // the entry button, so a cost typed or a first profile attached on a phone keeps its
+      // field, popover and dialogs); no add-cost label and no desi.
       const topRow = await findRow('8690000000001');
       const topCell = productCellOf(topRow, '8690000000001');
-      expect(within(topCell).queryByRole('button', { name: tToday('addCostButton') })).toBeNull();
-      expect(
-        within(topCell).getByRole('button', {
-          name: tToday('costEditAria', { product: 'En Çok Satan' }),
-        }),
-      ).toBeInTheDocument();
+      expect(within(topCell).getByRole('button', { name: editName('v-top') })).toHaveTextContent(
+        /42,00/,
+      );
+      expect(within(topCell).queryByText(tCostCell('addCost'))).toBeNull();
       expect(within(topCell).queryByRole('button', { name: tToday('addDesiButton') })).toBeNull();
+    });
+
+    it('the inline cost control is the same entry and saves with its confirm button', async () => {
+      const traffic = serveQuickCost({});
+      const { user } = renderTable();
+
+      const midRow = await findRow('8690000000002');
+      const productCell = productCellOf(midRow, '8690000000002');
+      await user.click(
+        await within(productCell).findByRole('button', { name: addCostName('v-mid') }),
+      );
+      expect(
+        within(productCell).getByRole('button', { name: detailsName('v-mid') }),
+      ).toBeInTheDocument();
+      await user.keyboard('150');
+      // No Enter: the iOS decimal keypad has none, so the confirm button saves.
+      await user.click(within(productCell).getByRole('button', { name: tCostCell('saveAria') }));
+
+      await waitFor(() => expect(traffic.puts).toHaveLength(1));
+      expect(traffic.puts[0]).toEqual(singleRowPut('v-mid', '150.00'));
     });
 
     it('opens the cost popover from the inline cost action', async () => {
@@ -694,7 +974,7 @@ describe('LiveTodayProducts', () => {
       const midRow = await findRow('8690000000002');
       const productCell = productCellOf(midRow, '8690000000002');
       await user.click(
-        await within(productCell).findByRole('button', { name: tToday('addCostButton') }),
+        await within(productCell).findByRole('button', { name: detailsName('v-mid') }),
       );
 
       // The same popover the column action opens: the store profile to attach.
@@ -710,7 +990,7 @@ describe('LiveTodayProducts', () => {
       const midRow = await findRow('8690000000002');
       const productCell = productCellOf(midRow, '8690000000002');
       expect(
-        await within(productCell).findByText(tToday('costMissingReadOnly')),
+        await within(productCell).findByText(tCostCell('missingReadOnly')),
       ).toBeInTheDocument();
       expect(within(productCell).getByText(tToday('desiMissingReadOnly'))).toBeInTheDocument();
       const names = within(midRow)

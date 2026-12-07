@@ -74,8 +74,9 @@ export interface TodayOrderImpact {
   /** Distinct products of the variants the change reaches (cost edit only, else 0). */
   linkedProductCount: number;
   /**
-   * Distinct variants of the store the change reaches, the origin included (cost edit
-   * only, else 0). Sizes of one product count one each.
+   * Distinct variants of the store the change reaches; the origin variant is counted when
+   * it is linked to the changed profile (cost edit only, else 0). Sizes of one product
+   * count one each.
    */
   linkedVariantCount: number;
   /** Those products except the product the edit was started from (cost edit only, else 0). */

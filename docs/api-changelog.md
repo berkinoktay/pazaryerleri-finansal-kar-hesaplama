@@ -62,10 +62,10 @@ section "Versioning" for details.
 - **Linked variant count on the today-impact preview (additive)**
   (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`). The
   response gains a required `linkedVariantCount` (integer), next to `linkedProductCount`: for
-  `COST_PROFILE_EDIT`, the distinct variants of the store the profile is linked to, the variant of
-  `originVariantId` included, so each size of a product counts once (two sizes of one product plus
-  one other product count 3); 0 for an archived profile and for every other kind. The other fields
-  are unchanged.
+  `COST_PROFILE_EDIT`, the distinct variants of the store the profile is linked to, so each size of
+  a product counts once (two sizes of one product plus one other product count 3); the variant of
+  `originVariantId` is counted when it is linked to the changed profile. 0 for an archived profile
+  and for every other kind. The other fields are unchanged.
 
 ### Removed
 

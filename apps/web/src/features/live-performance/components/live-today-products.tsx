@@ -23,7 +23,8 @@ import { EmptyState } from '@/components/patterns/empty-state';
 import { FilterTabs } from '@/components/patterns/filter-tabs';
 import { ImageCell } from '@/components/patterns/image-cell';
 import { Button } from '@/components/ui/button';
-import { CostCellPopover } from '@/features/costs/components/cost-cell-popover';
+import { CostEntryCell } from '@/features/costs/components/cost-entry-cell';
+import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
 import {
   DesiCellPopover,
   type DesiEditableVariant,
@@ -57,7 +58,10 @@ function medalForRank(rank: number): React.ComponentType<{ className?: string }>
   }
 }
 
-/** A missing cost or desi shown to a member who cannot write: muted text, no action. */
+/**
+ * A missing desi shown to a member who cannot write: muted text, no action. (The cost
+ * column's read-only face comes from the shared CostEntryCell.)
+ */
 function MissingInputText({ label }: { label: string }): React.ReactElement {
   return (
     <span className="gap-2xs text-muted-foreground inline-flex items-center text-xs whitespace-nowrap">
@@ -71,64 +75,33 @@ interface CostActionProps {
   orgId: string;
   storeId: string;
   variantId: string;
-  /** The backend's current cost of a costed row; null when the cost is missing. */
+  /** Mapped from the row's backend status field (`costStatus === 'missing'`). */
+  isMissing: boolean;
+  /** The backend's current cost total of the row; shown only when the cost is not missing. */
   currentCostTry: string | null;
-  /** Names the product in the edit trigger's accessible label. */
+  profileCount: number;
+  quickAmount: QuickAmount | null;
+  /** Names the product in the cell's accessible labels and the popover title. */
   productLabel: string;
   canWrite: boolean;
   onChanged: () => void;
 }
 
 /**
- * The cost control of a row with a variant. For a member who can write it always roots in the
- * variant-level CostCellPopover: the trigger is the amount (ghost) when costed, else the
- * outline "Maliyet Ekle" action. A member who cannot write sees the amount, or a muted
- * "no cost" line, as plain text (UX only; the backend refuses the write).
+ * The cost control of a row with a variant: the shared CostEntryCell. A member who can write
+ * types a purchase cost straight into the row (a missing row shows the outline warning
+ * "add cost" action) and opens the cost popover from its details button; a member who cannot
+ * write sees the amount, or a muted "no cost" line, as plain text (UX only; the backend
+ * refuses the write).
  *
- * The cost column renders it for both a costed and a missing row, so a row that flips between
- * the two after a write keeps the same CostCellPopover (its open popover or impact dialog)
- * instead of remounting it. The mobile inline row of the product cell (MobileInlineInputs)
- * renders it the same way, so both places show the same control.
+ * The cost column renders it for both a costed and a missing row, and the cell keeps one root
+ * in every state, so a row that flips between the two after a write or a refetch keeps its
+ * typed draft, its open popover and its open dialogs instead of remounting them. The mobile
+ * inline row of the product cell (MobileInlineInputs) renders it the same way, so both places
+ * show the same control.
  */
-function CostAction({
-  orgId,
-  storeId,
-  variantId,
-  currentCostTry,
-  productLabel,
-  canWrite,
-  onChanged,
-}: CostActionProps): React.ReactElement {
-  const t = useTranslations('livePerformance.todayProducts');
-  if (!canWrite) {
-    return currentCostTry !== null ? (
-      <Currency value={currentCostTry} className="text-muted-foreground" />
-    ) : (
-      <MissingInputText label={t('costMissingReadOnly')} />
-    );
-  }
-  return (
-    <CostCellPopover orgId={orgId} storeId={storeId} variantId={variantId} onChanged={onChanged}>
-      {currentCostTry !== null ? (
-        // Ghost, not outline, on the white table surface. The negative inline margin cancels
-        // the padding, so the amount keeps the place and the width of the text it replaces.
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          aria-label={t('costEditAria', { product: productLabel })}
-          className="-mx-sm cursor-pointer text-sm font-normal pointer-coarse:h-11"
-        >
-          <Currency value={currentCostTry} />
-        </Button>
-      ) : (
-        <Button type="button" size="sm" variant="outline" className="gap-2xs shrink-0">
-          <Alert02Icon className="size-icon-sm text-warning" />
-          {t('addCostButton')}
-        </Button>
-      )}
-    </CostCellPopover>
-  );
+function CostAction(props: CostActionProps): React.ReactElement {
+  return <CostEntryCell {...props} missingTone="alert" />;
 }
 
 interface MissingDesiActionProps {
@@ -175,6 +148,18 @@ function toDesiVariant(product: TodayProductRow, variantId: string): DesiEditabl
   };
 }
 
+/** The cost facts CostAction reads from a row (column and inline row): backend fields only. */
+function toCostFacts(
+  product: TodayProductRow,
+): Pick<CostActionProps, 'isMissing' | 'currentCostTry' | 'profileCount' | 'quickAmount'> {
+  return {
+    isMissing: product.costStatus === 'missing',
+    currentCostTry: product.currentCostTry,
+    profileCount: product.profileCount,
+    quickAmount: product.quickAmount,
+  };
+}
+
 interface MobileInlineInputsProps {
   orgId: string;
   storeId: string;
@@ -186,11 +171,12 @@ interface MobileInlineInputsProps {
 /**
  * Phone only: the cost and desi columns sit off screen behind the table's sideways scroll, so
  * the product cell repeats them in a wrapping row under the identity line. The cost control
- * shows for every row with a variant, costed or missing, so a first profile attached from it
- * keeps its popover open (the same CostAction root as the column); the desi action shows only
- * when the desi is missing. It reads the viewport itself, so a breakpoint change re-renders
- * only this row and never rebuilds the table's cells. useIsMobile is false on the server and
- * the first client render, so nothing renders before mount (no hydration mismatch).
+ * shows for every row with a variant, costed or missing, so a cost typed or a first profile
+ * attached from it keeps its draft, popover and dialogs (the same CostAction root as the
+ * column); the desi action shows only when the desi is missing. It reads the viewport itself,
+ * so a breakpoint change re-renders only this row and never rebuilds the table's cells.
+ * useIsMobile is false on the server and the first client render, so nothing renders before
+ * mount (no hydration mismatch).
  */
 function MobileInlineInputs({
   orgId,
@@ -211,8 +197,6 @@ function MobileInlineInputs({
   if (!showCost && !showDesi) return null;
 
   return (
-    // gap-sm, not gap-xs: the costed amount trigger keeps CostAction's -mx-sm (it aligns the
-    // amount with the column text), so a smaller gap would let it overlap its neighbours.
     <div className="gap-sm flex flex-wrap items-center">
       {showCost ? (
         <span className="gap-sm inline-flex items-center">
@@ -223,7 +207,7 @@ function MobileInlineInputs({
             orgId={orgId}
             storeId={storeId}
             variantId={variantId}
-            currentCostTry={costed ? product.currentCostTry : null}
+            {...toCostFacts(product)}
             productLabel={product.productName ?? product.barcode}
             canWrite={canWrite}
             onChanged={onChanged}
@@ -249,10 +233,11 @@ function MobileInlineInputs({
  * units desc), Tümü / Maliyet bekleyen / Desi bekleyen tabs, product-name
  * search, and pagination — the dataset is bounded to today's distinct products
  * so it loads fully. The Sıra column awards a neutral podium medal to the
- * current-sort top-3; the Maliyet column shows the product's current cost (the
- * backend's sum of its active cost profiles) when costed, as the trigger of
- * the variant-level CostCellPopover (edit an amount in place, attach,
- * detach), else an inline "Maliyet Ekle" action that opens the same popover.
+ * current-sort top-3; the Maliyet column renders the shared CostEntryCell: the
+ * product's current cost (the backend's total, quick amount included) when
+ * costed, else an outline "add cost" action. Either one opens an in-row field
+ * that writes the purchase cost directly; a details button beside it opens the
+ * variant-level cost popover (purchase cost, extra expenses, attach, detach).
  * The Desi column shows the effective desi, else an inline "Desi Gir" action
  * (the products feature's DesiCellPopover) when the backend flags it missing.
  * On a phone the table scrolls sideways and those two columns sit off screen,
@@ -438,10 +423,11 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
         header: () => t('columns.cost'),
         enableSorting: false,
         meta: { label: t('columns.cost') },
-        // Both write branches render the same CostAction (rooted in one
-        // CostCellPopover), so a row that flips between costed and missing
-        // after a write keeps its open popover or impact dialog instead of
-        // remounting it.
+        // Both write branches render the same CostAction (one CostEntryCell
+        // root), so a row that flips between costed and missing after a write
+        // or a refetch keeps its typed draft, open popover or open dialog
+        // instead of remounting it. The row facts come from row.original, so
+        // the columns memo gains no dependency.
         cell: ({ row }) => {
           const product = row.original;
           if (product.costStatus === 'costed') {
@@ -458,7 +444,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
                 orgId={orgId}
                 storeId={storeId}
                 variantId={product.variantId}
-                currentCostTry={product.currentCostTry}
+                {...toCostFacts(product)}
                 productLabel={product.productName ?? product.barcode}
                 canWrite={canWrite}
                 onChanged={refreshLive}
@@ -475,7 +461,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
               orgId={orgId}
               storeId={storeId}
               variantId={product.variantId}
-              currentCostTry={null}
+              {...toCostFacts(product)}
               productLabel={product.productName ?? product.barcode}
               canWrite={canWrite}
               onChanged={refreshLive}

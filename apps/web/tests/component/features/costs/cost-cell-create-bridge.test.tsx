@@ -1,8 +1,15 @@
+import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CostCellCreateBridge } from '@/features/costs/components/cost-cell-create-bridge';
+import { costsKeys } from '@/features/costs/hooks/costs-keys';
+import {
+  CostProfileType,
+  type ListVariantCostProfilesResponse,
+} from '@/features/costs/types/cost-profile.types';
 
 import trMessages from '../../../../messages/tr.json';
+import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { render, screen, waitFor } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
@@ -160,5 +167,82 @@ describe('CostCellCreateBridge', () => {
 
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(attachCalls).toBe(1);
+  });
+
+  it('with a preset type, the created profile is in the cached attachments before the attach answers', async () => {
+    const created = makeCostProfile({
+      id: NEW_PROFILE_ID,
+      name: 'Kutu',
+      type: CostProfileType.OTHER,
+      amountGross: '30.00',
+    });
+    let releaseAttach = (): void => {};
+    const attachHeld = new Promise<void>((resolve) => {
+      releaseAttach = resolve;
+    });
+    const createdBodies: unknown[] = [];
+    let attachCalls = 0;
+    server.use(
+      http.post(
+        `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`,
+        async ({ request }) => {
+          createdBodies.push(await request.json());
+          return HttpResponse.json(created, { status: 201 });
+        },
+      ),
+      http.post(
+        `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profile-attachments/attach`,
+        async () => {
+          attachCalls += 1;
+          await attachHeld;
+          return HttpResponse.json({ attached: 1 });
+        },
+      ),
+      http.get(
+        `${TEST_API_BASE}/v1/organizations/${ORG_ID}/variants/${VARIANT_ID}/cost-profiles`,
+        () => HttpResponse.json(makeVariantCostProfilesResponse({ data: [created] })),
+      ),
+    );
+    // A cache that keeps an entry without observers, as an open popover's would be.
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, gcTime: 60_000, staleTime: 0 },
+        mutations: { retry: false },
+      },
+    });
+    queryClient.setQueryData(
+      costsKeys.variantAttachments(VARIANT_ID),
+      makeVariantCostProfilesResponse(),
+    );
+
+    const { user } = render(
+      <CostCellCreateBridge
+        orgId={ORG_ID}
+        variantId={VARIANT_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+        presetType={CostProfileType.OTHER}
+      />,
+      { queryClient },
+    );
+
+    // The preset hides the type select.
+    expect(screen.queryByText(costForm.fields.type)).toBeNull();
+    await user.type(screen.getByLabelText(costForm.fields.name), 'Kutu');
+    await user.type(screen.getByLabelText(costForm.fields.amountGross), '30,00');
+
+    try {
+      await user.click(screen.getByRole('button', { name: costForm.submit }));
+      await waitFor(() => expect(attachCalls).toBe(1));
+
+      expect(createdBodies[0]).toMatchObject({ type: CostProfileType.OTHER });
+      const cached = queryClient.getQueryData<ListVariantCostProfilesResponse>(
+        costsKeys.variantAttachments(VARIANT_ID),
+      );
+      expect(cached?.data.map((profile) => profile.id)).toEqual([NEW_PROFILE_ID]);
+    } finally {
+      releaseAttach();
+    }
   });
 });

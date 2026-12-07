@@ -1,13 +1,26 @@
+import { formatCurrency } from '@pazarsync/utils';
+import type { QueryClient } from '@tanstack/react-query';
+import { type JsonBodyType } from 'msw';
 import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 
-import { CostCellPopover } from '@/features/costs/components/cost-cell-popover';
-import { CostProfileType } from '@/features/costs/types/cost-profile.types';
+import {
+  CostCellPopover,
+  type CostCellPopoverProps,
+} from '@/features/costs/components/cost-cell-popover';
+import { costsKeys } from '@/features/costs/hooks/costs-keys';
+import {
+  CostProfileType,
+  type CostProfile,
+  type ListVariantCostProfilesResponse,
+} from '@/features/costs/types/cost-profile.types';
+import { EM_DASH } from '@/lib/format-percent';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
 import trMessages from '../../../../messages/tr.json';
+import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
-import { render, screen, waitFor, within } from '../../../helpers/render';
+import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
 // Turkish copy comes from the catalog so the new tests stay ASCII.
@@ -30,6 +43,27 @@ const tEditConfirm = createTranslator({
   messages: trMessages,
   namespace: 'costs.editConfirm',
 });
+const tCostCell = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell',
+});
+const tVatRates = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.vatRates',
+});
+const tConflict = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickConflict',
+});
+const tClearConfirm = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickClearConfirm',
+});
+const tCostForm = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.form' });
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -182,6 +216,13 @@ function serveFailedImpact(): void {
   );
 }
 
+// The form an input belongs to (the purchase form or a row's amount editor).
+function formOf(input: HTMLElement): HTMLFormElement {
+  const form = input.closest('form');
+  if (form === null) throw new Error('The input is not inside a form');
+  return form;
+}
+
 // Opens the popover and puts the attached profile row in edit mode.
 async function openAmountEditor(
   onChanged?: () => void,
@@ -263,7 +304,7 @@ describe('CostCellPopover', () => {
     });
   });
 
-  it('clicking the "Yeni profil oluştur" footer closes popover and opens create dialog', async () => {
+  it('clicking the new purchase profile footer closes popover and opens create dialog', async () => {
     server.use(
       http.get(
         `${TEST_API_BASE}/v1/organizations/${ORG_ID}/variants/${VARIANT_ID}/cost-profiles`,
@@ -282,17 +323,18 @@ describe('CostCellPopover', () => {
 
     await user.click(screen.getByRole('button', { name: 'Open' }));
 
-    // The "+" is a PlusSignIcon; the footer label is products.costCell.popover.newProfile.
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Yeni profil oluştur' })).toBeInTheDocument();
+    // The "+" is a PlusSignIcon; the footer label is products.costCell.popover.newPurchaseProfile.
+    const footerButton = await screen.findByRole('button', {
+      name: tPopover('newPurchaseProfile'),
     });
 
-    await user.click(screen.getByRole('button', { name: 'Yeni profil oluştur' }));
+    await user.click(footerButton);
 
-    // Create dialog should open (title from costs.createDialog.title in tr.json)
-    await waitFor(() => {
-      expect(screen.getByText('Yeni maliyet profili')).toBeInTheDocument();
-    });
+    // Create dialog should open (title from costs.createDialog.title)
+    expect(
+      await screen.findByRole('dialog', { name: trMessages.costs.createDialog.title }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: tPopover('newPurchaseProfile') })).toBeNull();
   });
 
   it('remove button calls detach mutation when clicked', async () => {
@@ -598,7 +640,7 @@ describe('CostCellPopover', () => {
     await waitFor(() => expect(previewCalls).toBe(1));
 
     try {
-      await user.click(screen.getByRole('button', { name: tPopover('newProfile') }));
+      await user.click(screen.getByRole('button', { name: tPopover('newPurchaseProfile') }));
     } finally {
       releasePreview();
     }
@@ -684,6 +726,22 @@ describe('CostCellPopover', () => {
     expect(panel.className).not.toContain('max-w-[');
   });
 
+  it('the panel is capped by the popover-available height token and scrolls inside it', async () => {
+    serveProfilesCountingDetaches();
+    const { user } = render(
+      <CostCellPopover orgId={ORG_ID} variantId={VARIANT_ID} storeId={STORE_ID}>
+        <button type="button">Open</button>
+      </CostCellPopover>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+
+    // With the keyboard open on a phone, Save and the total stay reachable.
+    const panel = await screen.findByRole('dialog');
+    expect(panel).toHaveClass('max-h-popover-available-height', 'overflow-y-auto');
+    expect(panel.className).not.toContain('max-h-[');
+  });
+
   it('edits the amount in place and sends a dot decimal', async () => {
     const { bodies } = serveProfilesCountingPatches();
     const onChanged = vi.fn();
@@ -724,7 +782,8 @@ describe('CostCellPopover', () => {
     const { user, input } = await openAmountEditor();
 
     await user.clear(input);
-    await user.click(screen.getByRole('button', { name: tPopover('saveAmount') }));
+    // The purchase form has a Save button too: use the editor's own.
+    await user.click(within(formOf(input)).getByRole('button', { name: tPopover('saveAmount') }));
     expect(screen.getByText(tPopover('amountInvalid'))).toBeInTheDocument();
 
     await user.type(input, '1,2,3{Enter}');
@@ -740,6 +799,24 @@ describe('CostCellPopover', () => {
     await user.type(input, '12,505{Enter}');
     expect(screen.getByText(tPopover('amountInvalid'))).toBeInTheDocument();
     expect(bodies).toHaveLength(0);
+  });
+
+  it('the amount editor refuses a dot decimal instead of saving it as a thousands grouping', async () => {
+    const { bodies } = serveProfilesCountingPatches();
+    const { bodies: previewBodies } = serveImpactKeepingBodies(ZERO_IMPACT);
+    const { user, input } = await openAmountEditor();
+    // The note's own preview has landed.
+    await screen.findByText(tImpact('note', { count: 0 }));
+
+    // "12.50" would parse to 1250 in Turkish notation.
+    await user.clear(input);
+    await user.type(input, '12.50{Enter}');
+
+    expect(screen.getByText(tPopover('amountInvalid'))).toBeInTheDocument();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(bodies).toHaveLength(0);
+    // Only the note asked for a preview; the refused save did not.
+    expect(previewBodies).toHaveLength(1);
   });
 
   it('Escape leaves edit mode without a request', async () => {
@@ -885,5 +962,964 @@ describe('CostCellPopover', () => {
 
     await user.click(within(dialog).getByRole('button', { name: tEditConfirm('confirm') }));
     await waitFor(() => expect(bodies).toHaveLength(1));
+  });
+});
+
+// ─── Quick purchase form, sections, total, picker, footer ────────────────────
+
+const API = `${TEST_API_BASE}/v1/organizations/${ORG_ID}`;
+const VARIANT_URL = `${API}/variants/${VARIANT_ID}/cost-profiles`;
+const ALL_PROFILES_URL = `${API}/cost-profiles`;
+const QUICK_COSTS_URL = `${API}/quick-costs`;
+const QUICK_CLEAR_URL = `${API}/quick-costs/clear`;
+const ATTACH_URL = `${API}/cost-profile-attachments/attach`;
+const VARIANT_TARGET = { kind: 'VARIANTS', variantIds: [VARIANT_ID] };
+const SAVED: WriteReply = {
+  status: 200,
+  body: { changedVariantCount: 1, bufferEntriesPromoted: 0 },
+};
+const CONFLICT: WriteReply = {
+  status: 409,
+  body: problemApiError(409, 'QUICK_COST_PURCHASE_PROFILE_CONFLICT', {
+    profileIds: ['profile-uuid-001'],
+  }).problem,
+};
+const VAT_REQUIRED: WriteReply = {
+  status: 422,
+  body: validationApiError([{ field: 'vatRate', code: 'QUICK_COST_VAT_RATE_REQUIRED' }]).problem,
+};
+
+interface WriteReply {
+  status: number;
+  body: JsonBodyType;
+  /** Holds the answer until the promise resolves. */
+  gate?: Promise<void>;
+}
+
+interface VariantReply {
+  body: ListVariantCostProfilesResponse;
+  gate?: Promise<void>;
+}
+
+interface QuickServeOptions {
+  /** The variant route's answers in order; the last one repeats. */
+  variant: VariantReply[];
+  /** The store's non-archived profiles (the picker). */
+  profiles?: CostProfile[];
+  /** The quick-cost PUT's answers in order; the last one repeats. */
+  puts?: WriteReply[];
+  /** Holds every attach until the promise resolves. */
+  attachGate?: Promise<void>;
+}
+
+interface QuickTraffic {
+  puts: unknown[];
+  clears: unknown[];
+  attaches: unknown[];
+  variantReads: () => number;
+}
+
+/** A pending answer the test releases. */
+function hold(): { promise: Promise<void>; release: () => void } {
+  let release = (): void => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+/** The reply at `index`, or the last one once the list is used up. */
+function replyAt<T>(replies: readonly T[], index: number): T {
+  const reply = replies[Math.min(index, replies.length - 1)];
+  if (reply === undefined) throw new Error('No reply configured');
+  return reply;
+}
+
+// Serves the variant route, the picker, the quick-cost writes, the attach and
+// the single-profile read of the conflict dialog, and records every write.
+function serveQuick(options: QuickServeOptions): QuickTraffic {
+  const traffic: QuickTraffic = { puts: [], clears: [], attaches: [], variantReads: () => 0 };
+  let variantReads = 0;
+  traffic.variantReads = () => variantReads;
+  const puts = options.puts ?? [SAVED];
+  server.use(
+    http.get(VARIANT_URL, async () => {
+      const reply = replyAt(options.variant, variantReads);
+      variantReads += 1;
+      if (reply.gate !== undefined) await reply.gate;
+      return HttpResponse.json(reply.body);
+    }),
+    http.get(ALL_PROFILES_URL, () =>
+      HttpResponse.json({
+        data: options.profiles ?? [],
+        meta: { nextCursor: null, hasMore: false },
+      }),
+    ),
+    http.get(PROFILE_URL, () => HttpResponse.json(COGS_PROFILE)),
+    http.put(QUICK_COSTS_URL, async ({ request }) => {
+      traffic.puts.push(await request.json());
+      const reply = replyAt(puts, traffic.puts.length - 1);
+      if (reply.gate !== undefined) await reply.gate;
+      return HttpResponse.json(reply.body, { status: reply.status });
+    }),
+    http.post(QUICK_CLEAR_URL, async ({ request }) => {
+      traffic.clears.push(await request.json());
+      return HttpResponse.json({ clearedVariantCount: 1 });
+    }),
+    http.post(ATTACH_URL, async ({ request }) => {
+      traffic.attaches.push(await request.json());
+      if (options.attachGate !== undefined) await options.attachGate;
+      return HttpResponse.json({ attached: 1 });
+    }),
+  );
+  return traffic;
+}
+
+function renderPopover(
+  props: Partial<Omit<CostCellPopoverProps, 'children'>> = {},
+  queryClient?: QueryClient,
+): ReturnType<typeof render> {
+  return render(
+    <CostCellPopover orgId={ORG_ID} variantId={VARIANT_ID} storeId={STORE_ID} {...props}>
+      <button type="button">Open</button>
+    </CostCellPopover>,
+    queryClient === undefined ? {} : { queryClient },
+  );
+}
+
+async function openPopover(user: ReturnType<typeof render>['user']): Promise<HTMLElement> {
+  await user.click(screen.getByRole('button', { name: 'Open' }));
+  return screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+}
+
+const purchaseInput = (): HTMLElement =>
+  screen.getByRole('textbox', { name: tCostCell('purchaseInput') });
+const vatSelect = (): HTMLElement => screen.getByRole('combobox', { name: tPopover('vatLabel') });
+const totalRow = (): HTMLElement => screen.getByRole('group', { name: tPopover('total') });
+
+async function expectTotal(amount: string): Promise<void> {
+  await waitFor(() =>
+    expect(within(totalRow()).getByText(formatCurrency(amount))).toBeInTheDocument(),
+  );
+}
+
+function expectTotalSkeleton(oldAmount: string): void {
+  expect(within(totalRow()).getByRole('status')).toBeInTheDocument();
+  expect(within(totalRow()).queryByText(formatCurrency(oldAmount))).toBeNull();
+}
+
+async function pickVatRate(user: ReturnType<typeof render>['user'], label: string): Promise<void> {
+  await user.click(vatSelect());
+  await user.click(await screen.findByRole('option', { name: label }));
+}
+
+const QUICK_150 = { amountGross: '150.00', vatRate: 20 };
+
+describe('CostCellPopover quick purchase form', () => {
+  it('a quick-only variant shows its amount, its VAT rate and the clear button', async () => {
+    serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+
+    const input = await openPopover(user);
+
+    expect(input).toHaveValue('150');
+    expect(vatSelect()).toHaveTextContent(tVatRates('20'));
+    expect(screen.getByRole('button', { name: tPopover('clearQuick') })).toBeInTheDocument();
+    // It reads as costed: the backend total, not a dash for "no cost".
+    await expectTotal('150.00');
+    expect(within(totalRow()).queryByText(EM_DASH)).toBeNull();
+  });
+
+  it('lists a purchase cost profile and an extra expense profile under their own headings', async () => {
+    serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [COGS_PROFILE, PACKAGING_PROFILE],
+            currentCostTry: '35.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+
+    await openPopover(user);
+
+    const purchase = screen.getByRole('region', { name: tPopover('sections.purchase') });
+    const extras = screen.getByRole('region', { name: tPopover('sections.extras') });
+    expect(await within(purchase).findByText('COGS Profil')).toBeInTheDocument();
+    expect(within(purchase).queryByText('Paketleme')).toBeNull();
+    expect(within(extras).getByText('Paketleme')).toBeInTheDocument();
+    expect(within(extras).queryByText('COGS Profil')).toBeNull();
+    // The purchase cost comes from the profile: the field starts empty with a hint.
+    expect(purchaseInput()).toHaveValue('');
+    expect(within(purchase).getByText(tPopover('purchaseFromProfileHint'))).toBeInTheDocument();
+  });
+
+  it('a variant without extra expenses says so in its section', async () => {
+    serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+
+    await openPopover(user);
+
+    const extras = screen.getByRole('region', { name: tPopover('sections.extras') });
+    expect(within(extras).getByText(tPopover('extrasEmpty'))).toBeInTheDocument();
+  });
+
+  it('shows the backend total, and a skeleton while the variant refetches', async () => {
+    const refetch = hold();
+    const response = makeVariantCostProfilesResponse({
+      data: [PACKAGING_PROFILE],
+      currentCostTry: '10.00',
+    });
+    serveQuick({ variant: [{ body: response }, { body: response, gate: refetch.promise }] });
+    const queryClient = createTestQueryClient();
+    const { user } = renderPopover({}, queryClient);
+
+    await openPopover(user);
+    await expectTotal('10.00');
+
+    try {
+      void queryClient.invalidateQueries({ queryKey: costsKeys.variantAttachments(VARIANT_ID) });
+      await waitFor(() => expect(within(totalRow()).getByRole('status')).toBeInTheDocument());
+      expectTotalSkeleton('10.00');
+    } finally {
+      refetch.release();
+    }
+    await expectTotal('10.00');
+  });
+
+  it('a variant without any cost shows a dash as its total', async () => {
+    serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+    const { user } = renderPopover();
+
+    await openPopover(user);
+
+    await waitFor(() => expect(within(totalRow()).getByText(EM_DASH)).toBeInTheDocument());
+  });
+
+  it('a failed read of the variant costs says so instead of reading as "no cost"', async () => {
+    serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+    server.use(
+      http.get(VARIANT_URL, () =>
+        HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 }),
+      ),
+    );
+    const { user } = renderPopover();
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+
+    expect(await screen.findByText(tPopover('loadError'))).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: tPopover('sections.purchase') })).toBeNull();
+    expect(screen.queryByRole('region', { name: tPopover('sections.extras') })).toBeNull();
+    expect(screen.queryByText(tPopover('extrasEmpty'))).toBeNull();
+    expect(screen.queryByRole('group', { name: tPopover('total') })).toBeNull();
+    expect(screen.queryByText(EM_DASH)).toBeNull();
+  });
+
+  it('after 150 + Enter the total is a skeleton, never the old total, until the refetch lands', async () => {
+    const put = hold();
+    const refetch = hold();
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [PACKAGING_PROFILE],
+            currentCostTry: '10.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [PACKAGING_PROFILE],
+            quickAmount: QUICK_150,
+            currentCostTry: '160.00',
+            defaultQuickVatRate: 20,
+          }),
+          gate: refetch.promise,
+        },
+      ],
+      puts: [{ ...SAVED, gate: put.promise }],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+    await expectTotal('10.00');
+
+    try {
+      await user.type(input, '150{Enter}');
+      await waitFor(() => expect(traffic.puts).toHaveLength(1));
+      expectTotalSkeleton('10.00');
+
+      put.release();
+      // The PUT has settled and the variant is being read again.
+      await waitFor(() => expect(traffic.variantReads()).toBe(2));
+      expectTotalSkeleton('10.00');
+    } finally {
+      put.release();
+      refetch.release();
+    }
+    await expectTotal('160.00');
+  });
+
+  it('picking a profile: before the attach answers, the total is a skeleton', async () => {
+    const attach = hold();
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({ data: [COGS_PROFILE], currentCostTry: '25.00' }),
+        },
+      ],
+      profiles: [COGS_PROFILE, PACKAGING_PROFILE],
+      attachGate: attach.promise,
+    });
+    const { user } = renderPopover();
+    await openPopover(user);
+    await expectTotal('25.00');
+
+    try {
+      await user.click(await screen.findByRole('option', { name: /Paketleme/ }));
+      await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+      expectTotalSkeleton('25.00');
+    } finally {
+      attach.release();
+    }
+    await expectTotal('25.00');
+  });
+
+  it('150 + Enter sends the amount with the selected VAT rate', async () => {
+    const traffic = serveQuick({
+      variant: [{ body: makeVariantCostProfilesResponse({ defaultQuickVatRate: 20 }) }],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+
+    await user.type(input, '150{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '150.00',
+      vatRate: 20,
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('without a quick amount the VAT select starts on the default rate', async () => {
+    serveQuick({
+      variant: [{ body: makeVariantCostProfilesResponse({ defaultQuickVatRate: 10 }) }],
+    });
+    const { user } = renderPopover();
+
+    await openPopover(user);
+
+    expect(vatSelect()).toHaveTextContent(tVatRates('10'));
+  });
+
+  it('with no known rate the VAT select is empty and Save asks for one', async () => {
+    const traffic = serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+    expect(vatSelect()).toHaveTextContent(tPopover('vatLabel'));
+
+    await user.type(input, '150');
+    await user.click(within(formOf(input)).getByRole('button', { name: tPopover('saveAmount') }));
+
+    expect(screen.getByText(tPopover('vatRequired'))).toBeInTheDocument();
+    expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
+    expect(traffic.puts).toHaveLength(0);
+  });
+
+  it('a stored rate outside the standard list is shown and can be saved', async () => {
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: { amountGross: '150.00', vatRate: 9 },
+            currentCostTry: '150.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+    const nineLabel = tPopover('vatOption', { rate: 9 });
+    expect(vatSelect()).toHaveTextContent(nineLabel);
+
+    await pickVatRate(user, nineLabel);
+    await user.clear(input);
+    await user.type(input, '175{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '175.00',
+      vatRate: 9,
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('changing only the VAT rate resends the amount; touching nothing sends nothing', async () => {
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+    const save = within(formOf(input)).getByRole('button', { name: tPopover('saveAmount') });
+
+    await user.click(input);
+    await user.keyboard('{Enter}');
+    await user.click(save);
+    expect(traffic.puts).toHaveLength(0);
+
+    await pickVatRate(user, tVatRates('10'));
+    await user.click(save);
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '150.00',
+      vatRate: 10,
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('a field error from the server shows inline and the popover stays open', async () => {
+    const traffic = serveQuick({
+      variant: [{ body: makeVariantCostProfilesResponse({ defaultQuickVatRate: 20 }) }],
+      puts: [
+        {
+          status: 422,
+          body: validationApiError([{ field: 'amountGross', code: 'AMOUNT_INVALID_FORMAT' }])
+            .problem,
+        },
+      ],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+
+    await user.type(input, '150{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(
+      await screen.findByText(trMessages.costs.quickCost.errors.AMOUNT_INVALID_FORMAT),
+    ).toBeInTheDocument();
+    expect(purchaseInput()).toHaveValue('150');
+    expect(screen.queryByRole('dialog', { name: tConflict('single.title') })).toBeNull();
+  });
+
+  it('refuses a dot decimal and a minus sign; blur sends nothing and keeps the text', async () => {
+    const traffic = serveQuick({
+      variant: [{ body: makeVariantCostProfilesResponse({ defaultQuickVatRate: 20 }) }],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+
+    await user.type(input, '12.50{Enter}');
+    expect(screen.getByText(tPopover('amountInvalid'))).toBeInTheDocument();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+
+    await user.clear(input);
+    await user.type(input, '-150{Enter}');
+    expect(screen.getByText(tPopover('amountInvalid'))).toBeInTheDocument();
+
+    await user.clear(input);
+    await user.type(input, '175');
+    await user.tab();
+    expect(input).toHaveValue('175');
+    expect(traffic.puts).toHaveLength(0);
+  });
+
+  it('a 409 closes the popover and opens the conflict dialog with Cancel focused', async () => {
+    serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [COGS_PROFILE],
+            currentCostTry: '25.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+      ],
+      puts: [CONFLICT],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+
+    await user.type(input, '80,5{Enter}');
+
+    const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+    expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull();
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: tCommon('cancel') })).toHaveFocus(),
+    );
+  });
+
+  it('409, only this product, 422 VAT: the popover reopens and saves with detach, then asks again', async () => {
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [COGS_PROFILE],
+            currentCostTry: '25.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+      ],
+      puts: [CONFLICT, VAT_REQUIRED, SAVED],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+
+    await user.type(input, '80,5{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('onlyThis') }));
+
+    // The popover reopens with the typed amount and the VAT select marked.
+    const reopened = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    expect(screen.queryByRole('dialog', { name: tConflict('single.title') })).toBeNull();
+    expect(reopened).toHaveValue('80,5');
+    expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText(tPopover('vatRequired'))).toBeInTheDocument();
+
+    await pickVatRate(user, tVatRates('10'));
+    await user.click(
+      within(formOf(reopened)).getByRole('button', { name: tPopover('saveAmount') }),
+    );
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(3));
+    expect(traffic.puts[2]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '80.50',
+      vatRate: 10,
+      detachPurchaseProfiles: true,
+    });
+    expect(screen.queryByRole('dialog', { name: tConflict('single.title') })).toBeNull();
+
+    // The carried answer covered that one save: the next save asks again.
+    await user.clear(reopened);
+    await user.type(reopened, '90{Enter}');
+    await waitFor(() => expect(traffic.puts).toHaveLength(4));
+    expect(traffic.puts[3]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '90.00',
+      vatRate: 10,
+      detachPurchaseProfiles: false,
+    });
+
+    // A later opening asks again too.
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull(),
+    );
+    const later = await openPopover(user);
+    await user.type(later, '95{Enter}');
+    await waitFor(() => expect(traffic.puts).toHaveLength(5));
+    expect(traffic.puts[4]).toMatchObject({
+      amountGross: '95.00',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('closing the reopened popover without saving drops the carried detach answer', async () => {
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [COGS_PROFILE],
+            currentCostTry: '25.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+      ],
+      puts: [CONFLICT, VAT_REQUIRED, SAVED],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+    await user.type(input, '80,5{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('onlyThis') }));
+    await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull(),
+    );
+
+    const fresh = await openPopover(user);
+    // A fresh opening starts from the variant, not from the dropped draft.
+    expect(fresh).toHaveValue('');
+    await user.type(fresh, '90{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(3));
+    expect(traffic.puts[2]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '90.00',
+      vatRate: 20,
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('a purchase draft seeds the field and marks the VAT select', async () => {
+    serveQuick({
+      variant: [{ body: makeVariantCostProfilesResponse({ defaultQuickVatRate: 20 }) }],
+    });
+    const { user } = renderPopover({
+      purchaseDraft: { amountGross: '80.50', vatRequired: true, detachedProfileIds: null },
+    });
+
+    const input = await openPopover(user);
+
+    expect(input).toHaveValue('80,5');
+    expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
+    expect(vatSelect()).toHaveTextContent(tPopover('vatLabel'));
+    expect(screen.getByText(tPopover('vatRequired'))).toBeInTheDocument();
+  });
+
+  it('Clear closes the popover and always asks first; confirming sends one clear', async () => {
+    // The default preview answers zero orders: the confirmation still opens.
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+    await openPopover(user);
+
+    await user.click(screen.getByRole('button', { name: tPopover('clearQuick') }));
+
+    expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull();
+    const confirm = await screen.findByRole('alertdialog', { name: tClearConfirm('title') });
+    expect(traffic.clears).toHaveLength(0);
+    const confirmButton = within(confirm).getByRole('button', { name: tClearConfirm('confirm') });
+    await waitFor(() => expect(confirmButton).toBeEnabled());
+    await user.click(confirmButton);
+
+    await waitFor(() => expect(traffic.clears).toHaveLength(1));
+    expect(traffic.clears[0]).toEqual({ target: VARIANT_TARGET });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('Clear with a delayed preview: the confirm waits disabled; Cancel sends nothing', async () => {
+    const preview = hold();
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+          }),
+        },
+      ],
+    });
+    server.use(
+      http.post(IMPACT_URL, async () => {
+        await preview.promise;
+        return HttpResponse.json(ZERO_IMPACT);
+      }),
+    );
+    const { user } = renderPopover();
+    await openPopover(user);
+
+    try {
+      await user.click(screen.getByRole('button', { name: tPopover('clearQuick') }));
+      const confirm = await screen.findByRole('alertdialog', { name: tClearConfirm('title') });
+      expect(
+        within(confirm).getByRole('button', { name: tClearConfirm('confirm') }),
+      ).toBeDisabled();
+
+      await user.click(within(confirm).getByRole('button', { name: tCommon('cancel') }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    } finally {
+      preview.release();
+    }
+
+    // Give the released preview time to land; nothing is cleared and nothing reopens.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(traffic.clears).toHaveLength(0);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('picking a purchase cost profile over a quick amount empties the field and drops Clear', async () => {
+    const attach = hold();
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [COGS_PROFILE],
+            currentCostTry: '25.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+      ],
+      profiles: [COGS_PROFILE],
+      attachGate: attach.promise,
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+    expect(input).toHaveValue('150');
+
+    try {
+      await user.click(await screen.findByRole('option', { name: /COGS Profil/ }));
+      await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+
+      // Before the attach answers: the profile replaces the quick amount.
+      await waitFor(() => expect(purchaseInput()).toHaveValue(''));
+      const purchase = screen.getByRole('region', { name: tPopover('sections.purchase') });
+      expect(within(purchase).getByText(tPopover('purchaseFromProfileHint'))).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: tPopover('clearQuick') })).toBeNull();
+    } finally {
+      attach.release();
+    }
+    await expectTotal('25.00');
+    expect(purchaseInput()).toHaveValue('');
+  });
+
+  it('a failed purchase cost profile attach brings the quick amount back into the field', async () => {
+    const attach = hold();
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+      ],
+      profiles: [COGS_PROFILE],
+    });
+    server.use(
+      http.post(ATTACH_URL, async ({ request }) => {
+        traffic.attaches.push(await request.json());
+        await attach.promise;
+        return HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 });
+      }),
+    );
+    const { user } = renderPopover();
+    expect(await openPopover(user)).toHaveValue('150');
+
+    try {
+      await user.click(await screen.findByRole('option', { name: /COGS Profil/ }));
+      await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+      await waitFor(() => expect(purchaseInput()).toHaveValue(''));
+    } finally {
+      attach.release();
+    }
+
+    // The hook put the quick amount back in the cache: the form shows it again.
+    await waitFor(() => expect(purchaseInput()).toHaveValue('150'));
+    expect(screen.getByRole('button', { name: tPopover('clearQuick') })).toBeInTheDocument();
+  });
+
+  it('an attach that fails after a close and reopen also brings the quick amount back', async () => {
+    const attach = hold();
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+      ],
+      profiles: [COGS_PROFILE],
+    });
+    server.use(
+      http.post(ATTACH_URL, async ({ request }) => {
+        traffic.attaches.push(await request.json());
+        await attach.promise;
+        return HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 });
+      }),
+    );
+    const queryClient = createTestQueryClient();
+    // Keeps the variant's cached costs (with the optimistic attach) across the close, as the
+    // app's cache does, so the reopened form is seeded from the patched entry.
+    queryClient.setQueryDefaults(costsKeys.variantAttachments(VARIANT_ID), {
+      gcTime: Infinity,
+      staleTime: Infinity,
+    });
+    const { user } = renderPopover({}, queryClient);
+    await openPopover(user);
+
+    try {
+      await user.click(await screen.findByRole('option', { name: /COGS Profil/ }));
+      await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+      await user.keyboard('{Escape}');
+      await waitFor(() =>
+        expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull(),
+      );
+      expect(await openPopover(user)).toHaveValue('');
+    } finally {
+      attach.release();
+    }
+
+    await waitFor(() => expect(purchaseInput()).toHaveValue('150'));
+  });
+
+  it('a reopening over a stale cache waits for the fresh read before seeding the form', async () => {
+    const fresh = hold();
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+        {
+          // Another session changed the amount while the popover was closed.
+          body: makeVariantCostProfilesResponse({
+            quickAmount: { amountGross: '120.00', vatRate: 10 },
+            currentCostTry: '120.00',
+            defaultQuickVatRate: 10,
+          }),
+          gate: fresh.promise,
+        },
+      ],
+    });
+    const queryClient = createTestQueryClient();
+    // Keeps the first read cached across the close (stale, so the reopening refetches).
+    queryClient.setQueryDefaults(costsKeys.variantAttachments(VARIANT_ID), { gcTime: Infinity });
+    const { user } = renderPopover({}, queryClient);
+    expect(await openPopover(user)).toHaveValue('150');
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull(),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    try {
+      // The stale 150 is never offered for editing while the fresh read runs.
+      await waitFor(() => expect(traffic.variantReads()).toBe(2));
+      expect(await screen.findByRole('group', { name: tPopover('total') })).toBeInTheDocument();
+      expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull();
+    } finally {
+      fresh.release();
+    }
+
+    expect(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
+      '120',
+    );
+  });
+
+  it('the picker groups purchase cost and extra expense profiles; both attach', async () => {
+    const SECOND_COGS = makeCostProfile({
+      id: 'profile-uuid-003',
+      name: 'Tedarik',
+      type: CostProfileType.COGS,
+      amountGross: '40.00',
+    });
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+          }),
+        },
+      ],
+      profiles: [SECOND_COGS, PACKAGING_PROFILE],
+    });
+    const { user } = renderPopover();
+    await openPopover(user);
+
+    const purchaseGroup = await screen.findByRole('group', {
+      name: tPopover('pickerPurchaseGroup'),
+    });
+    const extrasGroup = screen.getByRole('group', { name: tPopover('pickerExtrasGroup') });
+    expect(within(purchaseGroup).getByRole('option', { name: /Tedarik/ })).toBeInTheDocument();
+    expect(within(extrasGroup).getByRole('option', { name: /Paketleme/ })).toBeInTheDocument();
+
+    await user.click(within(purchaseGroup).getByRole('option', { name: /Tedarik/ }));
+    await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+    await user.click(await screen.findByRole('option', { name: /Paketleme/ }));
+    await waitFor(() => expect(traffic.attaches).toHaveLength(2));
+
+    expect(traffic.attaches).toEqual([
+      { profileIds: ['profile-uuid-003'], variantIds: [VARIANT_ID] },
+      { profileIds: ['profile-uuid-002'], variantIds: [VARIANT_ID] },
+    ]);
+  });
+
+  it.each([
+    ['newPurchaseProfile', CostProfileType.COGS],
+    ['newExtraProfile', CostProfileType.OTHER],
+  ] as const)(
+    'the %s footer creates a profile of its type without a type select',
+    async (footerKey, type) => {
+      const created: unknown[] = [];
+      serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+      server.use(
+        http.post(ALL_PROFILES_URL, async ({ request }) => {
+          created.push(await request.json());
+          return HttpResponse.json(makeCostProfile({ id: 'profile-uuid-009', type }), {
+            status: 201,
+          });
+        }),
+      );
+      const { user } = renderPopover();
+      await openPopover(user);
+
+      await user.click(screen.getByRole('button', { name: tPopover(footerKey) }));
+
+      const dialog = await screen.findByRole('dialog', {
+        name: trMessages.costs.createDialog.title,
+      });
+      expect(within(dialog).queryByText(tCostForm('fields.type'))).toBeNull();
+      await user.type(within(dialog).getByLabelText(tCostForm('fields.name')), 'Kutu');
+      await user.type(within(dialog).getByLabelText(tCostForm('fields.amountGross')), '30,00');
+      await user.click(within(dialog).getByRole('button', { name: tCostForm('submit') }));
+
+      await waitFor(() => expect(created).toHaveLength(1));
+      expect(created[0]).toMatchObject({ type, name: 'Kutu', amountGross: '30.00' });
+    },
+  );
+
+  it('uncontrolled use (no open prop) opens from its trigger', async () => {
+    serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+    const { user } = renderPopover();
+
+    expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull();
+    expect(await openPopover(user)).toBeInTheDocument();
   });
 });

@@ -16,7 +16,10 @@ describe('readAmountDraft', () => {
     ['0', '0.00'],
     ['1.250,5', '1250.50'],
     ['1.250', '1250.00'],
+    ['12.500', '12500.00'],
+    ['1.250.000,50', '1250000.50'],
     ['150', '150.00'],
+    ['12,5', '12.50'],
     ['9999999999,99', '9999999999.99'],
     ['  150  ', '150.00'],
   ])('accepts %j as %j', (raw, amountGross) => {
@@ -24,9 +27,15 @@ describe('readAmountDraft', () => {
   });
 
   it.each([
-    // A dot is a thousands separator: it must be followed by exactly three digits.
+    // A dot is accepted only in a well-formed thousands grouping of the integer part:
+    // one to three leading digits (not starting with 0), then groups of exactly three digits.
     '12.50',
     '1.2',
+    '.500',
+    '0.500',
+    '1250.000',
+    '1.2345',
+    '1.25.000',
     // More than two digits after the comma is refused, never rounded.
     '12,505',
     // Counted in the text: '12,500' parses to 12.5 but still holds three fraction digits.
@@ -34,9 +43,10 @@ describe('readAmountDraft', () => {
     // Empty.
     '',
     '  ',
-    // Any minus sign.
+    // Any sign.
     '-150',
     '150-',
+    '+150',
     // Not a number.
     'abc',
     '1,2,3',

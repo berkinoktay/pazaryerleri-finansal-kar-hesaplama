@@ -1,5 +1,6 @@
 'use client';
 
+import { CAPABILITIES } from '@pazarsync/utils';
 import {
   type ColumnDef,
   type Row,
@@ -18,6 +19,7 @@ import { DataTablePagination } from '@/components/patterns/data-table-pagination
 import { DataTableToolbar } from '@/components/patterns/data-table-toolbar';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
+import { useCan } from '@/providers/current-scope';
 
 import type { ProductFacetsResponse } from '../api/list-product-facets.api';
 import type { ProductWithVariants, VariantSummary } from '../api/list-products.api';
@@ -34,8 +36,10 @@ import {
 } from '../lib/products-filter-parsers';
 
 import { ColorAttribute } from './color-attribute';
-import { CostCell } from './cost-cell';
-import { CostCellPopover } from '@/features/costs/components/cost-cell-popover';
+import {
+  CostEntryCell,
+  type CostEntryCellProps,
+} from '@/features/costs/components/cost-entry-cell';
 import { DeliveryBadge } from './delivery-badge';
 import { DesiCell } from './desi-cell';
 import { DesiCellPopover } from './desi-cell-popover';
@@ -75,6 +79,25 @@ function isLastVariant(row: Row<ProductRow>): boolean {
   if (parent === undefined) return false;
   const subs = parent.subRows;
   return subs.length > 0 && subs[subs.length - 1]?.id === row.id;
+}
+
+/**
+ * The row facts the cost entry cell reads, as plain props. Missing is read from
+ * the backend status field, never from the profile count.
+ */
+function variantCostFacts(
+  v: VariantSummary,
+): Pick<
+  CostEntryCellProps,
+  'variantId' | 'isMissing' | 'currentCostTry' | 'profileCount' | 'quickAmount'
+> {
+  return {
+    variantId: v.id,
+    isMissing: v.costStatus === 'NO_PROFILES',
+    currentCostTry: v.currentCostTry,
+    profileCount: v.profileCount,
+    quickAmount: v.quickAmount,
+  };
 }
 
 interface ProductsTableProps {
@@ -155,6 +178,8 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
   const t = useTranslations('products');
   const tCols = useTranslations('products.columns');
   const formatter = useFormatter();
+  // UX gating only: the backend refuses a write without DATA_WRITE.
+  const canWrite = useCan(CAPABILITIES.DATA_WRITE);
 
   const rows = React.useMemo(() => projectRows(props.data), [props.data]);
 
@@ -496,11 +521,15 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
               const v = p.variants[0];
               if (v === undefined) return <span className="text-muted-foreground">—</span>;
               return (
-                <CostCellPopover orgId={props.orgId} storeId={props.storeId} variantId={v.id}>
-                  <span className={INTERACTIVE_NUMERIC_CELL_CLASS}>
-                    <CostCell variant={v} />
-                  </span>
-                </CostCellPopover>
+                <span className={INTERACTIVE_NUMERIC_CELL_CLASS}>
+                  <CostEntryCell
+                    orgId={props.orgId}
+                    storeId={props.storeId}
+                    {...variantCostFacts(v)}
+                    productLabel={p.title}
+                    canWrite={canWrite}
+                  />
+                </span>
               );
             }
             // Multi-variant parent: aggregate cell (PR 10).
@@ -510,22 +539,33 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
               </span>
             );
           }
-          // Variant sub-row: interactive cost cell.
+          // Variant sub-row: interactive cost cell. The sub-row carries its
+          // parent product, whose title (with the variant's size, so each size
+          // reads apart) names the variant in the cell's labels.
           const v = row.original.variant;
+          const variantLabel =
+            v.size !== null && v.size.length > 0
+              ? t('costCell.variantLabel', { product: row.original.parent.title, size: v.size })
+              : row.original.parent.title;
           return (
-            <CostCellPopover orgId={props.orgId} storeId={props.storeId} variantId={v.id}>
-              <span className={INTERACTIVE_NUMERIC_CELL_CLASS}>
-                <CostCell variant={v} />
-              </span>
-            </CostCellPopover>
+            <span className={INTERACTIVE_NUMERIC_CELL_CLASS}>
+              <CostEntryCell
+                orgId={props.orgId}
+                storeId={props.storeId}
+                {...variantCostFacts(v)}
+                productLabel={variantLabel}
+                canWrite={canWrite}
+              />
+            </span>
           );
         },
       },
     ],
     // storeId changes only on a store switch, which router.refresh() applies
     // without remounting this table; the cost and desi cells must not keep
-    // writing to the previous store.
-    [formatter, t, tCols, props.orgId, props.storeId],
+    // writing to the previous store. canWrite is a capability flag: it does
+    // not change during a session.
+    [formatter, t, tCols, props.orgId, props.storeId, canWrite],
   );
 
   // Map the URL sort string back into TanStack's SortingState shape, and

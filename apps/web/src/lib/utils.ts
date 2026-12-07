@@ -76,6 +76,7 @@ const twMerge = extendTailwindMerge({
         'switcher-orgpane',
         'pagesize-select',
         'popover-available',
+        'popover-available-height',
         'headline',
       ],
     },

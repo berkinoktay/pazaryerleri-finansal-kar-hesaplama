@@ -67,13 +67,18 @@ interface CostProfileFormProps {
   isSubmitting?: boolean;
   /** Rendered above the button row, e.g. the today's-orders note of an edit. */
   footerNote?: React.ReactNode;
+  /**
+   * Fixes the profile type and hides the type select: the seller writes name,
+   * amount and VAT only (a profile created from a cost popover section).
+   */
+  lockedType?: CostProfileType;
 }
 
 /**
  * Shared form for creating and editing cost profiles.
  *
  * Used by `CostProfileCreateDialog` (Costs page CTA) and the detail tab.
- * Fields: name, type, amount, vatRate, note.
+ * Fields: name, type (hidden when `lockedType` is set), amount, vatRate, note.
  */
 export function CostProfileForm({
   initialValues,
@@ -81,6 +86,7 @@ export function CostProfileForm({
   onCancel,
   isSubmitting = false,
   footerNote,
+  lockedType,
 }: CostProfileFormProps): React.ReactElement {
   const t = useTranslations('costs.form');
   const tTypes = useTranslations('costs.types');
@@ -105,7 +111,7 @@ export function CostProfileForm({
     resolver: zodResolver(costProfileFormSchema),
     defaultValues: {
       name: initialValues?.name ?? '',
-      type: initialValues?.type ?? CostProfileType.COGS,
+      type: lockedType ?? initialValues?.type ?? CostProfileType.COGS,
       amountGross: initialAmountGross,
       vatRate: initialValues?.vatRate ?? 18,
       note: initialValues?.note ?? null,
@@ -140,34 +146,36 @@ export function CostProfileForm({
           )}
         />
 
-        {/* Type */}
-        <FormField
-          control={form.control}
-          name="type"
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('fields.type')}</FormLabel>
-              <Select value={field.value} onValueChange={field.onChange}>
-                <FormControl>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  {Object.values(CostProfileType).map((type) => (
-                    <SelectItem key={type} value={type}>
-                      <span className="gap-sm flex items-center">
-                        <CostProfileTypeBadge type={type} iconOnly />
-                        {tTypes(type)}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FormMessage render={renderValidation} />
-            </FormItem>
-          )}
-        />
+        {/* Type (fixed by the caller when locked) */}
+        {lockedType === undefined ? (
+          <FormField
+            control={form.control}
+            name="type"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('fields.type')}</FormLabel>
+                <Select value={field.value} onValueChange={field.onChange}>
+                  <FormControl>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {Object.values(CostProfileType).map((type) => (
+                      <SelectItem key={type} value={type}>
+                        <span className="gap-sm flex items-center">
+                          <CostProfileTypeBadge type={type} iconOnly />
+                          {tTypes(type)}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormMessage render={renderValidation} />
+              </FormItem>
+            )}
+          />
+        ) : null}
 
         {/* Amount */}
         <FormField

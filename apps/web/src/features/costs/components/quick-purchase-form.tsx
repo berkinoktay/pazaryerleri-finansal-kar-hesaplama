@@ -1,0 +1,271 @@
+'use client';
+
+import Decimal from 'decimal.js';
+import { Delete02Icon } from 'hugeicons-react';
+import { useTranslations } from 'next-intl';
+import * as React from 'react';
+
+import { MoneyInput } from '@/components/patterns/money-input';
+import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import type { QuickCostEntry } from '@/features/costs/hooks/use-quick-cost-entry';
+import { quickVatRateOptions, readAmountDraft } from '@/features/costs/lib/quick-amount-draft';
+import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
+import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
+import { VAT_RATE_OPTIONS } from '@/features/costs/validation/cost-profile.schema';
+
+/**
+ * What an owner carries into the next opening of the purchase form: the amount
+ * the seller typed elsewhere (the row cell or the conflict dialog) and why the
+ * form must ask for a VAT rate.
+ */
+export interface QuickPurchaseDraft {
+  amountGross: string;
+  vatRequired: boolean;
+  /** Non-null when the seller already chose "only this product": the next save sends detach true. */
+  detachedProfileIds: string[] | null;
+}
+
+export interface QuickPurchaseFormProps {
+  entry: QuickCostEntry;
+  /** The variant's quick amount; seeds the field and decides whether Clear is offered. */
+  quickAmount: QuickAmount | null;
+  /** The rate a quick set without a rate would apply; seeds the VAT select when there is no quick amount. */
+  defaultQuickVatRate: number | null;
+  /** True while a purchase cost profile is attached: a typed amount goes through the conflict dialog. */
+  fromProfile: boolean;
+  /** Seed of this opening only; read once when the form mounts. */
+  draft: QuickPurchaseDraft | null;
+  /**
+   * The seller just attached a purchase cost profile from the picker, which
+   * removes the quick amount: the field starts empty, the select starts on the
+   * default rate, and neither the quick amount nor the draft is read.
+   */
+  startEmpty: boolean;
+  /** The save answered with a purchase-profile conflict: the owner closes the popover. */
+  onConflict: () => void;
+  /** Clear was clicked: the owner closes the popover and runs the gated clear. */
+  onClear: () => void;
+}
+
+type StandardVatRate = (typeof VAT_RATE_OPTIONS)[number];
+
+/** The `costs.vatRates` label key of each standard rate. */
+const VAT_RATE_LABEL_KEY = {
+  0: '0',
+  1: '1',
+  8: '8',
+  10: '10',
+  18: '18',
+  20: '20',
+} as const satisfies Record<StandardVatRate, string>;
+
+/** A rate that has its own label under `costs.vatRates`. */
+function standardVatRate(rate: number): StandardVatRate | undefined {
+  return VAT_RATE_OPTIONS.find((option) => option === rate);
+}
+
+/** The select value of a rate; an empty string shows the placeholder. */
+function vatSelectValue(rate: number | null): string {
+  return rate === null ? '' : String(rate);
+}
+
+/**
+ * The purchase cost section's form: the quick amount (VAT included) and its VAT
+ * rate, Save, and Clear when the variant has a quick amount.
+ *
+ * Every save sends the selected rate, so the rate shown is the rate saved. The
+ * amount is read from the field's own text (`readAmountDraft`): an English
+ * decimal point, a sign or an amount above the column ceiling is refused with
+ * an inline message, never reinterpreted. Enter submits; blur never commits.
+ * When neither the amount nor the rate was touched, Save sends nothing.
+ *
+ * The seed is read once per mount, so the owner mounts the form once per
+ * opening, and once more (with `startEmpty`) after the picker attaches a
+ * purchase cost profile. A carried "only this product" answer is sent with the first save
+ * only: whatever that save answers, a later save asks again.
+ */
+export function QuickPurchaseForm({
+  entry,
+  quickAmount,
+  defaultQuickVatRate,
+  fromProfile,
+  draft: draftProp,
+  startEmpty,
+  onConflict,
+  onClear,
+}: QuickPurchaseFormProps): React.ReactElement {
+  const t = useTranslations('products.costCell.popover');
+  const tCostCell = useTranslations('products.costCell');
+  const tVatRates = useTranslations('costs.vatRates');
+  const tErrors = useTranslations('costs.quickCost.errors');
+  const amountErrorId = React.useId();
+  const vatErrorId = React.useId();
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const draft = startEmpty ? null : draftProp;
+  const storedRate = quickAmount?.vatRate ?? defaultQuickVatRate;
+  const vatOptions = quickVatRateOptions(storedRate);
+  const [seedAmount] = React.useState<string | null>(() =>
+    startEmpty ? null : (draft?.amountGross ?? quickAmount?.amountGross ?? null),
+  );
+  const [vatValue, setVatValue] = React.useState<string>(() => {
+    if (startEmpty) return vatSelectValue(defaultQuickVatRate);
+    return draft?.vatRequired === true ? '' : vatSelectValue(storedRate);
+  });
+  const [amountTouched, setAmountTouched] = React.useState(false);
+  const [vatTouched, setVatTouched] = React.useState(false);
+  const [amountInvalid, setAmountInvalid] = React.useState(false);
+  const [vatInvalid, setVatInvalid] = React.useState(() => draft?.vatRequired === true);
+  const [serverError, setServerError] = React.useState<QuickCostFieldCode | null>(null);
+  const [carriedDetachIds, setCarriedDetachIds] = React.useState<string[] | null>(
+    () => draft?.detachedProfileIds ?? null,
+  );
+
+  function vatRateLabel(rate: number): string {
+    const standard = standardVatRate(rate);
+    return standard === undefined
+      ? t('vatOption', { rate })
+      : tVatRates(VAT_RATE_LABEL_KEY[standard]);
+  }
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (entry.isBusy) return;
+    if (!amountTouched && !vatTouched) return;
+    const amount = readAmountDraft(inputRef.current?.value ?? '');
+    const vatRate = vatOptions.find((rate) => String(rate) === vatValue);
+    setAmountInvalid(!amount.ok);
+    setVatInvalid(vatRate === undefined);
+    if (!amount.ok || vatRate === undefined) return;
+
+    setServerError(null);
+    const detachedProfileIds = carriedDetachIds;
+    const result = await entry.submit(
+      { amountGross: amount.amountGross, vatRate },
+      detachedProfileIds === null ? undefined : { detachedProfileIds },
+    );
+    // The carried answer covers one save, whatever it answered.
+    setCarriedDetachIds(null);
+    switch (result.status) {
+      case 'SAVED':
+        // Saved as shown: another Enter sends nothing until something changes.
+        setAmountTouched(false);
+        setVatTouched(false);
+        return;
+      case 'CONFLICT':
+        onConflict();
+        return;
+      case 'VAT_REQUIRED':
+        setVatInvalid(true);
+        return;
+      case 'INVALID':
+        setServerError(result.code);
+        return;
+      case 'FAILED':
+        // The global toast has fired; the field keeps what was typed.
+        return;
+      default: {
+        const _exhaustive: never = result;
+        throw new Error(`Unhandled quick cost result: ${JSON.stringify(_exhaustive)}`);
+      }
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(event) => void handleSubmit(event)}
+      noValidate
+      className="gap-xs flex min-w-0 flex-col"
+    >
+      <div className="gap-xs grid grid-cols-2">
+        <MoneyInput
+          ref={inputRef}
+          aria-label={tCostCell('purchaseInput')}
+          placeholder={tCostCell('purchaseInput')}
+          defaultValue={seedAmount === null ? null : new Decimal(seedAmount)}
+          onChange={() => {
+            setAmountTouched(true);
+            setAmountInvalid(false);
+            setServerError(null);
+          }}
+          readOnly={entry.isBusy}
+          autoComplete="off"
+          invalid={amountInvalid}
+          aria-describedby={amountInvalid ? amountErrorId : undefined}
+          className="min-w-0 pointer-coarse:h-11"
+        />
+        <Select
+          value={vatValue}
+          onValueChange={(next) => {
+            setVatValue(next);
+            setVatTouched(true);
+            setVatInvalid(false);
+            setServerError(null);
+          }}
+          disabled={entry.isBusy}
+        >
+          <SelectTrigger
+            aria-label={t('vatLabel')}
+            aria-required
+            invalid={vatInvalid}
+            aria-describedby={vatInvalid ? vatErrorId : undefined}
+            className="min-w-0"
+          >
+            <SelectValue placeholder={t('vatLabel')} />
+          </SelectTrigger>
+          <SelectContent>
+            {vatOptions.map((rate) => (
+              <SelectItem key={rate} value={String(rate)}>
+                {vatRateLabel(rate)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {amountInvalid ? (
+        <p id={amountErrorId} className="text-destructive text-xs">
+          {t('amountInvalid')}
+        </p>
+      ) : null}
+      {vatInvalid ? (
+        <p id={vatErrorId} className="text-destructive text-xs">
+          {t('vatRequired')}
+        </p>
+      ) : null}
+      {serverError !== null ? (
+        <p role="alert" className="text-destructive text-xs">
+          {tErrors(serverError)}
+        </p>
+      ) : null}
+      {fromProfile ? (
+        <p className="text-muted-foreground text-xs">{t('purchaseFromProfileHint')}</p>
+      ) : null}
+
+      <div className="gap-xs flex items-center justify-end">
+        {quickAmount !== null ? (
+          <Button
+            type="button"
+            variant="destructive-ghost"
+            size="icon-sm"
+            aria-label={t('clearQuick')}
+            disabled={entry.isBusy}
+            onClick={onClear}
+          >
+            <Delete02Icon />
+          </Button>
+        ) : null}
+        <Button type="submit" size="sm" loading={entry.isBusy}>
+          {t('saveAmount')}
+        </Button>
+      </div>
+    </form>
+  );
+}

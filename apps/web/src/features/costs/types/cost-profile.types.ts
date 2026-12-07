@@ -33,6 +33,11 @@ export type ListVariantCostProfilesResponse =
   components['schemas']['ListVariantCostProfilesResponse'];
 export type SetQuickCostResponse = components['schemas']['SetQuickCostResponse'];
 export type ClearQuickCostResponse = components['schemas']['ClearQuickCostResponse'];
+/**
+ * A variant's quick purchase amount. The generated schema already carries
+ * `| null`, so the alias strips it: `QuickAmount | null` then means what it says.
+ */
+export type QuickAmount = NonNullable<components['schemas']['QuickAmount']>;
 export type CursorMeta = components['schemas']['CursorMeta'];
 
 // ─── Profile role ──────────────────────────────────────────────────────
