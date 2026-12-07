@@ -401,6 +401,55 @@ describe('Quick cost routes', () => {
       expect(await linkedProfileIds(variantId)).toEqual([profile?.id]);
     });
 
+    describe('amount cap (Decimal(12,2) ceiling)', () => {
+      it('an amount above the ceiling is a 422 AMOUNT_TOO_LARGE on amountGross and writes nothing', async () => {
+        const fx = await seedOwner();
+        const variantId = await seedVariant(fx, 20);
+
+        const res = await putQuickCost(fx, {
+          target: variantsTarget(variantId),
+          amountGross: '10000000000.00',
+        });
+
+        expect(res.status).toBe(422);
+        const body = ProblemSchema.parse(await res.json());
+        expect(body.code).toBe('VALIDATION_ERROR');
+        expect(body.errors).toEqual([{ field: 'amountGross', code: 'AMOUNT_TOO_LARGE' }]);
+        expect(await ownProfilesOf(variantId)).toEqual([]);
+        expect(await linkedProfileIds(variantId)).toEqual([]);
+      });
+
+      it('the ceiling itself is accepted', async () => {
+        const fx = await seedOwner();
+        const variantId = await seedVariant(fx, 20);
+
+        const res = await putQuickCost(fx, {
+          target: variantsTarget(variantId),
+          amountGross: '9999999999.99',
+        });
+
+        expect(res.status).toBe(200);
+        const [profile] = await ownProfilesOf(variantId);
+        expect(profile?.amountGross.toString()).toBe('9999999999.99');
+      });
+
+      it('a malformed amount is a 422 AMOUNT_INVALID_FORMAT only, never a 500', async () => {
+        const fx = await seedOwner();
+        const variantId = await seedVariant(fx, 20);
+
+        const res = await putQuickCost(fx, {
+          target: variantsTarget(variantId),
+          amountGross: 'abc',
+        });
+
+        expect(res.status).toBe(422);
+        const body = ProblemSchema.parse(await res.json());
+        expect(body.code).toBe('VALIDATION_ERROR');
+        expect(body.errors).toEqual([{ field: 'amountGross', code: 'AMOUNT_INVALID_FORMAT' }]);
+        expect(await ownProfilesOf(variantId)).toEqual([]);
+      });
+    });
+
     it('501 variant ids is a 422', async () => {
       const fx = await seedOwner();
       const variantIds = Array.from({ length: 501 }, () => randomUUID());

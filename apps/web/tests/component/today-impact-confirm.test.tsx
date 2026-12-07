@@ -65,6 +65,7 @@ function impact(overrides: Partial<TodayOrderImpact> = {}): TodayOrderImpact {
     changedOrderCount: 0,
     uncalculableOrderCount: 0,
     linkedProductCount: 0,
+    linkedVariantCount: 0,
     otherProductCount: 0,
     sharedAcrossProducts: false,
     otherProducts: [],

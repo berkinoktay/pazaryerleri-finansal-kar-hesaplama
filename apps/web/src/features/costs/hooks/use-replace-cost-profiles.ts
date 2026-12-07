@@ -35,8 +35,9 @@ interface MutationContext {
  * Mutation hook for atomically replacing the full set of cost profiles on
  * selected product variants.
  *
- * Optimistic UX: each variant's `variantAttachments(vid)` cache is replaced
- * with `optimisticProfiles` in onMutate. On error the snapshots are restored.
+ * Optimistic UX: each variant's cached `variantAttachments(vid)` entry gets
+ * `optimisticProfiles` as its profile list in onMutate (a variant with no cached
+ * entry gets none). On error the snapshots are restored.
  * On settled, both the per-variant cache and the products list are invalidated.
  * On success only, the live performance root is refreshed: today's orders carry
  * the new cost set (refreshLivePerformance).
@@ -62,10 +63,18 @@ export function useReplaceCostProfiles() {
         await queryClient.cancelQueries({ queryKey: key });
         const prev = queryClient.getQueryData<ListVariantCostProfilesResponse>(key);
         snapshots.push([key, prev] as SnapshotEntry);
-        queryClient.setQueryData<ListVariantCostProfilesResponse>(key, (old) => ({
-          data: replacement,
-          quickAmount: clearsQuickAmount ? null : (old?.quickAmount ?? null),
-        }));
+        // Only an existing entry is patched: the web never invents an entry whose
+        // total (currentCostTry) it does not know. currentCostTry and
+        // defaultQuickVatRate are server facts, kept until the settle-time refetch.
+        queryClient.setQueryData<ListVariantCostProfilesResponse>(key, (old) =>
+          old === undefined
+            ? old
+            : {
+                ...old,
+                data: replacement,
+                quickAmount: clearsQuickAmount ? null : old.quickAmount,
+              },
+        );
       }
       return { snapshots };
     },

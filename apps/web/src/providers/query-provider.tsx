@@ -15,12 +15,15 @@ const DEFAULT_STALE_TIME_MS = 30_000;
  *   - VALIDATION_ERROR → forms render field-level errors inline
  *   - PAYLOAD_TOO_LARGE → the file upload dialog shows the size error inline
  *   - UPLOAD_QUOTA_EXCEEDED → the upload dialog shows the limit inline (lists or bytes)
+ *   - QUICK_COST_PURCHASE_PROFILE_CONFLICT: the quick cost entry opens its conflict
+ *     dialog (only this product, or update the profile)
  */
 const SILENT_CODES: ReadonlySet<string> = new Set([
   'UNAUTHENTICATED',
   'VALIDATION_ERROR',
   PAYLOAD_TOO_LARGE,
   'UPLOAD_QUOTA_EXCEEDED',
+  'QUICK_COST_PURCHASE_PROFILE_CONFLICT',
 ]);
 
 /**
@@ -50,7 +53,6 @@ type KnownErrorKey =
   | 'COST_PROFILE_VARIANT_ORG_MISMATCH'
   | 'COST_WRITE_BUSY'
   | 'COST_PROFILE_ROLE_IMMUTABLE'
-  | 'QUICK_COST_PURCHASE_PROFILE_CONFLICT'
   | 'SHIPPING_CARRIER_REQUIRED_FOR_TRENDYOL_CONTRACT'
   | 'SHIPPING_CARRIER_PLATFORM_MISMATCH'
   | 'SHIPPING_CARRIER_NOT_FOUND'
@@ -93,7 +95,6 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<KnownErrorKey>([
   'COST_PROFILE_VARIANT_ORG_MISMATCH',
   'COST_WRITE_BUSY',
   'COST_PROFILE_ROLE_IMMUTABLE',
-  'QUICK_COST_PURCHASE_PROFILE_CONFLICT',
   'SHIPPING_CARRIER_REQUIRED_FOR_TRENDYOL_CONTRACT',
   'SHIPPING_CARRIER_PLATFORM_MISMATCH',
   'SHIPPING_CARRIER_NOT_FOUND',

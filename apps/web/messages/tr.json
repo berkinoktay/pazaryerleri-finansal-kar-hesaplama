@@ -199,7 +199,7 @@
       "IMPORT_BUSY": "Sunucu şu an yoğun, işlem tamamlanamadı. Biraz sonra tekrar dene.",
       "COST_WRITE_BUSY": "Maliyetler şu an başka bir işlemle güncelleniyor. Birkaç saniye sonra tekrar dene.",
       "COST_PROFILE_ROLE_IMMUTABLE": "Hammadde türündeki bir profil başka bir türe, başka türdeki bir profil de Hammadde türüne çevrilemez. Bunun yerine yeni bir profil oluştur.",
-      "QUICK_COST_PURCHASE_PROFILE_CONFLICT": "Bu ürünün alış maliyeti bir profilden geliyor. Tutarı yalnız bu ürüne yazmak için önce ürünü profilden ayır.",
+      "QUICK_COST_PURCHASE_PROFILE_CONFLICT": "Bu ürünün alış maliyeti bir profilden geliyor. Yalnız bu ürünü mü yoksa profili mi değiştireceğini seç.",
       "INTERNAL_ERROR": "Beklenmeyen bir hata oluştu. Lütfen tekrar dene.",
       "SERVER_CONFIG_ERROR": "Sunucu yapılandırma hatası. Lütfen destek ekibimize ulaş.",
       "NETWORK_ERROR": "Bağlantı hatası. İnternetini kontrol et.",
@@ -3113,19 +3113,40 @@
     "costCell": {
       "addCost": "Maliyet ekle",
       "profileCount": "{count} profil",
+      "purchaseInput": "Alış maliyeti",
+      "editAria": "{product} ürününün alış maliyetini düzenle",
+      "addCostAria": "Maliyet ekle: {product}",
+      "detailsAria": "{product} ürününün maliyet ayrıntılarını aç",
+      "saveAria": "Tutarı kaydet",
+      "missingReadOnly": "Maliyet yok",
+      "variantLabel": "{product} ({size})",
       "popover": {
         "title": "Maliyet profilleri",
         "attachedCount": "{count} bağlı",
-        "emptyAttached": "Bu varyantta henüz maliyet yok",
         "searchPlaceholder": "Profil ara veya seç…",
         "noResults": "Eşleşen profil yok",
-        "newProfile": "Yeni profil oluştur",
         "removeLabel": "{name} profilini kaldır",
         "editAmountLabel": "{name} tutarını düzenle",
         "amountInputLabel": "Tutar (KDV dahil)",
         "saveAmount": "Kaydet",
         "cancelEdit": "Vazgeç",
-        "amountInvalid": "Geçerli bir tutar gir, örneğin 12,50."
+        "amountInvalid": "Geçerli bir tutar gir; kuruşu virgülle yaz, örneğin 12,50.",
+        "sections": {
+          "purchase": "Alış maliyeti",
+          "extras": "Ek giderler"
+        },
+        "vatLabel": "KDV oranı",
+        "vatOption": "%{rate}",
+        "vatRequired": "Bir KDV oranı seç.",
+        "clearQuick": "Alış maliyetini kaldır",
+        "purchaseFromProfileHint": "Alış maliyeti aşağıdaki profilden geliyor. Değiştirmek için bir tutar yaz.",
+        "extrasEmpty": "Bu üründe ek gider yok.",
+        "loadError": "Maliyetler yüklenemedi.",
+        "total": "Toplam birim maliyet",
+        "pickerPurchaseGroup": "Ürün maliyeti profilleri",
+        "pickerExtrasGroup": "Ek gider profilleri",
+        "newPurchaseProfile": "Yeni ürün maliyeti profili",
+        "newExtraProfile": "Yeni ek gider"
       }
     },
     "desiCell": {
@@ -3388,6 +3409,43 @@
     "detachConfirm": {
       "title": "Maliyet üründen kaldırılsın mı?",
       "confirm": "Maliyeti kaldır"
+    },
+    "quickConflict": {
+      "single": {
+        "title": "Bu ürünün alış maliyeti bir profilden geliyor",
+        "description": "Maliyeti yalnız bu ürün için mi değiştireyim, yoksa \"{name}\" profilini mi güncelleyeyim?",
+        "descriptionNoUpdate": "Tutar yalnız bu ürüne yazılacak ve ürünün alış maliyeti artık bir profilden gelmeyecek."
+      },
+      "product": {
+        "title": "Bazı varyantların alış maliyeti bir profilden geliyor",
+        "description": "{count, plural, one {Bu ürünün # varyantının alış maliyeti bir profilden geliyor. Tutar yazılınca bu varyant profilden ayrılır.} other {Bu ürünün # varyantının alış maliyeti bir profilden geliyor. Tutar yazılınca bu varyantlar profilden ayrılır.}}"
+      },
+      "bulk": {
+        "title": "Seçilen ürünlerin bazılarının alış maliyeti bir profilden geliyor",
+        "description": "{count, plural, one {Seçilen ürünlerden # tanesinin alış maliyeti bir profilden geliyor. Tutar yazılınca bu ürün profilden ayrılır.} other {Seçilen ürünlerden # tanesinin alış maliyeti bir profilden geliyor. Tutar yazılınca bu ürünler profilden ayrılır.}}"
+      },
+      "descriptionNoCount": "Bu ürünlerin bazılarının alış maliyeti bir profilden geliyor. Tutar yazılınca bu ürünler profilden ayrılır.",
+      "onlyThis": "Yalnız bu ürün",
+      "writeToAll": "Hepsine yaz",
+      "updateProfile": "Profili güncelle",
+      "updateProfileImpact": "{count, plural, one {Bu profili yalnız bu ürün kullanıyor.} other {Bu profili # ürün kullanıyor; güncellersen hepsi etkilenir.}}",
+      "profileCurrent": "{name}: şu an {amount}",
+      "profileVatUnchanged": "Yalnız tutar güncellenir; profilin KDV oranı %{rate} olarak kalır."
+    },
+    "quickClearConfirm": {
+      "title": "Alış maliyeti kaldırılsın mı?",
+      "confirm": "Kaldır"
+    },
+    "quickCost": {
+      "errors": {
+        "QUICK_COST_VAT_RATE_REQUIRED": "Her ürün için KDV oranı bulunamadı. Hepsi için bir oran seç.",
+        "AMOUNT_INVALID_FORMAT": "Geçerli bir tutar gir; virgülden sonra en fazla iki basamak olabilir.",
+        "AMOUNT_TOO_LARGE": "Tutar çok büyük.",
+        "VAT_RATE_MUST_BE_INTEGER": "KDV oranı tam sayı olmalı.",
+        "VAT_RATE_TOO_SMALL": "KDV oranı 0'dan küçük olamaz.",
+        "VAT_RATE_TOO_LARGE": "KDV oranı 100'den büyük olamaz.",
+        "INVALID_FIELD": "Maliyet kaydedilemedi. Tutarı kontrol edip tekrar dene."
+      }
     }
   },
   "features": {
@@ -3926,14 +3984,11 @@
       "rankLabel": "{rank}. sıra",
       "stockCodeLabel": "Stok Kodu",
       "barcodeLabel": "Barkod",
-      "addCostButton": "Maliyet Ekle",
       "addDesiButton": "Desi Gir",
       "emptyTitle": "Bugün henüz sipariş yok",
       "noResultsTitle": "Sonuç bulunamadı",
       "noResultsDescription": "Arama veya filtreyle eşleşen ürün yok.",
       "clearFilters": "Filtreleri temizle",
-      "costEditAria": "{product} maliyetini düzenle",
-      "costMissingReadOnly": "Maliyet yok",
       "desiMissingReadOnly": "Desi yok"
     },
     "orders": {

@@ -130,6 +130,26 @@ describe('QueryProvider', () => {
     expect(toastError).not.toHaveBeenCalled();
   });
 
+  it('does NOT toast QUICK_COST_PURCHASE_PROFILE_CONFLICT (the quick cost entry opens its conflict dialog)', async () => {
+    const { result } = renderHook(
+      () =>
+        useMutation({
+          mutationFn: () =>
+            Promise.reject(
+              problemApiError(CONFLICT_STATUS, 'QUICK_COST_PURCHASE_PROFILE_CONFLICT', {
+                profileIds: ['00000000-0000-0000-0000-0000000000c1'],
+              }),
+            ),
+        }),
+      { wrapper },
+    );
+    result.current.mutate();
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
   it('does NOT toast UNAUTHENTICATED (SessionExpiredHandler owns this)', async () => {
     renderHook(
       () =>

@@ -11,7 +11,9 @@ import {
 import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { runStoreCostWrite } from '../lib/store-cost-write';
 import { toQuickAmount, type QuickAmount } from '../validators/product.validator';
+import { fetchCostAggregates } from './cost-aggregate.service';
 import { flipBufferForVariants } from './live-performance-buffer-flip.service';
+import { readDefaultQuickVatRates } from './quick-cost.service';
 
 // ─── Cross-org guard helpers ─────────────────────────────────────────────────
 
@@ -412,26 +414,37 @@ export async function replaceCostProfilesForVariants(
  * profile is never among them. `quickAmount` is that own profile's amount and VAT,
  * read through the variant's own LINK (a clear deletes the link and keeps the
  * profile), or null when the variant has no own link.
+ *
+ * `currentCostTry` is the variant's cost aggregate (`fetchCostAggregates`), the same
+ * value and format as the products list field of that name; null when the variant
+ * has no active link. `defaultQuickVatRate` is the rate a quick-cost set without
+ * `vatRate` would apply (`readDefaultQuickVatRates`, the resolver the set itself uses).
+ * Both read the variant's own store, from the store-scoped variant read above them.
  */
 export async function listCostProfilesForVariant(
   orgId: string,
   variantId: string,
   accessibleStoreIds: string[] | null,
-): Promise<{ profiles: CostProfile[]; quickAmount: QuickAmount | null }> {
+): Promise<{
+  profiles: CostProfile[];
+  quickAmount: QuickAmount | null;
+  currentCostTry: string | null;
+  defaultQuickVatRate: number | null;
+}> {
   const variant = await prisma.productVariant.findFirst({
     where: {
       id: variantId,
       organizationId: orgId,
       ...(accessibleStoreIds !== null ? { storeId: { in: accessibleStoreIds } } : {}),
     },
-    select: { id: true },
+    select: { id: true, storeId: true },
   });
 
   if (variant === null) {
     throw new CostProfileVariantOrgMismatchError('(unknown)', variantId);
   }
 
-  const [links, ownLink] = await Promise.all([
+  const [links, ownLink, aggregates, defaultVatRates] = await Promise.all([
     prisma.productVariantCostProfile.findMany({
       where: {
         productVariantId: variantId,
@@ -453,6 +466,12 @@ export async function listCostProfilesForVariant(
       },
       select: { profile: { select: { amountGross: true, vatRate: true } } },
     }),
+    fetchCostAggregates({
+      organizationId: orgId,
+      storeId: variant.storeId,
+      variantIds: [variant.id],
+    }),
+    readDefaultQuickVatRates(prisma, orgId, variant.storeId, [variant.id]),
   ]);
 
   return {
@@ -461,5 +480,8 @@ export async function listCostProfilesForVariant(
       ownLink === null
         ? null
         : toQuickAmount(ownLink.profile.amountGross.toString(), ownLink.profile.vatRate.toString()),
+    // Keyed by the database's id (`variant.id`), never the path parameter's spelling.
+    currentCostTry: aggregates.get(variant.id)?.currentCostTry ?? null,
+    defaultQuickVatRate: defaultVatRates.get(variant.id) ?? null,
   };
 }

@@ -1,0 +1,483 @@
+'use client';
+
+import Decimal from 'decimal.js';
+import { Alert02Icon, MoreHorizontalIcon, PlusSignIcon, Tick02Icon } from 'hugeicons-react';
+import { useTranslations } from 'next-intl';
+import * as React from 'react';
+
+import { Currency } from '@/components/patterns/currency';
+import { MoneyInput } from '@/components/patterns/money-input';
+import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { CostCellPopoverView } from '@/features/costs/components/cost-cell-popover';
+import { QuickCostConflictDialog } from '@/features/costs/components/quick-cost-conflict-dialog';
+import type { QuickPurchaseDraft } from '@/features/costs/components/quick-purchase-form';
+import {
+  useQuickCostEntry,
+  type QuickCostEntry,
+  type QuickCostSubmitInput,
+} from '@/features/costs/hooks/use-quick-cost-entry';
+import { readAmountDraft } from '@/features/costs/lib/quick-amount-draft';
+import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
+import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
+import { EM_DASH } from '@/lib/format-percent';
+import { cn } from '@/lib/utils';
+
+export interface CostEntryCellProps {
+  orgId: string;
+  storeId: string;
+  variantId: string;
+  /** Mapped by the caller from its backend status field ('NO_PROFILES' / 'missing'). */
+  isMissing: boolean;
+  /** Backend total. The only number the cell ever shows as the cost. */
+  currentCostTry: string | null;
+  /** Backend count of active cost links; a quick amount is one hidden own profile among them. */
+  profileCount: number;
+  quickAmount: QuickAmount | null;
+  canWrite: boolean;
+  /** Product name or barcode: popover title and aria labels. */
+  productLabel: string;
+  /** 'alert' = the outline warning button live performance uses for a missing row. Default 'quiet'. */
+  missingTone?: 'quiet' | 'alert';
+  onChanged?: () => void;
+}
+
+/** What the amount button shows: the backend total, or the add-cost action in one of two tones. */
+type AmountFace = 'COSTED' | 'MISSING_QUIET' | 'MISSING_ALERT';
+
+const AMOUNT_BUTTON_VARIANT: Record<AmountFace, 'ghost' | 'outline'> = {
+  COSTED: 'ghost',
+  MISSING_QUIET: 'ghost',
+  MISSING_ALERT: 'outline',
+};
+
+const AMOUNT_BUTTON_CLASS: Record<AmountFace, string> = {
+  COSTED: 'h-7 px-xs text-sm font-normal tabular-nums pointer-coarse:h-11',
+  MISSING_QUIET:
+    'h-7 px-xs text-xs font-normal text-muted-foreground hover:text-primary pointer-coarse:h-11',
+  MISSING_ALERT: 'gap-2xs shrink-0 pointer-coarse:h-11',
+};
+
+/** Why the in-cell field refuses the draft: the text itself, or a field issue the server named. */
+type EntryError = { kind: 'AMOUNT_INVALID' } | { kind: 'SERVER'; code: QuickCostFieldCode };
+
+/**
+ * One field compared with its own earlier value (same source, same format), so a string
+ * compare is correct: it tells whether the row's quick amount moved since a save.
+ */
+function quickAmountKey(quickAmount: QuickAmount | null): string {
+  return quickAmount === null ? 'none' : `${quickAmount.amountGross}|${quickAmount.vatRate}`;
+}
+
+function amountFaceOf(isMissing: boolean, missingTone: 'quiet' | 'alert'): AmountFace {
+  if (!isMissing) return 'COSTED';
+  return missingTone === 'alert' ? 'MISSING_ALERT' : 'MISSING_QUIET';
+}
+
+/**
+ * The cost cell of a product row (products table, live performance): the backend total,
+ * a direct purchase cost entry, and the cost popover behind a details button.
+ *
+ * The outer element is one span in every state, so a costed/missing flip or a list refetch
+ * never remounts the popover, a dialog or a typed draft. A member who cannot write sees the
+ * total, or a muted "no cost" line, as text (UX only; the backend refuses the write).
+ *
+ * Direct entry writes the purchase cost (the quick amount), never the total:
+ * - The field is seeded with the quick amount, or empty when the row has none (also when its
+ *   purchase cost comes from a profile; the server then answers with the conflict dialog).
+ * - Enter or the confirm button commits; Escape discards; blur never commits and never drops a
+ *   changed draft (iOS "Done" blurs, which is why the confirm button exists).
+ * - The text is read with `readAmountDraft`: an English decimal point, a sign or an amount
+ *   above the column ceiling is refused inline, never reinterpreted.
+ * - The save sends no VAT rate, so the server applies the variant's default rate.
+ * - After a save the cell keeps showing what the backend last said, marked busy, until the
+ *   row's quick amount changes: it never echoes the typed amount as the cost.
+ *
+ * The row owns one quick-cost controller. Its conflict dialog is mounted only while a conflict
+ * is open, and the clear confirmation renders nothing until the clear asks.
+ */
+export function CostEntryCell(props: CostEntryCellProps): React.ReactElement {
+  return (
+    <span className="gap-3xs inline-flex items-center">
+      {props.canWrite ? (
+        <WritableCostEntry {...props} />
+      ) : (
+        <ReadOnlyCost isMissing={props.isMissing} currentCostTry={props.currentCostTry} />
+      )}
+    </span>
+  );
+}
+
+function CostAmount({ currentCostTry }: { currentCostTry: string | null }): React.ReactElement {
+  if (currentCostTry === null) return <span className="text-muted-foreground">{EM_DASH}</span>;
+  return <Currency value={currentCostTry} className="text-sm tabular-nums" />;
+}
+
+interface ReadOnlyCostProps {
+  isMissing: boolean;
+  currentCostTry: string | null;
+}
+
+function ReadOnlyCost({ isMissing, currentCostTry }: ReadOnlyCostProps): React.ReactElement {
+  const t = useTranslations('products.costCell');
+  if (isMissing) {
+    return (
+      <span className="text-muted-foreground text-xs whitespace-nowrap">
+        {t('missingReadOnly')}
+      </span>
+    );
+  }
+  return <CostAmount currentCostTry={currentCostTry} />;
+}
+
+function WritableCostEntry({
+  orgId,
+  storeId,
+  variantId,
+  isMissing,
+  currentCostTry,
+  profileCount,
+  quickAmount,
+  productLabel,
+  missingTone = 'quiet',
+  onChanged,
+}: CostEntryCellProps): React.ReactElement {
+  const t = useTranslations('products.costCell');
+  const tErrors = useTranslations('costs.quickCost.errors');
+  const tClearConfirm = useTranslations('costs.quickClearConfirm');
+  const errorId = React.useId();
+  const entry = useQuickCostEntry({
+    orgId,
+    storeId,
+    mode: 'SINGLE',
+    variantIds: [variantId],
+    onChanged,
+  });
+
+  const [editing, setEditing] = React.useState(false);
+  // Set by the first change event of an edit session.
+  const [dirty, setDirty] = React.useState(false);
+  const [error, setError] = React.useState<EntryError | null>(null);
+  const [popoverOpen, setPopoverOpen] = React.useState(false);
+  // Seed of the popover's purchase form; dropped when the popover closes and after any
+  // settled save from the popover, so a later save asks the conflict question again.
+  const [purchaseDraft, setPurchaseDraft] = React.useState<QuickPurchaseDraft | null>(null);
+  // The quick amount key a save started from; the cell is busy while the row still carries it.
+  const [awaitingFromKey, setAwaitingFromKey] = React.useState<string | null>(null);
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const editRef = React.useRef<HTMLSpanElement | null>(null);
+  // Written only in handlers: the next mounted amount button takes the focus.
+  const focusAmountRef = React.useRef(false);
+  // The mounted amount button, written by its ref callback; read in handlers only.
+  const amountButtonNodeRef = React.useRef<HTMLButtonElement | null>(null);
+
+  const currentKey = quickAmountKey(quickAmount);
+  // The first change of the row's key after a save is that save's answer and ends the busy
+  // state for good: a later return to the same key (a clear or an attach from the popover)
+  // must not bring it back. React's "store information from previous renders" pattern: a
+  // guarded setState during render, no effect.
+  if (awaitingFromKey !== null && awaitingFromKey !== currentKey) {
+    setAwaitingFromKey(null);
+  }
+  const isAwaiting = awaitingFromKey !== null && awaitingFromKey === currentKey;
+  const face = amountFaceOf(isMissing, missingTone);
+  // The chip matches the popover's "{count} attached": listed profiles only, so the quick
+  // amount's hidden own profile (counted in profileCount) is left out.
+  const listedProfileCount = quickAmount === null ? profileCount : profileCount - 1;
+
+  const amountButtonRef = React.useCallback((node: HTMLButtonElement | null): void => {
+    amountButtonNodeRef.current = node;
+    if (node === null || !focusAmountRef.current) return;
+    focusAmountRef.current = false;
+    node.focus();
+  }, []);
+
+  // The popover saves through this entry: after any settled save the carried
+  // answer is dropped, so a later save asks the conflict question again.
+  const viewEntry: QuickCostEntry = {
+    ...entry,
+    submit: async (input, options) => {
+      try {
+        return await entry.submit(input, options);
+      } finally {
+        setPurchaseDraft(null);
+      }
+    },
+  };
+
+  function startEditing(): void {
+    setAwaitingFromKey(null);
+    setDirty(false);
+    setError(null);
+    setEditing(true);
+  }
+
+  function leaveEditing(): void {
+    setEditing(false);
+    setDirty(false);
+    setError(null);
+  }
+
+  /** Leaves edit mode and hands the focus to the amount button, so Tab moves to the next row. */
+  function leaveEditingToAmount(): void {
+    focusAmountRef.current = true;
+    leaveEditing();
+  }
+
+  /**
+   * True while the focus is still in this cell's field (or fell to the body). A focus the
+   * seller moved on while a save ran (another row, another control) must not be pulled back.
+   */
+  function focusStayedInCell(): boolean {
+    const active = document.activeElement;
+    if (active === null || active === document.body) return true;
+    return editRef.current?.contains(active) ?? false;
+  }
+
+  /**
+   * The conflict dialog closed. The field it opened from is gone (the cell left edit mode at
+   * the conflict), so Radix would return the focus to a removed node and it would fall to the
+   * body: the amount button takes it instead. A focus that already moved on (the popover a
+   * VAT answer opened) stays where it went; taking it would dismiss that popover.
+   */
+  function handleConflictCloseAutoFocus(event: Event): void {
+    event.preventDefault();
+    const active = document.activeElement;
+    const focusLost = active === null || active === document.body || !active.isConnected;
+    if (!focusLost) return;
+    // In edit mode the amount button is not mounted (a popover save from a dirty cell): the
+    // field takes the focus back.
+    (amountButtonNodeRef.current ?? inputRef.current)?.focus();
+  }
+
+  function openPopoverWithDraft(draft: QuickPurchaseDraft): void {
+    setPurchaseDraft(draft);
+    setPopoverOpen(true);
+  }
+
+  async function commit(): Promise<void> {
+    if (entry.isBusy) return;
+    if (!dirty) {
+      leaveEditingToAmount();
+      return;
+    }
+    const draft = readAmountDraft(inputRef.current?.value ?? '');
+    if (!draft.ok) {
+      setError({ kind: 'AMOUNT_INVALID' });
+      return;
+    }
+    setError(null);
+    // The key of the render that saved: the list may already have refetched by the time
+    // the write answers, and then the cell must not turn busy.
+    const fromKey = currentKey;
+    // No VAT rate: the server applies the variant's default rate.
+    const result = await entry.submit({ amountGross: draft.amountGross });
+    switch (result.status) {
+      case 'SAVED': {
+        // Read before any state change, while the field is still mounted.
+        const takeFocus = focusStayedInCell();
+        if (result.changedVariantCount > 0) setAwaitingFromKey(fromKey);
+        if (takeFocus) leaveEditingToAmount();
+        else leaveEditing();
+        return;
+      }
+      case 'CONFLICT':
+        // The conflict dialog is open and takes the focus; it hands it back to the amount
+        // button when it closes (handleConflictCloseAutoFocus).
+        leaveEditing();
+        return;
+      case 'VAT_REQUIRED':
+        leaveEditing();
+        openPopoverWithDraft({
+          amountGross: draft.amountGross,
+          vatRequired: true,
+          detachedProfileIds: result.detachedProfileIds,
+        });
+        return;
+      case 'INVALID':
+        setError({ kind: 'SERVER', code: result.code });
+        return;
+      case 'FAILED':
+        // The global toast has fired; the field keeps the draft.
+        return;
+      default: {
+        const _exhaustive: never = result;
+        throw new Error(`Unhandled quick cost result: ${JSON.stringify(_exhaustive)}`);
+      }
+    }
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commit();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (entry.isBusy) return;
+      leaveEditingToAmount();
+    }
+  }
+
+  // Blur never commits. An untouched field leaves edit mode once the focus leaves the
+  // field and its confirm button; a changed draft stays until Enter, confirm or Escape.
+  function handleEditBlur(event: React.FocusEvent<HTMLSpanElement>): void {
+    const next = event.relatedTarget;
+    if (next instanceof Node && editRef.current?.contains(next)) return;
+    if (dirty) return;
+    leaveEditing();
+  }
+
+  function handlePopoverOpenChange(next: boolean): void {
+    if (!next) setPurchaseDraft(null);
+    setPopoverOpen(next);
+  }
+
+  function handleConflictVatRequired(
+    input: QuickCostSubmitInput,
+    detachedProfileIds: string[],
+  ): void {
+    openPopoverWithDraft({ amountGross: input.amountGross, vatRequired: true, detachedProfileIds });
+  }
+
+  function errorMessage(value: EntryError): string {
+    switch (value.kind) {
+      case 'AMOUNT_INVALID':
+        return t('popover.amountInvalid');
+      case 'SERVER':
+        return tErrors(value.code);
+      default: {
+        const _exhaustive: never = value;
+        throw new Error(`Unhandled cost entry error: ${JSON.stringify(_exhaustive)}`);
+      }
+    }
+  }
+
+  return (
+    <>
+      {editing ? (
+        <span ref={editRef} onBlur={handleEditBlur} className="gap-3xs flex flex-col items-end">
+          <span className="gap-3xs flex items-center">
+            <MoneyInput
+              ref={inputRef}
+              autoFocus
+              // The seed is selected, so typing replaces it instead of appending to it.
+              onFocus={(event) => event.currentTarget.select()}
+              size="sm"
+              aria-label={t('purchaseInput')}
+              placeholder={t('purchaseInput')}
+              defaultValue={quickAmount === null ? null : new Decimal(quickAmount.amountGross)}
+              onChange={() => {
+                setDirty(true);
+                setError(null);
+              }}
+              onKeyDown={handleKeyDown}
+              readOnly={entry.isBusy}
+              autoComplete="off"
+              invalid={error !== null}
+              aria-describedby={error !== null ? errorId : undefined}
+              className="max-w-input-price pointer-coarse:h-11"
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('saveAria')}
+              disabled={entry.isBusy}
+              // Keeps the focus in the field, so a pointer save is not a blur first.
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => void commit()}
+              className="text-primary size-7 min-w-7 pointer-coarse:size-11"
+            >
+              <Tick02Icon />
+            </Button>
+          </span>
+          {error !== null ? (
+            <span
+              id={errorId}
+              role="alert"
+              className="text-destructive text-2xs max-w-input-price text-right whitespace-normal"
+            >
+              {errorMessage(error)}
+            </span>
+          ) : null}
+        </span>
+      ) : (
+        <>
+          <Button
+            ref={amountButtonRef}
+            type="button"
+            variant={AMOUNT_BUTTON_VARIANT[face]}
+            size="sm"
+            // The add-cost face is named by its visible label first (WCAG 2.5.3, label in name).
+            aria-label={
+              face === 'COSTED'
+                ? t('editAria', { product: productLabel })
+                : t('addCostAria', { product: productLabel })
+            }
+            aria-busy={isAwaiting || undefined}
+            onClick={startEditing}
+            className={cn(AMOUNT_BUTTON_CLASS[face], isAwaiting && 'text-muted-foreground')}
+          >
+            {face === 'COSTED' ? <CostAmount currentCostTry={currentCostTry} /> : null}
+            {face === 'MISSING_QUIET' ? <PlusSignIcon /> : null}
+            {face === 'MISSING_ALERT' ? <Alert02Icon className="text-warning" /> : null}
+            {face === 'COSTED' ? null : t('addCost')}
+          </Button>
+          {listedProfileCount > 1 ? (
+            <Badge
+              tone="neutral"
+              size="sm"
+              radius="full"
+              className="text-2xs px-1.5 font-medium tabular-nums"
+            >
+              {listedProfileCount}
+            </Badge>
+          ) : null}
+        </>
+      )}
+
+      <CostCellPopoverView
+        orgId={orgId}
+        storeId={storeId}
+        variantId={variantId}
+        onChanged={onChanged}
+        entry={viewEntry}
+        open={popoverOpen}
+        onOpenChange={handlePopoverOpenChange}
+        title={productLabel}
+        purchaseDraft={purchaseDraft}
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('detailsAria', { product: productLabel })}
+          className="text-muted-foreground size-7 min-w-7 pointer-coarse:size-11"
+        >
+          <MoreHorizontalIcon />
+        </Button>
+      </CostCellPopoverView>
+
+      {entry.conflictState !== null ? (
+        <QuickCostConflictDialog
+          orgId={orgId}
+          storeId={storeId}
+          entry={entry}
+          mode="SINGLE"
+          originVariantId={variantId}
+          onVatRequired={handleConflictVatRequired}
+          onCloseAutoFocus={handleConflictCloseAutoFocus}
+        />
+      ) : null}
+
+      <TodayImpactConfirm
+        gate={entry.clearGate}
+        title={tClearConfirm('title')}
+        confirmLabel={tClearConfirm('confirm')}
+      />
+    </>
+  );
+}

@@ -1,10 +1,12 @@
 'use client';
 
+import { useIsMutating } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import { Cancel01Icon, Edit01Icon, PlusSignIcon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
+import { Currency } from '@/components/patterns/currency';
 import { MoneyInput } from '@/components/patterns/money-input';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { TodayImpactNote } from '@/components/patterns/today-impact-note';
@@ -23,17 +25,31 @@ import {
   CostProfileTypeIconSquare,
   ProfileAmount,
 } from '@/features/costs/components/cost-profile-glyphs';
-import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-profiles';
+import { QuickCostConflictDialog } from '@/features/costs/components/quick-cost-conflict-dialog';
+import {
+  QuickPurchaseForm,
+  type QuickPurchaseDraft,
+} from '@/features/costs/components/quick-purchase-form';
+import {
+  COST_ATTACH_MUTATION_KEY,
+  useAttachCostProfiles,
+} from '@/features/costs/hooks/use-attach-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
 import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-profiles';
+import {
+  useQuickCostEntry,
+  type QuickCostEntry,
+  type QuickCostSubmitInput,
+} from '@/features/costs/hooks/use-quick-cost-entry';
 import { useUpdateCostProfile } from '@/features/costs/hooks/use-update-cost-profile';
 import { useVariantCostProfiles } from '@/features/costs/hooks/use-variant-cost-profiles';
+import { readAmountDraft, sameAmount } from '@/features/costs/lib/quick-amount-draft';
 import type { CostProfile } from '@/features/costs/types/cost-profile.types';
-import { CostProfileType } from '@/features/costs/types/cost-profile.types';
+import { CostProfileType, isPurchaseProfile } from '@/features/costs/types/cost-profile.types';
+import { EM_DASH } from '@/lib/format-percent';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
+import { useIsMounted } from '@/lib/use-is-mounted';
 import { cn } from '@/lib/utils';
-
-import { AMOUNT_MAX_FRACTION_DIGITS } from '../validation/cost-profile.schema';
 
 import { CostCellCreateBridge } from './cost-cell-create-bridge';
 
@@ -54,25 +70,144 @@ export interface CostCellPopoverProps {
    */
   variantId: string;
   /**
-   * Called after an attach, a detach, an amount edit or a create-and-attach
-   * succeeds; never on error. Lets an outside caller (e.g. live performance)
-   * refresh its own queries. Fires even if the popover unmounts before the
-   * request settles.
+   * Called after an attach, a detach, an amount edit, a create-and-attach or a
+   * quick cost write succeeds; never on error. Lets an outside caller (e.g. live
+   * performance) refresh its own queries. Fires even if the popover unmounts
+   * before the request settles.
    */
   onChanged?: () => void;
   children: React.ReactNode;
+  /** Controlled open state; the popover keeps its own when omitted (buffer detail). */
+  open?: boolean;
+  /** Called on every open change, whether the trigger, the panel or a dialog caused it. */
+  onOpenChange?: (open: boolean) => void;
+  /** The product label shown as the panel title; falls back to the generic title. */
+  title?: string;
+  /**
+   * Seed of the purchase form for the next opening: an amount typed elsewhere
+   * that still needs a VAT rate. The owner drops it when the popover closes.
+   */
+  purchaseDraft?: QuickPurchaseDraft | null;
+}
+
+export interface CostCellPopoverViewProps extends CostCellPopoverProps {
+  /** The quick-cost controller of the row; its conflict and clear dialogs live at the owner. */
+  entry: QuickCostEntry;
 }
 
 /**
- * Popover anchored to a cost cell. Attaches / detaches cost profiles for a
- * single variant and bridges to the create-profile dialog.
+ * Standalone cost popover (buffer order detail): the panel plus the dialogs its
+ * quick purchase form can raise. It owns one quick-cost controller for the
+ * variant, renders the purchase-profile conflict dialog while a conflict is
+ * open and the clear confirmation, both outside the panel.
+ *
+ * When "only this product" answers that a VAT rate is needed, the popover
+ * reopens with the typed amount and the VAT select marked; that carried answer
+ * is dropped when the popover closes and after the next save settles.
+ */
+export function CostCellPopover({
+  orgId,
+  storeId,
+  variantId,
+  onChanged,
+  children,
+  open: openProp,
+  onOpenChange,
+  title,
+  purchaseDraft = null,
+}: CostCellPopoverProps): React.ReactElement {
+  const tClearConfirm = useTranslations('costs.quickClearConfirm');
+  const entry = useQuickCostEntry({
+    orgId,
+    storeId,
+    mode: 'SINGLE',
+    variantIds: [variantId],
+    onChanged,
+  });
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
+  const open = openProp ?? uncontrolledOpen;
+  // The draft the conflict dialog hands back; the caller's draft applies when there is none.
+  const [ownDraft, setOwnDraft] = React.useState<QuickPurchaseDraft | null>(null);
+
+  function handleOpenChange(next: boolean): void {
+    if (!next) setOwnDraft(null);
+    if (openProp === undefined) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  }
+
+  function handleVatRequired(input: QuickCostSubmitInput, detachedProfileIds: string[]): void {
+    setOwnDraft({ amountGross: input.amountGross, vatRequired: true, detachedProfileIds });
+    handleOpenChange(true);
+  }
+
+  // The panel saves through this entry: after any settled save the carried
+  // answer is dropped, so a later save asks the conflict question again.
+  const viewEntry: QuickCostEntry = {
+    ...entry,
+    submit: async (input, options) => {
+      try {
+        return await entry.submit(input, options);
+      } finally {
+        setOwnDraft(null);
+      }
+    },
+  };
+
+  return (
+    <>
+      <CostCellPopoverView
+        orgId={orgId}
+        storeId={storeId}
+        variantId={variantId}
+        onChanged={onChanged}
+        entry={viewEntry}
+        open={open}
+        onOpenChange={handleOpenChange}
+        title={title}
+        purchaseDraft={ownDraft ?? purchaseDraft}
+      >
+        {children}
+      </CostCellPopoverView>
+
+      {entry.conflictState !== null ? (
+        <QuickCostConflictDialog
+          orgId={orgId}
+          storeId={storeId}
+          entry={entry}
+          mode="SINGLE"
+          originVariantId={variantId}
+          onVatRequired={handleVatRequired}
+        />
+      ) : null}
+
+      <TodayImpactConfirm
+        gate={entry.clearGate}
+        title={tClearConfirm('title')}
+        confirmLabel={tClearConfirm('confirm')}
+      />
+    </>
+  );
+}
+
+/**
+ * The cost panel anchored to a cost cell, for a single variant. It renders no
+ * quick-cost conflict dialog and no clear confirmation: the owner of `entry`
+ * does (the row cell, or the standalone `CostCellPopover`).
  *
  * Composition (top → bottom):
- *   Title row (name + attached count)
- *   Attached profile list (or inline empty message)
- *   Flat search input — no nested popup, no extra border
- *   Search results / "no match" message
- *   Footer: "+ Yeni profil oluştur"
+ *   Title row (the product label, or the generic title)
+ *   Purchase cost: the quick amount form, then the attached purchase cost profiles
+ *   Extra expenses: the attached profiles of every other type, or an empty line
+ *   Total unit cost (the backend total, a skeleton while anything may change it)
+ *   Flat search input with the store's profiles in two groups
+ *   Footer: a new purchase cost profile, a new extra expense
+ * When the variant's costs cannot be read, one neutral line replaces the two
+ * sections and the total, so a failed read never reads as "no cost".
+ *
+ * The purchase form sits right under the title so it stays in view when the
+ * soft keyboard opens, and the panel scrolls inside the viewport height Radix
+ * leaves it. A 409 from the form closes the panel (the owner's conflict dialog
+ * replaces it); Clear closes it at once and the owner's confirmation asks.
  *
  * A detach that would leave today's orders without any cost asks first: the
  * impact dialog replaces the popover (rendered outside PopoverContent).
@@ -92,21 +227,39 @@ export interface CostCellPopoverProps {
  * cross-feature (products cost cell, live-performance missing-cost). The
  * `products.costCell.popover` i18n namespace is retained for copy continuity.
  */
-export function CostCellPopover({
+export function CostCellPopoverView({
   orgId,
   storeId,
   variantId,
   onChanged,
   children,
-}: CostCellPopoverProps): React.ReactElement {
+  entry,
+  open: openProp,
+  onOpenChange,
+  title,
+  purchaseDraft = null,
+}: CostCellPopoverViewProps): React.ReactElement {
   const t = useTranslations('products.costCell.popover');
   const tCommon = useTranslations('common');
   const tDetachConfirm = useTranslations('costs.detachConfirm');
   const tEditConfirm = useTranslations('costs.editConfirm');
-  const [open, setOpen] = React.useState(false);
+  const purchaseHeadingId = React.useId();
+  const extrasHeadingId = React.useId();
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
+  const open = openProp ?? uncontrolledOpen;
   const [createOpen, setCreateOpen] = React.useState(false);
+  // The type the create dialog presets; kept after it closes so the closing
+  // dialog never flashes its type select.
+  const [createType, setCreateType] = React.useState<CostProfileType>(CostProfileType.COGS);
   // The attached row whose amount is being edited; one row at a time.
   const [editingProfileId, setEditingProfileId] = React.useState<string | null>(null);
+  // Bumped when the picker attaches a purchase cost profile: the attach removes
+  // the quick amount, so the purchase form remounts empty instead of keeping the
+  // old amount beside the "comes from the profile" hint. Back to 0 on close.
+  const [purchaseAttachCount, setPurchaseAttachCount] = React.useState(0);
+  // Bumped when such an attach fails: the hook puts the quick amount back in the cache, so
+  // the form remounts once more and reads it (also after a close and reopen while it ran).
+  const [purchaseAttachFailures, setPurchaseAttachFailures] = React.useState(0);
 
   const attachedQuery = useVariantCostProfiles(open ? { orgId, variantId } : null);
   const allProfilesQuery = useCostProfiles(
@@ -128,30 +281,77 @@ export function CostCellPopover({
   // One check, dialog or write at a time: a detach and an amount save never
   // stack, and no second detach is previewed while the first one is written.
   const rowActionsBusy = detachGateBusy || detachMutation.isPending || editBusy;
+  // The listed rows may already show a change whose total the cache does not
+  // hold yet: the total waits for the refetch instead of showing the old one.
+  const totalPending =
+    attachedQuery.isFetching ||
+    attachMutation.isPending ||
+    detachMutation.isPending ||
+    updateMutation.isPending ||
+    entry.isBusy;
   // Id of the latest amount save; bumped when a save still being checked is dropped.
   const saveIdRef = React.useRef(0);
   // Id of the latest detach; bumped when a detach still being checked is dropped.
   const detachIdRef = React.useRef(0);
 
-  const attachedProfiles = attachedQuery.data?.data ?? [];
+  const attached = attachedQuery.data;
+  // A read that failed with nothing cached is not "no cost": the sections and the total give
+  // way to one neutral line (the global toast has fired). A failed refetch keeps the cache.
+  const attachedReadFailed = attachedQuery.isError && attached === undefined;
+  // The purchase form reads its seed once per mount. An opening over a stale cache entry
+  // refetches, and the form waits for that read to settle, so it never seeds an amount that
+  // another session already changed. Once shown it stays mounted until the popover closes:
+  // the refetch after the seller's own save must not reset the field.
+  const [purchaseFormShown, setPurchaseFormShown] = React.useState(false);
+  const purchaseSeedSettled = attached !== undefined && !attachedQuery.isFetching;
+  if (open && purchaseSeedSettled && !purchaseFormShown) setPurchaseFormShown(true);
+  if (!open && purchaseFormShown) setPurchaseFormShown(false);
+  const attachedProfiles = attached?.data ?? [];
+  const purchaseProfiles = attachedProfiles.filter(isPurchaseProfile);
+  const extraProfiles = attachedProfiles.filter((profile) => !isPurchaseProfile(profile));
   const attachedIds = React.useMemo(
-    () => new Set(attachedProfiles.map((p) => p.id)),
-    [attachedProfiles],
+    () => new Set((attached?.data ?? []).map((p) => p.id)),
+    [attached],
   );
 
   const availableProfiles = React.useMemo(() => {
     const all = allProfilesQuery.data?.data ?? [];
     return all.filter((p) => !attachedIds.has(p.id));
   }, [allProfilesQuery.data, attachedIds]);
+  const availablePurchase = availableProfiles.filter(isPurchaseProfile);
+  const availableExtras = availableProfiles.filter((profile) => !isPurchaseProfile(profile));
+
+  function setOpen(next: boolean): void {
+    // Every opening starts on the lists, whichever way the popover was closed.
+    if (!next) {
+      setEditingProfileId(null);
+      setPurchaseAttachCount(0);
+    }
+    if (openProp === undefined) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  }
 
   function handleAttach(profileId: string) {
     const profile = allProfilesQuery.data?.data.find((p) => p.id === profileId);
-    attachMutation.mutate({
-      orgId,
-      profileIds: [profileId],
-      variantIds: [variantId],
-      ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
-    });
+    const purchase = profile !== undefined && isPurchaseProfile(profile);
+    if (purchase) setPurchaseAttachCount((count) => count + 1);
+    attachMutation.mutate(
+      {
+        orgId,
+        profileIds: [profileId],
+        variantIds: [variantId],
+        ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
+      },
+      {
+        // Runs after the hook restored the cache: the bump is undone (never below the 0 a
+        // close set) and the form remounts to read the quick amount again.
+        onError: () => {
+          if (!purchase) return;
+          setPurchaseAttachCount((count) => Math.max(0, count - 1));
+          setPurchaseAttachFailures((failures) => failures + 1);
+        },
+      },
+    );
   }
 
   async function handleDetach(profile: CostProfile): Promise<void> {
@@ -203,7 +403,8 @@ export function CostCellPopover({
     // Every open starts on the list, whichever way the popover was closed.
     if (next) setEditingProfileId(null);
     // Closing while an amount save or a detach is still being checked drops it.
-    // Once its dialog is up the popover is already closed.
+    // Once its dialog is up the popover is already closed. A quick-cost clear
+    // is never dropped here: its confirmation lives at the owner.
     if (!next) {
       dropCheckingSave();
       dropCheckingDetach();
@@ -217,14 +418,27 @@ export function CostCellPopover({
     setEditingProfileId(null);
   }
 
-  async function handleSaveAmount(profile: CostProfile, amount: Decimal): Promise<void> {
+  function openCreateDialog(type: CostProfileType) {
+    // Through handleOpenChange: a save or detach still being checked is
+    // dropped, as on any other close.
+    handleOpenChange(false);
+    setCreateType(type);
+    setCreateOpen(true);
+  }
+
+  function handleClearQuick() {
+    // The owner's confirmation replaces the popover at once.
+    handleOpenChange(false);
+    void entry.clear();
+  }
+
+  async function handleSaveAmount(profile: CostProfile, amountGross: string): Promise<void> {
     if (rowActionsBusy) return;
     saveIdRef.current += 1;
     const saveId = saveIdRef.current;
-    // The API takes a dot decimal with at most two fraction digits. Only the
-    // amount is sent: the PATCH keeps every omitted field, and the cached VAT
-    // rate could undo a VAT change made elsewhere since the popover loaded.
-    const body = { amountGross: amount.toFixed(AMOUNT_MAX_FRACTION_DIGITS) };
+    // Only the amount is sent: the PATCH keeps every omitted field, and the
+    // cached VAT rate could undo a VAT change made elsewhere since the popover loaded.
+    const body = { amountGross };
     // Set when the gate saves at once (no other product uses the profile).
     // Still false once `run` resolves means the gate opened its dialog instead.
     let savedAtOnce = false;
@@ -254,7 +468,33 @@ export function CostCellPopover({
     setOpen(false);
   }
 
-  const isInitialLoading = attachedQuery.isLoading;
+  function renderAttachedRow(profile: CostProfile): React.ReactElement {
+    if (profile.id === editingProfileId) {
+      return (
+        <AttachedProfileAmountEditor
+          key={profile.id}
+          orgId={orgId}
+          storeId={storeId}
+          variantId={variantId}
+          profile={profile}
+          isPending={rowActionsBusy}
+          onSave={(amountGross) => void handleSaveAmount(profile, amountGross)}
+          onCancel={leaveEditMode}
+        />
+      );
+    }
+    return (
+      <AttachedProfileRow
+        key={profile.id}
+        profile={profile}
+        onEdit={() => setEditingProfileId(profile.id)}
+        editLabel={t('editAmountLabel', { name: profile.name })}
+        onRemove={() => void handleDetach(profile)}
+        removeLabel={t('removeLabel', { name: profile.name })}
+        isPending={rowActionsBusy}
+      />
+    );
+  }
 
   return (
     <>
@@ -263,7 +503,7 @@ export function CostCellPopover({
         <PopoverContent
           align="start"
           sideOffset={6}
-          className="w-dropdown-popover max-w-popover-available p-0"
+          className="w-dropdown-popover max-w-popover-available max-h-popover-available-height overflow-y-auto p-0"
           onEscapeKeyDown={(event) => {
             // Escape in edit mode leaves edit mode; the popover stays open.
             if (editingProfileId === null) return;
@@ -272,52 +512,78 @@ export function CostCellPopover({
           }}
         >
           {/* Title row */}
-          <div className="px-md pt-sm pb-2xs flex items-baseline justify-between">
-            <h3 className="text-foreground text-sm font-semibold">{t('title')}</h3>
+          <div className="px-md pt-sm pb-2xs gap-sm flex items-baseline justify-between">
+            <h3 className="text-foreground min-w-0 truncate text-sm font-semibold">
+              {title ?? t('title')}
+            </h3>
             {attachedProfiles.length > 0 ? (
-              <span className="text-muted-foreground text-2xs tabular-nums">
+              <span className="text-muted-foreground text-2xs shrink-0 tabular-nums">
                 {t('attachedCount', { count: attachedProfiles.length })}
               </span>
             ) : null}
           </div>
 
-          {/* Attached profiles list / loading / empty */}
-          {isInitialLoading ? (
-            // px-xs/pb-xs matches the loaded <ul> container below, so the rows
-            // don't shift horizontally when the data lands.
-            <div className="px-xs pb-xs gap-3xs flex flex-col">
-              <Skeleton className="h-8 w-full" />
-              <Skeleton className="h-8 w-4/5" />
-            </div>
-          ) : attachedProfiles.length === 0 ? (
-            <p className="px-md pb-sm text-muted-foreground text-xs">{t('emptyAttached')}</p>
+          {attachedReadFailed ? (
+            // The variant's costs could not be read: one neutral line, not an empty cost.
+            <p className="px-md pt-xs pb-sm text-muted-foreground text-xs">{t('loadError')}</p>
           ) : (
-            <ul className="px-xs pb-xs gap-3xs flex flex-col">
-              {attachedProfiles.map((profile) =>
-                profile.id === editingProfileId ? (
-                  <AttachedProfileAmountEditor
-                    key={profile.id}
-                    orgId={orgId}
-                    storeId={storeId}
-                    variantId={variantId}
-                    profile={profile}
-                    isPending={rowActionsBusy}
-                    onSave={(amount) => void handleSaveAmount(profile, amount)}
-                    onCancel={leaveEditMode}
+            <>
+              {/* Purchase cost: the quick amount form, then the purchase cost profiles */}
+              <section
+                aria-labelledby={purchaseHeadingId}
+                className="px-md pt-xs pb-sm gap-xs flex flex-col"
+              >
+                <h4 id={purchaseHeadingId} className="text-muted-foreground text-xs font-medium">
+                  {t('sections.purchase')}
+                </h4>
+                {!purchaseFormShown ? (
+                  <Skeleton label={tCommon('loading')} className="h-10 w-full" />
+                ) : null}
+                {purchaseFormShown && attached !== undefined ? (
+                  <QuickPurchaseForm
+                    key={`${purchaseAttachCount}:${purchaseAttachFailures}`}
+                    entry={entry}
+                    quickAmount={attached.quickAmount}
+                    defaultQuickVatRate={attached.defaultQuickVatRate}
+                    fromProfile={purchaseProfiles.length > 0}
+                    draft={purchaseDraft}
+                    startEmpty={purchaseAttachCount > 0}
+                    onConflict={() => handleOpenChange(false)}
+                    onClear={handleClearQuick}
                   />
+                ) : null}
+                {purchaseProfiles.length > 0 ? (
+                  // -mx-xs: the rows keep the padding of the earlier attached list.
+                  <ul className="gap-3xs -mx-xs flex flex-col">
+                    {purchaseProfiles.map(renderAttachedRow)}
+                  </ul>
+                ) : null}
+              </section>
+
+              {/* Extra expenses */}
+              <section
+                aria-labelledby={extrasHeadingId}
+                className="border-border px-md py-sm gap-xs flex flex-col border-t"
+              >
+                <h4 id={extrasHeadingId} className="text-muted-foreground text-xs font-medium">
+                  {t('sections.extras')}
+                </h4>
+                {attachedQuery.isPending ? (
+                  <Skeleton className="h-8 w-4/5" />
+                ) : extraProfiles.length === 0 ? (
+                  <p className="text-muted-foreground text-xs">{t('extrasEmpty')}</p>
                 ) : (
-                  <AttachedProfileRow
-                    key={profile.id}
-                    profile={profile}
-                    onEdit={() => setEditingProfileId(profile.id)}
-                    editLabel={t('editAmountLabel', { name: profile.name })}
-                    onRemove={() => void handleDetach(profile)}
-                    removeLabel={t('removeLabel', { name: profile.name })}
-                    isPending={rowActionsBusy}
-                  />
-                ),
-              )}
-            </ul>
+                  <ul className="gap-3xs -mx-xs flex flex-col">
+                    {extraProfiles.map(renderAttachedRow)}
+                  </ul>
+                )}
+              </section>
+
+              <CostTotalRow
+                currentCostTry={attached?.currentCostTry ?? null}
+                pending={totalPending}
+              />
+            </>
           )}
 
           {/* Inline cmdk — flat input integrates with the panel via wrapperClassName override */}
@@ -346,46 +612,55 @@ export function CostCellPopover({
                   {t('noResults')}
                 </CommandEmpty>
               )}
-              {availableProfiles.length > 0 ? (
-                <CommandGroup className="p-xs">
-                  {availableProfiles.map((profile) => (
-                    <CommandItem
+              {availablePurchase.length > 0 ? (
+                <CommandGroup heading={t('pickerPurchaseGroup')} className="p-xs">
+                  {availablePurchase.map((profile) => (
+                    <PickerItem
                       key={profile.id}
-                      value={`${profile.name} ${profile.amountGross}`}
+                      profile={profile}
                       onSelect={() => handleAttach(profile.id)}
-                      className="gap-sm flex items-center"
                       disabled={attachMutation.isPending}
-                    >
-                      <CostProfileTypeIconSquare type={profile.type as CostProfileType} />
-                      <span className="text-foreground min-w-0 flex-1 truncate text-sm">
-                        {profile.name}
-                      </span>
-                      <ProfileAmount
-                        amount={profile.amountGross}
-                        className="text-muted-foreground shrink-0 text-xs"
-                      />
-                    </CommandItem>
+                    />
+                  ))}
+                </CommandGroup>
+              ) : null}
+              {availableExtras.length > 0 ? (
+                <CommandGroup heading={t('pickerExtrasGroup')} className="p-xs">
+                  {availableExtras.map((profile) => (
+                    <PickerItem
+                      key={profile.id}
+                      profile={profile}
+                      onSelect={() => handleAttach(profile.id)}
+                      disabled={attachMutation.isPending}
+                    />
                   ))}
                 </CommandGroup>
               ) : null}
             </CommandList>
           </Command>
 
-          {/* Footer: create new */}
-          <div className="border-border p-xs border-t">
-            <button
+          {/* Footer: a new profile for either section */}
+          <div className="border-border p-xs gap-3xs flex flex-col border-t">
+            <Button
               type="button"
-              onClick={() => {
-                // Through handleOpenChange: a save or detach still being
-                // checked is dropped, as on any other close.
-                handleOpenChange(false);
-                setCreateOpen(true);
-              }}
-              className="text-primary hover:bg-primary/5 duration-fast gap-xs flex w-full items-center rounded-sm px-2 py-1.5 text-xs font-medium transition-colors"
+              variant="ghost"
+              size="sm"
+              leadingIcon={<PlusSignIcon />}
+              className="text-primary w-full justify-start"
+              onClick={() => openCreateDialog(CostProfileType.COGS)}
             >
-              <PlusSignIcon className="size-icon-xs" />
-              {t('newProfile')}
-            </button>
+              {t('newPurchaseProfile')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              leadingIcon={<PlusSignIcon />}
+              className="text-primary w-full justify-start"
+              onClick={() => openCreateDialog(CostProfileType.OTHER)}
+            >
+              {t('newExtraProfile')}
+            </Button>
           </div>
         </PopoverContent>
       </Popover>
@@ -397,6 +672,7 @@ export function CostCellPopover({
         open={createOpen}
         onOpenChange={setCreateOpen}
         onChanged={onChanged}
+        presetType={createType}
       />
 
       <TodayImpactConfirm
@@ -415,6 +691,73 @@ export function CostCellPopover({
         tone="default"
       />
     </>
+  );
+}
+
+// ─── Total row ───────────────────────────────────────────────────────────────
+
+interface CostTotalRowProps {
+  /** The backend total; null when the variant has no active cost. */
+  currentCostTry: string | null;
+  /** True while the panel's own data or writes may already differ from the total. */
+  pending: boolean;
+}
+
+/**
+ * The variant's total unit cost, exactly as the backend sums it. A skeleton,
+ * never a number, while anything in flight may change it: the list above can
+ * already show the change while the cached total is still the old one. An
+ * attach made by another instance (the create bridge) counts too. Mounted only
+ * inside the open panel, so the mutation count is never read on the server.
+ */
+function CostTotalRow({ currentCostTry, pending }: CostTotalRowProps): React.ReactElement {
+  const t = useTranslations('products.costCell.popover');
+  const tCommon = useTranslations('common');
+  const isMounted = useIsMounted();
+  const attachesInFlight = useIsMutating({ mutationKey: COST_ATTACH_MUTATION_KEY });
+  const busy = pending || (isMounted && attachesInFlight > 0);
+
+  return (
+    <div
+      role="group"
+      aria-label={t('total')}
+      className="border-border px-md py-sm gap-sm flex items-center justify-between border-t"
+    >
+      <span className="text-muted-foreground text-xs font-medium">{t('total')}</span>
+      {busy ? (
+        <Skeleton label={tCommon('loading')} className="h-4 w-16" />
+      ) : currentCostTry === null ? (
+        <span className="text-muted-foreground text-sm">{EM_DASH}</span>
+      ) : (
+        <Currency value={currentCostTry} className="text-foreground text-sm font-semibold" />
+      )}
+    </div>
+  );
+}
+
+// ─── Picker item ─────────────────────────────────────────────────────────────
+
+interface PickerItemProps {
+  profile: CostProfile;
+  onSelect: () => void;
+  disabled: boolean;
+}
+
+function PickerItem({ profile, onSelect, disabled }: PickerItemProps): React.ReactElement {
+  return (
+    <CommandItem
+      value={`${profile.name} ${profile.amountGross}`}
+      onSelect={onSelect}
+      className="gap-sm flex items-center"
+      disabled={disabled}
+    >
+      <CostProfileTypeIconSquare type={profile.type} />
+      <span className="text-foreground min-w-0 flex-1 truncate text-sm">{profile.name}</span>
+      <ProfileAmount
+        amount={profile.amountGross}
+        className="text-muted-foreground shrink-0 text-xs"
+      />
+    </CommandItem>
   );
 }
 
@@ -454,7 +797,7 @@ function AttachedProfileRow({
 }: AttachedProfileRowProps): React.ReactElement {
   return (
     <li className="gap-sm group hover:bg-muted/60 duration-fast flex items-center rounded-sm px-2 py-1.5 transition-colors">
-      <CostProfileTypeIconSquare type={profile.type as CostProfileType} />
+      <CostProfileTypeIconSquare type={profile.type} />
       <span className="text-foreground min-w-0 flex-1 truncate text-sm">{profile.name}</span>
       <ProfileAmount amount={profile.amountGross} className="text-foreground shrink-0 text-xs" />
       <button
@@ -489,17 +832,18 @@ interface AttachedProfileAmountEditorProps {
   profile: CostProfile;
   /** True while the save is checked, asks or is sent. */
   isPending: boolean;
-  /** Called with a valid amount that differs from the saved one. */
-  onSave: (amount: Decimal) => void;
+  /** Called with a valid two-decimal amount that differs from the saved one. */
+  onSave: (amountGross: string) => void;
   onCancel: () => void;
 }
 
 /**
  * The attached row in edit mode: the amount (VAT included), the note on how
  * many of today's orders the save recalculates, Save and Cancel. Stacked as a
- * column so it fits a 375 px panel. An empty or unparsable amount shows an
- * inline message; an unchanged amount leaves edit mode without a request.
- * Blur never commits.
+ * column so it fits a 375 px panel. The amount is read from the field's own
+ * text (`readAmountDraft`), so "12.50" is refused rather than saved as 1250;
+ * an empty or unparsable amount shows an inline message, and an unchanged
+ * amount leaves edit mode without a request. Blur never commits.
  */
 function AttachedProfileAmountEditor({
   orgId,
@@ -513,31 +857,24 @@ function AttachedProfileAmountEditor({
   const t = useTranslations('products.costCell.popover');
   const inputId = React.useId();
   const errorId = React.useId();
-  // Seeded with the saved amount: MoneyInput reports only keystrokes, so an
-  // Enter without typing must read as unchanged, not as empty.
-  const [amount, setAmount] = React.useState<Decimal | null>(
-    () => new Decimal(profile.amountGross),
-  );
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
   const [invalid, setInvalid] = React.useState(false);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isPending) return;
-    // More than two fraction digits is refused, not rounded: the seller sees the
-    // amount that is saved.
-    if (
-      amount === null ||
-      amount.isNegative() ||
-      amount.decimalPlaces() > AMOUNT_MAX_FRACTION_DIGITS
-    ) {
+    // Read from the text: the field reports only keystrokes, so an Enter without
+    // typing reads the seeded amount, and a sign or a dot decimal is refused.
+    const draft = readAmountDraft(inputRef.current?.value ?? '');
+    if (!draft.ok) {
       setInvalid(true);
       return;
     }
-    if (amount.eq(profile.amountGross)) {
+    if (sameAmount(draft.amountGross, profile.amountGross)) {
       onCancel();
       return;
     }
-    onSave(amount);
+    onSave(draft.amountGross);
   }
 
   return (
@@ -551,12 +888,10 @@ function AttachedProfileAmountEditor({
           {t('amountInputLabel')}
         </label>
         <MoneyInput
+          ref={inputRef}
           id={inputId}
           defaultValue={new Decimal(profile.amountGross)}
-          onChange={(next) => {
-            setAmount(next);
-            setInvalid(false);
-          }}
+          onChange={() => setInvalid(false)}
           autoFocus
           autoComplete="off"
           invalid={invalid}

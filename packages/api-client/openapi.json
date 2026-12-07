@@ -2855,6 +2855,12 @@
             "description": "COST_PROFILE_EDIT only (else 0): the distinct products of the store the profile is linked to. Sizes (variants) of one product count once.",
             "example": 2
           },
+          "linkedVariantCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "COST_PROFILE_EDIT only (else 0): the distinct variants of the store the profile is linked to; the variant of originVariantId is counted when it is linked to the changed profile. Each size (variant) of a product counts once. 0 for an archived profile.",
+            "example": 3
+          },
           "otherProductCount": {
             "type": "integer",
             "minimum": 0,
@@ -2904,6 +2910,7 @@
           "changedOrderCount",
           "uncalculableOrderCount",
           "linkedProductCount",
+          "linkedVariantCount",
           "otherProductCount",
           "sharedAcrossProducts",
           "otherProducts"
@@ -5035,7 +5042,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100,
-            "description": "VAT rate of the amount as a whole-number percentage (0-100). Omitted: each target keeps its quick amount's rate, else takes its marketplace sale VAT rate; a target with neither answers 422 QUICK_COST_VAT_RATE_REQUIRED on `vatRate`.",
+            "description": "VAT rate of the amount as a whole-number percentage (0-100). Omitted: each target takes the rate of its own quick amount profile, also after that amount was cleared, else its marketplace sale VAT rate; a target with neither answers 422 QUICK_COST_VAT_RATE_REQUIRED on `vatRate`. The variant cost-profile read returns this rate as `defaultQuickVatRate`.",
             "example": 20
           },
           "detachPurchaseProfiles": {
@@ -5151,11 +5158,29 @@
                 "description": "The variant's quick amount, or null when it has none. It is never one of the profiles in data."
               }
             ]
+          },
+          "currentCostTry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Live TL sum of all active cost profiles of the variant, its quick amount included: the same value and format as the products list field of the same name. Null when the variant has no active cost link. Decimal string.",
+            "example": "45.75"
+          },
+          "defaultQuickVatRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The VAT rate (whole-number percentage) a quick-cost set without `vatRate` applies to this variant: the rate of the variant's own quick amount profile, also after that amount was cleared, else its marketplace sale VAT rate. Null when neither exists; such a set answers 422 QUICK_COST_VAT_RATE_REQUIRED.",
+            "example": 20
           }
         },
         "required": [
           "data",
-          "quickAmount"
+          "quickAmount",
+          "currentCostTry",
+          "defaultQuickVatRate"
         ]
       },
       "ListCommissionRatesResponse": {

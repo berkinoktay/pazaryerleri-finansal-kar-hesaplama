@@ -1,9 +1,12 @@
+import { createTranslator } from 'next-intl';
 import { describe, expect, it } from 'vitest';
 
+import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import type { BufferDetailLine } from '@/features/live-performance/api/get-buffer-detail.api';
 import { BufferOrderDetail } from '@/features/live-performance/components/buffer-order-detail';
 
 import trMessages from '../../../../messages/tr.json';
+import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { http, HttpResponse, server } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -11,6 +14,21 @@ import { render, screen, waitFor, within } from '../../../helpers/render';
 const buffer = trMessages.livePerformance.orderDetail.buffer;
 const unmatchedBadge = trMessages.common.unmatchedBadge;
 const desiPopover = trMessages.products.desiCell.popover;
+const tCostCell = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell',
+});
+const tPopover = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell.popover',
+});
+const tVatRates = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.vatRates',
+});
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
 const STORE_ID = '00000000-0000-0000-0000-000000000002';
@@ -19,21 +37,15 @@ const API = 'http://localhost:3001/v1';
 const URL = `${API}/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/buffer/${BUFFER_ID}`;
 
 // One store profile the cost popover can attach (mirrors cost-cell-popover.test.tsx).
-const PACKAGING_PROFILE = {
+const PACKAGING_PROFILE = makeCostProfile({
   id: 'profile-uuid-002',
   organizationId: ORG_ID,
   storeId: STORE_ID,
   name: 'Paketleme',
-  type: 'PACKAGING',
+  type: CostProfileType.PACKAGING,
   amountGross: '10.00',
   vatRate: 18,
-  note: null,
-  archivedAt: null,
-  createdBy: null,
-  updatedBy: null,
-  createdAt: '2026-05-01T00:00:00Z',
-  updatedAt: '2026-05-01T00:00:00Z',
-};
+});
 
 // A resolved line with a cost profile and a desi: nothing missing.
 function makeLine(overrides: Partial<BufferDetailLine>): BufferDetailLine {
@@ -348,7 +360,7 @@ describe('BufferOrderDetail', () => {
     ]);
     server.use(
       http.get(`${API}/organizations/${ORG_ID}/variants/v-1/cost-profiles`, () =>
-        HttpResponse.json({ data: [] }),
+        HttpResponse.json(makeVariantCostProfilesResponse()),
       ),
       http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, () =>
         HttpResponse.json({
@@ -369,5 +381,48 @@ describe('BufferOrderDetail', () => {
     await user.click(await screen.findByRole('option', { name: /Paketleme/ }));
 
     await waitFor(() => expect(detail.gets()).toBe(2));
+  });
+
+  it('the add-cost trigger opens the purchase form; a save sends the default VAT rate', async () => {
+    serveDetail([
+      makeLine({
+        barcode: 'BC-1',
+        productName: 'Cost Only',
+        variantId: 'v-1',
+        isCostMissing: true,
+      }),
+    ]);
+    const puts: unknown[] = [];
+    server.use(
+      http.get(`${API}/organizations/${ORG_ID}/variants/v-1/cost-profiles`, () =>
+        HttpResponse.json(makeVariantCostProfilesResponse({ defaultQuickVatRate: 20 })),
+      ),
+      http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, () =>
+        HttpResponse.json({ data: [], meta: { nextCursor: null, hasMore: false } }),
+      ),
+      http.put(`${API}/organizations/${ORG_ID}/quick-costs`, async ({ request }) => {
+        puts.push(await request.json());
+        return HttpResponse.json({ changedVariantCount: 1, bufferEntriesPromoted: 0 });
+      }),
+    );
+
+    const { user } = renderDetail();
+
+    const row = await findRow('Cost Only');
+    await user.click(within(row).getByRole('button', { name: buffer.addCost }));
+    const input = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    // No quick amount yet: the VAT select starts on the variant's default rate.
+    expect(screen.getByRole('combobox', { name: tPopover('vatLabel') })).toHaveTextContent(
+      tVatRates('20'),
+    );
+    await user.type(input, '150{Enter}');
+
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({
+      target: { kind: 'VARIANTS', variantIds: ['v-1'] },
+      amountGross: '150.00',
+      vatRate: 20,
+      detachPurchaseProfiles: false,
+    });
   });
 });

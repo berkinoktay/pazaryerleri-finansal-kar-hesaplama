@@ -1,5 +1,12 @@
-import { NextIntlClientProvider } from 'next-intl';
-import { describe, expect, it } from 'vitest';
+import { formatCurrency } from '@pazarsync/utils';
+import { createTranslator, NextIntlClientProvider } from 'next-intl';
+import * as React from 'react';
+import { describe, expect, it, vi } from 'vitest';
+
+// `CurrentScopeProvider` (mounted through `TestScope`) imports the router and two server actions.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
+vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
 
 import { ProductVariantStatus } from '@pazarsync/db/enums';
 
@@ -8,6 +15,7 @@ import { ProductsTable } from '@/features/products/components/products-table';
 import { FORMATS } from '@/i18n/formats';
 
 import trMessages from '../../messages/tr.json';
+import { TestScope, type TestScopeProps } from '@/../tests/helpers/current-scope';
 
 // Shared builders under this file's historical local names, so the test
 // bodies below (and later edits to them) keep reading unchanged.
@@ -17,7 +25,7 @@ import {
   makeVariantSummary as makeVariant,
 } from '@/../tests/helpers/product-fixtures';
 import { http, HttpResponse, server } from '@/../tests/helpers/msw';
-import { render, screen, waitFor } from '@/../tests/helpers/render';
+import { render, screen, waitFor, within } from '@/../tests/helpers/render';
 
 // Stripped-down translations covering only what ProductsTable + its
 // children read. Keeps the test deterministic without loading the full
@@ -74,20 +82,15 @@ const messages = {
         clear: 'Durumu temizle',
       },
     },
-    costCell: {
-      addCost: '+ Maliyet ekle',
-      profileCount: '{count} profil',
-      popover: {
-        title: 'Maliyet profilleri',
-        attachPlaceholder: 'Profil seç…',
-        attachSearch: 'Profil ara…',
-        attachEmpty: 'Profil bulunamadı',
-        newProfile: '+ Yeni maliyet oluştur',
-        removeLabel: 'Profili kaldır',
-      },
-    },
+    // The cost entry cell and its popover read the whole subtree.
+    costCell: trMessages.products.costCell,
   },
+  // The cost entry cell's dialogs (quick cost conflict, clear confirmation,
+  // today's-impact lines) and its field error texts.
+  costs: trMessages.costs,
+  todayImpact: trMessages.todayImpact,
   common: {
+    ...trMessages.common,
     copy: {
       copy: '{label} kopyala',
       copied: '{label} kopyalandı',
@@ -142,12 +145,23 @@ const baseProps = {
   onPerPageChange: noop,
 };
 
-function renderTable(data: ProductWithVariants[]) {
-  return render(
+// The table reads the member's capabilities (`useCan`), so every render, and
+// every rerender (it replaces the whole tree), sits inside a TestScope.
+function tableTree(
+  data: ProductWithVariants[],
+  role: TestScopeProps['role'] = 'OWNER',
+): React.ReactElement {
+  return (
     <NextIntlClientProvider locale="tr" messages={messages} formats={FORMATS}>
-      <ProductsTable {...baseProps} data={data} />
-    </NextIntlClientProvider>,
+      <TestScope role={role}>
+        <ProductsTable {...baseProps} data={data} />
+      </TestScope>
+    </NextIntlClientProvider>
   );
+}
+
+function renderTable(data: ProductWithVariants[], role: TestScopeProps['role'] = 'OWNER') {
+  return render(tableTree(data, role));
 }
 
 describe('ProductsTable', () => {
@@ -422,12 +436,14 @@ describe('ProductsTable', () => {
   it('shows the empty-state slot when data is empty', () => {
     render(
       <NextIntlClientProvider locale="tr" messages={messages} formats={FORMATS}>
-        <ProductsTable
-          {...baseProps}
-          orgId="00000000-0000-0000-0000-000000000001"
-          data={[]}
-          empty={<div>Filtreyle eşleşen ürün yok.</div>}
-        />
+        <TestScope>
+          <ProductsTable
+            {...baseProps}
+            orgId="00000000-0000-0000-0000-000000000001"
+            data={[]}
+            empty={<div>Filtreyle eşleşen ürün yok.</div>}
+          />
+        </TestScope>
       </NextIntlClientProvider>,
     );
     expect(screen.getByText('Filtreyle eşleşen ürün yok.')).toBeInTheDocument();
@@ -470,7 +486,11 @@ describe('ProductsTable', () => {
       ],
     });
     // Rendered with the full tr.json catalog from the shared render helper.
-    render(<ProductsTable {...baseProps} data={[product]} />);
+    render(
+      <TestScope>
+        <ProductsTable {...baseProps} data={[product]} />
+      </TestScope>,
+    );
     // One call to action for the whole product while its variant rows are collapsed.
     expect(
       screen.getAllByRole('button', { name: trMessages.products.desiCell.addDesi }),
@@ -492,7 +512,11 @@ describe('ProductsTable', () => {
         makeVariant({ id: 'v-m', size: 'M', stockCode: 'STK-M', ...MISSING_DESI_FIELDS }),
       ],
     });
-    render(<ProductsTable {...baseProps} data={[product]} />);
+    render(
+      <TestScope>
+        <ProductsTable {...baseProps} data={[product]} />
+      </TestScope>,
+    );
     expect(screen.getByText('1,5')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: trMessages.products.desiCell.addDesi })).toBeNull();
   });
@@ -528,6 +552,178 @@ describe('ProductsTable', () => {
   });
 });
 
+describe('ProductsTable cost entry cell', () => {
+  // Copy comes from the catalog so these tests stay ASCII.
+  const tCostCell = createTranslator({
+    locale: 'tr',
+    messages: trMessages,
+    namespace: 'products.costCell',
+  });
+  const editButtonName = (product: string): string => tCostCell('editAria', { product });
+  const addCostButtonName = (product: string): string => tCostCell('addCostAria', { product });
+  const detailsButtonName = (product: string): string => tCostCell('detailsAria', { product });
+  const QUICK_COSTS_URL = `http://localhost:3001/v1/organizations/${baseProps.orgId}/quick-costs`;
+
+  function rowOf(identifier: string): HTMLElement {
+    const row = screen.getByText(identifier).closest('tr');
+    if (row === null) throw new Error(`No table row renders ${identifier}`);
+    return row;
+  }
+
+  // A single-variant product whose purchase cost is a quick amount.
+  function costedSolo(id: string, title: string, currentCostTry: string): ProductWithVariants {
+    return makeProduct({
+      id: `p-${id}`,
+      title,
+      variantCount: 1,
+      variants: [
+        makeVariant({
+          id: `v-${id}`,
+          stockCode: `STK-${id.toUpperCase()}`,
+          costStatus: 'OK',
+          currentCostTry,
+          profileCount: 1,
+          quickAmount: { amountGross: currentCostTry, vatRate: 20 },
+        }),
+      ],
+    });
+  }
+
+  it('renders the entry cell on a single-variant row and on variant sub-rows; missing follows the status field', async () => {
+    const { user } = renderTable([
+      costedSolo('solo', 'Solo Shirt', '150.00'),
+      makeProduct({
+        id: 'p-multi',
+        title: 'Multi Shirt',
+        variantCount: 2,
+        variants: [
+          makeVariant({
+            id: 'v-costed',
+            size: 'S',
+            stockCode: 'STK-COSTED',
+            costStatus: 'OK',
+            currentCostTry: '80.00',
+            profileCount: 1,
+            quickAmount: { amountGross: '80.00', vatRate: 20 },
+          }),
+          // The status field decides missing, never the profile count.
+          makeVariant({
+            id: 'v-missing',
+            size: 'M',
+            stockCode: 'STK-MISSING',
+            costStatus: 'NO_PROFILES',
+            currentCostTry: null,
+            profileCount: 1,
+          }),
+        ],
+      }),
+    ]);
+
+    expect(
+      within(rowOf('STK-SOLO')).getByRole('button', { name: editButtonName('Solo Shirt') }),
+    ).toHaveTextContent(formatCurrency('150.00'));
+    expect(
+      within(rowOf('STK-SOLO')).getByRole('button', { name: detailsButtonName('Solo Shirt') }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: messages.products.a11y.expandRow }));
+
+    // Each size reads apart: the sub-row labels carry the variant's size.
+    const sizeS = tCostCell('variantLabel', { product: 'Multi Shirt', size: 'S' });
+    const sizeM = tCostCell('variantLabel', { product: 'Multi Shirt', size: 'M' });
+    expect(
+      within(rowOf('STK-COSTED')).getByRole('button', { name: editButtonName(sizeS) }),
+    ).toHaveTextContent(formatCurrency('80.00'));
+    const missingButton = within(rowOf('STK-MISSING')).getByRole('button', {
+      name: addCostButtonName(sizeM),
+    });
+    expect(missingButton).toHaveTextContent(tCostCell('addCost'));
+    expect(missingButton).not.toHaveTextContent(formatCurrency('80.00'));
+  });
+
+  it('a refetch with new row data keeps a typed, unsaved draft', async () => {
+    const { user, rerender } = renderTable([
+      costedSolo('a', 'Product A', '150.00'),
+      costedSolo('b', 'Product B', '90.00'),
+    ]);
+
+    await user.click(
+      within(rowOf('STK-A')).getByRole('button', { name: editButtonName('Product A') }),
+    );
+    const input = within(rowOf('STK-A')).getByRole('textbox', {
+      name: tCostCell('purchaseInput'),
+    });
+    await user.clear(input);
+    await user.type(input, '175');
+
+    // The same ids come back with another total on the other row.
+    rerender(
+      tableTree([costedSolo('a', 'Product A', '150.00'), costedSolo('b', 'Product B', '95.00')]),
+    );
+
+    expect(
+      within(rowOf('STK-A')).getByRole('textbox', { name: tCostCell('purchaseInput') }),
+    ).toHaveValue('175');
+    expect(
+      within(rowOf('STK-B')).getByRole('button', { name: editButtonName('Product B') }),
+    ).toHaveTextContent(formatCurrency('95.00'));
+  });
+
+  it('Enter and Escape typed in the cell field reach the cell', async () => {
+    const puts: unknown[] = [];
+    server.use(
+      http.put(QUICK_COSTS_URL, async ({ request }) => {
+        puts.push(await request.json());
+        return HttpResponse.json({ changedVariantCount: 1, bufferEntriesPromoted: 0 });
+      }),
+    );
+    const { user } = renderTable([costedSolo('solo', 'Solo Shirt', '150.00')]);
+    const editButton = (): HTMLElement =>
+      screen.getByRole('button', { name: editButtonName('Solo Shirt') });
+    const field = (): HTMLElement =>
+      screen.getByRole('textbox', { name: tCostCell('purchaseInput') });
+
+    await user.click(editButton());
+    await user.clear(field());
+    await user.type(field(), '175{Escape}');
+    expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull();
+    expect(puts).toHaveLength(0);
+
+    await user.click(editButton());
+    await user.clear(field());
+    await user.type(field(), '175{Enter}');
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({
+      target: { kind: 'VARIANTS', variantIds: ['v-solo'] },
+      amountGross: '175.00',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('a viewer gets no cost buttons, only the cost as text', () => {
+    renderTable(
+      [
+        costedSolo('solo', 'Solo Shirt', '150.00'),
+        makeProduct({
+          id: 'p-bare',
+          title: 'Bare Shirt',
+          variantCount: 1,
+          variants: [makeVariant({ id: 'v-bare', stockCode: 'STK-BARE' })],
+        }),
+      ],
+      'VIEWER',
+    );
+
+    for (const product of ['Solo Shirt', 'Bare Shirt']) {
+      expect(screen.queryByRole('button', { name: editButtonName(product) })).toBeNull();
+      expect(screen.queryByRole('button', { name: addCostButtonName(product) })).toBeNull();
+      expect(screen.queryByRole('button', { name: detailsButtonName(product) })).toBeNull();
+    }
+    expect(rowOf('STK-SOLO')).toHaveTextContent(formatCurrency('150.00'));
+    expect(rowOf('STK-BARE')).toHaveTextContent(tCostCell('missingReadOnly'));
+  });
+});
+
 describe('ProductsTable store switch', () => {
   it('saves desi to the new store after a store switch re-renders the table', async () => {
     const nextStoreId = '00000000-0000-0000-0000-000000000003';
@@ -557,10 +753,18 @@ describe('ProductsTable store switch', () => {
     ];
 
     // Rendered with the full tr.json catalog from the shared render helper.
-    const { rerender, user } = render(<ProductsTable {...baseProps} data={data} />);
+    const { rerender, user } = render(
+      <TestScope>
+        <ProductsTable {...baseProps} data={data} />
+      </TestScope>,
+    );
     // A store switch runs router.refresh(): the page re-renders this table with
     // the new storeId instead of remounting it.
-    rerender(<ProductsTable {...baseProps} storeId={nextStoreId} data={data} />);
+    rerender(
+      <TestScope>
+        <ProductsTable {...baseProps} storeId={nextStoreId} data={data} />
+      </TestScope>,
+    );
 
     await user.click(screen.getByRole('button', { name: desiMessages.addDesi }));
     await user.type(screen.getByLabelText(desiMessages.popover.title), '2');

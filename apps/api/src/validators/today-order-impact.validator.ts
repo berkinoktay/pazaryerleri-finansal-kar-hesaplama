@@ -135,6 +135,13 @@ export const TodayOrderImpactSchema = z
         'linked to. Sizes (variants) of one product count once.',
       example: 2,
     }),
+    linkedVariantCount: countSchema.openapi({
+      description:
+        'COST_PROFILE_EDIT only (else 0): the distinct variants of the store the profile is ' +
+        'linked to; the variant of originVariantId is counted when it is linked to the changed ' +
+        'profile. Each size (variant) of a product counts once. 0 for an archived profile.',
+      example: 3,
+    }),
     otherProductCount: countSchema.openapi({
       description:
         'COST_PROFILE_EDIT only (else 0): those products except the product of ' +

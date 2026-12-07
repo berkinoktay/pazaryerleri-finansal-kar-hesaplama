@@ -66,6 +66,17 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * A key of an error's problem `meta` that `ProblemDetailsMeta` does not name (a code-specific
+ * key riding next to `requestId`), read as unknown so the caller narrows it with a type guard.
+ * `undefined` when the problem carries no `meta` or no such key.
+ */
+export function problemMetaValue(error: ApiError, key: string): unknown {
+  const meta = error.problem.meta;
+  if (meta === undefined) return undefined;
+  return Object.getOwnPropertyDescriptor(meta, key)?.value;
+}
+
 function isProblemDetails(value: unknown): value is ProblemDetails {
   if (typeof value !== 'object' || value === null) return false;
   const v = value as Record<string, unknown>;

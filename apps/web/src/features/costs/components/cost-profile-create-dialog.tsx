@@ -13,7 +13,11 @@ import {
 } from '@/components/ui/dialog';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
-import type { CostProfile, UpdateCostProfileInput } from '../types/cost-profile.types';
+import type {
+  CostProfile,
+  CostProfileType,
+  UpdateCostProfileInput,
+} from '../types/cost-profile.types';
 import { useCreateCostProfile } from '../hooks/use-create-cost-profile';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
@@ -44,6 +48,11 @@ interface CostProfileCreateDialogProps {
    * Useful for auto-attaching the new profile (PR 9 inline-create flow).
    */
   onSuccess?: (profile: CostProfile) => void;
+  /**
+   * Creates a profile of this type with the type select hidden (a cost popover
+   * section: name, amount and VAT only). Ignored when editing.
+   */
+  presetType?: CostProfileType;
 }
 
 /**
@@ -68,6 +77,7 @@ export function CostProfileCreateDialog({
   onOpenChange,
   editProfile,
   onSuccess,
+  presetType,
 }: CostProfileCreateDialogProps): React.ReactElement {
   const t = useTranslations('costs');
   const isEditing = editProfile !== null && editProfile !== undefined;
@@ -167,6 +177,7 @@ export function CostProfileCreateDialog({
             onSubmit={handleSubmit}
             onCancel={() => handleOpenChange(false)}
             isSubmitting={isSubmitting}
+            {...(!isEditing && presetType !== undefined ? { lockedType: presetType } : {})}
             footerNote={
               editProfile !== null && editProfile !== undefined ? (
                 <CostProfileEditImpactNote orgId={orgId} profile={editProfile} />

@@ -4,7 +4,7 @@ import * as React from 'react';
 
 import { CostProfileCreateDialog } from '@/features/costs/components/cost-profile-create-dialog';
 import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-profiles';
-import type { CostProfile } from '@/features/costs/types/cost-profile.types';
+import type { CostProfile, CostProfileType } from '@/features/costs/types/cost-profile.types';
 
 export interface CostCellCreateBridgeProps {
   orgId: string;
@@ -19,6 +19,11 @@ export interface CostCellCreateBridgeProps {
    * Fires even if the popover unmounts before the request settles.
    */
   onChanged?: () => void;
+  /**
+   * The type of the new profile, chosen by the popover section that opened the
+   * dialog (purchase cost or extra expense). The dialog then hides its type select.
+   */
+  presetType?: CostProfileType;
 }
 
 /**
@@ -26,10 +31,11 @@ export interface CostCellCreateBridgeProps {
  * auto-attaches the newly created profile to the current variant.
  *
  * Flow:
- *   1. User clicks "+ Yeni maliyet oluştur" in the cost-cell popover.
+ *   1. User clicks a "new profile" footer button in the cost-cell popover.
  *   2. Popover closes, this bridge opens the dialog.
  *   3. On dialog submit success → `useAttachCostProfiles` fires with the
- *      new profile id + current variant id.
+ *      new profile id + current variant id, and grafts the created profile
+ *      into the variant's cached attachments at once.
  *   4. Dialog closes. Cache for `costsKeys.variantAttachments(variantId)`
  *      is invalidated by the attach hook, refreshing the popover on next open.
  *
@@ -44,6 +50,7 @@ export function CostCellCreateBridge({
   open,
   onOpenChange,
   onChanged,
+  presetType,
 }: CostCellCreateBridgeProps): React.ReactElement {
   const attachMutation = useAttachCostProfiles({ onSuccess: onChanged });
 
@@ -52,6 +59,7 @@ export function CostCellCreateBridge({
       orgId,
       profileIds: [profile.id],
       variantIds: [variantId],
+      optimisticProfiles: [profile],
     });
   }
 
@@ -62,6 +70,7 @@ export function CostCellCreateBridge({
       open={open}
       onOpenChange={onOpenChange}
       onSuccess={handleSuccess}
+      {...(presetType === undefined ? {} : { presetType })}
     />
   );
 }

@@ -55,12 +55,17 @@ export function evaluateCrossFeatureImport(imp: CrossFeatureImport): ViolationDe
   }
 
   // The `costs` feature is an audited cross-feature provider, by design.
-  // Cost profiles are org-scoped primitives consumed by `products` (cost cell
-  // + popover), `dashboard` (missing-cost widget), `orders`, and `settlements`.
+  // Cost profiles are org-scoped primitives consumed by `products` (cost entry
+  // cell, popover, parent row, bulk bar), `live-performance` (the same cost entry
+  // cell), `dashboard` (missing-cost widget), `orders`, and `settlements`.
   // Promoting hooks into `lib/` would break the vertical-slice cohesion of the
   // feature — the api layer + hooks + types belong together under `features/costs`.
-  // Cross-feature consumers import hooks only (never api/, lib/, or components/
-  // internals) from `@/features/costs/hooks/...`. This mirrors the `sync` precedent.
+  // Cross-feature consumers import only from the public surfaces `hooks/`,
+  // `components/`, `types/` and `lib/`, never `api/` directly: the hooks own the
+  // cache keys, optimistic patches and invalidation every write needs, so a bare
+  // api call would skip them. Components and their pure helpers are shared so the
+  // products table and live performance render one cost cell instead of two.
+  // Mirrors the `sync` precedent and the `shipping` block below.
   // See docs/superpowers/specs/2026-05-09-cost-profiles-design.md §2 implicit decisions.
   if (imp.targetFeature === 'costs') {
     return {

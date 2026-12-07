@@ -21,6 +21,16 @@ import {
 const VariantCostProfilesBodySchema = z.object({
   data: z.array(z.object({ id: z.string() })),
   quickAmount: z.object({ amountGross: z.string(), vatRate: z.number() }).nullable(),
+  currentCostTry: z.string().nullable(),
+  defaultQuickVatRate: z.number().nullable(),
+});
+
+const ProductsListBodySchema = z.object({
+  data: z.array(
+    z.object({
+      variants: z.array(z.object({ id: z.string(), currentCostTry: z.string().nullable() })),
+    }),
+  ),
 });
 
 describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () => {
@@ -178,6 +188,164 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
     const afterBody = VariantCostProfilesBodySchema.parse(await after.json());
     expect(afterBody.data.map((profile) => profile.id)).toEqual([packaging.id]);
     expect(afterBody.quickAmount).toBeNull();
+  });
+
+  // The popover total and the VAT rate a quick set without vatRate applies: both are
+  // read from the backend, never computed on the web (cost entry slice 2, plan D2).
+  describe('currentCostTry and defaultQuickVatRate', () => {
+    interface Fixture {
+      readonly token: string;
+      readonly orgId: string;
+      readonly storeId: string;
+    }
+
+    async function seedOwner(): Promise<Fixture> {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      return { token: user.accessToken, orgId: org.id, storeId: store.id };
+    }
+
+    /** A variant of a new product with the given marketplace sale VAT rate. */
+    async function seedVariantWithVat(fx: Fixture, vatRate: number | null): Promise<string> {
+      const variant = await seedVariant(fx.orgId, fx.storeId);
+      await prisma.productVariant.update({ where: { id: variant.id }, data: { vatRate } });
+      return variant.id;
+    }
+
+    async function readVariant(
+      fx: Fixture,
+      variantId: string,
+    ): Promise<z.infer<typeof VariantCostProfilesBodySchema>> {
+      const res = await app.request(
+        `/v1/organizations/${fx.orgId}/variants/${variantId}/cost-profiles`,
+        { headers: { Authorization: bearer(fx.token) } },
+      );
+      expect(res.status).toBe(200);
+      return VariantCostProfilesBodySchema.parse(await res.json());
+    }
+
+    async function listCurrentCostTry(fx: Fixture, variantId: string): Promise<string | null> {
+      const res = await app.request(`/v1/organizations/${fx.orgId}/stores/${fx.storeId}/products`, {
+        headers: { Authorization: bearer(fx.token) },
+      });
+      expect(res.status).toBe(200);
+      const body = ProductsListBodySchema.parse(await res.json());
+      const variant = body.data
+        .flatMap((product) => product.variants)
+        .find((row) => row.id === variantId);
+      if (variant === undefined) throw new Error(`variant ${variantId} missing from the list`);
+      return variant.currentCostTry;
+    }
+
+    async function sendQuickCost(
+      fx: Fixture,
+      path: 'quick-costs' | 'quick-costs/clear',
+      body: unknown,
+    ): Promise<void> {
+      const res = await app.request(`/v1/organizations/${fx.orgId}/${path}`, {
+        method: path === 'quick-costs' ? 'PUT' : 'POST',
+        headers: { Authorization: bearer(fx.token), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    it('a variant without any cost link has a null currentCostTry', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariantWithVat(fx, 20);
+
+      const body = await readVariant(fx, variantId);
+
+      expect(body.currentCostTry).toBeNull();
+    });
+
+    it('a quick amount plus a SHARED PACKAGING profile reads the products list currentCostTry', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariantWithVat(fx, 20);
+      await createQuickCost(fx.orgId, fx.storeId, variantId, { amountGross: '80.00', vatRate: 20 });
+      const packaging = await createCostProfile(fx.orgId, {
+        storeId: fx.storeId,
+        type: CostProfileType.PACKAGING,
+        amountGross: '12.30',
+      });
+      await prisma.productVariantCostProfile.create({
+        data: { profileId: packaging.id, productVariantId: variantId, organizationId: fx.orgId },
+      });
+
+      const body = await readVariant(fx, variantId);
+      const listed = await listCurrentCostTry(fx, variantId);
+
+      expect(listed).not.toBeNull();
+      expect(body.currentCostTry).toBe(listed);
+    });
+
+    it('defaultQuickVatRate is the own profile rate while the quick amount exists', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariantWithVat(fx, 20);
+      await createQuickCost(fx.orgId, fx.storeId, variantId, { amountGross: '80.00', vatRate: 10 });
+
+      const body = await readVariant(fx, variantId);
+
+      expect(body.quickAmount).toEqual({ amountGross: '80.00', vatRate: 10 });
+      expect(body.defaultQuickVatRate).toBe(10);
+    });
+
+    it('defaultQuickVatRate stays the own profile rate after a clear, while quickAmount is null', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariantWithVat(fx, 20);
+      await createQuickCost(fx.orgId, fx.storeId, variantId, { amountGross: '80.00', vatRate: 10 });
+      await sendQuickCost(fx, 'quick-costs/clear', {
+        target: { kind: 'VARIANTS', variantIds: [variantId] },
+      });
+
+      const body = await readVariant(fx, variantId);
+
+      expect(body.quickAmount).toBeNull();
+      expect(body.defaultQuickVatRate).toBe(10);
+    });
+
+    it('defaultQuickVatRate is the sale VAT rate when the variant has no own profile', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariantWithVat(fx, 18);
+
+      const body = await readVariant(fx, variantId);
+
+      expect(body.defaultQuickVatRate).toBe(18);
+    });
+
+    it('defaultQuickVatRate is null without an own profile and without a sale VAT rate', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariantWithVat(fx, null);
+
+      const body = await readVariant(fx, variantId);
+
+      expect(body.defaultQuickVatRate).toBeNull();
+    });
+
+    it('a set without vatRate after a clear saves the rate defaultQuickVatRate showed', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariantWithVat(fx, 20);
+      const target = { kind: 'VARIANTS', variantIds: [variantId] };
+      await sendQuickCost(fx, 'quick-costs', { target, amountGross: '50.00', vatRate: 10 });
+      await sendQuickCost(fx, 'quick-costs/clear', { target });
+
+      const shown = (await readVariant(fx, variantId)).defaultQuickVatRate;
+      expect(shown).toBe(10);
+
+      // A different amount, so the set appends a version and writes the profile row.
+      await sendQuickCost(fx, 'quick-costs', { target, amountGross: '60.00' });
+
+      const ownProfiles = await prisma.costProfile.findMany({
+        where: { organizationId: fx.orgId, ownerVariantId: variantId },
+        select: { amountGross: true, vatRate: true },
+      });
+      expect(ownProfiles).toHaveLength(1);
+      const [own] = ownProfiles;
+      expect(own?.amountGross.toString()).toBe('60');
+      expect(own?.vatRate.toNumber()).toBe(shown);
+    });
   });
 
   it('returns 422 when variant does not belong to the org', async () => {

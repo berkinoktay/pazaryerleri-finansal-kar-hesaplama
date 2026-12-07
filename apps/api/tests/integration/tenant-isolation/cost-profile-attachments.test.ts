@@ -226,6 +226,38 @@ describe('Tenant isolation — cost-profile attachment routes', () => {
     expect(res.status).toBe(422);
     const err = (await res.json()) as { code: string };
     expect(err.code).toBe('COST_PROFILE_VARIANT_ORG_MISMATCH');
+    // The refusal discloses none of Org B's cost facts.
+    expect(err).not.toHaveProperty('currentCostTry');
+    expect(err).not.toHaveProperty('defaultQuickVatRate');
+  });
+
+  it('MEMBER granted only store A cannot read a store B variant cost profiles (same org): 422', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    const membership = await createMembership(org.id, user.id, 'MEMBER');
+    const storeA = await createStore(org.id);
+    const storeB = await createStore(org.id);
+    await createMemberStoreAccess(org.id, membership.id, storeA.id);
+
+    const variantB = await seedVariant(org.id, storeB.id);
+    await prisma.productVariant.update({ where: { id: variantB.id }, data: { vatRate: 20 } });
+    const profileB = await seedProfile(org.id, storeB.id);
+    await prisma.productVariantCostProfile.create({
+      data: { profileId: profileB.id, productVariantId: variantB.id, organizationId: org.id },
+    });
+
+    const res = await app.request(
+      `/v1/organizations/${org.id}/variants/${variantB.id}/cost-profiles`,
+      { headers: { Authorization: bearer(user.accessToken) } },
+    );
+
+    // The ungranted store's variant is invisible to this member: the same 422 as a
+    // cross-org variant (non-disclosure), carrying none of its cost facts.
+    expect(res.status).toBe(422);
+    const body: unknown = await res.json();
+    expect(body).toMatchObject({ code: 'COST_PROFILE_VARIANT_ORG_MISMATCH' });
+    expect(body).not.toHaveProperty('currentCostTry');
+    expect(body).not.toHaveProperty('defaultQuickVatRate');
   });
 
   // ─── Non-member access: Org A user tries Org B URL directly ──────────────────
