@@ -8,7 +8,11 @@ import {
   CostEntryCell,
   type CostEntryCellProps,
 } from '@/features/costs/components/cost-entry-cell';
-import type { ListVariantCostProfilesResponse } from '@/features/costs/types/cost-profile.types';
+import {
+  CostProfileType,
+  type ListVariantCostProfilesResponse,
+} from '@/features/costs/types/cost-profile.types';
+import { EM_DASH } from '@/lib/format-percent';
 
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
@@ -254,17 +258,28 @@ describe('CostEntryCell display', () => {
     expect(screen.queryByText('3')).toBeNull();
   });
 
-  it('a member who cannot write sees text only: no button, no field on click', async () => {
+  it('a member who cannot write sees the amount as text and a details button; a missing row only text', async () => {
     const { user, unmount } = renderCell({ canWrite: false });
     expect(screen.getByText(formatCurrency('150.00'))).toBeInTheDocument();
-    expect(screen.getAllByRole('button')).toHaveLength(1); // the harness's Outside button
+    expect(
+      screen.queryByRole('button', { name: tCostCell('editAria', { product: PRODUCT_LABEL }) }),
+    ).toBeNull();
+    // The details button (same touch target as the writer face) and the harness's Outside button.
+    expect(detailsButton()).toHaveClass('pointer-coarse:size-11');
+    expect(screen.getAllByRole('button')).toHaveLength(2);
     await user.click(screen.getByText(formatCurrency('150.00')));
     expect(queryCellInput()).toBeNull();
 
     unmount();
     renderCell({ ...MISSING, canWrite: false });
     expect(screen.getByText(tCostCell('missingReadOnly'))).toBeInTheDocument();
-    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getAllByRole('button')).toHaveLength(1); // the harness's Outside button
+  });
+
+  it('a member who cannot write sees the count chip as a writer does', () => {
+    renderCell({ canWrite: false, profileCount: 3 });
+    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.queryByText('3')).toBeNull();
   });
 
   it('mounts no dialog while there is no conflict', () => {
@@ -569,6 +584,8 @@ describe('CostEntryCell popover and dialogs', () => {
 
     await user.click(detailsButton());
 
+    // The panel is named by its title, the product label.
+    expect(await screen.findByRole('dialog', { name: PRODUCT_LABEL })).toBeInTheDocument();
     expect(await screen.findByRole('group', { name: tPopover('total') })).toBeInTheDocument();
     expect(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') })).toBeVisible();
   });
@@ -661,5 +678,174 @@ describe('CostEntryCell popover and dialogs', () => {
 
     expect(dialog).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: tConflict('single.title') })).toBe(dialog);
+  });
+});
+
+describe('CostEntryCell read-only breakdown', () => {
+  const EXTRA_PROFILE = makeCostProfile({
+    id: 'profile-uuid-002',
+    organizationId: ORG_ID,
+    storeId: STORE_ID,
+    name: 'Gift Box',
+    type: CostProfileType.PACKAGING,
+    amountGross: '12.00',
+    vatRate: 20,
+  });
+
+  interface ReadOnlyTraffic {
+    /** Every PUT, POST, PATCH or DELETE the breakdown sent. */
+    writes: string[];
+    /** Reads of the store's profile list (the writer popover's picker). */
+    profileListReads: number;
+  }
+
+  // Serves the variant read and records any write and any read of the profile picker list.
+  function serveReadOnly(variant: ListVariantCostProfilesResponse): ReadOnlyTraffic {
+    const traffic: ReadOnlyTraffic = { writes: [], profileListReads: 0 };
+    const recordWrite = ({ request }: { request: Request }): Response => {
+      traffic.writes.push(`${request.method} ${request.url}`);
+      return HttpResponse.json({}, { status: 500 });
+    };
+    server.use(
+      http.get(VARIANT_URL, () => HttpResponse.json(variant)),
+      http.get(ALL_PROFILES_URL, () => {
+        traffic.profileListReads += 1;
+        return HttpResponse.json({ data: [], meta: { nextCursor: null, hasMore: false } });
+      }),
+      http.put('*', recordWrite),
+      http.post('*', recordWrite),
+      http.patch('*', recordWrite),
+      http.delete('*', recordWrite),
+    );
+    return traffic;
+  }
+
+  const purchaseRegion = (): HTMLElement =>
+    screen.getByRole('region', { name: tPopover('sections.purchase') });
+  const extrasRegion = (): HTMLElement =>
+    screen.getByRole('region', { name: tPopover('sections.extras') });
+
+  it('lists the quick amount with its VAT rate, the extra expense and the total; no control, no write', async () => {
+    const traffic = serveReadOnly(
+      makeVariantCostProfilesResponse({
+        data: [EXTRA_PROFILE],
+        quickAmount: { amountGross: '150.00', vatRate: 20 },
+        currentCostTry: '162.00',
+        defaultQuickVatRate: 20,
+      }),
+    );
+    const { user } = renderCell({ canWrite: false, currentCostTry: '162.00', profileCount: 2 });
+
+    await user.click(detailsButton());
+
+    // The panel is named by its title, the product label.
+    const panel = await screen.findByRole('dialog', { name: PRODUCT_LABEL });
+    expect(within(panel).getByRole('heading', { name: PRODUCT_LABEL })).toBeInTheDocument();
+    const total = within(panel).getByRole('group', { name: tPopover('total') });
+    expect(await within(total).findByText(formatCurrency('162.00'))).toBeInTheDocument();
+
+    const purchase = purchaseRegion();
+    expect(within(purchase).getByText(tPopover('quickAmountLabel'))).toBeInTheDocument();
+    expect(within(purchase).getByText(formatCurrency('150.00'))).toBeInTheDocument();
+    expect(within(purchase).getByText(tPopover('vatIncluded', { rate: 20 }))).toBeInTheDocument();
+    expect(within(purchase).queryByText(EXTRA_PROFILE.name)).toBeNull();
+
+    const extras = extrasRegion();
+    expect(within(extras).getByText(EXTRA_PROFILE.name)).toBeInTheDocument();
+    expect(within(extras).getByText(formatCurrency('12.00'))).toBeInTheDocument();
+
+    // Rows show name and amount only: no field, no select, no picker, no action at all.
+    expect(within(panel).queryByRole('textbox')).toBeNull();
+    expect(within(panel).queryByRole('combobox')).toBeNull();
+    expect(within(panel).queryAllByRole('button')).toHaveLength(0);
+    for (const name of [
+      tPopover('saveAmount'),
+      tPopover('clearQuick'),
+      tPopover('newPurchaseProfile'),
+      tPopover('newExtraProfile'),
+      tPopover('removeLabel', { name: EXTRA_PROFILE.name }),
+      tPopover('editAmountLabel', { name: EXTRA_PROFILE.name }),
+    ]) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(traffic.writes).toEqual([]);
+    expect(traffic.profileListReads).toBe(0);
+  });
+
+  it('lists a purchase profile in the purchase section when there is no quick amount', async () => {
+    const traffic = serveReadOnly(
+      makeVariantCostProfilesResponse({
+        data: [PURCHASE_PROFILE, EXTRA_PROFILE],
+        currentCostTry: '37.00',
+        defaultQuickVatRate: 20,
+      }),
+    );
+    const { user } = renderCell({
+      ...FROM_PROFILE,
+      canWrite: false,
+      currentCostTry: '37.00',
+      profileCount: 2,
+    });
+
+    await user.click(detailsButton());
+
+    const total = await screen.findByRole('group', { name: tPopover('total') });
+    expect(await within(total).findByText(formatCurrency('37.00'))).toBeInTheDocument();
+    const purchase = purchaseRegion();
+    expect(within(purchase).getByText(PURCHASE_PROFILE.name)).toBeInTheDocument();
+    expect(within(purchase).getByText(formatCurrency('25.00'))).toBeInTheDocument();
+    expect(within(purchase).queryByText(tPopover('quickAmountLabel'))).toBeNull();
+    expect(within(extrasRegion()).getByText(EXTRA_PROFILE.name)).toBeInTheDocument();
+    expect(within(extrasRegion()).queryByText(PURCHASE_PROFILE.name)).toBeNull();
+    expect(traffic.writes).toEqual([]);
+  });
+
+  it('a row costed by extra expenses only says it has no purchase cost', async () => {
+    serveReadOnly(
+      makeVariantCostProfilesResponse({ data: [EXTRA_PROFILE], currentCostTry: '12.00' }),
+    );
+    const { user } = renderCell({
+      canWrite: false,
+      currentCostTry: '12.00',
+      profileCount: 1,
+      quickAmount: null,
+    });
+
+    await user.click(detailsButton());
+
+    expect(await within(extrasRegion()).findByText(EXTRA_PROFILE.name)).toBeInTheDocument();
+    expect(within(purchaseRegion()).getByText(tPopover('purchaseEmpty'))).toBeInTheDocument();
+    expect(within(purchaseRegion()).queryByText(EM_DASH)).toBeNull();
+    expect(within(purchaseRegion()).queryByRole('listitem')).toBeNull();
+  });
+
+  it('carries the width, height and scroll classes of the writer popover', async () => {
+    serveReadOnly(makeVariantCostProfilesResponse({ currentCostTry: '150.00' }));
+    const { user } = renderCell({ canWrite: false });
+
+    await user.click(detailsButton());
+
+    const panel = await screen.findByRole('dialog');
+    expect(panel).toHaveClass(
+      'w-dropdown-popover',
+      'max-w-popover-available',
+      'max-h-popover-available-height',
+      'overflow-y-auto',
+    );
+  });
+
+  it('a read error with no data shows the load error instead of the sections', async () => {
+    server.use(
+      http.get(VARIANT_URL, () =>
+        HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 }),
+      ),
+    );
+    const { user } = renderCell({ canWrite: false });
+
+    await user.click(detailsButton());
+
+    expect(await screen.findByText(tPopover('loadError'))).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: tPopover('sections.purchase') })).toBeNull();
+    expect(screen.queryByRole('group', { name: tPopover('total') })).toBeNull();
   });
 });

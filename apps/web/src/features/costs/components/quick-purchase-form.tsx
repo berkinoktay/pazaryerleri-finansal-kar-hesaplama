@@ -15,10 +15,13 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { QuickCostEntry } from '@/features/costs/hooks/use-quick-cost-entry';
-import { quickVatRateOptions, readAmountDraft } from '@/features/costs/lib/quick-amount-draft';
+import {
+  quickVatRateLabel,
+  quickVatRateOptions,
+  readAmountDraft,
+} from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
-import { VAT_RATE_OPTIONS } from '@/features/costs/validation/cost-profile.schema';
 
 /**
  * What an owner carries into the next opening of the purchase form: the amount
@@ -52,23 +55,6 @@ export interface QuickPurchaseFormProps {
   onConflict: () => void;
   /** Clear was clicked: the owner closes the popover and runs the gated clear. */
   onClear: () => void;
-}
-
-type StandardVatRate = (typeof VAT_RATE_OPTIONS)[number];
-
-/** The `costs.vatRates` label key of each standard rate. */
-const VAT_RATE_LABEL_KEY = {
-  0: '0',
-  1: '1',
-  8: '8',
-  10: '10',
-  18: '18',
-  20: '20',
-} as const satisfies Record<StandardVatRate, string>;
-
-/** A rate that has its own label under `costs.vatRates`. */
-function standardVatRate(rate: number): StandardVatRate | undefined {
-  return VAT_RATE_OPTIONS.find((option) => option === rate);
 }
 
 /** The select value of a rate; an empty string shows the placeholder. */
@@ -127,13 +113,6 @@ export function QuickPurchaseForm({
   const [carriedDetachIds, setCarriedDetachIds] = React.useState<string[] | null>(
     () => draft?.detachedProfileIds ?? null,
   );
-
-  function vatRateLabel(rate: number): string {
-    const standard = standardVatRate(rate);
-    return standard === undefined
-      ? t('vatOption', { rate })
-      : tVatRates(VAT_RATE_LABEL_KEY[standard]);
-  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -223,7 +202,7 @@ export function QuickPurchaseForm({
           <SelectContent>
             {vatOptions.map((rate) => (
               <SelectItem key={rate} value={String(rate)}>
-                {vatRateLabel(rate)}
+                {quickVatRateLabel(rate, tVatRates, t)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -231,12 +210,12 @@ export function QuickPurchaseForm({
       </div>
 
       {amountInvalid ? (
-        <p id={amountErrorId} className="text-destructive text-xs">
+        <p id={amountErrorId} role="alert" className="text-destructive text-xs">
           {t('amountInvalid')}
         </p>
       ) : null}
       {vatInvalid ? (
-        <p id={vatErrorId} className="text-destructive text-xs">
+        <p id={vatErrorId} role="alert" className="text-destructive text-xs">
           {t('vatRequired')}
         </p>
       ) : null}

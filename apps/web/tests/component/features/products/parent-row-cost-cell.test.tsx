@@ -1,81 +1,712 @@
+import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
+import { type JsonBodyType } from 'msw';
+import { createTranslator } from 'next-intl';
 import * as React from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { ParentRowCostCell } from '@/features/products/components/parent-row-cost-cell';
+import type { VatRateLabelKey } from '@/features/costs/lib/quick-amount-draft';
 import type {
   ProductWithVariants,
   VariantSummary,
 } from '@/features/products/api/list-products.api';
+import {
+  ParentRowCostCell,
+  type ParentRowCostCellProps,
+} from '@/features/products/components/parent-row-cost-cell';
 
+import trMessages from '../../../../messages/tr.json';
+import { problemApiError, validationApiError } from '../../../helpers/api-error';
+import { makeCostProfile } from '../../../helpers/cost-fixtures';
+import { server, http, HttpResponse } from '../../../helpers/msw';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
-import { render, screen } from '../../../helpers/render';
+import { render, screen, waitFor, within } from '../../../helpers/render';
 
-// ─── Fixtures ─────────────────────────────────────────────────────────────────
+// Turkish copy comes from the catalog so the tests stay ASCII.
+const tCostCell = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell',
+});
+const tPopover = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell.popover',
+});
+const tParent = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.parentCostCell',
+});
+const tConflict = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickConflict',
+});
+const tQuickErrors = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickCost.errors',
+});
+const tVatRates = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.vatRates',
+});
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
 
-// One product built from per-variant overrides on top of the shared builders;
-// ids are positional (v1, v2, ...) so every variant row stays distinct.
-function makeProduct(variantOverrides: Partial<VariantSummary>[] = []): ProductWithVariants {
-  const variants = variantOverrides.map((overrides, i) =>
-    makeVariantSummary({ id: `v${i + 1}`, ...overrides }),
+// --- Constants ---
+
+const ORG_ID = '00000000-0000-0000-0000-000000000001';
+const STORE_ID = '00000000-0000-0000-0000-0000000000a1';
+const PROFILE_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+// The two variants the row lists; the product has a third one the list hides.
+const VARIANT_A = 'bbbbbbbb-0000-0000-0000-000000000001';
+const VARIANT_B = 'bbbbbbbb-0000-0000-0000-000000000002';
+const PRODUCT_TITLE = 'Linen Shirt';
+const API = `http://localhost:3001/v1/organizations/${ORG_ID}`;
+const QUICK_COSTS_URL = `${API}/quick-costs`;
+const ALL_PROFILES_URL = `${API}/cost-profiles`;
+const PROFILE_URL = `${API}/cost-profiles/${PROFILE_ID}`;
+const ATTACH_URL = `${API}/cost-profile-attachments/attach`;
+const IMPACT_URL = `${API}/stores/${STORE_ID}/live-performance/today-order-impact`;
+const LISTED_TARGET = { kind: 'VARIANTS', variantIds: [VARIANT_A, VARIANT_B] };
+
+const PROFILE = makeCostProfile({
+  id: PROFILE_ID,
+  organizationId: ORG_ID,
+  storeId: STORE_ID,
+  name: 'Supplier price',
+  amountGross: '25.00',
+  vatRate: 18,
+});
+
+// --- Variant presets ---
+
+function quick(amountGross: string): Partial<VariantSummary> {
+  return {
+    costStatus: 'OK',
+    currentCostTry: amountGross,
+    profileCount: 1,
+    quickAmount: { amountGross, vatRate: 20 },
+  };
+}
+
+const FROM_PROFILE: Partial<VariantSummary> = {
+  costStatus: 'OK',
+  currentCostTry: '25.00',
+  profileCount: 1,
+  quickAmount: null,
+};
+
+const MISSING: Partial<VariantSummary> = {
+  costStatus: 'NO_PROFILES',
+  currentCostTry: null,
+  profileCount: 0,
+  quickAmount: null,
+};
+
+/** A product of three variants whose row lists two (the list trims to the active filter). */
+function makeProduct(
+  first: Partial<VariantSummary>,
+  second: Partial<VariantSummary>,
+): ProductWithVariants {
+  return makeProductWithVariants({
+    id: 'product-uuid-001',
+    title: PRODUCT_TITLE,
+    variantCount: 3,
+    variants: [
+      makeVariantSummary({ id: VARIANT_A, size: 'S', ...first }),
+      makeVariantSummary({ id: VARIANT_B, size: 'M', ...second }),
+    ],
+  });
+}
+
+// --- Server ---
+
+interface WriteReply {
+  status: number;
+  body: JsonBodyType;
+}
+
+function saved(changedVariantCount = 2): WriteReply {
+  return { status: 200, body: { changedVariantCount, bufferEntriesPromoted: 0 } };
+}
+
+function conflict(meta: Readonly<Record<string, unknown>>): WriteReply {
+  return {
+    status: 409,
+    body: problemApiError(409, 'QUICK_COST_PURCHASE_PROFILE_CONFLICT', meta).problem,
+  };
+}
+
+const VAT_REQUIRED: WriteReply = {
+  status: 422,
+  body: validationApiError([{ field: 'vatRate', code: 'QUICK_COST_VAT_RATE_REQUIRED' }]).problem,
+};
+
+interface Traffic {
+  puts: unknown[];
+  previews: unknown[];
+}
+
+// Serves the quick-cost write (answers in order, the last one repeats), the picker's
+// profile list, and the conflict dialog's profile read and today's-impact preview.
+function serve(puts: WriteReply[] = [saved()]): Traffic {
+  const traffic: Traffic = { puts: [], previews: [] };
+  server.use(
+    http.put(QUICK_COSTS_URL, async ({ request }) => {
+      traffic.puts.push(await request.json());
+      const reply = puts[Math.min(traffic.puts.length - 1, puts.length - 1)];
+      if (reply === undefined) throw new Error('No reply configured');
+      return HttpResponse.json(reply.body, { status: reply.status });
+    }),
+    http.get(ALL_PROFILES_URL, () =>
+      HttpResponse.json({ data: [], meta: { nextCursor: null, hasMore: false } }),
+    ),
+    http.get(PROFILE_URL, () => HttpResponse.json(PROFILE)),
+    http.post(IMPACT_URL, async ({ request }) => {
+      traffic.previews.push(await request.json());
+      return HttpResponse.json({
+        businessDate: '2026-01-01',
+        changedOrderCount: 2,
+        uncalculableOrderCount: 0,
+        linkedProductCount: 1,
+        linkedVariantCount: 2,
+        otherProductCount: 0,
+        sharedAcrossProducts: false,
+        otherProducts: [],
+      });
+    }),
   );
-  return makeProductWithVariants({ id: 'p-test', variants });
+  return traffic;
 }
 
-// Stub out the hooks used by ParentRowCostCell so the component renders
-// in isolation without real API calls.
-vi.mock('@/features/costs/hooks/use-cost-profiles', () => ({
-  useCostProfiles: () => ({ data: null, isLoading: false }),
-}));
-vi.mock('@/features/costs/hooks/use-attach-cost-profiles', () => ({
-  useAttachCostProfiles: () => ({ mutate: vi.fn(), isPending: false }),
-}));
+// --- Render helpers ---
 
-function renderCell(product: ProductWithVariants) {
-  // The shared render wrapper provides the real Turkish catalog + QueryClient.
-  return render(<ParentRowCostCell orgId="org-1" storeId="store-1" product={product} />);
+function cellTree(
+  product: ProductWithVariants,
+  overrides: Partial<ParentRowCostCellProps> = {},
+): React.ReactElement {
+  return (
+    <>
+      <ParentRowCostCell
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        product={product}
+        canWrite
+        {...overrides}
+      />
+      <button type="button">Outside</button>
+    </>
+  );
 }
 
-// ─── Tests ────────────────────────────────────────────────────────────────────
+function renderCell(
+  product: ProductWithVariants,
+  overrides: Partial<ParentRowCostCellProps> = {},
+): ReturnType<typeof render> {
+  return render(cellTree(product, overrides));
+}
 
-describe('<ParentRowCostCell>', () => {
-  describe('no cost profiles', () => {
-    it('shows add-cost placeholder when no variants have profiles', () => {
-      const product = makeProduct([
-        { profileCount: 0, currentCostTry: null },
-        { profileCount: 0, currentCostTry: null },
-      ]);
-      renderCell(product);
-      // The "+" is a PlusSignIcon; the label is products.costCell.addCost.
-      expect(screen.getByRole('button', { name: 'Maliyet ekle' })).toBeInTheDocument();
+const amountButton = (): HTMLElement =>
+  screen.getByRole('button', { name: tCostCell('editAria', { product: PRODUCT_TITLE }) });
+const addCostButton = (): HTMLElement =>
+  screen.getByRole('button', { name: tCostCell('addCostAria', { product: PRODUCT_TITLE }) });
+const detailsButton = (): HTMLElement =>
+  screen.getByRole('button', { name: tCostCell('detailsAria', { product: PRODUCT_TITLE }) });
+const amountField = (): HTMLElement =>
+  screen.getByRole('textbox', { name: tCostCell('purchaseInput') });
+const queryAmountField = (): HTMLElement | null =>
+  screen.queryByRole('textbox', { name: tCostCell('purchaseInput') });
+const vatSelect = (): HTMLElement => screen.getByRole('combobox', { name: tPopover('vatLabel') });
+const popoverSave = (): HTMLElement => screen.getByRole('button', { name: tPopover('saveAmount') });
+const differConfirmDialog = (): Promise<HTMLElement> =>
+  screen.findByRole('alertdialog', { name: tParent('differConfirm.title') });
+
+/** Opens the VAT select's list; it stays open for the pick that follows. */
+async function openVatSelect(user: ReturnType<typeof render>['user']): Promise<void> {
+  await user.click(vatSelect());
+  await screen.findByRole('option', { name: tVatRates('20') });
+}
+
+// The standard rates are labelled with their own `costs.vatRates` copy.
+async function pickVatRate(
+  user: ReturnType<typeof render>['user'],
+  rate: VatRateLabelKey,
+): Promise<void> {
+  await openVatSelect(user);
+  await user.click(screen.getByRole('option', { name: tVatRates(rate) }));
+}
+
+const eachOwnOption = (): HTMLElement | null =>
+  screen.queryByRole('option', { name: tParent('vatEachOwn') });
+
+// A product whose row lists one variant more than one write accepts, all without a cost.
+function overCapProduct(): ProductWithVariants {
+  const variants = Array.from({ length: COST_WRITE_MAX_VARIANT_IDS + 1 }, (_, index) =>
+    makeVariantSummary({ id: `variant-${index.toString()}`, ...MISSING }),
+  );
+  return makeProductWithVariants({ id: 'product-uuid-big', title: PRODUCT_TITLE, variants });
+}
+
+const tooManyVariantsText = tParent('tooManyVariants', {
+  count: COST_WRITE_MAX_VARIANT_IDS + 1,
+  max: COST_WRITE_MAX_VARIANT_IDS,
+});
+
+// --- Tests ---
+
+describe('ParentRowCostCell display', () => {
+  it('a range renders both ends through Currency, with the variant-count chip', () => {
+    renderCell(makeProduct(quick('120.00'), quick('180.00')));
+
+    const button = amountButton();
+    expect(within(button).getByText(formatCurrency('120.00'))).toHaveAttribute('data-tabular');
+    expect(within(button).getByText(formatCurrency('180.00'))).toHaveAttribute('data-tabular');
+    expect(screen.getByText('2')).toBeInTheDocument();
+  });
+
+  it('one shared cost shows the amount alone; no cost shows add-cost', () => {
+    const { unmount } = renderCell(makeProduct(quick('142.50'), quick('142.50')));
+    expect(amountButton()).toHaveTextContent(formatCurrency('142.50'));
+    expect(screen.queryByText('2')).toBeNull();
+
+    unmount();
+    renderCell(makeProduct(MISSING, MISSING));
+    expect(addCostButton()).toHaveTextContent(tCostCell('addCost'));
+  });
+
+  it('a member who cannot write sees text only, no button', () => {
+    const { unmount } = renderCell(makeProduct(quick('120.00'), quick('180.00')), {
+      canWrite: false,
+    });
+    expect(screen.getByText(formatCurrency('120.00'))).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(1); // the harness's Outside button
+
+    unmount();
+    renderCell(makeProduct(MISSING, MISSING), { canWrite: false });
+    expect(screen.getByText(tCostCell('missingReadOnly'))).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('carries the touch target classes, and the popover caps its width and height', async () => {
+    serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+    expect(amountButton()).toHaveClass('pointer-coarse:h-11');
+    expect(detailsButton()).toHaveClass('pointer-coarse:size-11');
+
+    await user.click(detailsButton());
+
+    // The popover takes its accessible name from its title.
+    // With the keyboard open on a phone, Save stays reachable.
+    const panel = await screen.findByRole('dialog', { name: tParent('popoverTitle') });
+    expect(panel).toHaveClass(
+      'max-w-popover-available',
+      'max-h-popover-available-height',
+      'overflow-y-auto',
+    );
+  });
+});
+
+describe('ParentRowCostCell direct entry', () => {
+  it('equal quick amounts: one PUT to exactly the listed variants, no VAT rate, no confirm', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(amountButton());
+    expect(amountField()).toHaveValue('100');
+    await user.keyboard('175{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    // The hidden third variant of the product is not in the body.
+    expect(traffic.puts[0]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '175.00',
+      detachPurchaseProfiles: false,
+    });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('different quick amounts ask first: Cancel sends nothing, Confirm sends the PUT', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('120.00')));
+
+    await user.click(amountButton());
+    expect(amountField()).toHaveValue('');
+    await user.keyboard('150{Enter}');
+
+    const dialog = await differConfirmDialog();
+    expect(dialog).toHaveTextContent(
+      tParent('differConfirm.description', { count: 2, amount: formatCurrency('150.00') }),
+    );
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(amountField()).toHaveValue('150');
+    // The focus goes back to the field, so the seller can fix the amount or press Escape.
+    await waitFor(() => expect(amountField()).toHaveFocus());
+    expect(traffic.puts).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: tCostCell('saveAria') }));
+    const again = await differConfirmDialog();
+    await user.click(within(again).getByRole('button', { name: tParent('differConfirm.confirm') }));
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '150.00',
+      detachPurchaseProfiles: false,
+    });
+    // After the confirmed save the amount button has the focus, so Tab moves to the next row.
+    await waitFor(() => expect(queryAmountField()).toBeNull());
+    await waitFor(() => expect(amountButton()).toHaveFocus());
+  });
+
+  it('after a save it shows the previous display, busy, never the typed amount, until the row changes', async () => {
+    serve([saved(2)]);
+    const product = makeProduct(quick('100.00'), quick('100.00'));
+    const { user, rerender } = renderCell(product);
+
+    await user.click(amountButton());
+    await user.keyboard('175{Enter}');
+
+    await waitFor(() => expect(amountButton()).toHaveAttribute('aria-busy', 'true'));
+    expect(amountButton()).toHaveTextContent(formatCurrency('100.00'));
+    expect(screen.queryByText(formatCurrency('175.00'))).toBeNull();
+
+    // The list refetched: the row lists new variants.
+    rerender(cellTree(makeProduct(quick('175.00'), quick('175.00'))));
+    expect(amountButton()).toHaveTextContent(formatCurrency('175.00'));
+    expect(amountButton()).not.toHaveAttribute('aria-busy');
+  });
+
+  it('shows no busy state when the save changed nothing', async () => {
+    const traffic = serve([saved(0)]);
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(amountButton());
+    await user.keyboard('100{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    await waitFor(() => expect(queryAmountField()).toBeNull());
+    expect(amountButton()).not.toHaveAttribute('aria-busy');
+  });
+
+  it('blur keeps a changed draft; "-150" + Enter is refused and sends nothing', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(amountButton());
+    await user.keyboard('175');
+    await user.click(screen.getByRole('button', { name: 'Outside' }));
+    expect(amountField()).toHaveValue('175');
+
+    await user.clear(amountField());
+    await user.type(amountField(), '-150{Enter}');
+    expect(amountField()).toHaveAttribute('aria-invalid', 'true');
+    expect(amountField()).toHaveAccessibleDescription(tPopover('amountInvalid'));
+    expect(traffic.puts).toHaveLength(0);
+  });
+
+  it('a field issue the web does not map shows the generic field message', async () => {
+    serve([
+      {
+        status: 422,
+        body: validationApiError([{ field: 'target.variantIds', code: 'SOMETHING_NEW' }]).problem,
+      },
+    ]);
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(amountButton());
+    await user.keyboard('175{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(tQuickErrors('INVALID_FIELD'));
+    expect(amountField()).toHaveValue('175');
+  });
+
+  it('more listed variants than one write accepts: refused with the variant cap message, nothing sent', async () => {
+    const traffic = serve();
+    const { user } = renderCell(overCapProduct());
+
+    await user.click(addCostButton());
+    await user.keyboard('150{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(tooManyVariantsText);
+    expect(amountField()).toHaveAccessibleDescription(tooManyVariantsText);
+    expect(traffic.puts).toHaveLength(0);
+  });
+
+  it('the popover save over the variant cap shows the same message and sends nothing', async () => {
+    const traffic = serve();
+    const { user } = renderCell(overCapProduct());
+
+    await user.click(detailsButton());
+    await user.type(
+      await screen.findByRole('textbox', { name: tCostCell('purchaseInput') }),
+      '150',
+    );
+    await user.click(popoverSave());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(tooManyVariantsText);
+    expect(traffic.puts).toHaveLength(0);
+  });
+
+  it('picking a profile over the variant cap closes the popover, shows the same message and attaches nothing', async () => {
+    serve();
+    const attachBodies: unknown[] = [];
+    server.use(
+      http.get(ALL_PROFILES_URL, () =>
+        HttpResponse.json({ data: [PROFILE], meta: { nextCursor: null, hasMore: false } }),
+      ),
+      http.post(ATTACH_URL, async ({ request }) => {
+        attachBodies.push(await request.json());
+        return HttpResponse.json({ attached: 1 });
+      }),
+    );
+    const { user } = renderCell(overCapProduct());
+
+    await user.click(detailsButton());
+    await user.click(await screen.findByRole('option', { name: /Supplier price/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(tooManyVariantsText);
+    expect(queryAmountField()).toBeNull();
+    expect(addCostButton()).toHaveAccessibleDescription(tooManyVariantsText);
+    // Lets a request fired by the pick reach the handler before the check.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(attachBodies).toEqual([]);
+  });
+});
+
+describe('ParentRowCostCell conflict and VAT', () => {
+  it('409 with one profile and equal counts offers the profile update; the preview names a listed variant', async () => {
+    const traffic = serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 2, targetVariantCount: 2 }),
+    ]);
+    const { user } = renderCell(makeProduct(FROM_PROFILE, FROM_PROFILE));
+
+    await user.click(amountButton());
+    await user.keyboard('150{Enter}');
+
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    expect(
+      await within(dialog).findByRole('button', { name: tConflict('updateProfile') }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(traffic.previews).toHaveLength(1));
+    expect(traffic.previews[0]).toEqual({
+      kind: 'COST_PROFILE_EDIT',
+      profileId: PROFILE_ID,
+      originVariantId: VARIANT_A,
     });
   });
 
-  describe('all same cost', () => {
-    it('shows the shared currency amount alone (no count chip) when all variants match', () => {
-      const product = makeProduct([
-        { profileCount: 1, currentCostTry: '142.50', costStatus: 'OK' },
-        { profileCount: 1, currentCostTry: '142.50', costStatus: 'OK' },
-      ]);
-      renderCell(product);
-      // formatCurrency(142.50) = "₺142,50"
-      expect(screen.getByText(/142/)).toBeInTheDocument();
-      // When all variants share a cost, no variant-count chip is rendered.
-      expect(screen.queryByText('2')).not.toBeInTheDocument();
+  it('409 with unequal counts does not offer the profile update', async () => {
+    serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+    ]);
+    const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+    await user.click(amountButton());
+    await user.keyboard('150{Enter}');
+
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    expect(within(dialog).getByRole('button', { name: tConflict('writeToAll') })).toBeVisible();
+    expect(within(dialog).queryByRole('button', { name: tConflict('updateProfile') })).toBeNull();
+  });
+
+  it('422 VAT opens the popover with the amount and the VAT select marked; a picked rate is sent', async () => {
+    const traffic = serve([VAT_REQUIRED, saved(2)]);
+    const { user } = renderCell(makeProduct(MISSING, MISSING));
+
+    await user.click(addCostButton());
+    await user.keyboard('80,5{Enter}');
+
+    expect(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
+      '80,5',
+    );
+    expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
+    expect(vatSelect()).toHaveAccessibleDescription(tQuickErrors('QUICK_COST_VAT_RATE_REQUIRED'));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      tQuickErrors('QUICK_COST_VAT_RATE_REQUIRED'),
+    );
+    // "Each variant's own rate" is what was just refused: it is not offered again, also
+    // after a rate is picked.
+    await openVatSelect(user);
+    expect(eachOwnOption()).toBeNull();
+    await user.click(screen.getByRole('option', { name: tVatRates('8') }));
+    await openVatSelect(user);
+    expect(eachOwnOption()).toBeNull();
+    await user.click(screen.getByRole('option', { name: tVatRates('10') }));
+    await user.click(popoverSave());
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(2));
+    expect(traffic.puts[0]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '80.50',
+      detachPurchaseProfiles: false,
+    });
+    expect(traffic.puts[1]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '80.50',
+      vatRate: 10,
+      detachPurchaseProfiles: false,
     });
   });
 
-  describe('cost range', () => {
-    it('shows the cost range + a variant-count chip when costs differ across variants', () => {
-      const product = makeProduct([
-        { profileCount: 1, currentCostTry: '120.00', costStatus: 'OK' },
-        { profileCount: 1, currentCostTry: '180.00', costStatus: 'OK' },
-      ]);
-      renderCell(product);
-      // Range trigger renders "₺120,00 – ₺180,00" across text nodes...
-      expect(screen.getByText(/120/)).toBeInTheDocument();
-      expect(screen.getByText(/180/)).toBeInTheDocument();
-      // ...plus a chip showing the raw variant count number, not "2 varyant".
-      expect(screen.getByText('2')).toBeInTheDocument();
+  it('409, write to all, 422 VAT: the popover opens and its save sends the detach answer once', async () => {
+    const traffic = serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+      VAT_REQUIRED,
+      saved(2),
+    ]);
+    const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+    await user.click(amountButton());
+    await user.keyboard('80,5{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('writeToAll') }));
+
+    expect(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
+      '80,5',
+    );
+    expect(screen.queryByRole('dialog', { name: tConflict('product.title') })).toBeNull();
+    expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
+    // Sending "each variant's own rate" again would be refused again and drop the answer.
+    await openVatSelect(user);
+    expect(eachOwnOption()).toBeNull();
+    await user.click(screen.getByRole('option', { name: tVatRates('10') }));
+    await user.click(popoverSave());
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(3));
+    expect(traffic.puts[1]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '80.50',
+      detachPurchaseProfiles: true,
     });
+    expect(traffic.puts[2]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '80.50',
+      vatRate: 10,
+      detachPurchaseProfiles: true,
+    });
+    expect(screen.queryByRole('dialog', { name: tConflict('product.title') })).toBeNull();
+  });
+
+  it('a closed popover drops the carried answer: the next popover save sends detach false', async () => {
+    const traffic = serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+      VAT_REQUIRED,
+      saved(2),
+    ]);
+    const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+    await user.click(amountButton());
+    await user.keyboard('80,5{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('writeToAll') }));
+    await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+
+    // Close without saving, then open the popover again from the details button.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(queryAmountField()).toBeNull());
+    await user.click(detailsButton());
+
+    await user.type(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') }), '90');
+    // A new opening offers "each variant's own rate" again, as its starting choice.
+    expect(vatSelect()).toHaveTextContent(tParent('vatEachOwn'));
+    await openVatSelect(user);
+    expect(eachOwnOption()).not.toBeNull();
+    await user.click(screen.getByRole('option', { name: tVatRates('10') }));
+    await user.click(popoverSave());
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(3));
+    expect(traffic.puts[2]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '90.00',
+      vatRate: 10,
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('a popover save over different quick amounts asks first, inside the open popover', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('120.00')));
+
+    await user.click(detailsButton());
+    await user.type(
+      await screen.findByRole('textbox', { name: tCostCell('purchaseInput') }),
+      '150',
+    );
+    await pickVatRate(user, '10');
+    await user.click(popoverSave());
+
+    const confirm = await differConfirmDialog();
+    await user.click(within(confirm).getByRole('button', { name: tCommon('cancel') }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    // The popover stays open with what was typed, and its field has the focus; nothing was sent.
+    expect(amountField()).toHaveValue('150');
+    await waitFor(() => expect(amountField()).toHaveFocus());
+    expect(traffic.puts).toHaveLength(0);
+
+    await user.click(popoverSave());
+    const again = await differConfirmDialog();
+    await user.click(within(again).getByRole('button', { name: tParent('differConfirm.confirm') }));
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '150.00',
+      vatRate: 10,
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it("a popover save under each variant's own rate answered 422 VAT stops offering that choice", async () => {
+    const traffic = serve([VAT_REQUIRED, saved(2)]);
+    const { user } = renderCell(makeProduct(MISSING, MISSING));
+
+    await user.click(detailsButton());
+    await user.type(
+      await screen.findByRole('textbox', { name: tCostCell('purchaseInput') }),
+      '80,5',
+    );
+    expect(vatSelect()).toHaveTextContent(tParent('vatEachOwn'));
+    await user.click(popoverSave());
+
+    await waitFor(() => expect(vatSelect()).toHaveAttribute('aria-invalid', 'true'));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      tQuickErrors('QUICK_COST_VAT_RATE_REQUIRED'),
+    );
+    await openVatSelect(user);
+    expect(eachOwnOption()).toBeNull();
+    await user.click(screen.getByRole('option', { name: tVatRates('18') }));
+    await user.click(popoverSave());
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(2));
+    expect(traffic.puts[0]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '80.50',
+      detachPurchaseProfiles: false,
+    });
+    expect(traffic.puts[1]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '80.50',
+      vatRate: 18,
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('a popover amount the form refuses is announced and sends nothing', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(detailsButton());
+    const field = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    await user.clear(field);
+    await user.type(field, '-150');
+    await user.click(popoverSave());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(tPopover('amountInvalid'));
+    expect(amountField()).toHaveAccessibleDescription(tPopover('amountInvalid'));
+    expect(traffic.puts).toHaveLength(0);
   });
 });

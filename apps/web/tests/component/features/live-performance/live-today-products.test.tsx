@@ -510,7 +510,7 @@ describe('LiveTodayProducts', () => {
     expect(detachCalls()).toBe(0);
   });
 
-  it('a VIEWER sees cost and desi as text and no button in any row', async () => {
+  it('a VIEWER sees cost and desi as text, no write button, and a details button on a costed row', async () => {
     server.use(http.get(URL, () => HttpResponse.json(response)));
     renderTable('VIEWER');
 
@@ -518,12 +518,15 @@ describe('LiveTodayProducts', () => {
     const costedRow = await findRow('8690000000001');
     const missingRow = await findRow('8690000000002');
     const costMissingRow = await findRow('8690000000003');
-    for (const row of [costedRow, missingRow, costMissingRow]) {
-      // Only the identifier copy buttons remain: no cost or desi write control.
-      const names = within(row)
+    const buttonNames = (row: HTMLElement): (string | null)[] =>
+      within(row)
         .queryAllByRole('button')
         .map((button) => button.getAttribute('aria-label'));
-      expect(names).toEqual(READ_ONLY_ROW_BUTTONS);
+    // No cost or desi write control: the identifier copy buttons, and on the costed row the
+    // details button that opens the read-only cost breakdown.
+    expect(buttonNames(costedRow)).toEqual([...READ_ONLY_ROW_BUTTONS, detailsName('v-top')]);
+    for (const row of [missingRow, costMissingRow]) {
+      expect(buttonNames(row)).toEqual(READ_ONLY_ROW_BUTTONS);
     }
 
     const costColumn = trMessages.livePerformance.todayProducts.columns.cost;
@@ -997,6 +1000,36 @@ describe('LiveTodayProducts', () => {
         .queryAllByRole('button')
         .map((button) => button.getAttribute('aria-label'));
       expect(names).toEqual(READ_ONLY_ROW_BUTTONS);
+    });
+
+    it('shows a VIEWER the read-only cost breakdown from the inline details button of a costed row', async () => {
+      server.use(
+        http.get(URL, () => HttpResponse.json(response)),
+        http.get(`${API}/organizations/${ORG_ID}/variants/v-top/cost-profiles`, () =>
+          HttpResponse.json(
+            makeVariantCostProfilesResponse({ data: [PACKAGING_PROFILE], currentCostTry: '42.00' }),
+          ),
+        ),
+      );
+      const { user } = renderTable('VIEWER');
+
+      // v-top: costed. The inline cost shows as text with its details button, no write button.
+      const topRow = await findRow('8690000000001');
+      const topCell = productCellOf(topRow, '8690000000001');
+      const details = await within(topCell).findByRole('button', { name: detailsName('v-top') });
+      expect(within(topCell).queryByRole('button', { name: editName('v-top') })).toBeNull();
+
+      await user.click(details);
+
+      const panel = await screen.findByRole('dialog', { name: productLabelOf('v-top') });
+      expect(await within(panel).findByText(PACKAGING_PROFILE.name)).toBeInTheDocument();
+      expect(
+        within(panel).getByRole('region', { name: tPopover('sections.extras') }),
+      ).toBeInTheDocument();
+      // Read only: no field, no select, no action.
+      expect(within(panel).queryByRole('textbox')).toBeNull();
+      expect(within(panel).queryByRole('combobox')).toBeNull();
+      expect(within(panel).queryAllByRole('button')).toHaveLength(0);
     });
   });
 

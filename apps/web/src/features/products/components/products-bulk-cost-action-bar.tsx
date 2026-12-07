@@ -1,13 +1,19 @@
 'use client';
 
-import { AddCircleIcon, Delete01Icon, RepeatIcon, WeightScaleIcon } from 'hugeicons-react';
+import {
+  AddCircleIcon,
+  Coins01Icon,
+  Delete01Icon,
+  RepeatIcon,
+  WeightScaleIcon,
+} from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 import { toast } from 'sonner';
 
 import { formatCurrency } from '@pazarsync/utils';
 
-import { BulkActionBar } from '@/components/patterns/bulk-action-bar';
+import { BulkActionBar, type BulkAction } from '@/components/patterns/bulk-action-bar';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Combobox, type ComboboxOption } from '@/components/patterns/combobox';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
@@ -18,9 +24,11 @@ import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-pr
 import { useReplaceCostProfiles } from '@/features/costs/hooks/use-replace-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import { BulkDesiDialog } from './bulk-desi-dialog';
+import { BulkQuickCostDialog } from './bulk-quick-cost-dialog';
 import type { ProductRow } from './products-bulk-cost-action-bar.types';
 
 export type { ProductRow };
@@ -53,14 +61,38 @@ export interface ProductsBulkCostActionBarProps {
   selectedRows: ProductRow[];
   /** Clears the table's row selection state */
   onClearSelection: () => void;
+  /**
+   * DATA_WRITE: shows the "write purchase cost" action, so a member who cannot
+   * write is not offered a write the API would refuse. UX only.
+   */
+  canWrite: boolean;
 }
 
-type ActiveDialog = 'attach' | 'detach' | 'replace' | 'desi' | null;
+type ActiveDialog = 'quickCost' | 'attach' | 'detach' | 'replace' | 'desi' | null;
+
+/** The dialogs that pick from the store's cost profile list; only they read it. */
+const PROFILE_PICKER_DIALOGS: ReadonlySet<ActiveDialog> = new Set<ActiveDialog>([
+  'attach',
+  'detach',
+  'replace',
+]);
+
+/**
+ * Actions kept inline on a phone when the write purchase cost action is shown.
+ * The bar never collapses a primary action to its icon, so the labelled
+ * primary plus four icon actions overflow a 375 px screen (the clear button
+ * and the desi action fall off the edges). On a phone only the primary stays
+ * inline; the rest go to the bar's own "More" menu. Without the primary the
+ * four icon actions still fit, so a viewer's bar is unchanged.
+ */
+const PHONE_INLINE_ACTIONS = 1;
 
 /**
  * Floating action bar for bulk cost operations on selected products table rows.
  *
- * Visible when ≥ 2 rows are selected. Offers three operations:
+ * Visible when ≥ 2 rows are selected. With `canWrite` it first offers "write
+ * purchase cost" (one amount for every selected product, BulkQuickCostDialog).
+ * Then three profile operations:
  *   1. "Maliyet ekle"          → combobox → useAttachCostProfiles
  *   2. "Maliyet kaldır"        → combobox → useDetachCostProfiles
  *   3. "Maliyetleri değiştir"  → combobox + ConfirmDialog (destructive)
@@ -75,6 +107,7 @@ export function ProductsBulkCostActionBar({
   storeId,
   selectedRows,
   onClearSelection,
+  canWrite,
 }: ProductsBulkCostActionBarProps): React.ReactElement | null {
   const t = useTranslations('products.bulkCost');
   const tDesi = useTranslations('products.bulkDesi');
@@ -85,7 +118,9 @@ export function ProductsBulkCostActionBar({
   const [replaceConfirmOpen, setReplaceConfirmOpen] = React.useState(false);
 
   const profilesQuery = useCostProfiles(
-    activeDialog !== null ? { orgId, storeId, filters: { archived: 'false' } } : null,
+    PROFILE_PICKER_DIALOGS.has(activeDialog)
+      ? { orgId, storeId, filters: { archived: 'false' } }
+      : null,
   );
 
   const attachMutation = useAttachCostProfiles();
@@ -98,6 +133,11 @@ export function ProductsBulkCostActionBar({
   const variantIds = React.useMemo(() => resolveVariantIds(selectedRows), [selectedRows]);
 
   const selectedCount = selectedRows.length;
+
+  // The bar stays mounted (exit animation), so the viewport is known before a
+  // selection first shows it.
+  const isMobile = useIsMobile();
+  const overflowAfter = canWrite && isMobile ? PHONE_INLINE_ACTIONS : undefined;
 
   // Any cost mutation in flight (or a detach preview still checking) drives the
   // bar's busy state — disables every action + the clear button so a seller
@@ -207,7 +247,16 @@ export function ProductsBulkCostActionBar({
 
   // ─── BulkActionBar actions ──────────────────────────────────────────────────
 
-  const actions = [
+  const quickCostAction: BulkAction = {
+    id: 'quickCost',
+    label: t('quick.action'),
+    icon: <Coins01Icon className="size-icon-sm" />,
+    onClick: () => setActiveDialog('quickCost'),
+    tone: 'primary',
+  };
+
+  const actions: BulkAction[] = [
+    ...(canWrite ? [quickCostAction] : []),
     {
       id: 'attach',
       label: t('attach'),
@@ -232,7 +281,7 @@ export function ProductsBulkCostActionBar({
       label: tDesi('actionLabel'),
       icon: <WeightScaleIcon className="size-icon-sm" />,
       onClick: () => setActiveDialog('desi'),
-      // Group break visually separates the cost cluster (3 actions on the
+      // Group break visually separates the cost cluster (the actions on the
       // left) from the dimensional-weight cluster (this action, and any
       // future per-weight bulk operations to the right of it).
       groupBreakBefore: true,
@@ -293,6 +342,7 @@ export function ProductsBulkCostActionBar({
         // threshold now that the gate moved into the always-mounted bar so the
         // exit animation can play.
         minSelected={2}
+        overflowAfter={overflowAfter}
         countLabel={(count) => t('selectedCount', { count })}
         clearLabel={t('clearSelection')}
       />
@@ -346,6 +396,20 @@ export function ProductsBulkCostActionBar({
         variantIds={variantIds}
         onClearSelection={onClearSelection}
       />
+
+      {canWrite ? (
+        <BulkQuickCostDialog
+          open={activeDialog === 'quickCost'}
+          onOpenChange={(o) => setActiveDialog(o ? 'quickCost' : null)}
+          orgId={orgId}
+          storeId={storeId}
+          variantIds={variantIds}
+          onDone={() => {
+            setActiveDialog(null);
+            onClearSelection();
+          }}
+        />
+      ) : null}
     </>
   );
 }

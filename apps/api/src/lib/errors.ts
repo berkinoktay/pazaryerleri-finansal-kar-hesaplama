@@ -107,16 +107,31 @@ export class CostProfileRoleImmutableError extends Error {
  * its quick amount or from COGS profiles, never both, so the seller chooses: detach the
  * variant from those profiles, or update the profile instead. `meta.profileIds` names
  * the conflicting profiles, distinct and sorted, so the client can offer that choice.
+ * `meta.conflictingVariantCount` is the number of distinct targets with at least one
+ * such link and `meta.targetVariantCount` the number of resolved targets (cost entry
+ * redesign, slice 2, plan D3): one profile id and equal counts prove every target is on
+ * that single profile, so "update the profile" covers the whole write.
  */
 export class QuickCostPurchaseProfileConflictError extends Error {
   readonly status = 409 as const;
   readonly code = 'QUICK_COST_PURCHASE_PROFILE_CONFLICT' as const;
-  readonly meta: { readonly profileIds: readonly string[] };
+  readonly meta: {
+    readonly profileIds: readonly string[];
+    readonly conflictingVariantCount: number;
+    readonly targetVariantCount: number;
+  };
 
-  constructor(profileIds: readonly string[]) {
+  constructor(
+    profileIds: readonly string[],
+    counts: { conflictingVariantCount: number; targetVariantCount: number },
+  ) {
     super('A target variant takes its purchase cost from a cost profile');
     this.name = 'QuickCostPurchaseProfileConflictError';
-    this.meta = { profileIds: [...new Set(profileIds)].sort() };
+    this.meta = {
+      profileIds: [...new Set(profileIds)].sort(),
+      conflictingVariantCount: counts.conflictingVariantCount,
+      targetVariantCount: counts.targetVariantCount,
+    };
   }
 }
 

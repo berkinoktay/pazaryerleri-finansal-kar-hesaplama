@@ -10,6 +10,7 @@ import { MoneyInput } from '@/components/patterns/money-input';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { CostBreakdownPopover } from '@/features/costs/components/cost-breakdown-popover';
 import { CostCellPopoverView } from '@/features/costs/components/cost-cell-popover';
 import { QuickCostConflictDialog } from '@/features/costs/components/quick-cost-conflict-dialog';
 import type { QuickPurchaseDraft } from '@/features/costs/components/quick-purchase-form';
@@ -81,7 +82,8 @@ function amountFaceOf(isMissing: boolean, missingTone: 'quiet' | 'alert'): Amoun
  *
  * The outer element is one span in every state, so a costed/missing flip or a list refetch
  * never remounts the popover, a dialog or a typed draft. A member who cannot write sees the
- * total, or a muted "no cost" line, as text (UX only; the backend refuses the write).
+ * total as text with a details button that opens the read-only cost breakdown, or a muted
+ * "no cost" line with no button (UX only; the backend refuses the write).
  *
  * Direct entry writes the purchase cost (the quick amount), never the total:
  * - The field is seeded with the quick amount, or empty when the row has none (also when its
@@ -100,11 +102,7 @@ function amountFaceOf(isMissing: boolean, missingTone: 'quiet' | 'alert'): Amoun
 export function CostEntryCell(props: CostEntryCellProps): React.ReactElement {
   return (
     <span className="gap-3xs inline-flex items-center">
-      {props.canWrite ? (
-        <WritableCostEntry {...props} />
-      ) : (
-        <ReadOnlyCost isMissing={props.isMissing} currentCostTry={props.currentCostTry} />
-      )}
+      {props.canWrite ? <WritableCostEntry {...props} /> : <ReadOnlyCost {...props} />}
     </span>
   );
 }
@@ -114,12 +112,71 @@ function CostAmount({ currentCostTry }: { currentCostTry: string | null }): Reac
   return <Currency value={currentCostTry} className="text-sm tabular-nums" />;
 }
 
-interface ReadOnlyCostProps {
-  isMissing: boolean;
-  currentCostTry: string | null;
+interface ProfileCountChipProps {
+  profileCount: number;
+  quickAmount: QuickAmount | null;
 }
 
-function ReadOnlyCost({ isMissing, currentCostTry }: ReadOnlyCostProps): React.ReactElement {
+/**
+ * How many profiles the popover lists, shown when more than one: the quick amount's hidden
+ * own profile (counted in profileCount) is left out, so the chip matches "{count} attached".
+ */
+function ProfileCountChip({
+  profileCount,
+  quickAmount,
+}: ProfileCountChipProps): React.ReactElement | null {
+  const listedProfileCount = quickAmount === null ? profileCount : profileCount - 1;
+  if (listedProfileCount <= 1) return null;
+  return (
+    <Badge
+      tone="neutral"
+      size="sm"
+      radius="full"
+      className="text-2xs px-1.5 font-medium tabular-nums"
+    >
+      {listedProfileCount}
+    </Badge>
+  );
+}
+
+interface CostDetailsButtonProps extends React.ComponentProps<typeof Button> {
+  productLabel: string;
+}
+
+/**
+ * The details button of both faces. It is a popover trigger (`asChild`), so the props and the
+ * ref the trigger passes are spread onto the button.
+ */
+function CostDetailsButton({ productLabel, ...props }: CostDetailsButtonProps): React.ReactElement {
+  const t = useTranslations('products.costCell');
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      aria-label={t('detailsAria', { product: productLabel })}
+      className="text-muted-foreground size-7 min-w-7 pointer-coarse:size-11"
+      {...props}
+    >
+      <MoreHorizontalIcon />
+    </Button>
+  );
+}
+
+/**
+ * The face of a member who cannot write: the total as plain text, the count chip, and the
+ * details button that opens the read-only cost breakdown. A missing row is one muted "no
+ * cost" line with no button.
+ */
+function ReadOnlyCost({
+  orgId,
+  variantId,
+  isMissing,
+  currentCostTry,
+  profileCount,
+  quickAmount,
+  productLabel,
+}: CostEntryCellProps): React.ReactElement {
   const t = useTranslations('products.costCell');
   if (isMissing) {
     return (
@@ -128,7 +185,15 @@ function ReadOnlyCost({ isMissing, currentCostTry }: ReadOnlyCostProps): React.R
       </span>
     );
   }
-  return <CostAmount currentCostTry={currentCostTry} />;
+  return (
+    <>
+      <CostAmount currentCostTry={currentCostTry} />
+      <ProfileCountChip profileCount={profileCount} quickAmount={quickAmount} />
+      <CostBreakdownPopover orgId={orgId} variantId={variantId} title={productLabel}>
+        <CostDetailsButton productLabel={productLabel} />
+      </CostBreakdownPopover>
+    </>
+  );
 }
 
 function WritableCostEntry({
@@ -182,9 +247,6 @@ function WritableCostEntry({
   }
   const isAwaiting = awaitingFromKey !== null && awaitingFromKey === currentKey;
   const face = amountFaceOf(isMissing, missingTone);
-  // The chip matches the popover's "{count} attached": listed profiles only, so the quick
-  // amount's hidden own profile (counted in profileCount) is left out.
-  const listedProfileCount = quickAmount === null ? profileCount : profileCount - 1;
 
   const amountButtonRef = React.useCallback((node: HTMLButtonElement | null): void => {
     amountButtonNodeRef.current = node;
@@ -426,16 +488,7 @@ function WritableCostEntry({
             {face === 'MISSING_ALERT' ? <Alert02Icon className="text-warning" /> : null}
             {face === 'COSTED' ? null : t('addCost')}
           </Button>
-          {listedProfileCount > 1 ? (
-            <Badge
-              tone="neutral"
-              size="sm"
-              radius="full"
-              className="text-2xs px-1.5 font-medium tabular-nums"
-            >
-              {listedProfileCount}
-            </Badge>
-          ) : null}
+          <ProfileCountChip profileCount={profileCount} quickAmount={quickAmount} />
         </>
       )}
 
@@ -450,15 +503,7 @@ function WritableCostEntry({
         title={productLabel}
         purchaseDraft={purchaseDraft}
       >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t('detailsAria', { product: productLabel })}
-          className="text-muted-foreground size-7 min-w-7 pointer-coarse:size-11"
-        >
-          <MoreHorizontalIcon />
-        </Button>
+        <CostDetailsButton productLabel={productLabel} />
       </CostCellPopoverView>
 
       {entry.conflictState !== null ? (

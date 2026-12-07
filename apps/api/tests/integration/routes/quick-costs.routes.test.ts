@@ -29,7 +29,13 @@ const ClearResponseSchema = z.object({ clearedVariantCount: z.number() });
 const ProblemSchema = z.object({
   code: z.string(),
   errors: z.array(z.object({ field: z.string(), code: z.string() })).optional(),
-  meta: z.object({ profileIds: z.array(z.string()).optional() }).optional(),
+  meta: z
+    .object({
+      profileIds: z.array(z.string()).optional(),
+      conflictingVariantCount: z.number().optional(),
+      targetVariantCount: z.number().optional(),
+    })
+    .optional(),
 });
 
 interface Fixture {
@@ -645,6 +651,133 @@ describe('Quick cost routes', () => {
         const [profile] = await ownProfilesOf(variantId);
         expect(await linkedProfileIds(variantId)).toEqual([packaging.id, profile?.id ?? ''].sort());
         expect(await removalProfileIds(variantId)).toEqual([]);
+      });
+
+      describe('conflict meta counts', () => {
+        async function expectConflict(
+          res: Response,
+          expected: {
+            profileIds: string[];
+            conflictingVariantCount: number;
+            targetVariantCount: number;
+          },
+        ): Promise<void> {
+          expect(res.status).toBe(409);
+          const body = ProblemSchema.parse(await res.json());
+          expect(body.code).toBe('QUICK_COST_PURCHASE_PROFILE_CONFLICT');
+          expect(body.meta?.profileIds).toEqual(expected.profileIds);
+          expect(body.meta?.conflictingVariantCount).toBe(expected.conflictingVariantCount);
+          expect(body.meta?.targetVariantCount).toBe(expected.targetVariantCount);
+        }
+
+        it('three targets, two of them on one profile: 1 profile id, 2 conflicting of 3 targets', async () => {
+          const fx = await seedOwner();
+          const first = await seedVariant(fx, 20);
+          const second = await seedVariant(fx, 20);
+          const third = await seedVariant(fx, 20);
+          const cogs = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          await linkProfile(fx, first, cogs.id);
+          await linkProfile(fx, second, cogs.id);
+
+          const res = await putQuickCost(fx, {
+            target: variantsTarget(first, second, third),
+            amountGross: '10.00',
+          });
+
+          await expectConflict(res, {
+            profileIds: [cogs.id],
+            conflictingVariantCount: 2,
+            targetVariantCount: 3,
+          });
+        });
+
+        it('three targets all on one profile: 3 conflicting of 3 targets', async () => {
+          const fx = await seedOwner();
+          const first = await seedVariant(fx, 20);
+          const second = await seedVariant(fx, 20);
+          const third = await seedVariant(fx, 20);
+          const cogs = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          await linkProfile(fx, first, cogs.id);
+          await linkProfile(fx, second, cogs.id);
+          await linkProfile(fx, third, cogs.id);
+
+          const res = await putQuickCost(fx, {
+            target: variantsTarget(first, second, third),
+            amountGross: '10.00',
+          });
+
+          await expectConflict(res, {
+            profileIds: [cogs.id],
+            conflictingVariantCount: 3,
+            targetVariantCount: 3,
+          });
+        });
+
+        it('one target on two profiles: both profile ids, 1 conflicting of 1 target', async () => {
+          const fx = await seedOwner();
+          const variantId = await seedVariant(fx, 20);
+          const cogsP = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          const cogsQ = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          await linkProfile(fx, variantId, cogsP.id);
+          await linkProfile(fx, variantId, cogsQ.id);
+
+          const res = await putQuickCost(fx, {
+            target: variantsTarget(variantId),
+            amountGross: '10.00',
+          });
+
+          await expectConflict(res, {
+            profileIds: [cogsP.id, cogsQ.id].sort(),
+            conflictingVariantCount: 1,
+            targetVariantCount: 1,
+          });
+        });
+
+        it('an archived link neither names its profile nor counts its target', async () => {
+          const fx = await seedOwner();
+          const active = await seedVariant(fx, 20);
+          const onArchived = await seedVariant(fx, 20);
+          const cogs = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          const archived = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          await linkProfile(fx, active, cogs.id);
+          await linkProfile(fx, onArchived, archived.id);
+          await prisma.costProfile.update({
+            where: { id: archived.id },
+            data: { archivedAt: new Date() },
+          });
+
+          const res = await putQuickCost(fx, {
+            target: variantsTarget(active, onArchived),
+            amountGross: '10.00',
+          });
+
+          await expectConflict(res, {
+            profileIds: [cogs.id],
+            conflictingVariantCount: 1,
+            targetVariantCount: 2,
+          });
+        });
+
+        it('a PRODUCT target counts every variant of the product as a target', async () => {
+          const fx = await seedOwner();
+          const product = await createProduct(fx.orgId, fx.storeId);
+          const linked = await seedVariant(fx, 20, product.id);
+          await seedVariant(fx, 20, product.id);
+          await seedVariant(fx, 20, product.id);
+          const cogs = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          await linkProfile(fx, linked, cogs.id);
+
+          const res = await putQuickCost(fx, {
+            target: { kind: 'PRODUCT', productId: product.id },
+            amountGross: '10.00',
+          });
+
+          await expectConflict(res, {
+            profileIds: [cogs.id],
+            conflictingVariantCount: 1,
+            targetVariantCount: 3,
+          });
+        });
       });
     });
 

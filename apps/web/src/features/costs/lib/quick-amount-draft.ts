@@ -75,6 +75,56 @@ export function quickVatRateOptions(current: number | null): number[] {
   return [...options, current].sort((left, right) => left - right);
 }
 
+type StandardVatRate = (typeof VAT_RATE_OPTIONS)[number];
+
+/** The `costs.vatRates` label key of each standard rate. */
+const VAT_RATE_LABEL_KEY = {
+  0: '0',
+  1: '1',
+  8: '8',
+  10: '10',
+  18: '18',
+  20: '20',
+} as const satisfies Record<StandardVatRate, string>;
+
+/** A key under `costs.vatRates`. */
+export type VatRateLabelKey = (typeof VAT_RATE_LABEL_KEY)[StandardVatRate];
+
+/**
+ * The label of a VAT option in a quick-cost VAT select: a standard rate uses its own
+ * `costs.vatRates` label, and a stored rate outside that list uses
+ * `products.costCell.popover.vatOption`. Takes the two translators of those namespaces.
+ */
+export function quickVatRateLabel(
+  rate: number,
+  tVatRates: (key: VatRateLabelKey) => string,
+  tPopover: (key: 'vatOption', values: { rate: number }) => string,
+): string {
+  const standard = VAT_RATE_OPTIONS.find((option) => option === rate);
+  return standard === undefined
+    ? tPopover('vatOption', { rate })
+    : tVatRates(VAT_RATE_LABEL_KEY[standard]);
+}
+
+/**
+ * The VAT select value of a many-target quick-cost form (parent row, bulk) that sends no
+ * rate: every target keeps its own default.
+ */
+export const EACH_OWN_VAT = 'each-own';
+
+/** What a quick-cost VAT select holds: the rate to send (none for each one's own), or a refusal. */
+export type VatChoice = { ok: true; vatRate: number | undefined } | { ok: false };
+
+/**
+ * Maps a VAT select value back to a rate by looking it up in the offered options:
+ * `EACH_OWN_VAT` sends no rate, an offered rate is that rate, anything else is refused.
+ */
+export function readVatChoice(value: string, options: readonly number[]): VatChoice {
+  if (value === EACH_OWN_VAT) return { ok: true, vatRate: undefined };
+  const vatRate = options.find((rate) => String(rate) === value);
+  return vatRate === undefined ? { ok: false } : { ok: true, vatRate };
+}
+
 /**
  * The variant ids a quick-cost write targets: lower-cased and deduped, and whether they are
  * more than one write accepts. The server applies its maximum before it dedupes, so the web

@@ -366,7 +366,8 @@ function groupByVatRate(updates: readonly OwnProfileUpdate[]): Map<string, OwnPr
  * Writes a quick amount (`amountGross`, VAT included) on every target. Inside the store
  * cost lock, reads before writes:
  *   1. the targets' links to SHARED COGS profiles: a non-archived one without
- *      `detachPurchaseProfiles` is a 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT;
+ *      `detachPurchaseProfiles` is a 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT (its meta
+ *      counts the targets with such a link and all targets);
  *   2. the targets' own profiles (row-locked in id order) and own links;
  *   3. each target's VAT rate (request ?? own profile ?? variant sale rate; 422 if none);
  *   4. delete the purchase links: archived ones always, the others when detaching
@@ -416,6 +417,11 @@ export async function setQuickCost(args: SetQuickCostArgs): Promise<SetQuickCost
     if (activePurchaseLinks.length > 0 && !detachPurchaseProfiles) {
       throw new QuickCostPurchaseProfileConflictError(
         activePurchaseLinks.map((link) => link.profileId),
+        {
+          conflictingVariantCount: new Set(activePurchaseLinks.map((link) => link.productVariantId))
+            .size,
+          targetVariantCount: variantIds.length,
+        },
       );
     }
 

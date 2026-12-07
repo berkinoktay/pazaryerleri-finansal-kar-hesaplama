@@ -66,6 +66,12 @@ section "Versioning" for details.
   a product counts once (two sizes of one product plus one other product count 3); the variant of
   `originVariantId` is counted when it is linked to the changed profile. 0 for an archived profile
   and for every other kind. The other fields are unchanged.
+- **Conflict counts on the quick-cost 409 (additive)** (`PUT /v1/organizations/{orgId}/quick-costs`).
+  The `QUICK_COST_PURCHASE_PROFILE_CONFLICT` body gains two numbers next to `meta.profileIds`:
+  `meta.conflictingVariantCount`, the distinct target variants with at least one link to an active
+  shared raw material profile, and `meta.targetVariantCount`, all target variants (every variant of
+  the product for a `PRODUCT` target). One profile id and equal counts mean every target is on that
+  one profile. Links to archived profiles are not counted. `profileIds` is unchanged.
 
 ### Removed
 

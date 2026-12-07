@@ -91,8 +91,8 @@ interface CostActionProps {
  * The cost control of a row with a variant: the shared CostEntryCell. A member who can write
  * types a purchase cost straight into the row (a missing row shows the outline warning
  * "add cost" action) and opens the cost popover from its details button; a member who cannot
- * write sees the amount, or a muted "no cost" line, as plain text (UX only; the backend
- * refuses the write).
+ * write sees the amount as plain text with a details button that opens the read-only cost
+ * breakdown, or a muted "no cost" line with no button (UX only; the backend refuses the write).
  *
  * The cost column renders it for both a costed and a missing row, and the cell keeps one root
  * in every state, so a row that flips between the two after a write or a refetch keeps its
@@ -245,8 +245,9 @@ function MobileInlineInputs({
  * the cost control of every row with a variant, the desi action when missing).
  * On a wider screen nothing extra renders.
  * Both write controls need DATA_WRITE: a member who cannot write sees the
- * amount, or a muted "no cost" / "no desi" line, as plain text and no button
- * (UX only; the backend refuses the write). No per-product profit. Realtime invalidation
+ * amount as plain text (with a details button that opens the read-only cost
+ * breakdown), or a muted "no cost" / "no desi" line with no button (UX only;
+ * the backend refuses the write). No per-product profit. Realtime invalidation
  * (liveKeys.all) refetches on order / buffer / cost changes; a cost or desi
  * saved here also refreshes the live queries directly, because an order that
  * still waits on the other input keeps its buffer row unchanged and so emits

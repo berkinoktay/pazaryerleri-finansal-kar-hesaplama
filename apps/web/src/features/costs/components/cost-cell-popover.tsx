@@ -243,8 +243,7 @@ export function CostCellPopoverView({
   const tCommon = useTranslations('common');
   const tDetachConfirm = useTranslations('costs.detachConfirm');
   const tEditConfirm = useTranslations('costs.editConfirm');
-  const purchaseHeadingId = React.useId();
-  const extrasHeadingId = React.useId();
+  const titleId = React.useId();
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
   const open = openProp ?? uncontrolledOpen;
   const [createOpen, setCreateOpen] = React.useState(false);
@@ -503,7 +502,8 @@ export function CostCellPopoverView({
         <PopoverContent
           align="start"
           sideOffset={6}
-          className="w-dropdown-popover max-w-popover-available max-h-popover-available-height overflow-y-auto p-0"
+          aria-labelledby={titleId}
+          className={COST_POPOVER_CONTENT_CLASS}
           onEscapeKeyDown={(event) => {
             // Escape in edit mode leaves edit mode; the popover stays open.
             if (editingProfileId === null) return;
@@ -511,31 +511,18 @@ export function CostCellPopoverView({
             leaveEditMode();
           }}
         >
-          {/* Title row */}
-          <div className="px-md pt-sm pb-2xs gap-sm flex items-baseline justify-between">
-            <h3 className="text-foreground min-w-0 truncate text-sm font-semibold">
-              {title ?? t('title')}
-            </h3>
-            {attachedProfiles.length > 0 ? (
-              <span className="text-muted-foreground text-2xs shrink-0 tabular-nums">
-                {t('attachedCount', { count: attachedProfiles.length })}
-              </span>
-            ) : null}
-          </div>
+          <CostPopoverTitleRow
+            title={title ?? t('title')}
+            titleId={titleId}
+            attachedCount={attachedProfiles.length}
+          />
 
           {attachedReadFailed ? (
-            // The variant's costs could not be read: one neutral line, not an empty cost.
-            <p className="px-md pt-xs pb-sm text-muted-foreground text-xs">{t('loadError')}</p>
+            <CostPopoverLoadError />
           ) : (
             <>
               {/* Purchase cost: the quick amount form, then the purchase cost profiles */}
-              <section
-                aria-labelledby={purchaseHeadingId}
-                className="px-md pt-xs pb-sm gap-xs flex flex-col"
-              >
-                <h4 id={purchaseHeadingId} className="text-muted-foreground text-xs font-medium">
-                  {t('sections.purchase')}
-                </h4>
+              <CostPopoverSection heading={t('sections.purchase')} first>
                 {!purchaseFormShown ? (
                   <Skeleton label={tCommon('loading')} className="h-10 w-full" />
                 ) : null}
@@ -553,31 +540,20 @@ export function CostCellPopoverView({
                   />
                 ) : null}
                 {purchaseProfiles.length > 0 ? (
-                  // -mx-xs: the rows keep the padding of the earlier attached list.
-                  <ul className="gap-3xs -mx-xs flex flex-col">
-                    {purchaseProfiles.map(renderAttachedRow)}
-                  </ul>
+                  <CostLineList>{purchaseProfiles.map(renderAttachedRow)}</CostLineList>
                 ) : null}
-              </section>
+              </CostPopoverSection>
 
               {/* Extra expenses */}
-              <section
-                aria-labelledby={extrasHeadingId}
-                className="border-border px-md py-sm gap-xs flex flex-col border-t"
-              >
-                <h4 id={extrasHeadingId} className="text-muted-foreground text-xs font-medium">
-                  {t('sections.extras')}
-                </h4>
+              <CostPopoverSection heading={t('sections.extras')}>
                 {attachedQuery.isPending ? (
                   <Skeleton className="h-8 w-4/5" />
                 ) : extraProfiles.length === 0 ? (
                   <p className="text-muted-foreground text-xs">{t('extrasEmpty')}</p>
                 ) : (
-                  <ul className="gap-3xs -mx-xs flex flex-col">
-                    {extraProfiles.map(renderAttachedRow)}
-                  </ul>
+                  <CostLineList>{extraProfiles.map(renderAttachedRow)}</CostLineList>
                 )}
-              </section>
+              </CostPopoverSection>
 
               <CostTotalRow
                 currentCostTry={attached?.currentCostTry ?? null}
@@ -694,6 +670,130 @@ export function CostCellPopoverView({
   );
 }
 
+// ─── Shared frame (this panel and the read-only CostBreakdownPopover) ────────
+
+/**
+ * Width and height of both cost panels: the width tokens of a dropdown panel, and a height
+ * capped at the room Radix leaves under the trigger, so the panel scrolls inside the viewport
+ * (also with the soft keyboard open).
+ */
+export const COST_POPOVER_CONTENT_CLASS =
+  'w-dropdown-popover max-w-popover-available max-h-popover-available-height overflow-y-auto p-0';
+
+interface CostPopoverTitleRowProps {
+  title: string;
+  /** The heading's id: the panel's `aria-labelledby`, so the dialog is named by its title. */
+  titleId: string;
+  /** Listed profiles; the quick amount's own profile is not among them. */
+  attachedCount: number;
+}
+
+/** The panel title (the product label) and how many profiles are attached. */
+export function CostPopoverTitleRow({
+  title,
+  titleId,
+  attachedCount,
+}: CostPopoverTitleRowProps): React.ReactElement {
+  const t = useTranslations('products.costCell.popover');
+  return (
+    <div className="px-md pt-sm pb-2xs gap-sm flex items-baseline justify-between">
+      <h3 id={titleId} className="text-foreground min-w-0 truncate text-sm font-semibold">
+        {title}
+      </h3>
+      {attachedCount > 0 ? (
+        <span className="text-muted-foreground text-2xs shrink-0 tabular-nums">
+          {t('attachedCount', { count: attachedCount })}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Shown in place of the sections and the total when the variant's costs could not be read:
+ * one neutral line, so a failed read never reads as "no cost" (the global toast has fired).
+ */
+export function CostPopoverLoadError(): React.ReactElement {
+  const t = useTranslations('products.costCell.popover');
+  return <p className="px-md pt-xs pb-sm text-muted-foreground text-xs">{t('loadError')}</p>;
+}
+
+interface CostPopoverSectionProps {
+  heading: string;
+  /** The first section sits right under the title; every later one opens with a divider. */
+  first?: boolean;
+  children: React.ReactNode;
+}
+
+/** A named region of the panel (purchase cost, extra expenses). */
+export function CostPopoverSection({
+  heading,
+  first = false,
+  children,
+}: CostPopoverSectionProps): React.ReactElement {
+  const headingId = React.useId();
+  return (
+    <section
+      aria-labelledby={headingId}
+      className={cn(
+        'px-md gap-xs flex flex-col',
+        first ? 'pt-xs pb-sm' : 'border-border py-sm border-t',
+      )}
+    >
+      <h4 id={headingId} className="text-muted-foreground text-xs font-medium">
+        {heading}
+      </h4>
+      {children}
+    </section>
+  );
+}
+
+/** The list of cost rows inside a section. */
+export function CostLineList({ children }: { children: React.ReactNode }): React.ReactElement {
+  // -mx-xs: the rows keep the padding of the earlier attached list.
+  return <ul className="gap-3xs -mx-xs flex flex-col">{children}</ul>;
+}
+
+interface CostLineRowProps {
+  /** Picks the type glyph: a profile's wire type, or COGS for the quick amount. */
+  type: CostProfileType;
+  name: string;
+  /** VAT included, as the backend sends it. */
+  amountGross: string;
+  /** A muted second line under the name (the quick amount's VAT rate). */
+  detail?: string;
+  className?: string;
+  /** The row's actions; the read-only breakdown passes none. */
+  children?: React.ReactNode;
+}
+
+/**
+ * The display part of one cost row: type glyph, name and amount. The writer panel adds its
+ * edit and remove buttons as children; the read-only breakdown shows the row as it is.
+ */
+export function CostLineRow({
+  type,
+  name,
+  amountGross,
+  detail,
+  className,
+  children,
+}: CostLineRowProps): React.ReactElement {
+  return (
+    <li className={cn('gap-sm flex items-center rounded-sm px-2 py-1.5', className)}>
+      <CostProfileTypeIconSquare type={type} />
+      <span className="min-w-0 flex-1">
+        <span className="text-foreground block truncate text-sm">{name}</span>
+        {detail !== undefined ? (
+          <span className="text-muted-foreground text-2xs block truncate">{detail}</span>
+        ) : null}
+      </span>
+      <ProfileAmount amount={amountGross} className="text-foreground shrink-0 text-xs" />
+      {children}
+    </li>
+  );
+}
+
 // ─── Total row ───────────────────────────────────────────────────────────────
 
 interface CostTotalRowProps {
@@ -710,7 +810,7 @@ interface CostTotalRowProps {
  * attach made by another instance (the create bridge) counts too. Mounted only
  * inside the open panel, so the mutation count is never read on the server.
  */
-function CostTotalRow({ currentCostTry, pending }: CostTotalRowProps): React.ReactElement {
+export function CostTotalRow({ currentCostTry, pending }: CostTotalRowProps): React.ReactElement {
   const t = useTranslations('products.costCell.popover');
   const tCommon = useTranslations('common');
   const isMounted = useIsMounted();
@@ -782,10 +882,9 @@ const ROW_ICON_BUTTON_CLASS = cn(
 );
 
 /**
- * Dense attached-profile row. The edit and remove buttons stay visible at low
- * opacity so the affordances are discoverable; full opacity on hover.
- * Amount snaps to the visible content edge via `ml-auto` rather than
- * stretching across the full panel width with `flex-1`.
+ * Dense attached-profile row: the shared display part plus the edit and remove
+ * buttons. The buttons stay visible at low opacity so the affordances are
+ * discoverable; full opacity on hover.
  */
 function AttachedProfileRow({
   profile,
@@ -796,10 +895,12 @@ function AttachedProfileRow({
   isPending = false,
 }: AttachedProfileRowProps): React.ReactElement {
   return (
-    <li className="gap-sm group hover:bg-muted/60 duration-fast flex items-center rounded-sm px-2 py-1.5 transition-colors">
-      <CostProfileTypeIconSquare type={profile.type} />
-      <span className="text-foreground min-w-0 flex-1 truncate text-sm">{profile.name}</span>
-      <ProfileAmount amount={profile.amountGross} className="text-foreground shrink-0 text-xs" />
+    <CostLineRow
+      type={profile.type}
+      name={profile.name}
+      amountGross={profile.amountGross}
+      className="group hover:bg-muted/60 duration-fast transition-colors"
+    >
       <button
         type="button"
         aria-label={editLabel}
@@ -818,7 +919,7 @@ function AttachedProfileRow({
       >
         <Cancel01Icon />
       </button>
-    </li>
+    </CostLineRow>
   );
 }
 

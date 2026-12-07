@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+
+import type { VariantSummary } from '@/features/products/api/list-products.api';
+import {
+  parentQuickCostVariantIds,
+  parentQuickSeedAmount,
+  planParentQuickWrite,
+} from '@/features/products/lib/parent-quick-cost';
+
+import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
+
+// ─── Fixtures ─────────────────────────────────────────────────────────────────
+
+const TYPED_AMOUNT = '150.00';
+
+// One variant per entry: a quick amount at 20 percent, or none (null).
+function variantsWith(quickAmounts: readonly (string | null)[]): VariantSummary[] {
+  return quickAmounts.map((amountGross, index) =>
+    makeVariantSummary({
+      id: `v-${index + 1}`,
+      quickAmount: amountGross === null ? null : { amountGross, vatRate: 20 },
+    }),
+  );
+}
+
+// ─── Tests ────────────────────────────────────────────────────────────────────
+
+describe('planParentQuickWrite', () => {
+  it('equal quick amounts on every variant: no confirm, seeded with the common amount', () => {
+    const plan = planParentQuickWrite(variantsWith(['100.00', '100.00', '100.00']), TYPED_AMOUNT);
+    expect(plan.needsConfirm).toBe(false);
+    expect(plan.seedAmountGross).toBe('100.00');
+  });
+
+  it('two different quick amounts and one without: confirm, both differ from the typed amount, no seed', () => {
+    const plan = planParentQuickWrite(variantsWith(['100.00', '120.00', null]), TYPED_AMOUNT);
+    expect(plan).toEqual({ needsConfirm: true, differingCount: 2, seedAmountGross: null });
+  });
+
+  it('a quick amount equal to the typed one does not count as differing', () => {
+    const plan = planParentQuickWrite(variantsWith(['150.00', '120.00']), TYPED_AMOUNT);
+    expect(plan.needsConfirm).toBe(true);
+    expect(plan.differingCount).toBe(1);
+  });
+
+  it('no quick amount anywhere: no confirm, nothing differs', () => {
+    const plan = planParentQuickWrite(variantsWith([null, null]), TYPED_AMOUNT);
+    expect(plan).toEqual({ needsConfirm: false, differingCount: 0, seedAmountGross: null });
+  });
+
+  it('one quick amount and one variant without: one distinct value, no confirm, no seed', () => {
+    const plan = planParentQuickWrite(variantsWith(['100.00', null]), TYPED_AMOUNT);
+    expect(plan.needsConfirm).toBe(false);
+    expect(plan.seedAmountGross).toBeNull();
+  });
+
+  it('"100" and "100.00" are one value', () => {
+    const plan = planParentQuickWrite(variantsWith(['100', '100.00']), '100.00');
+    expect(plan).toEqual({ needsConfirm: false, differingCount: 0, seedAmountGross: '100' });
+  });
+});
+
+describe('parentQuickSeedAmount', () => {
+  it('is the common quick amount exactly as sent, or null', () => {
+    expect(parentQuickSeedAmount(variantsWith(['80.50', '80.5']))).toBe('80.50');
+    expect(parentQuickSeedAmount(variantsWith(['80.50', '90.00']))).toBeNull();
+    expect(parentQuickSeedAmount(variantsWith(['80.50', null]))).toBeNull();
+    expect(parentQuickSeedAmount([])).toBeNull();
+  });
+});
+
+describe('parentQuickCostVariantIds', () => {
+  it('lists the variants the row shows, not the product variant count', () => {
+    const product = makeProductWithVariants({
+      variantCount: 3,
+      variants: variantsWith(['100.00', null]),
+    });
+    expect(parentQuickCostVariantIds(product)).toEqual(['v-1', 'v-2']);
+  });
+});

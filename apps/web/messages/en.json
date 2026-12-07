@@ -3141,7 +3141,10 @@
         "clearQuick": "Remove the purchase cost",
         "purchaseFromProfileHint": "The purchase cost comes from the profile below. Type an amount to change it.",
         "extrasEmpty": "No extra expense on this product.",
+        "purchaseEmpty": "No purchase cost.",
         "loadError": "Costs could not be loaded.",
+        "quickAmountLabel": "Entered amount",
+        "vatIncluded": "VAT {rate}% included",
         "total": "Total unit cost",
         "pickerPurchaseGroup": "Product cost profiles",
         "pickerExtrasGroup": "Extra expense profiles",
@@ -3176,11 +3179,17 @@
       "allSame": "all same",
       "variantCount": "{count} variants",
       "popoverTitle": "Variant costs",
-      "popoverStats": "{with} / {total} variants have cost profiles, {without} missing",
-      "applyToAllLabel": "Add cost to all variants",
-      "applyToAllPlaceholder": "Select a profile…",
+      "coverage": "{with} / {total} variants have a cost. The profile you pick is added to every listed variant.",
       "applyToAllSearch": "Search profiles…",
-      "applyToAllEmpty": "No profiles found"
+      "applyToAllEmpty": "No profiles found",
+      "purchaseTitle": "Purchase cost for the listed variants",
+      "vatEachOwn": "Each variant's own rate",
+      "tooManyVariants": "This product lists {count} variants; at most {max} can be written at once.",
+      "differConfirm": {
+        "title": "Write the same cost to the listed variants?",
+        "description": "{count, plural, one {# variant has a different cost; all will become {amount}.} other {# variants have a different cost; all will become {amount}.}}",
+        "confirm": "Write to all"
+      }
     },
     "bulkCost": {
       "selectedCount": "{count} products selected",
@@ -3215,6 +3224,15 @@
         "attached": "Cost attached to {count} variants",
         "detached": "Cost removed from {count} variants",
         "replaced": "Cost profiles updated on {count} variants"
+      },
+      "quick": {
+        "action": "Write purchase cost",
+        "title": "Write a purchase cost to {count} variants",
+        "description": "The amount (VAT included) is written to every variant in the selection.",
+        "vatEachOwn": "Each variant's own rate",
+        "submit": "Write",
+        "tooMany": "The selection holds {count} variants; at most {max} can be written at once. Narrow the selection.",
+        "success": "{count, plural, one {The purchase cost was written to # variant.} other {The purchase cost was written to # variants.}}"
       }
     },
     "bulkDesi": {
