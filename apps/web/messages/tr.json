@@ -3139,7 +3139,7 @@
         "vatOption": "%{rate}",
         "vatRequired": "Bir KDV oranı seç.",
         "clearQuick": "Alış maliyetini kaldır",
-        "purchaseFromProfileHint": "Alış maliyeti aşağıdaki profilden geliyor. Değiştirmek için bir tutar yaz.",
+        "purchaseFromProfileHint": "{count, plural, one {Alış maliyeti aşağıdaki profilden geliyor. Değiştirmek için bir tutar yaz.} other {Alış maliyeti aşağıdaki profillerden geliyor. Değiştirmek için bir tutar yaz.}}",
         "extrasEmpty": "Bu üründe ek gider yok.",
         "purchaseEmpty": "Alış maliyeti yok.",
         "loadError": "Maliyetler yüklenemedi.",
@@ -3432,9 +3432,9 @@
     },
     "quickConflict": {
       "single": {
-        "title": "Bu ürünün alış maliyeti bir profilden geliyor",
+        "title": "{count, plural, one {Bu ürünün alış maliyeti bir profilden geliyor} other {Bu ürünün alış maliyeti # profilden geliyor}}",
         "description": "Maliyeti yalnız bu ürün için mi değiştireyim, yoksa \"{name}\" profilini mi güncelleyeyim?",
-        "descriptionNoUpdate": "Tutar yalnız bu ürüne yazılacak ve ürünün alış maliyeti artık bir profilden gelmeyecek."
+        "descriptionNoUpdate": "{count, plural, one {Tutar yalnız bu ürüne yazılacak ve ürünün alış maliyeti artık bir profilden gelmeyecek.} other {Tutar yalnız bu ürüne yazılacak ve ürünün alış maliyeti artık bu profillerden gelmeyecek.}}"
       },
       "product": {
         "title": "Bazı varyantların alış maliyeti bir profilden geliyor",

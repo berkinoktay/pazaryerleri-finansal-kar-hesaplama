@@ -1,11 +1,11 @@
 'use client';
 
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
 
 import { updateCostProfile, type UpdateCostProfileArgs } from '../api/update-cost-profile.api';
-import type { CostProfile } from '../types/cost-profile.types';
+import type { CostProfile, ListVariantCostProfilesResponse } from '../types/cost-profile.types';
 
 import { costsKeys } from './costs-keys';
 
@@ -17,7 +17,9 @@ import { costsKeys } from './costs-keys';
  *   - profileVersions(id) — new version row was inserted
  *   - profiles() — name/amount shown in the list may have changed
  *   - ['products'] — live currentCostTry in the products table may have changed
- *   - All variantAttachments — every open cost popover lists the new amount
+ *   - All variantAttachments — patched with the saved profile first, so a popover row shows
+ *     the new amount as soon as the save answers (also an entry cached while its popover
+ *     was closed), then invalidated so the total refetches
  *   - live performance root: today's orders carry the new amount and profit
  *     (refreshLivePerformance: now and once more after the worker recompute)
  *
@@ -29,19 +31,41 @@ import { costsKeys } from './costs-keys';
  *
  * No custom onError — the global QueryProvider error pipeline handles toasting.
  */
-export function useUpdateCostProfile() {
+export function useUpdateCostProfile(): UseMutationResult<
+  CostProfile,
+  Error,
+  UpdateCostProfileArgs
+> {
   const queryClient = useQueryClient();
 
   return useMutation<CostProfile, Error, UpdateCostProfileArgs>({
     mutationFn: updateCostProfile,
-    onSuccess: (_data, variables) => {
+    onSuccess: async (data, variables) => {
       void queryClient.invalidateQueries({ queryKey: costsKeys.profile(variables.profileId) });
       void queryClient.invalidateQueries({
         queryKey: costsKeys.profileVersions(variables.profileId),
       });
       void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
-      // Invalidate all variant attachments — the popovers show the profile's amount
-      void queryClient.invalidateQueries({ queryKey: [...costsKeys.all, 'variant'] });
+      // The popovers list the profile's amount: write the saved profile into every cached
+      // variant attachments entry before the refetch. Only the listed profile changes;
+      // currentCostTry and the quick amount are server facts the refetch brings. The prefix
+      // also holds the disabled placeholder, which never has data: hence the undefined guard.
+      // A read already in flight is cancelled first, a closed popover's included (the
+      // invalidation below cancels only active ones): landing later, it would overwrite the
+      // patch with the old amount.
+      const variantLists = [...costsKeys.all, 'variant'];
+      await queryClient.cancelQueries({ queryKey: variantLists });
+      queryClient.setQueriesData<ListVariantCostProfilesResponse>(
+        { queryKey: variantLists },
+        (old) =>
+          old === undefined
+            ? old
+            : {
+                ...old,
+                data: old.data.map((profile) => (profile.id === data.id ? data : profile)),
+              },
+      );
+      void queryClient.invalidateQueries({ queryKey: variantLists });
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       refreshLivePerformance(queryClient);
     },

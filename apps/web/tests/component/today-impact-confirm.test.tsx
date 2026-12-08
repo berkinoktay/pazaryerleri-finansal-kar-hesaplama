@@ -98,9 +98,16 @@ interface GateHarnessProps {
   policy: TodayImpactPolicy;
   action: TodayImpactAction;
   onRun?: (running: Promise<void>) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
-function GateHarness({ change, policy, action, onRun }: GateHarnessProps): React.ReactElement {
+function GateHarness({
+  change,
+  policy,
+  action,
+  onRun,
+  onCloseAutoFocus,
+}: GateHarnessProps): React.ReactElement {
   const gate = useTodayImpactGate({ orgId: ORG, storeId: STORE });
   return (
     <>
@@ -113,12 +120,37 @@ function GateHarness({ change, policy, action, onRun }: GateHarnessProps): React
       >
         {RUN_LABEL}
       </button>
-      <TodayImpactConfirm gate={gate} title={DIALOG_TITLE} confirmLabel={CONFIRM_LABEL} />
+      <TodayImpactConfirm
+        gate={gate}
+        title={DIALOG_TITLE}
+        confirmLabel={CONFIRM_LABEL}
+        onCloseAutoFocus={onCloseAutoFocus}
+      />
     </>
   );
 }
 
 describe('<TodayImpactConfirm>', () => {
+  it('hands onCloseAutoFocus to the dialog: it runs when the dialog closes', async () => {
+    serveImpact(impact({ changedOrderCount: 2, uncalculableOrderCount: 2 }));
+    const onCloseAutoFocus = vi.fn((event: Event) => event.preventDefault());
+    const { user } = render(
+      <GateHarness
+        change={DETACH_CHANGE}
+        policy="WHEN_UNCALCULABLE"
+        action={vi.fn()}
+        onCloseAutoFocus={onCloseAutoFocus}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: CANCEL_LABEL }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(onCloseAutoFocus).toHaveBeenCalledTimes(1));
+  });
+
   it("lists the other products and the number of today's orders", async () => {
     serveImpact(
       impact({

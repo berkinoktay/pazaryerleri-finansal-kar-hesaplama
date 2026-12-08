@@ -3139,7 +3139,7 @@
         "vatOption": "{rate}%",
         "vatRequired": "Choose a VAT rate.",
         "clearQuick": "Remove the purchase cost",
-        "purchaseFromProfileHint": "The purchase cost comes from the profile below. Type an amount to change it.",
+        "purchaseFromProfileHint": "{count, plural, one {The purchase cost comes from the profile below. Type an amount to change it.} other {The purchase cost comes from the profiles below. Type an amount to change it.}}",
         "extrasEmpty": "No extra expense on this product.",
         "purchaseEmpty": "No purchase cost.",
         "loadError": "Costs could not be loaded.",
@@ -3370,9 +3370,9 @@
     },
     "quickConflict": {
       "single": {
-        "title": "This product's purchase cost comes from a profile",
+        "title": "{count, plural, one {This product's purchase cost comes from a profile} other {This product's purchase cost comes from # profiles}}",
         "description": "Change the cost only for this product, or update the profile \"{name}\"?",
-        "descriptionNoUpdate": "The amount will be written for this product only, and its purchase cost will no longer come from a profile."
+        "descriptionNoUpdate": "{count, plural, one {The amount will be written for this product only, and its purchase cost will no longer come from a profile.} other {The amount will be written for this product only, and its purchase cost will no longer come from these profiles.}}"
       },
       "product": {
         "title": "Some variants take their purchase cost from a profile",

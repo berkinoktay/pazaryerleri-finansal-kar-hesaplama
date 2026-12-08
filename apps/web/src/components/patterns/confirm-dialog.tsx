@@ -94,6 +94,12 @@ export interface ConfirmDialogProps {
    * enabled, so a slow load never traps the user in the dialog.
    */
   confirmDisabled?: boolean;
+  /**
+   * Runs when the dialog closes, before Radix returns the focus to the trigger. A controlled
+   * dialog without a trigger has nowhere to return it, so the focus would fall to the body:
+   * call `event.preventDefault()` and focus the control the flow started from.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 export function ConfirmDialog({
@@ -109,6 +115,7 @@ export function ConfirmDialog({
   onConfirm,
   loading = false,
   confirmDisabled = false,
+  onCloseAutoFocus,
 }: ConfirmDialogProps): React.ReactElement {
   const t = useTranslations('common');
   const [isPending, setIsPending] = React.useState(false);
@@ -144,7 +151,7 @@ export function ConfirmDialog({
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       {trigger !== undefined ? <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger> : null}
-      <AlertDialogContent>
+      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description !== undefined ? (

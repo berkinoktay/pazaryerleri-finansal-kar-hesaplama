@@ -2,6 +2,7 @@ import { formatCurrency } from '@pazarsync/utils';
 import type { QueryClient } from '@tanstack/react-query';
 import { type JsonBodyType } from 'msw';
 import { createTranslator } from 'next-intl';
+import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -537,6 +538,23 @@ describe('CostCellPopover', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 
+  it.each([
+    ['confirmed', () => tDetach('confirm')],
+    ['cancelled', () => tCommon('cancel')],
+  ])('a detach confirm %s hands the focus to the popover trigger', async (_how, label) => {
+    serveProfilesCountingDetaches();
+    serveBareImpact();
+    const { user } = renderPopover();
+
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(await screen.findByRole('button', { name: removeLabel('COGS Profil') }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: label() }));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toHaveFocus());
+  });
+
   it('cancel sends no detach request', async () => {
     const { detachCalls } = serveProfilesCountingDetaches();
     serveBareImpact();
@@ -759,6 +777,79 @@ describe('CostCellPopover', () => {
     await waitFor(() => expect(screen.queryByLabelText(tPopover('amountInputLabel'))).toBeNull());
   });
 
+  it('a saved amount shows in its row at once; only the total waits for the refetch', async () => {
+    const refetch = hold();
+    let variantReads = 0;
+    server.use(
+      http.get(
+        `${TEST_API_BASE}/v1/organizations/${ORG_ID}/variants/${VARIANT_ID}/cost-profiles`,
+        async () => {
+          variantReads += 1;
+          if (variantReads === 1) return HttpResponse.json(attachedProfilesResponse);
+          await refetch.promise;
+          return HttpResponse.json(
+            makeVariantCostProfilesResponse({
+              data: [{ ...COGS_PROFILE, amountGross: '12.50' }],
+              currentCostTry: '12.50',
+            }),
+          );
+        },
+      ),
+      http.get(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`, () =>
+        HttpResponse.json(allProfilesResponse),
+      ),
+      http.patch(PROFILE_URL, () => HttpResponse.json({ ...COGS_PROFILE, amountGross: '12.50' })),
+    );
+    const { user, input } = await openAmountEditor();
+
+    try {
+      await user.clear(input);
+      await user.type(input, '12,50{Enter}');
+
+      await waitFor(() => expect(screen.queryByLabelText(tPopover('amountInputLabel'))).toBeNull());
+      const purchase = screen.getByRole('region', { name: tPopover('sections.purchase') });
+      // The refetch is still held: the row already reads the saved amount, never the old one.
+      expect(within(purchase).getByText(formatCurrency('12.50'))).toBeInTheDocument();
+      expect(within(purchase).queryByText(formatCurrency('25.00'))).toBeNull();
+      expectTotalSkeleton('25.00');
+    } finally {
+      refetch.release();
+    }
+    await expectTotal('12.50');
+  });
+
+  it('a refetch that fails after the save leaves the total unknown, never the old one', async () => {
+    let variantReads = 0;
+    server.use(
+      http.get(
+        `${TEST_API_BASE}/v1/organizations/${ORG_ID}/variants/${VARIANT_ID}/cost-profiles`,
+        () => {
+          variantReads += 1;
+          if (variantReads === 1) return HttpResponse.json(attachedProfilesResponse);
+          return HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, {
+            status: 500,
+          });
+        },
+      ),
+      http.get(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`, () =>
+        HttpResponse.json(allProfilesResponse),
+      ),
+      http.patch(PROFILE_URL, () => HttpResponse.json({ ...COGS_PROFILE, amountGross: '12.50' })),
+    );
+    const { user, input } = await openAmountEditor();
+
+    await user.clear(input);
+    await user.type(input, '12,50{Enter}');
+
+    await waitFor(() => expect(variantReads).toBe(2));
+    await waitFor(() => expect(within(totalRow()).queryByRole('status')).toBeNull());
+    const purchase = screen.getByRole('region', { name: tPopover('sections.purchase') });
+    // The row carries the saved amount; the cached total predates it, so it is not shown.
+    expect(within(purchase).getByText(formatCurrency('12.50'))).toBeInTheDocument();
+    expect(within(totalRow()).getByText(EM_DASH)).toBeInTheDocument();
+    expect(within(totalRow()).queryByText(formatCurrency('25.00'))).toBeNull();
+  });
+
   it("shows how many of today's orders the edit reaches", async () => {
     serveProfilesCountingPatches();
     const { bodies: previewBodies } = serveImpactKeepingBodies({
@@ -932,6 +1023,234 @@ describe('CostCellPopover', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(bodies).toHaveLength(0);
     expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  describe('focus after the amount editor', () => {
+    const editButton = (): HTMLElement =>
+      screen.getByRole('button', { name: tPopover('editAmountLabel', { name: 'COGS Profil' }) });
+
+    // Serves the lists and a PATCH held until the test releases it; `fails` answers a 500.
+    function serveHeldPatch(gate: Promise<void>, fails = false): { bodies: unknown[] } {
+      serveProfilesCountingPatches();
+      const bodies: unknown[] = [];
+      server.use(
+        http.patch(PROFILE_URL, async ({ request }) => {
+          bodies.push(await request.json());
+          await gate;
+          if (fails) {
+            return HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, {
+              status: 500,
+            });
+          }
+          return HttpResponse.json({ ...COGS_PROFILE, amountGross: '12.50' });
+        }),
+      );
+      return { bodies };
+    }
+
+    it.each([
+      ['Escape', '40{Escape}'],
+      ['an unchanged Enter', '25{Enter}'],
+    ])('%s hands the focus to the row edit button', async (_exit, keys) => {
+      serveProfilesCountingPatches();
+      const { user, input } = await openAmountEditor();
+
+      await user.clear(input);
+      await user.type(input, keys);
+
+      await waitFor(() => expect(editButton()).toHaveFocus());
+    });
+
+    it('Cancel hands the focus to the row edit button', async () => {
+      serveProfilesCountingPatches();
+      const { user } = await openAmountEditor();
+
+      await user.click(screen.getByRole('button', { name: tPopover('cancelEdit') }));
+
+      await waitFor(() => expect(editButton()).toHaveFocus());
+    });
+
+    it('a save made at once hands the focus to the row edit button', async () => {
+      const { bodies } = serveProfilesCountingPatches();
+      const { user, input } = await openAmountEditor();
+
+      await user.clear(input);
+      await user.type(input, '12,50{Enter}');
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      await waitFor(() => expect(editButton()).toHaveFocus());
+    });
+
+    it('a focus moved on while the save ran stays where it went', async () => {
+      const patch = hold();
+      const { bodies } = serveHeldPatch(patch.promise);
+      const { user, input } = await openAmountEditor();
+
+      const search = screen.getByPlaceholderText(tPopover('searchPlaceholder'));
+      try {
+        await user.clear(input);
+        await user.type(input, '12,50{Enter}');
+        await waitFor(() => expect(bodies).toHaveLength(1));
+        await user.click(search);
+      } finally {
+        patch.release();
+      }
+
+      await waitFor(() => expect(screen.queryByLabelText(tPopover('amountInputLabel'))).toBeNull());
+      await waitFor(() => expect(editButton()).toBeEnabled());
+      expect(search).toHaveFocus();
+    });
+
+    it('Escape while the save is sent hands the focus over once the edit button is enabled', async () => {
+      const patch = hold();
+      const { bodies } = serveHeldPatch(patch.promise);
+      const { user, input } = await openAmountEditor();
+
+      await user.clear(input);
+      await user.type(input, '12,50{Enter}');
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      try {
+        await user.keyboard('{Escape}');
+        // The write still runs: the edit button is back but disabled, so it cannot hold the focus.
+        expect(editButton()).toBeDisabled();
+        expect(editButton()).not.toHaveFocus();
+      } finally {
+        patch.release();
+      }
+
+      await waitFor(() => expect(editButton()).toHaveFocus());
+    });
+
+    it('Escape while the save is sent, then the save fails: the edit button still takes the focus', async () => {
+      // A failed save never reaches the save-at-once hand-over: only the wait for the enabled
+      // button delivers the focus here.
+      const patch = hold();
+      const { bodies } = serveHeldPatch(patch.promise, true);
+      const { user, input } = await openAmountEditor();
+
+      await user.clear(input);
+      await user.type(input, '12,50{Enter}');
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      try {
+        await user.keyboard('{Escape}');
+        expect(editButton()).toBeDisabled();
+      } finally {
+        patch.release();
+      }
+
+      await waitFor(() => expect(editButton()).toBeEnabled());
+      await waitFor(() => expect(editButton()).toHaveFocus());
+    });
+
+    it('a save that answers after the popover closed does not pull the focus to its row at the next opening', async () => {
+      // Two rows: an opening with the focus lost lands on the first one (Radix), so a stale
+      // hand-over is visible as the focus on the second row, the one that was saved.
+      const patch = hold();
+      const patches: unknown[] = [];
+      server.use(
+        http.get(
+          `${TEST_API_BASE}/v1/organizations/${ORG_ID}/variants/${VARIANT_ID}/cost-profiles`,
+          () =>
+            HttpResponse.json(
+              makeVariantCostProfilesResponse({
+                data: [COGS_PROFILE, PACKAGING_PROFILE],
+                currentCostTry: '35.00',
+              }),
+            ),
+        ),
+        http.get(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`, () =>
+          HttpResponse.json(allProfilesResponse),
+        ),
+        http.patch(
+          `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles/profile-uuid-002`,
+          async ({ request }) => {
+            patches.push(await request.json());
+            await patch.promise;
+            return HttpResponse.json({ ...PACKAGING_PROFILE, amountGross: '12.50' });
+          },
+        ),
+      );
+      const onChanged = vi.fn();
+      const packagingEdit = (): HTMLElement =>
+        screen.getByRole('button', { name: tPopover('editAmountLabel', { name: 'Paketleme' }) });
+      // The owner opens the popover itself with the focus lost, as a cell does after a VAT answer.
+      function Owner(): React.ReactElement {
+        const [open, setOpen] = React.useState(false);
+        return (
+          <>
+            <button type="button">Outside</button>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.currentTarget.blur();
+                setOpen(true);
+              }}
+            >
+              Reopen
+            </button>
+            <CostCellPopover
+              orgId={ORG_ID}
+              variantId={VARIANT_ID}
+              storeId={STORE_ID}
+              onChanged={onChanged}
+              open={open}
+              onOpenChange={setOpen}
+            >
+              <button type="button">Open</button>
+            </CostCellPopover>
+          </>
+        );
+      }
+      // The app keeps a closed popover's list cached, so the rows mount with the next opening.
+      const queryClient = createTestQueryClient();
+      queryClient.setDefaultOptions({ queries: { retry: false, gcTime: 60_000, staleTime: 0 } });
+      const { user } = render(<Owner />, { queryClient });
+      await user.click(screen.getByRole('button', { name: 'Open' }));
+      await user.click(
+        await screen.findByRole('button', {
+          name: tPopover('editAmountLabel', { name: 'Paketleme' }),
+        }),
+      );
+      const input = screen.getByLabelText(tPopover('amountInputLabel'));
+
+      try {
+        await user.clear(input);
+        await user.type(input, '12,50{Enter}');
+        await waitFor(() => expect(patches).toHaveLength(1));
+        // A click outside closes the popover while the write runs; the write then lands.
+        await user.click(screen.getByRole('button', { name: 'Outside' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      } finally {
+        patch.release();
+      }
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+
+      await user.click(screen.getByRole('button', { name: 'Reopen' }));
+
+      await screen.findByRole('dialog');
+      await waitFor(() => expect(packagingEdit()).toBeEnabled());
+      expect(packagingEdit()).not.toHaveFocus();
+    });
+
+    it.each([
+      ['confirmed', () => tEditConfirm('confirm')],
+      ['cancelled', () => tCommon('cancel')],
+    ])(
+      'a shared profile confirm %s hands the focus to the popover trigger',
+      async (_how, label) => {
+        serveProfilesCountingPatches();
+        serveImpactKeepingBodies(SHARED_IMPACT);
+        const { user, input } = await openAmountEditor();
+
+        await user.clear(input);
+        await user.type(input, '12,50{Enter}');
+        const dialog = await screen.findByRole('alertdialog');
+        await user.click(within(dialog).getByRole('button', { name: label() }));
+
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toHaveFocus());
+      },
+    );
   });
 
   it('a profile linked only to sizes of one product saves without a dialog', async () => {
@@ -1163,7 +1482,40 @@ describe('CostCellPopover quick purchase form', () => {
     expect(within(extras).queryByText('COGS Profil')).toBeNull();
     // The purchase cost comes from the profile: the field starts empty with a hint.
     expect(purchaseInput()).toHaveValue('');
-    expect(within(purchase).getByText(tPopover('purchaseFromProfileHint'))).toBeInTheDocument();
+    expect(
+      within(purchase).getByText(tPopover('purchaseFromProfileHint', { count: 1 })),
+    ).toBeInTheDocument();
+  });
+
+  it('two purchase cost profiles: the hint speaks of the profiles below, in the plural', async () => {
+    const SECOND_COGS = makeCostProfile({
+      id: 'profile-uuid-003',
+      name: 'Tedarik',
+      type: CostProfileType.COGS,
+      amountGross: '40.00',
+    });
+    serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [COGS_PROFILE, SECOND_COGS],
+            currentCostTry: '70.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+
+    await openPopover(user);
+
+    const purchase = screen.getByRole('region', { name: tPopover('sections.purchase') });
+    expect(await within(purchase).findByText('Tedarik')).toBeInTheDocument();
+    expect(
+      within(purchase).getByText(tPopover('purchaseFromProfileHint', { count: 2 })),
+    ).toBeInTheDocument();
+    expect(
+      within(purchase).queryByText(tPopover('purchaseFromProfileHint', { count: 1 })),
+    ).toBeNull();
   });
 
   it('a variant without extra expenses says so in its section', async () => {
@@ -1430,7 +1782,9 @@ describe('CostCellPopover quick purchase form', () => {
       await screen.findByText(trMessages.costs.quickCost.errors.AMOUNT_INVALID_FORMAT),
     ).toBeInTheDocument();
     expect(purchaseInput()).toHaveValue('150');
-    expect(screen.queryByRole('dialog', { name: tConflict('single.title') })).toBeNull();
+    expect(
+      screen.queryByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
+    ).toBeNull();
   });
 
   it('refuses a dot decimal and a minus sign; blur sends nothing and keeps the text', async () => {
@@ -1473,7 +1827,9 @@ describe('CostCellPopover quick purchase form', () => {
 
     await user.type(input, '80,5{Enter}');
 
-    const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+    const dialog = await screen.findByRole('dialog', {
+      name: tConflict('single.title', { count: 1 }),
+    });
     expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull();
     await waitFor(() =>
       expect(within(dialog).getByRole('button', { name: tCommon('cancel') })).toHaveFocus(),
@@ -1497,12 +1853,16 @@ describe('CostCellPopover quick purchase form', () => {
     const input = await openPopover(user);
 
     await user.type(input, '80,5{Enter}');
-    const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+    const dialog = await screen.findByRole('dialog', {
+      name: tConflict('single.title', { count: 1 }),
+    });
     await user.click(within(dialog).getByRole('button', { name: tConflict('onlyThis') }));
 
     // The popover reopens with the typed amount and the VAT select marked.
     const reopened = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
-    expect(screen.queryByRole('dialog', { name: tConflict('single.title') })).toBeNull();
+    expect(
+      screen.queryByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
+    ).toBeNull();
     expect(reopened).toHaveValue('80,5');
     expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText(tPopover('vatRequired'))).toBeInTheDocument();
@@ -1519,7 +1879,9 @@ describe('CostCellPopover quick purchase form', () => {
       vatRate: 10,
       detachPurchaseProfiles: true,
     });
-    expect(screen.queryByRole('dialog', { name: tConflict('single.title') })).toBeNull();
+    expect(
+      screen.queryByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
+    ).toBeNull();
 
     // The carried answer covered that one save: the next save asks again.
     await user.clear(reopened);
@@ -1562,7 +1924,9 @@ describe('CostCellPopover quick purchase form', () => {
     const { user } = renderPopover();
     const input = await openPopover(user);
     await user.type(input, '80,5{Enter}');
-    const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+    const dialog = await screen.findByRole('dialog', {
+      name: tConflict('single.title', { count: 1 }),
+    });
     await user.click(within(dialog).getByRole('button', { name: tConflict('onlyThis') }));
     await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
 
@@ -1703,7 +2067,9 @@ describe('CostCellPopover quick purchase form', () => {
       // Before the attach answers: the profile replaces the quick amount.
       await waitFor(() => expect(purchaseInput()).toHaveValue(''));
       const purchase = screen.getByRole('region', { name: tPopover('sections.purchase') });
-      expect(within(purchase).getByText(tPopover('purchaseFromProfileHint'))).toBeInTheDocument();
+      expect(
+        within(purchase).getByText(tPopover('purchaseFromProfileHint', { count: 1 })),
+      ).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: tPopover('clearQuick') })).toBeNull();
     } finally {
       attach.release();
@@ -1880,6 +2246,49 @@ describe('CostCellPopover quick purchase form', () => {
       { profileIds: ['profile-uuid-002'], variantIds: [VARIANT_ID] },
     ]);
   });
+
+  it.each(['Enter', 'click'] as const)(
+    'attaching a searched profile (%s) clears the search, so the rest of the list shows again',
+    async (how) => {
+      const SECOND_COGS = makeCostProfile({
+        id: 'profile-uuid-003',
+        name: 'Tedarik',
+        type: CostProfileType.COGS,
+        amountGross: '40.00',
+      });
+      const traffic = serveQuick({
+        variant: [
+          {
+            body: makeVariantCostProfilesResponse({
+              quickAmount: QUICK_150,
+              currentCostTry: '150.00',
+            }),
+          },
+        ],
+        profiles: [SECOND_COGS, PACKAGING_PROFILE],
+      });
+      const { user } = renderPopover();
+      await openPopover(user);
+
+      const search = await screen.findByPlaceholderText(tPopover('searchPlaceholder'));
+      await screen.findByRole('option', { name: /Paketleme/ });
+      await user.type(search, 'Paket');
+      if (how === 'Enter') {
+        await user.keyboard('{Enter}');
+      } else {
+        await user.click(screen.getByRole('option', { name: /Paketleme/ }));
+      }
+      await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+
+      expect(traffic.attaches[0]).toEqual({
+        profileIds: ['profile-uuid-002'],
+        variantIds: [VARIANT_ID],
+      });
+      expect(search).toHaveValue('');
+      expect(await screen.findByRole('option', { name: /Tedarik/ })).toBeInTheDocument();
+      expect(screen.queryByText(tPopover('noResults'))).toBeNull();
+    },
+  );
 
   it.each([
     ['newPurchaseProfile', CostProfileType.COGS],

@@ -41,8 +41,11 @@ export interface QuickPurchaseFormProps {
   quickAmount: QuickAmount | null;
   /** The rate a quick set without a rate would apply; seeds the VAT select when there is no quick amount. */
   defaultQuickVatRate: number | null;
-  /** True while a purchase cost profile is attached: a typed amount goes through the conflict dialog. */
-  fromProfile: boolean;
+  /**
+   * How many purchase cost profiles are attached. Above 0 a typed amount goes through the
+   * conflict dialog, and the hint names the profile (or the profiles) listed below.
+   */
+  purchaseProfileCount: number;
   /** Seed of this opening only; read once when the form mounts. */
   draft: QuickPurchaseDraft | null;
   /**
@@ -81,7 +84,7 @@ export function QuickPurchaseForm({
   entry,
   quickAmount,
   defaultQuickVatRate,
-  fromProfile,
+  purchaseProfileCount,
   draft: draftProp,
   startEmpty,
   onConflict,
@@ -224,8 +227,10 @@ export function QuickPurchaseForm({
           {tErrors(serverError)}
         </p>
       ) : null}
-      {fromProfile ? (
-        <p className="text-muted-foreground text-xs">{t('purchaseFromProfileHint')}</p>
+      {purchaseProfileCount > 0 ? (
+        <p className="text-muted-foreground text-xs">
+          {t('purchaseFromProfileHint', { count: purchaseProfileCount })}
+        </p>
       ) : null}
 
       <div className="gap-xs flex items-center justify-end">

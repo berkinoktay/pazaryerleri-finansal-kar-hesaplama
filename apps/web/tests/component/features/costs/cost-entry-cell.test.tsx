@@ -328,7 +328,9 @@ describe('CostEntryCell direct entry', () => {
     expect(cellInput()).toHaveValue('');
     await user.type(cellInput(), '150{Enter}');
 
-    expect(await screen.findByRole('dialog', { name: tConflict('single.title') })).toBeVisible();
+    expect(
+      await screen.findByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
+    ).toBeVisible();
     expect(queryCellInput()).toBeNull();
   });
 
@@ -611,13 +613,17 @@ describe('CostEntryCell popover and dialogs', () => {
 
     await user.click(amountButton());
     await user.type(cellInput(), '80,5{Enter}');
-    const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+    const dialog = await screen.findByRole('dialog', {
+      name: tConflict('single.title', { count: 1 }),
+    });
     await user.click(within(dialog).getByRole('button', { name: tConflict('onlyThis') }));
 
     const popoverInput = await screen.findByRole('textbox', {
       name: tCostCell('purchaseInput'),
     });
-    expect(screen.queryByRole('dialog', { name: tConflict('single.title') })).toBeNull();
+    expect(
+      screen.queryByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
+    ).toBeNull();
     expect(popoverInput).toHaveValue('80,5');
     expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
 
@@ -637,7 +643,9 @@ describe('CostEntryCell popover and dialogs', () => {
       vatRate: 10,
       detachPurchaseProfiles: true,
     });
-    expect(screen.queryByRole('dialog', { name: tConflict('single.title') })).toBeNull();
+    expect(
+      screen.queryByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
+    ).toBeNull();
   });
 
   it('after the conflict dialog is cancelled the focus is on the amount button', async () => {
@@ -646,7 +654,9 @@ describe('CostEntryCell popover and dialogs', () => {
 
     await user.click(amountButton());
     await user.type(cellInput(), '150{Enter}');
-    const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+    const dialog = await screen.findByRole('dialog', {
+      name: tConflict('single.title', { count: 1 }),
+    });
     await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -659,7 +669,9 @@ describe('CostEntryCell popover and dialogs', () => {
 
     await user.click(addCostButton());
     await user.type(cellInput(), '150{Enter}');
-    const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+    const dialog = await screen.findByRole('dialog', {
+      name: tConflict('single.title', { count: 1 }),
+    });
     await user.click(within(dialog).getByRole('button', { name: tConflict('onlyThis') }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -672,12 +684,16 @@ describe('CostEntryCell popover and dialogs', () => {
 
     await user.click(addCostButton());
     await user.type(cellInput(), '150{Enter}');
-    const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+    const dialog = await screen.findByRole('dialog', {
+      name: tConflict('single.title', { count: 1 }),
+    });
 
     rerender(cellTree(FROM_PROFILE));
 
     expect(dialog).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: tConflict('single.title') })).toBe(dialog);
+    expect(screen.getByRole('dialog', { name: tConflict('single.title', { count: 1 }) })).toBe(
+      dialog,
+    );
   });
 });
 

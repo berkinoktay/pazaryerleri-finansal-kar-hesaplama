@@ -403,7 +403,9 @@ describe('QuickCostConflictDialog with one profile', () => {
     );
     await openDialog();
 
-    expect(await screen.findByText(tConflict('single.descriptionNoUpdate'))).toBeInTheDocument();
+    expect(
+      await screen.findByText(tConflict('single.descriptionNoUpdate', { count: 1 })),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: tConflict('updateProfile') })).toBeNull();
     expect(screen.getByRole('button', { name: tConflict('onlyThis') })).toBeEnabled();
     expect(screen.getByRole('button', { name: tCommon('cancel') })).toBeEnabled();
@@ -436,7 +438,13 @@ describe('QuickCostConflictDialog without a profile update', () => {
     const traffic = serve({ meta: { profileIds: [PROFILE_ID, SECOND_PROFILE_ID] } });
     await openDialog();
 
-    expect(screen.getByText(tConflict('single.descriptionNoUpdate'))).toBeInTheDocument();
+    // The title counts the two purchase profiles instead of naming a single one.
+    expect(
+      screen.getByRole('dialog', { name: tConflict('single.title', { count: 2 }) }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(tConflict('single.descriptionNoUpdate', { count: 2 })),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: tConflict('updateProfile') }),
     ).not.toBeInTheDocument();

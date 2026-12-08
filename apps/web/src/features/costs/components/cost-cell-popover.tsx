@@ -47,6 +47,7 @@ import { readAmountDraft, sameAmount } from '@/features/costs/lib/quick-amount-d
 import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import { CostProfileType, isPurchaseProfile } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
+import { isFocusLost } from '@/lib/is-focus-lost';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { useIsMounted } from '@/lib/use-is-mounted';
 import { cn } from '@/lib/utils';
@@ -252,6 +253,11 @@ export function CostCellPopoverView({
   const [createType, setCreateType] = React.useState<CostProfileType>(CostProfileType.COGS);
   // The attached row whose amount is being edited; one row at a time.
   const [editingProfileId, setEditingProfileId] = React.useState<string | null>(null);
+  // The row whose edit button takes the focus once it is back and enabled: the editor held
+  // the focus, and its removal would drop it on the body. Cleared once handed over.
+  const [focusEditOf, setFocusEditOf] = React.useState<string | null>(null);
+  // The popover's trigger: a confirm this panel opened closes with the popover already shut.
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
   // Bumped when the picker attaches a purchase cost profile: the attach removes
   // the quick amount, so the purchase form remounts empty instead of keeping the
   // old amount beside the "comes from the profile" hint. Back to 0 on close.
@@ -259,6 +265,9 @@ export function CostCellPopoverView({
   // Bumped when such an attach fails: the hook puts the quick amount back in the cache, so
   // the form remounts once more and reads it (also after a close and reopen while it ran).
   const [purchaseAttachFailures, setPurchaseAttachFailures] = React.useState(0);
+  // The picker's search text. Controlled so an attach clears it: the attached profile leaves
+  // the list at once, and a search left behind would filter what remains to "no results".
+  const [pickerSearch, setPickerSearch] = React.useState('');
 
   const attachedQuery = useVariantCostProfiles(open ? { orgId, variantId } : null);
   const allProfilesQuery = useCostProfiles(
@@ -305,6 +314,11 @@ export function CostCellPopoverView({
   const purchaseSeedSettled = attached !== undefined && !attachedQuery.isFetching;
   if (open && purchaseSeedSettled && !purchaseFormShown) setPurchaseFormShown(true);
   if (!open && purchaseFormShown) setPurchaseFormShown(false);
+  // A closed panel hands no focus over: a save that answers after the popover closed (or any
+  // close, the owner's included) must not pull the focus to a row at the next opening.
+  if (!open && focusEditOf !== null) setFocusEditOf(null);
+  // Every opening starts with an empty search, whichever way the popover was closed.
+  if (!open && pickerSearch !== '') setPickerSearch('');
   const attachedProfiles = attached?.data ?? [];
   const purchaseProfiles = attachedProfiles.filter(isPurchaseProfile);
   const extraProfiles = attachedProfiles.filter((profile) => !isPurchaseProfile(profile));
@@ -331,6 +345,8 @@ export function CostCellPopoverView({
   }
 
   function handleAttach(profileId: string) {
+    // Both the click and the Enter path land here; the popover stays open for the next attach.
+    setPickerSearch('');
     const profile = allProfilesQuery.data?.data.find((p) => p.id === profileId);
     const purchase = profile !== undefined && isPurchaseProfile(profile);
     if (purchase) setPurchaseAttachCount((count) => count + 1);
@@ -414,7 +430,29 @@ export function CostCellPopoverView({
   function leaveEditMode() {
     // Leaving while the save is still being checked drops it as well.
     dropCheckingSave();
+    // Escape, Cancel and an unchanged Enter all leave from the editor's own controls.
+    setFocusEditOf(editingProfileId);
     setEditingProfileId(null);
+  }
+
+  // Stable, so a row's edit-button ref runs again only when its hand-over or its busy state
+  // changes, not on every render of the panel.
+  const clearFocusEdit = React.useCallback((): void => setFocusEditOf(null), []);
+
+  function startEditing(profileId: string) {
+    setFocusEditOf(null);
+    setEditingProfileId(profileId);
+  }
+
+  /**
+   * A confirm this panel opened (a detach, an amount save that reaches another product) has
+   * closed. The popover shut when it opened and the dialog has no trigger of its own, so Radix
+   * would leave the focus on the body: the popover's trigger takes it. A focus that already
+   * moved on stays where it went.
+   */
+  function handleConfirmCloseAutoFocus(event: Event): void {
+    event.preventDefault();
+    if (isFocusLost()) triggerRef.current?.focus();
   }
 
   function openCreateDialog(type: CostProfileType) {
@@ -460,6 +498,9 @@ export function CostCellPopoverView({
     // opened and nothing was saved, so the popover is left as the seller left it.
     if (saveIdRef.current !== saveId) return;
     if (savedAtOnce) {
+      // The row's edit button takes the focus only if it is still lost: a seller who moved on
+      // while the save ran keeps the focus where it went.
+      setFocusEditOf(profile.id);
       setEditingProfileId(null);
       return;
     }
@@ -486,8 +527,10 @@ export function CostCellPopoverView({
       <AttachedProfileRow
         key={profile.id}
         profile={profile}
-        onEdit={() => setEditingProfileId(profile.id)}
+        onEdit={() => startEditing(profile.id)}
         editLabel={t('editAmountLabel', { name: profile.name })}
+        focusEdit={focusEditOf === profile.id}
+        onEditFocused={clearFocusEdit}
         onRemove={() => void handleDetach(profile)}
         removeLabel={t('removeLabel', { name: profile.name })}
         isPending={rowActionsBusy}
@@ -498,7 +541,9 @@ export function CostCellPopoverView({
   return (
     <>
       <Popover open={open} onOpenChange={handleOpenChange}>
-        <PopoverTrigger asChild>{children}</PopoverTrigger>
+        <PopoverTrigger asChild ref={triggerRef}>
+          {children}
+        </PopoverTrigger>
         <PopoverContent
           align="start"
           sideOffset={6}
@@ -532,7 +577,7 @@ export function CostCellPopoverView({
                     entry={entry}
                     quickAmount={attached.quickAmount}
                     defaultQuickVatRate={attached.defaultQuickVatRate}
-                    fromProfile={purchaseProfiles.length > 0}
+                    purchaseProfileCount={purchaseProfiles.length}
                     draft={purchaseDraft}
                     startEmpty={purchaseAttachCount > 0}
                     onConflict={() => handleOpenChange(false)}
@@ -556,7 +601,11 @@ export function CostCellPopoverView({
               </CostPopoverSection>
 
               <CostTotalRow
-                currentCostTry={attached?.currentCostTry ?? null}
+                // A failed refetch leaves the total unknown: the rows may already carry an
+                // amount saved since (the update patches them), so the cached total is not shown.
+                currentCostTry={
+                  attachedQuery.isRefetchError ? null : (attached?.currentCostTry ?? null)
+                }
                 pending={totalPending}
               />
             </>
@@ -565,6 +614,8 @@ export function CostCellPopoverView({
           {/* Inline cmdk — flat input integrates with the panel via wrapperClassName override */}
           <Command className="border-border border-t">
             <CommandInput
+              value={pickerSearch}
+              onValueChange={setPickerSearch}
               placeholder={t('searchPlaceholder')}
               className="text-sm"
               wrapperClassName="border-0 shadow-none rounded-none m-0 border-b border-border h-9 px-md"
@@ -655,6 +706,7 @@ export function CostCellPopoverView({
         gate={detachGate}
         title={tDetachConfirm('title')}
         confirmLabel={tDetachConfirm('confirm')}
+        onCloseAutoFocus={handleConfirmCloseAutoFocus}
       />
 
       <TodayImpactConfirm
@@ -665,6 +717,7 @@ export function CostCellPopoverView({
         }
         confirmLabel={tEditConfirm('confirm')}
         tone="default"
+        onCloseAutoFocus={handleConfirmCloseAutoFocus}
       />
     </>
   );
@@ -867,6 +920,12 @@ interface AttachedProfileRowProps {
   profile: CostProfile;
   onEdit: () => void;
   editLabel: string;
+  /**
+   * The edit button takes the focus once it is enabled, if the focus is still lost (the
+   * editor it replaced held it). `onEditFocused` runs when the hand-over is settled.
+   */
+  focusEdit?: boolean;
+  onEditFocused?: () => void;
   onRemove: () => void;
   removeLabel: string;
   isPending?: boolean;
@@ -890,10 +949,22 @@ function AttachedProfileRow({
   profile,
   onEdit,
   editLabel,
+  focusEdit = false,
+  onEditFocused,
   onRemove,
   removeLabel,
   isPending = false,
 }: AttachedProfileRowProps): React.ReactElement {
+  // A disabled button cannot take the focus: while a write still runs the hand-over waits, and
+  // the ref runs again once the button is enabled.
+  const editButtonRef = React.useCallback(
+    (node: HTMLButtonElement | null): void => {
+      if (node === null || !focusEdit || isPending) return;
+      if (isFocusLost()) node.focus();
+      onEditFocused?.();
+    },
+    [focusEdit, isPending, onEditFocused],
+  );
   return (
     <CostLineRow
       type={profile.type}
@@ -902,6 +973,7 @@ function AttachedProfileRow({
       className="group hover:bg-muted/60 duration-fast transition-colors"
     >
       <button
+        ref={editButtonRef}
         type="button"
         aria-label={editLabel}
         onClick={onEdit}
