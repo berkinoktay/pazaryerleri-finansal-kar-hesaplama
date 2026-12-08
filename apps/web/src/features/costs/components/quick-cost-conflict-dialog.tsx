@@ -107,7 +107,9 @@ export function QuickCostConflictDialog({
     const count = state.conflict.conflictingVariantCount;
     switch (mode) {
       case 'SINGLE':
-        if (!canUpdateProfile) return t('single.descriptionNoUpdate');
+        if (!canUpdateProfile) {
+          return t('single.descriptionNoUpdate', { count: state.conflict.profileIds.length });
+        }
         return profileName === null ? null : t('single.description', { name: profileName });
       case 'PRODUCT':
         return count === null ? t('descriptionNoCount') : t('product.description', { count });
@@ -181,7 +183,11 @@ export function QuickCostConflictDialog({
         {...(description === null ? { 'aria-describedby': undefined } : {})}
       >
         <DialogHeader>
-          <DialogTitle>{t(TITLE_KEY[mode])}</DialogTitle>
+          {/* The single title counts the variant's purchase profiles; the other titles ignore
+              the count. The closing frame has no state left, so it keeps the singular. */}
+          <DialogTitle>
+            {t(TITLE_KEY[mode], { count: state?.conflict.profileIds.length ?? 1 })}
+          </DialogTitle>
           {description !== null ? <DialogDescription>{description}</DialogDescription> : null}
           {showDescriptionSkeleton ? <Skeleton className="h-4 w-4/5" /> : null}
         </DialogHeader>

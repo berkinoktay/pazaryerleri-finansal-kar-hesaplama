@@ -820,7 +820,9 @@ describe('LiveTodayProducts', () => {
       );
       await user.keyboard('15{Enter}');
 
-      expect(await screen.findByRole('dialog', { name: tConflict('single.title') })).toBeVisible();
+      expect(
+        await screen.findByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
+      ).toBeVisible();
       expect(traffic.puts).toEqual([singleRowPut('v-low2', '15.00')]);
       // The field is gone (hidden: the modal hides the table from the accessibility tree).
       expect(
@@ -850,7 +852,9 @@ describe('LiveTodayProducts', () => {
       const costCell = cellUnder(midRow, tToday('columns.cost'));
       await user.click(within(costCell).getByRole('button', { name: addCostName('v-mid') }));
       await user.keyboard('15{Enter}');
-      const dialog = await screen.findByRole('dialog', { name: tConflict('single.title') });
+      const dialog = await screen.findByRole('dialog', {
+        name: tConflict('single.title', { count: 1 }),
+      });
 
       flipped = true;
       const readsBeforeRefetch = traffic.getCalls();
@@ -865,7 +869,9 @@ describe('LiveTodayProducts', () => {
           within(costCell).getByRole('button', { name: editName('v-mid'), hidden: true }),
         ).toHaveTextContent(/12,00/),
       );
-      expect(screen.getByRole('dialog', { name: tConflict('single.title') })).toBe(dialog);
+      expect(screen.getByRole('dialog', { name: tConflict('single.title', { count: 1 }) })).toBe(
+        dialog,
+      );
     });
 
     it('a costed row without a variant shows its amount as text and no button', async () => {

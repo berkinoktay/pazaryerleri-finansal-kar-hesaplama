@@ -23,6 +23,7 @@ import { readAmountDraft } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
+import { isFocusLost } from '@/lib/is-focus-lost';
 import { cn } from '@/lib/utils';
 
 export interface CostEntryCellProps {
@@ -292,9 +293,7 @@ function WritableCostEntry({
    * seller moved on while a save ran (another row, another control) must not be pulled back.
    */
   function focusStayedInCell(): boolean {
-    const active = document.activeElement;
-    if (active === null || active === document.body) return true;
-    return editRef.current?.contains(active) ?? false;
+    return isFocusLost() || (editRef.current?.contains(document.activeElement) ?? false);
   }
 
   /**
@@ -305,9 +304,7 @@ function WritableCostEntry({
    */
   function handleConflictCloseAutoFocus(event: Event): void {
     event.preventDefault();
-    const active = document.activeElement;
-    const focusLost = active === null || active === document.body || !active.isConnected;
-    if (!focusLost) return;
+    if (!isFocusLost()) return;
     // In edit mode the amount button is not mounted (a popover save from a dirty cell): the
     // field takes the focus back.
     (amountButtonNodeRef.current ?? inputRef.current)?.focus();

@@ -94,4 +94,118 @@ describe('useUpdateCostProfile', () => {
     // A new amount changes the cost and profit of today's orders on the live page.
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['live-performance'] });
   });
+
+  it('writes the saved profile into every cached variant list before the refetch; server facts stay', async () => {
+    const UPDATED_PROFILE = { ...BASE_PROFILE, amountGross: '15.00' };
+    const OTHER_PROFILE = {
+      ...BASE_PROFILE,
+      id: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
+      name: 'Kutu',
+    };
+    const OTHER_VARIANT_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+
+    server.use(
+      http.patch(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+        () => HttpResponse.json(UPDATED_PROFILE),
+      ),
+    );
+
+    const queryClient = makeQueryClient();
+    queryClient.setQueryData(costsKeys.variantAttachments(VARIANT_ID), {
+      data: [BASE_PROFILE, OTHER_PROFILE],
+      currentCostTry: '20.00',
+      quickAmount: null,
+      defaultQuickVatRate: 20,
+    });
+    // A variant whose popover is closed: no observer, so the invalidation does not refetch it.
+    queryClient.setQueryData(costsKeys.variantAttachments(OTHER_VARIANT_ID), {
+      data: [OTHER_PROFILE],
+      currentCostTry: '10.00',
+      quickAmount: null,
+      defaultQuickVatRate: 20,
+    });
+    // The disabled placeholder shares the prefix and never holds data.
+    queryClient
+      .getQueryCache()
+      .build(queryClient, { queryKey: ['costs', 'variant', '__disabled__'] });
+
+    const { result } = renderHook(() => useUpdateCostProfile(), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    result.current.mutate({ orgId: ORG_ID, profileId: PROFILE_ID, body: { amountGross: '15.00' } });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(queryClient.getQueryData(costsKeys.variantAttachments(VARIANT_ID))).toEqual({
+      data: [UPDATED_PROFILE, OTHER_PROFILE],
+      // The total is the server's to recompute: the refetch brings it.
+      currentCostTry: '20.00',
+      quickAmount: null,
+      defaultQuickVatRate: 20,
+    });
+    expect(queryClient.getQueryData(costsKeys.variantAttachments(OTHER_VARIANT_ID))).toEqual({
+      data: [OTHER_PROFILE],
+      currentCostTry: '10.00',
+      quickAmount: null,
+      defaultQuickVatRate: 20,
+    });
+    expect(queryClient.getQueryData(['costs', 'variant', '__disabled__'])).toBeUndefined();
+    expect(queryClient.getQueryState(costsKeys.variantAttachments(VARIANT_ID))?.isInvalidated).toBe(
+      true,
+    );
+  });
+
+  it("a closed popover's read still in flight cannot overwrite the patch", async () => {
+    const UPDATED_PROFILE = { ...BASE_PROFILE, amountGross: '15.00' };
+    const OLD_LIST = {
+      data: [BASE_PROFILE],
+      currentCostTry: '10.00',
+      quickAmount: null,
+      defaultQuickVatRate: 20,
+    };
+    server.use(
+      http.patch(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+        () => HttpResponse.json(UPDATED_PROFILE),
+      ),
+    );
+    const queryClient = makeQueryClient();
+    queryClient.setQueryData(costsKeys.variantAttachments(VARIANT_ID), OLD_LIST);
+    let releaseRead = (): void => {};
+    const readHeld = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    // A read with no observer: the popover closed while it ran, so no invalidation cancels it.
+    const staleRead = queryClient
+      .fetchQuery({
+        queryKey: costsKeys.variantAttachments(VARIANT_ID),
+        queryFn: async () => {
+          await readHeld;
+          return OLD_LIST;
+        },
+      })
+      .catch(() => undefined);
+
+    const { result } = renderHook(() => useUpdateCostProfile(), {
+      wrapper: makeWrapper(queryClient),
+    });
+    try {
+      result.current.mutate({
+        orgId: ORG_ID,
+        profileId: PROFILE_ID,
+        body: { amountGross: '15.00' },
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    } finally {
+      releaseRead();
+    }
+    await staleRead;
+
+    expect(queryClient.getQueryData(costsKeys.variantAttachments(VARIANT_ID))).toEqual({
+      ...OLD_LIST,
+      data: [UPDATED_PROFILE],
+    });
+  });
 });

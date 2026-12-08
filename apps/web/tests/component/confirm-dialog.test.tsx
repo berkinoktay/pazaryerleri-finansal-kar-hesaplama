@@ -16,6 +16,7 @@ interface ControlledHarnessProps {
   loading?: boolean;
   tone?: 'destructive' | 'default';
   cancelLabel?: string;
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 function ControlledHarness({
@@ -24,6 +25,7 @@ function ControlledHarness({
   loading,
   tone,
   cancelLabel,
+  onCloseAutoFocus,
 }: ControlledHarnessProps): React.ReactElement {
   const [open, setOpen] = React.useState(initialOpen);
   return (
@@ -37,6 +39,7 @@ function ControlledHarness({
       onConfirm={onConfirm}
       loading={loading}
       tone={tone}
+      onCloseAutoFocus={onCloseAutoFocus}
     />
   );
 }
@@ -234,6 +237,28 @@ describe('<ConfirmDialog>', () => {
         expect(screen.queryByRole('heading', { name: 'Test başlığı' })).not.toBeInTheDocument();
       });
       expect(onConfirm).not.toHaveBeenCalled();
+    });
+
+    it('onCloseAutoFocus runs on close and decides where the focus goes', async () => {
+      // A controlled dialog has no trigger to return the focus to: the caller names one.
+      let target: HTMLElement | null = null;
+      const onCloseAutoFocus = vi.fn((event: Event) => {
+        event.preventDefault();
+        target?.focus();
+      });
+      const { user } = render(
+        <>
+          <button type="button">Hedef</button>
+          <ControlledHarness onCloseAutoFocus={onCloseAutoFocus} />
+        </>,
+      );
+      // The modal hides the rest of the page from the accessibility tree while it is open.
+      target = screen.getByRole('button', { name: 'Hedef', hidden: true });
+
+      await user.click(screen.getByRole('button', { name: 'Vazgeç' }));
+
+      await waitFor(() => expect(onCloseAutoFocus).toHaveBeenCalledTimes(1));
+      expect(target).toHaveFocus();
     });
   });
 });

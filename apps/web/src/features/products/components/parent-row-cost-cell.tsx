@@ -54,6 +54,7 @@ import {
   sameAmount,
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
+import { isFocusLost } from '@/lib/is-focus-lost';
 import { cn } from '@/lib/utils';
 
 import type { ProductWithVariants, VariantSummary } from '../api/list-products.api';
@@ -348,9 +349,7 @@ function WritableParentCost({
 
   /** True while the focus is still in this cell's field (or fell to the body). */
   function focusStayedInCell(): boolean {
-    const active = document.activeElement;
-    if (active === null || active === document.body) return true;
-    return editRef.current?.contains(active) ?? false;
+    return isFocusLost() || (editRef.current?.contains(document.activeElement) ?? false);
   }
 
   /**
@@ -360,9 +359,7 @@ function WritableParentCost({
    */
   function handleConflictCloseAutoFocus(event: Event): void {
     event.preventDefault();
-    const active = document.activeElement;
-    const focusLost = active === null || active === document.body || !active.isConnected;
-    if (!focusLost) return;
+    if (!isFocusLost()) return;
     (amountButtonNodeRef.current ?? inputRef.current)?.focus();
   }
 
