@@ -317,8 +317,9 @@ if (!store) return c.json({ type: '.../not-found', title: 'Not Found', status: 4
 
 - All API endpoints (except `/v1/health`, `/v1/openapi.json`, `/v1/docs`) require a valid Supabase JWT in the `Authorization: Bearer <jwt>` header.
 - Tokens are verified by delegating to `supabase.auth.getUser(token)` via the Supabase JS SDK using `SUPABASE_SECRET_KEY`. The SDK handles signature verification, algorithm selection (HS256 / ES256), claim validation (`aud`, `iss`, `exp`), and stays current with Supabase Auth's evolving token format — no custom JWT crypto in this codebase.
-- Expired tokens → `401 Unauthorized` (client must refresh).
-- Invalid tokens → `401 Unauthorized`, NEVER log the token value.
+- Expired tokens → `401 Unauthorized` when Supabase Auth answers (client must refresh).
+- Invalid tokens → `401 Unauthorized` when Supabase Auth answers, NEVER log the token value.
+- Supabase Auth cannot answer (classified by `isGoTrueUnavailable`) → `503 AUTH_UNAVAILABLE` with `Retry-After`, for every token, valid or not. The request is refused exactly like a 401: no cached user, no local JWT decoding. Any error the SDK returns that is not positively classified stays `401`; an exception the SDK throws instead of returning an error stays `500 INTERNAL_ERROR`.
 
 ### Transport
 

@@ -1,7 +1,7 @@
 import { AuthRetryableFetchError } from '@supabase/supabase-js';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ADMIN_ACCESS_DETAILS } from '@/lib/errors';
+import { ADMIN_ACCESS_DETAILS, AuthUnavailableError } from '@/lib/errors';
 import { readVerifiedAssurance } from '@/lib/session-assurance';
 import { getSupabaseAdminClient } from '@/lib/supabase-admin-client';
 import { authMiddleware } from '@/middleware/auth.middleware';
@@ -10,6 +10,7 @@ import {
   requirePlatformAdminContext,
   type PlatformAdminVariables,
 } from '@/middleware/platform-admin.middleware';
+import { requestIdMiddleware } from '@/middleware/request-id.middleware';
 import { bearer, createAuthenticatedTestUser, createMfaVerifiedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import { createTestApp } from '../../helpers/create-test-app';
@@ -32,6 +33,16 @@ function addEchoRoute(app: GateTestApp): void {
 /** The production order: authMiddleware, then the gate. */
 function makeApp(): GateTestApp {
   const app = createTestApp<PlatformAdminVariables>();
+  app.use('*', authMiddleware);
+  app.use('/admin/*', platformAdminMiddleware);
+  addEchoRoute(app);
+  return app;
+}
+
+/** makeApp's chain behind requestIdMiddleware, as createApp mounts it, so the warn line gets an id. */
+function makeAppWithRequestId(): GateTestApp {
+  const app = createTestApp<PlatformAdminVariables>();
+  app.use('*', requestIdMiddleware);
   app.use('*', authMiddleware);
   app.use('/admin/*', platformAdminMiddleware);
   addEchoRoute(app);
@@ -198,11 +209,12 @@ describe('platformAdminMiddleware', () => {
     expect(body).toMatchObject({ code: 'UNAUTHENTICATED' });
   });
 
-  it('500, not 401, when GoTrue cannot answer the assurance check', async () => {
+  it('503 AUTH_UNAVAILABLE, not 401, when GoTrue cannot answer the assurance check', async () => {
     // A GoTrue outage must not read as an invalid session: a 401 signs the admin
     // out in the web app. Only the SDK's assurance answer is stubbed (as the
     // retryable fetch error auth-js returns for a 503); the token, authMiddleware's
     // getUser and the platform_admins row are real.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const admin = await createAuthenticatedTestUser();
     await createPlatformAdmin(admin.id);
     const assurance = vi
@@ -214,19 +226,46 @@ describe('platformAdminMiddleware', () => {
     });
 
     expect(assurance).toHaveBeenCalledTimes(1);
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(503);
+    expect(res.headers.get('Retry-After')).toBe('5');
     const body: unknown = await res.json();
-    expect(body).toMatchObject({ code: 'INTERNAL_ERROR' });
+    expect(body).toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+    expect(warn).toHaveBeenCalledWith(
+      '[auth] GoTrue unavailable',
+      expect.objectContaining({
+        check: 'assurance',
+        errorName: 'AuthRetryableFetchError',
+        upstreamStatus: 503,
+      }),
+    );
 
-    // The thrown error names the check and the status, never the token.
+    // The thrown error is the fixed-message AuthUnavailableError, never the token.
     const failure = await readVerifiedAssurance(admin.accessToken).then(
       () => new Error('expected readVerifiedAssurance to throw'),
       (err: unknown) => err,
     );
-    expect(failure).toBeInstanceOf(Error);
-    const message = failure instanceof Error ? failure.message : '';
-    expect(message).toContain('503');
+    expect(failure).toBeInstanceOf(AuthUnavailableError);
+    const message = failure instanceof AuthUnavailableError ? failure.message : '';
     expect(message).not.toContain(admin.accessToken);
+  });
+
+  it('passes the request id to the warn line', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const admin = await createAuthenticatedTestUser();
+    await createPlatformAdmin(admin.id);
+    vi.spyOn(getSupabaseAdminClient().auth.mfa, 'getAuthenticatorAssuranceLevel').mockResolvedValue(
+      { data: null, error: new AuthRetryableFetchError('unavailable', 503) },
+    );
+
+    const res = await makeAppWithRequestId().request(ECHO_PATH, {
+      headers: { Authorization: bearer(admin.accessToken), 'X-Request-Id': 'req-test' },
+    });
+
+    expect(res.status).toBe(503);
+    expect(warn).toHaveBeenCalledWith(
+      '[auth] GoTrue unavailable',
+      expect.objectContaining({ check: 'assurance', requestId: 'req-test' }),
+    );
   });
 
   it('500 when the gate runs without userId on context', async () => {

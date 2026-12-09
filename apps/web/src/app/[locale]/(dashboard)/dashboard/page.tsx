@@ -62,9 +62,12 @@ export default async function DashboardPage({
   // orgs lands on /dashboard by default (see `/auth/verified`). Send
   // them to the create-org flow before they see an empty shell.
   //
-  // If the API call fails (network blip, backend down), we let the
-  // page render — better to show the shell with an error panel than
-  // to bounce an authenticated user back to onboarding every time.
+  // If the API answers with an error (network blip, backend down), we
+  // let the page render — better to show the shell with an error panel
+  // than to bounce an authenticated user back to onboarding every time.
+  // When the server session cannot be refreshed (a retryable auth
+  // failure), the request is not sent: `api.GET` rejects with
+  // AUTH_UNAVAILABLE and the throw reaches the error boundary.
   const api = await getServerApiClient();
   const orgsResult = await api.GET('/v1/organizations', {});
 

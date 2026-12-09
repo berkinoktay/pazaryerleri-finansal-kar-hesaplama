@@ -12,8 +12,8 @@ export const currentUserKeys = {
 /**
  * Current Supabase user, fetched via the browser client. Suspense-free,
  * meant for UI that needs email / name / avatar without blocking
- * render. Proxy.ts has already done the authoritative session check
- * before any Client Component runs, so this hook is display-only.
+ * render. Display-only: proxy.ts's session check is a routing decision,
+ * not the authoritative one; the API verifies the token on every request.
  */
 export function useCurrentUser() {
   const supabase = createClient();

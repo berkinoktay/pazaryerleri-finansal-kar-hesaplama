@@ -305,6 +305,26 @@ export class CostWriteBusyError extends Error {
   }
 }
 
+/**
+ * Thrown when Supabase Auth (GoTrue) could not answer a session check: a network
+ * failure, a gateway error, a 5xx, a 429 or a non-JSON error body. Not a rejection,
+ * so it must not read as 401 (which signs the user out); the request is still
+ * refused. Transient: paired with a `Retry-After` header so the client can retry
+ * after `retryAfterSeconds`. The message is fixed on purpose, so the SDK's text can
+ * never reach the response `detail`.
+ */
+export class AuthUnavailableError extends Error {
+  readonly status = 503 as const;
+  readonly code = 'AUTH_UNAVAILABLE' as const;
+  readonly retryAfterSeconds: number;
+
+  constructor(retryAfterSeconds: number) {
+    super('The authentication service could not verify the session');
+    this.name = 'AuthUnavailableError';
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 // --- Workbook import / export conflicts --------------------------------------
 // The 409 conditions of the workbook pipeline. Each leaves with its reason as its own
 // wire code, taken from the literal table in problem-details.ts. The class still

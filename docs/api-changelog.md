@@ -96,6 +96,13 @@ section "Versioning" for details.
 
 ### Changed
 
+- **Authentication outage answer (every authenticated route).** When Supabase Auth cannot answer
+  the token check (network failure, gateway error, 5xx, 429, or an error body that is not JSON),
+  the API answers `503 AUTH_UNAVAILABLE` with `Retry-After: 5` instead of `401 UNAUTHENTICATED`.
+  The request is still refused. While Supabase Auth cannot answer, every token gets this `503`,
+  valid or not; `401` keeps meaning that the token is missing, or that Supabase Auth answered and
+  rejected it as invalid or expired. The `/v1/admin` assurance check answers the same `503` (was `500 INTERNAL_ERROR`).
+  No route schema changed; like `500`, this status is not declared per route.
 - **Cost writes are serialized per store and can answer 503 `COST_WRITE_BUSY`**
   (`POST /v1/organizations/{orgId}/cost-profile-attachments/attach`, `.../detach` and
   `.../replace`; `PATCH /v1/organizations/{orgId}/cost-profiles/{id}`;

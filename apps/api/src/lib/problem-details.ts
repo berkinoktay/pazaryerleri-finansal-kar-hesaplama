@@ -9,6 +9,7 @@ import {
   ADMIN_ACCESS_DETAILS,
   AdminAccessError,
   type AdminAccessReason,
+  AuthUnavailableError,
   ConflictError,
   CostProfileArchivedCannotAttachError,
   CostProfileNameTakenError,
@@ -480,6 +481,19 @@ function classify(err: unknown): ProblemDetailsResult {
         title: 'Cost write busy',
         status: 503,
         code: 'COST_WRITE_BUSY',
+        detail: err.message,
+      },
+    };
+  }
+  if (err instanceof AuthUnavailableError) {
+    return {
+      status: 503,
+      headers: { 'Retry-After': err.retryAfterSeconds.toString() },
+      body: {
+        type: `${TYPE_BASE}/auth-unavailable`,
+        title: 'Authentication service unavailable',
+        status: 503,
+        code: 'AUTH_UNAVAILABLE',
         detail: err.message,
       },
     };

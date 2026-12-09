@@ -19,7 +19,13 @@ export const AUTH_SESSION_EXPIRED = 'session-expired';
  * The middleware injects it as `Authorization: Bearer <jwt>` on every
  * outgoing request. A response middleware listens for 401 replies and
  * dispatches a session-expired event on the shared authEvents bus so
- * the UI can react globally.
+ * the UI can react globally. Only a 401 does that: a 503
+ * AUTH_UNAVAILABLE must not start the sign-out flow.
+ *
+ * `getAccessToken` may reject with an `ApiError` (AUTH_UNAVAILABLE when
+ * the session refresh failed for a retryable reason). The rejection
+ * propagates out of the client call (`apiClient.GET(...)` rejects with
+ * the same `ApiError` instance) and no request is sent.
  *
  * Two pre-built instances exist:
  *   - `@/lib/api-client/browser` → Client Components (browser Supabase)

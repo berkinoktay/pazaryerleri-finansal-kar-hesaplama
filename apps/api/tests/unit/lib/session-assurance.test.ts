@@ -1,16 +1,18 @@
 /**
  * Which GoTrue errors mean "GoTrue could not answer" rather than "GoTrue rejected
- * the token". The first must fail the admin gate closed with a 500, never a 401:
- * a 401 makes the web app sign the admin out during a GoTrue outage. Everything
- * else stays a denied session (deny by default).
+ * the token". The first must fail the admin gate closed with a 503 AUTH_UNAVAILABLE,
+ * never a 401: a 401 makes the web app sign the admin out during a GoTrue outage.
+ * Everything else stays a denied session (deny by default).
  *
  * Uses the real error classes the SDK returns (re-exported by supabase-js).
  */
 
 import { AuthApiError, AuthRetryableFetchError, AuthUnknownError } from '@supabase/supabase-js';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 
-import { isGoTrueUnavailable } from '@/lib/session-assurance';
+import { AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS } from '@/config/auth-limits';
+import { AuthUnavailableError } from '@/lib/errors';
+import { goTrueUnavailableError, isGoTrueUnavailable } from '@/lib/session-assurance';
 
 describe('isGoTrueUnavailable', () => {
   it('treats a retryable fetch error as unavailable, network failure (status 0) included', () => {
@@ -41,5 +43,42 @@ describe('isGoTrueUnavailable', () => {
     expect(isGoTrueUnavailable(new Error('plain'))).toBe(false);
     expect(isGoTrueUnavailable(null)).toBe(false);
     expect(isGoTrueUnavailable({ status: '503' })).toBe(false);
+  });
+});
+
+describe('goTrueUnavailableError', () => {
+  let warn: MockInstance<typeof console.warn>;
+
+  beforeEach(() => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('returns an AuthUnavailableError with the configured Retry-After', () => {
+    const err = goTrueUnavailableError(
+      'getUser',
+      new AuthRetryableFetchError('sdk-message-do-not-log', 504),
+      'req-1',
+    );
+    expect(err).toBeInstanceOf(AuthUnavailableError);
+    expect(err.retryAfterSeconds).toBe(AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS);
+  });
+
+  it('logs the check, the error name and the upstream status only', () => {
+    goTrueUnavailableError(
+      'getUser',
+      new AuthRetryableFetchError('sdk-message-do-not-log', 504),
+      'req-1',
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('[auth] GoTrue unavailable', {
+      check: 'getUser',
+      errorName: 'AuthRetryableFetchError',
+      upstreamStatus: 504,
+      requestId: 'req-1',
+    });
   });
 });

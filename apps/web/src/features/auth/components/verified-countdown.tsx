@@ -15,8 +15,8 @@ const COUNTDOWN_SECONDS = 5;
  * who don't want to wait can click the "Go now" button.
  *
  * Mount only when the user has a fresh session (proxy gates access via
- * PROTECTED list), so the countdown's assumption that /dashboard will
- * accept them is safe.
+ * `PROTECTED_ROUTES` in `lib/route-access.ts`), so the countdown's
+ * assumption that /dashboard will accept them is safe.
  */
 export function VerifiedCountdown(): React.ReactElement {
   const t = useTranslations('auth.verified');

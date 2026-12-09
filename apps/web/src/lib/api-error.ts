@@ -24,6 +24,16 @@ export interface ProblemDetailsMeta {
  */
 export const PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE';
 
+/**
+ * Code of the `503` the API answers when Supabase Auth cannot verify the session, and of the
+ * error the access-token getters throw (no request sent) when the session refresh failed for a
+ * retryable reason. Toasted once with a fixed toast id; it never starts the sign-out flow.
+ */
+export const AUTH_UNAVAILABLE = 'AUTH_UNAVAILABLE';
+
+const AUTH_UNAVAILABLE_STATUS = 503;
+const AUTH_UNAVAILABLE_TYPE = 'https://api.pazarsync.com/errors/auth-unavailable';
+
 export interface ProblemDetails {
   type: string;
   title: string;
@@ -134,6 +144,26 @@ export function throwApiError(error: unknown, response: Response | undefined): n
       ...(headerRequestId !== undefined ? { meta: { requestId: headerRequestId } } : {}),
     },
     retryAfterSeconds,
+  );
+}
+
+/**
+ * The `ApiError` the access-token getters throw when the session refresh failed for a retryable
+ * reason. Same shape as the API's 503 `AUTH_UNAVAILABLE`, built on the client because no request
+ * is sent; it carries no request id and no `Retry-After`.
+ */
+export function authUnavailableError(): ApiError {
+  return new ApiError(
+    AUTH_UNAVAILABLE_STATUS,
+    AUTH_UNAVAILABLE,
+    'The session could not be verified',
+    {
+      type: AUTH_UNAVAILABLE_TYPE,
+      title: 'Authentication service unavailable',
+      status: AUTH_UNAVAILABLE_STATUS,
+      code: AUTH_UNAVAILABLE,
+      detail: 'The session could not be verified',
+    },
   );
 }
 

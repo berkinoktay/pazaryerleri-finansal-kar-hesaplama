@@ -231,6 +231,76 @@ describe('QueryProvider', () => {
     },
   );
 
+  it('toasts AUTH_UNAVAILABLE with the fixed toast id for every failing query', async () => {
+    renderHook(
+      () => {
+        useQuery({
+          queryKey: ['test', 'auth-unavailable', 'first'],
+          queryFn: () => {
+            throw makeError('AUTH_UNAVAILABLE', 503);
+          },
+          retry: false,
+        });
+        useQuery({
+          queryKey: ['test', 'auth-unavailable', 'second'],
+          queryFn: () => {
+            throw makeError('AUTH_UNAVAILABLE', 503);
+          },
+          retry: false,
+        });
+      },
+      { wrapper },
+    );
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
+    expect(toastError).toHaveBeenNthCalledWith(1, trMessages.common.errors.AUTH_UNAVAILABLE, {
+      id: 'auth-unavailable',
+    });
+    expect(toastError).toHaveBeenNthCalledWith(2, trMessages.common.errors.AUTH_UNAVAILABLE, {
+      id: 'auth-unavailable',
+    });
+  });
+
+  it('retries an AUTH_UNAVAILABLE query once, then toasts with the fixed id', async () => {
+    const queryFn = vi.fn(() => Promise.reject(makeError('AUTH_UNAVAILABLE', 503)));
+    const { result } = renderHook(
+      () =>
+        useQuery({
+          queryKey: ['test', 'auth-unavailable', 'retry'],
+          queryFn,
+          retryDelay: 1,
+        }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(toastError).toHaveBeenCalledWith(trMessages.common.errors.AUTH_UNAVAILABLE, {
+      id: 'auth-unavailable',
+    });
+  });
+
+  it('shows no toast when the single retry succeeds', async () => {
+    const queryFn = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(makeError('AUTH_UNAVAILABLE', 503))
+      .mockResolvedValue('ok');
+    const { result } = renderHook(
+      () =>
+        useQuery({
+          queryKey: ['test', 'auth-unavailable', 'recovered'],
+          queryFn,
+          retryDelay: 1,
+        }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
   it('toasts the generic message for a 409 code it does not know', async () => {
     const { result } = renderHook(
       () =>

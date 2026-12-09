@@ -10,9 +10,9 @@ import { routing } from '@/i18n/routing';
  * Supabase confirms the user's email. Shows a welcome + countdown, then
  * auto-advances to /dashboard.
  *
- * Proxy PROTECTED list includes `/auth/verified` so anonymous users who
- * somehow land here (bookmark, stale link) get bounced to /login rather
- * than seeing a countdown to a page they cannot access.
+ * `PROTECTED_ROUTES` in `lib/route-access.ts` includes `/auth/verified` so
+ * anonymous users who somehow land here (bookmark, stale link) get bounced
+ * to /login rather than seeing a countdown to a page they cannot access.
  */
 export default async function VerifiedPage({
   params,

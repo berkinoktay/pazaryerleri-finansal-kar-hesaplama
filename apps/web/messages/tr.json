@@ -187,6 +187,7 @@
     },
     "errors": {
       "UNAUTHENTICATED": "Oturumun sona erdi. Lütfen tekrar giriş yap.",
+      "AUTH_UNAVAILABLE": "Oturumun şu an doğrulanamıyor. Birkaç saniye sonra tekrar dene.",
       "FORBIDDEN": "Bu işleme yetkin yok.",
       "NOT_FOUND": "Aradığın kaynağı bulamadık.",
       "CONFLICT": "Bu işlem mevcut bir kayıtla çakışıyor.",

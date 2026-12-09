@@ -127,16 +127,19 @@ Mixing them up causes silent session desync (cookies written by one context don'
 
 ### Session refresh + route guard
 
-`proxy.ts` runs before every server render. It calls `updateSession()` to rotate near-expiry tokens (writing fresh cookies onto the response), then makes redirect decisions:
+`proxy.ts` runs before every server render. It calls `updateSession()` to rotate near-expiry tokens (writing fresh cookies onto every response the proxy returns, redirects included) and to classify the session as `authenticated`, `anonymous` or `unavailable`, then applies the decision of `decideRouteAccessForPaths()` from `@/lib/route-access`:
 
-- Unauthenticated request to `/dashboard` or `/onboarding` → 307 to `/login?redirect=<original>`.
-- Authenticated request to `/login` or `/register` → 307 to `/dashboard`.
+- Anonymous request to a protected route → 307 to `/login?redirect=<original>`.
+- Authenticated request to a guest-only route → 307 to `/dashboard`.
+- Session check unavailable → see "Route access rules" below.
 
-Adding a new protected route: append its path to the `PROTECTED` array in `proxy.ts`. Adding a guest-only route (e.g., a future `/reset-password`): append to `GUEST_ONLY`.
+`updateSession()` returns no user: the proxy's check is a routing decision, not an identity. The API verifies the token on every request.
+
+Adding a new protected route: append its path to `API_GATED_ROUTES` (every page under it reads user-specific data only through the API) or `SELF_RENDERED_PROTECTED_ROUTES` (it renders without an API call) in `lib/route-access.ts`. Adding a guest-only route: append to `GUEST_ONLY_ROUTES` there.
 
 ### API calls — apiClient injects the Bearer token
 
-Client Components import `apiClient` from `@/lib/api-client/browser`. The middleware in `makeApiClient` reads the current session from the browser Supabase client and attaches `Authorization: Bearer <jwt>` on every request.
+Client Components import `apiClient` from `@/lib/api-client/browser`. The middleware in `makeApiClient` reads the current session from the browser Supabase client and attaches `Authorization: Bearer <jwt>` on every request. When the session refresh fails for a retryable reason, the token getter (`readAccessToken`, `@/lib/api-client/access-token`) throws an `AUTH_UNAVAILABLE` `ApiError` and no request is sent, in the browser and on the server.
 
 Server Components / Server Actions / Route Handlers call `getServerApiClient()` from `@/lib/api-client/server` per request (not at module scope — cookies are request-scoped; caching across requests would cross-leak sessions).
 
@@ -178,26 +181,31 @@ All Supabase Auth operations go through hooks in `@/features/auth/hooks/*`. Neve
 
 ### Session expired
 
-`SessionExpiredHandler` (mounted under `NextIntlClientProvider` in `[locale]/layout.tsx`) subscribes to the `AUTH_SESSION_EXPIRED` event dispatched by the apiClient when the backend returns 401. Any 401 response globally triggers: sign out → cache clear → toast → redirect to `/login`. A ref guard keeps parallel-request 401s from firing the flow multiple times.
+`SessionExpiredHandler` (mounted under `NextIntlClientProvider` in `[locale]/layout.tsx`) subscribes to the `AUTH_SESSION_EXPIRED` event dispatched by the apiClient when the backend returns 401. Any 401 response globally triggers: sign out → cache clear → toast → redirect to `/login`. A ref guard keeps parallel-request 401s from firing the flow multiple times. Only a 401 starts the sign-out flow; a 503 `AUTH_UNAVAILABLE` does not.
 
 ### Route access rules (proxy.ts)
 
-Two lists in `apps/web/src/proxy.ts` drive every gate:
+The lists and the decision live in `apps/web/src/lib/route-access.ts` (pure, unit-tested); `proxy.ts` only applies the decision. The decision covers every decoded form (as received, percent-decoded repeatedly, and with dot segments resolved) of both the request path and the internal path the locale router rewrites it to, the strictest decision winning; a path that is undecodable, holds a decoded control character or space, or still changes after the decode limit fails closed (it continues only when signed in), so an encoded path cannot skip the check:
 
-- `PROTECTED` — `/dashboard`, `/onboarding`, `/auth/verified`. Anonymous hits → `/login?redirect=<path>`.
-- `GUEST_ONLY` — `/login`, `/register`, `/check-email`, `/forgot-password`. Authenticated hits → `/dashboard`. (`/reset-password` deliberately isn't guest-only — recovery-session users need access to finish setting their new password.)
+- `PROTECTED_ROUTES` — the union of two groups. Anonymous hits → `/login?redirect=<path>`. Every dashboard route is protected.
+  - `API_GATED_ROUTES` — every dashboard route plus `/onboarding`. Every page under these prefixes reads user-specific data only through the API, which verifies the token on every request; the layout does not gate the page (layout and page render in parallel, and a client navigation does not re-render the layout). A new page under one of these prefixes must read user-specific data only through the API, or its prefix must move to `SELF_RENDERED_PROTECTED_ROUTES`. A unit test fails when a `(dashboard)` route folder is missing from it.
+  - `SELF_RENDERED_PROTECTED_ROUTES` — protected pages that render without an API call.
+- `GUEST_ONLY_ROUTES` — `/login`, `/register`, `/check-email`, `/forgot-password`. Authenticated hits → `/dashboard`. (`/reset-password` deliberately isn't guest-only — recovery-session users need access to finish setting their new password.)
 
-| Page               | Anonymous                 | Authenticated                        |
-| ------------------ | ------------------------- | ------------------------------------ |
-| `/login`           | ✓                         | → /dashboard                         |
-| `/register`        | ✓                         | → /dashboard                         |
-| `/check-email`     | ✓                         | → /dashboard                         |
-| `/forgot-password` | ✓                         | → /dashboard                         |
-| `/reset-password`  | form shows "invalid link" | ✓ (expected use is recovery session) |
-| `/auth/callback`   | ✓ entry                   | ✓ entry                              |
-| `/auth/verified`   | → /login                  | ✓ (countdown)                        |
-| `/dashboard`       | → /login                  | ✓                                    |
-| `/onboarding`      | → /login                  | ✓                                    |
+**Third state, session check unavailable.** When Supabase Auth cannot be reached (auth-js `AuthRetryableFetchError` only), the proxy neither redirects nor establishes identity on `API_GATED_ROUTES`: the request continues and the API decides. `/design` and `/auth/verified` fail closed and redirect to `/login`. A guest-only page renders. A GoTrue 500 or 429, a missing session and a rejected token all count as anonymous.
+
+| Page                                   | Anonymous                 | Authenticated                        | Session check unavailable |
+| -------------------------------------- | ------------------------- | ------------------------------------ | ------------------------- |
+| `/login`                               | ✓                         | → /dashboard                         | ✓                         |
+| `/register`                            | ✓                         | → /dashboard                         | ✓                         |
+| `/check-email`                         | ✓                         | → /dashboard                         | ✓                         |
+| `/forgot-password`                     | ✓                         | → /dashboard                         | ✓                         |
+| `/reset-password`                      | form shows "invalid link" | ✓ (expected use is recovery session) | ✓                         |
+| `/auth/callback`                       | ✓ entry                   | ✓ entry                              | ✓ entry                   |
+| `/auth/verified`                       | → /login                  | ✓ (countdown)                        | → /login                  |
+| `/design`                              | → /login                  | ✓                                    | → /login                  |
+| `/dashboard` and every dashboard route | → /login                  | ✓                                    | ✓ (the API decides)       |
+| `/onboarding`                          | → /login                  | ✓                                    | ✓ (the API decides)       |
 
 ### Form hardening
 
@@ -350,6 +358,7 @@ Frontend mirrors the backend's RFC 7807 contract end-to-end. Three concrete prim
 - **Silences** `UNAUTHENTICATED` (handled by `SessionExpiredHandler` — sign-out + redirect)
 - **Silences** `VALIDATION_ERROR` (forms render field-level inline errors via `form.setError`)
 - **Silences** `NETWORK_ERROR` when `navigator.onLine === false` (handled by `NetworkStatusBanner` — persistent top banner + auto-invalidate on reconnect)
+- **Toasts** `AUTH_UNAVAILABLE` with a fixed toast id, so several failing queries show one toast; it does not sign the user out
 - **Retry policy** bails immediately on 4xx; one retry for 5xx / network
 
 **Campaign workbook uploads** render their refusals inline, not as toasts: `WorkbookUploadDialog` shows a 422 on `file`, the 413 and the 409 `UPLOAD_QUOTA_EXCEEDED` (with the limit from its `meta`; silenced in the global toast) through `useWorkbookErrorMessage`, and any other field issue without an input of its own through `UploadUnplacedIssues`. Each workbook file code maps to one message bucket in `features/campaigns/lib/workbook-error-bucket.ts` (a complete `Record`, so a new code is a compile error until it has a bucket); a page overrides a bucket only with a typed full message key in `WORKBOOK_VERTICALS`. Every other workbook 409 (each conflict under its own code) toasts through `KNOWN_CODES`.
@@ -387,7 +396,7 @@ For display-only queries (`useCurrentUser`, `useMe`) whose failures are cosmetic
 
 ### Route-segment error boundaries
 
-`error.tsx` is MANDATORY on every route segment that can throw during render. All three existing segments wrap the same shared `ErrorFallback`:
+`error.tsx` is MANDATORY on every route segment that can throw during render. Every existing `error.tsx` wraps the same shared `ErrorFallback`:
 
 ```tsx
 // apps/web/src/app/[locale]/<segment>/error.tsx
@@ -397,13 +406,17 @@ import { ErrorFallback } from '@/components/common/error-fallback';
 export default function SegmentError(props: {
   error: Error & { digest?: string };
   reset: () => void;
+  retry: () => void;
 }): React.ReactElement {
   return <ErrorFallback {...props} />;
 }
 ```
 
+- **Pass `retry` through.** The retry button calls `retry` when Next provides it: it re-fetches the segment from the server and re-renders it (and the proxy runs again). `reset` only clears the boundary state and re-renders from the payload already on the client, so a Server Component error throws again at once; the button falls back to it only when `retry` is missing.
 - **Never fork `ErrorFallback`.** If you need different copy, extend the `errorBoundary.*` i18n namespace and accept a `variant` prop on the fallback.
 - A server-rendered throw (e.g. our onboarding probe's re-thrown API error) hits this boundary — the localized fallback + retry button renders instead of Next's default blank page.
+- The dashboard layout (`(dashboard)/layout.tsx`, through `loadDashboardScope` in `@/lib/dashboard-scope`) throws on a failed organizations or stores request instead of reading it as "no organizations" or "no stores". A segment's `error.tsx` does not catch its own layout's throw, so that throw is caught by `[locale]/error.tsx`, above the shell.
+- `(dashboard)/error.tsx` catches a dashboard page's throw inside the shell, so the sidebar stays. A deeper segment's own `error.tsx` still wins for that segment.
 - `ErrorFallback` surfaces a **support id** (Destek kimliği) when the thrown error is an `ApiError` with `requestId` (from the backend's `X-Request-Id` → `meta.requestId` pipeline) or when Next attaches a `digest` to the error. Users can click to copy — quote this id in support tickets to find the matching server log line.
 - Localized 404 is at `apps/web/src/app/[locale]/not-found.tsx` — keep copy under `notFound.*`.
 
@@ -648,7 +661,7 @@ The live reference for every token, primitive, and pattern lives under `/design/
 - `/design/layout-demo` — three-column AppShell with mock store data
 - `/design/manifest` + `/design/checklist` — generated component manifest and design-system coverage checklist
 
-The `/design/*` showcase is behind the auth gate (it's in `proxy.ts`'s `PROTECTED` list). Before building a new screen, check the showcase to see what's already available. Before tweaking styles on a primitive, check whether the change belongs at the token layer (affects the whole system) or whether a pattern wrapper is the right home.
+The `/design/*` showcase is behind the auth gate (it's in `SELF_RENDERED_PROTECTED_ROUTES` in `lib/route-access.ts`). Before building a new screen, check the showcase to see what's already available. Before tweaking styles on a primitive, check whether the change belongs at the token layer (affects the whole system) or whether a pattern wrapper is the right home.
 
 ## Next.js 16 Specifics
 

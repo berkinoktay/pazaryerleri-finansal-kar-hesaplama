@@ -1,5 +1,7 @@
-import { AuthUnknownError, isAuthRetryableFetchError } from '@supabase/supabase-js';
+import { type AuthError, AuthUnknownError, isAuthRetryableFetchError } from '@supabase/supabase-js';
 
+import { AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS } from '../config/auth-limits';
+import { AuthUnavailableError } from './errors';
 import { getSupabaseAdminClient } from './supabase-admin-client';
 
 /**
@@ -24,10 +26,10 @@ import { getSupabaseAdminClient } from './supabase-admin-client';
  *
  * GoTrue not answering is not a rejection: a retryable fetch error (network
  * failure, gateway error), a 5xx, a 429 or an error response whose body is not JSON
- * (GoTrue answers every rejection in JSON) makes `readVerifiedAssurance` throw a
- * plain Error, so the request fails closed with a 500 instead of a 401 that would
- * sign the admin out. An exception the SDK rethrows (anything that is not an
- * AuthError) propagates the same way.
+ * (GoTrue answers every rejection in JSON) makes `readVerifiedAssurance` throw an
+ * `AuthUnavailableError`, so the request fails closed with a 503 AUTH_UNAVAILABLE
+ * instead of a 401 that would sign the admin out. An exception the SDK rethrows
+ * (anything that is not an AuthError) still propagates to a 500.
  */
 
 export type SessionAssurance =
@@ -77,7 +79,9 @@ function httpStatusOf(error: unknown): number | undefined {
  * raises it only for an error response whose body is not JSON, which GoTrue never
  * sends for a rejection: a proxy or infrastructure page), or any numeric HTTP status
  * of 500 or more, or 429. Everything else, any other status-less error included, is
- * a rejection.
+ * a rejection. A non-JSON error body from a gateway therefore counts as unavailable
+ * whatever its HTTP status (a 400, 413 or 431 page included), because auth-js drops
+ * the status for such a body; the request is still refused.
  */
 export function isGoTrueUnavailable(error: unknown): boolean {
   if (isAuthRetryableFetchError(error)) return true;
@@ -87,19 +91,45 @@ export function isGoTrueUnavailable(error: unknown): boolean {
   return status >= FIRST_SERVER_ERROR_STATUS || status === TOO_MANY_REQUESTS_STATUS;
 }
 
+/** Which GoTrue call could not answer: the auth middleware's `getUser`, or the admin gate's assurance read. */
+export type GoTrueCheck = 'getUser' | 'assurance';
+
 /**
- * Asks GoTrue for the verified assurance level and methods of `token`. Throws a
- * plain Error when GoTrue cannot answer (`isGoTrueUnavailable`), so the request
- * fails closed with a 500 instead of reading as an invalid session.
+ * The error to throw when GoTrue could not answer `check` (`isGoTrueUnavailable`):
+ * a 503 AUTH_UNAVAILABLE with `Retry-After`, never a 401. Logs one warn line first,
+ * because `problemDetailsResponse` logs only 500s. The line holds the check, the
+ * error name, the upstream status and the request id only: never the token, never
+ * the SDK's message (docs/SECURITY.md section 8).
  */
-export async function readVerifiedAssurance(token: string): Promise<SessionAssurance> {
+export function goTrueUnavailableError(
+  check: GoTrueCheck,
+  error: AuthError,
+  requestId: string | undefined,
+): AuthUnavailableError {
+  console.warn('[auth] GoTrue unavailable', {
+    check,
+    errorName: error.name,
+    upstreamStatus: error.status,
+    requestId,
+  });
+  return new AuthUnavailableError(AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS);
+}
+
+/**
+ * Asks GoTrue for the verified assurance level and methods of `token`. Throws an
+ * `AuthUnavailableError` (503 AUTH_UNAVAILABLE) when GoTrue cannot answer
+ * (`isGoTrueUnavailable`), so the request fails closed instead of reading as an
+ * invalid session. `readRequestId` is called only on that branch, for the warn
+ * line, so a caller can defer reading the response headers until they are needed.
+ */
+export async function readVerifiedAssurance(
+  token: string,
+  readRequestId: () => string | undefined = () => undefined,
+): Promise<SessionAssurance> {
   const { data, error } =
     await getSupabaseAdminClient().auth.mfa.getAuthenticatorAssuranceLevel(token);
   if (error !== null && isGoTrueUnavailable(error)) {
-    // Status and error name only: never the token, nor the SDK's message.
-    throw new Error(
-      `GoTrue assurance check unavailable (${error.name}, status ${String(error.status)})`,
-    );
+    throw goTrueUnavailableError('assurance', error, readRequestId());
   }
   if (error !== null || data === null) {
     return { verified: false };

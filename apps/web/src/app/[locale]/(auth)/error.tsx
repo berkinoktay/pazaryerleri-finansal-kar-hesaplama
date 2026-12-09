@@ -5,9 +5,11 @@ import { ErrorFallback } from '@/components/common/error-fallback';
 export default function AuthSegmentError({
   error,
   reset,
+  retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
+  retry: () => void;
 }): React.ReactElement {
-  return <ErrorFallback error={error} reset={reset} />;
+  return <ErrorFallback error={error} reset={reset} retry={retry} />;
 }

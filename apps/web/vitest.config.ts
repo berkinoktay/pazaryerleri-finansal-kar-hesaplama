@@ -31,6 +31,11 @@ export default defineConfig({
           environment: 'node',
           include: ['tests/unit/**/*.test.ts'],
           setupFiles: ['./tests/setup-node.ts'],
+          // next-intl's ESM build imports 'next/server' without an extension,
+          // which Node's own ESM loader cannot resolve (next has no exports
+          // map). Transforming next-intl through vite lets tests/unit/proxy.test.ts
+          // run the real proxy with the real next-intl middleware.
+          server: { deps: { inline: ['next-intl'] } },
         },
       },
       {

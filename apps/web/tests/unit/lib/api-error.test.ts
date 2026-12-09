@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ApiError, throwApiError } from '@/lib/api-error';
+import { ApiError, authUnavailableError, throwApiError } from '@/lib/api-error';
 
 describe('ApiError', () => {
   it('carries status + code + detail + problem', () => {
@@ -150,5 +150,18 @@ describe('throwApiError', () => {
     } catch (err) {
       expect((err as ApiError).retryAfterSeconds).toBeUndefined();
     }
+  });
+});
+
+describe('authUnavailableError', () => {
+  it('authUnavailableError builds a 503 ApiError with the AUTH_UNAVAILABLE code', () => {
+    const err = authUnavailableError();
+
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(503);
+    expect(err.code).toBe('AUTH_UNAVAILABLE');
+    expect(err.problem.type).toBe('https://api.pazarsync.com/errors/auth-unavailable');
+    expect(err.retryAfterSeconds).toBeUndefined();
+    expect(err.requestId).toBeUndefined();
   });
 });
