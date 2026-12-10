@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
+import { DEFAULT_REDIRECT_PATH, safeRedirectPath } from '@/lib/safe-redirect';
 import { createClient } from '@/lib/supabase/server';
 
 /**
@@ -14,9 +15,11 @@ import { createClient } from '@/lib/supabase/server';
  *   - `code`  — auth code to exchange for a session (PKCE). Supabase
  *                attaches this after successful email verification,
  *                OAuth, or password-recovery clicks.
- *   - `next`  — optional relative path to redirect to on success.
- *                Defaults to `/dashboard`. Signup flow uses
- *                `/auth/verified`, password reset uses `/reset-password`.
+ *   - `next`  — optional path to redirect to on success, followed only
+ *                as a same-origin relative path (`safeRedirectPath`);
+ *                missing or anything else falls back to `/dashboard`.
+ *                Signup flow uses `/auth/verified`, password reset uses
+ *                `/reset-password`.
  *   - `error` + `error_code` + `error_description` — Supabase attaches
  *                these when verification failed before we even got a
  *                code (expired link, already-used token, revoked user).
@@ -27,7 +30,7 @@ import { createClient } from '@/lib/supabase/server';
  */
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const { searchParams, origin } = new URL(request.url);
-  const next = searchParams.get('next') ?? '/dashboard';
+  const next = safeRedirectPath(searchParams.get('next'), DEFAULT_REDIRECT_PATH);
 
   const supabaseError = searchParams.get('error_code') ?? searchParams.get('error');
   if (supabaseError !== null) {
@@ -47,5 +50,5 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  return NextResponse.redirect(`${origin}${next}`);
+  return NextResponse.redirect(new URL(next, origin));
 }

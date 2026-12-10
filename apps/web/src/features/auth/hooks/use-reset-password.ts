@@ -3,6 +3,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 
+import { DEFAULT_REDIRECT_PATH } from '@/lib/safe-redirect';
 import { createClient } from '@/lib/supabase/client';
 
 /**
@@ -20,7 +21,7 @@ export function useResetPassword() {
       if (error !== null) throw error;
     },
     onSuccess: () => {
-      router.push('/dashboard');
+      router.push(DEFAULT_REDIRECT_PATH);
       router.refresh();
     },
   });

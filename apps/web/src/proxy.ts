@@ -62,7 +62,13 @@ export default async function proxy(request: NextRequest) {
     case 'redirect-login': {
       const redirectUrl = request.nextUrl.clone();
       redirectUrl.pathname = withLocale('/login', request.nextUrl.pathname);
-      redirectUrl.searchParams.set('redirect', request.nextUrl.pathname);
+      // The page's own query travels inside `redirect` (sign-in validates it
+      // with safeRedirectPath), not as parameters of /login.
+      redirectUrl.search = '';
+      redirectUrl.searchParams.set(
+        'redirect',
+        `${request.nextUrl.pathname}${request.nextUrl.search}`,
+      );
       return withSessionCookies(NextResponse.redirect(redirectUrl), sessionResponse);
     }
     case 'redirect-dashboard': {
