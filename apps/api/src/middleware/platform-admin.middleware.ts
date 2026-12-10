@@ -7,7 +7,7 @@
  *      takes effect on the next request), else 403 PLATFORM_ADMIN_REQUIRED;
  *   2. GoTrue reports the same Bearer token as an AAL2 session whose `amr` lists a
  *      `totp` method, else 403 MFA_REQUIRED (401 when GoTrue rejects the token,
- *      500 when GoTrue cannot answer).
+ *      503 when GoTrue cannot answer).
  *
  * The admin check runs first on purpose: a non-admin learns nothing about MFA
  * state and costs no GoTrue round trip. The assurance check verifies the token
@@ -23,6 +23,7 @@
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 
+import { REQUEST_ID_HEADER } from '../lib/constants';
 import { AdminAccessError, UnauthorizedError } from '../lib/errors';
 import { readVerifiedAssurance } from '../lib/session-assurance';
 import { isPlatformAdmin } from '../services/platform-admin.service';
@@ -58,7 +59,10 @@ export const platformAdminMiddleware = createMiddleware<{ Variables: PlatformAdm
       throw new AdminAccessError('PLATFORM_ADMIN_REQUIRED');
     }
 
-    const assurance = await readVerifiedAssurance(readBearerToken(c));
+    const assurance = await readVerifiedAssurance(
+      readBearerToken(c),
+      () => c.res.headers.get(REQUEST_ID_HEADER) ?? undefined,
+    );
     if (!assurance.verified) {
       throw new UnauthorizedError('Invalid or expired token');
     }

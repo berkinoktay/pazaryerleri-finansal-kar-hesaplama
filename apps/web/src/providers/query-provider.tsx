@@ -5,9 +5,15 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { ApiError, PAYLOAD_TOO_LARGE } from '@/lib/api-error';
+import { ApiError, AUTH_UNAVAILABLE, PAYLOAD_TOO_LARGE } from '@/lib/api-error';
 
 const DEFAULT_STALE_TIME_MS = 30_000;
+
+/**
+ * Fixed sonner id for AUTH_UNAVAILABLE: sonner replaces a toast with the same
+ * id, so several queries failing at once during an auth outage show one toast.
+ */
+const AUTH_UNAVAILABLE_TOAST_ID = 'auth-unavailable';
 
 /**
  * Codes handled elsewhere — must NOT trigger the global toast:
@@ -71,6 +77,7 @@ type KnownErrorKey =
   | 'SELECTION_COMMISSION_UNKNOWN'
   | 'PLATFORM_ADMIN_REQUIRED'
   | 'MFA_REQUIRED'
+  | 'AUTH_UNAVAILABLE'
   | 'generic';
 
 const KNOWN_CODES: ReadonlySet<string> = new Set<KnownErrorKey>([
@@ -113,6 +120,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<KnownErrorKey>([
   'SELECTION_COMMISSION_UNKNOWN',
   'PLATFORM_ADMIN_REQUIRED',
   'MFA_REQUIRED',
+  'AUTH_UNAVAILABLE',
 ]);
 
 /**
@@ -137,6 +145,12 @@ export function QueryProvider({ children }: { children: React.ReactNode }): Reac
         return;
       }
       if (SILENT_CODES.has(error.code)) return;
+      // Auth outage: one toast however many queries fail (fixed id). It is
+      // not UNAUTHENTICATED, so the user stays signed in.
+      if (error.code === AUTH_UNAVAILABLE) {
+        toast.error(t('AUTH_UNAVAILABLE'), { id: AUTH_UNAVAILABLE_TOAST_ID });
+        return;
+      }
       // When the browser is offline, NetworkStatusBanner already shows
       // a persistent top banner. Suppress the toast so we don't stack
       // two signals for the same condition.

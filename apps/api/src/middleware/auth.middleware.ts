@@ -1,7 +1,9 @@
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 
+import { REQUEST_ID_HEADER } from '../lib/constants';
 import { UnauthorizedError } from '../lib/errors';
+import { goTrueUnavailableError, isGoTrueUnavailable } from '../lib/session-assurance';
 import { getSupabaseAdminClient } from '../lib/supabase-admin-client';
 
 /**
@@ -16,8 +18,12 @@ import { getSupabaseAdminClient } from '../lib/supabase-admin-client';
  * for local JWKS verification (`jose.createRemoteJWKSet`) without changing
  * this function's signature or caller shape.
  *
- * Throws UnauthorizedError on any failure. `app.onError` in createApp()
- * maps it to a 401 ProblemDetails response.
+ * Throws UnauthorizedError when the token is missing or GoTrue rejects it;
+ * `app.onError` in createApp() maps it to a 401 ProblemDetails response.
+ * Throws AuthUnavailableError when GoTrue cannot answer (`isGoTrueUnavailable`:
+ * network failure, gateway error, 5xx, 429, non-JSON error body), which maps to
+ * a 503 AUTH_UNAVAILABLE with `Retry-After`. Either way the request never
+ * reaches the handler.
  */
 
 /**
@@ -70,6 +76,13 @@ export const authMiddleware = createMiddleware<{
   const token = readBearerToken(c);
 
   const { data, error } = await getSupabaseAdminClient().auth.getUser(token);
+  if (error !== null && isGoTrueUnavailable(error)) {
+    throw goTrueUnavailableError(
+      'getUser',
+      error,
+      c.res.headers.get(REQUEST_ID_HEADER) ?? undefined,
+    );
+  }
   if (error !== null || data.user === null) {
     throw new UnauthorizedError('Invalid or expired token');
   }

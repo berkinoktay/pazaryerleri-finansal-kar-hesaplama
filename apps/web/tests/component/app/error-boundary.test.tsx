@@ -59,4 +59,32 @@ describe('<ErrorFallback>', () => {
 
     expect(screen.queryByText('Destek kimliği')).toBeNull();
   });
+
+  it('calls retry, not reset, when both are given', async () => {
+    const user = userEvent.setup();
+    const reset = vi.fn();
+    const retry = vi.fn();
+
+    renderFallback({ reset, retry });
+
+    await user.click(screen.getByRole('button', { name: trMessages.errorBoundary.retry }));
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(reset).not.toHaveBeenCalled();
+  });
+
+  it('calls reset when retry is not given', async () => {
+    const user = userEvent.setup();
+    const reset = vi.fn();
+
+    renderFallback({ reset });
+
+    await user.click(screen.getByRole('button', { name: trMessages.errorBoundary.retry }));
+    expect(reset).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders no retry button when neither is given', () => {
+    renderFallback({});
+
+    expect(screen.queryByRole('button', { name: trMessages.errorBoundary.retry })).toBeNull();
+  });
 });

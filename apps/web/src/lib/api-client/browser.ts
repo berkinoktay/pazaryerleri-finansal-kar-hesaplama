@@ -4,6 +4,8 @@ import { createClient } from '@/lib/supabase/client';
 
 import { makeApiClient } from '../api-client';
 
+import { readAccessToken } from './access-token';
+
 /**
  * Pre-configured API client for Client Components. Reads the current
  * session from the browser Supabase client on every request (so the
@@ -22,8 +24,5 @@ function getSupabase(): SupabaseClient {
 }
 
 export const apiClient = makeApiClient({
-  getAccessToken: async () => {
-    const { data } = await getSupabase().auth.getSession();
-    return data.session?.access_token ?? null;
-  },
+  getAccessToken: () => readAccessToken(getSupabase().auth),
 });

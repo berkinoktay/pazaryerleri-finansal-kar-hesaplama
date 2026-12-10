@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 
 import { EncryptionKeyError } from '@pazarsync/sync-core';
 
+import { AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS } from '@/config/auth-limits';
 import { COST_WRITE_BUSY_RETRY_AFTER_SECONDS } from '@/config/cost-write-limits';
 import {
   AdminAccessError,
+  AuthUnavailableError,
   ConflictError,
   CostProfileRoleImmutableError,
   CostWriteBusyError,
@@ -264,6 +266,21 @@ describe('problemDetailsForError — extended error classes', () => {
       code: 'COST_WRITE_BUSY',
     });
     expect(body.detail.length).toBeGreaterThan(0);
+  });
+
+  it('maps AuthUnavailableError to 503 AUTH_UNAVAILABLE with Retry-After', () => {
+    const { body, status, headers } = problemDetailsForError(
+      new AuthUnavailableError(AUTH_UNAVAILABLE_RETRY_AFTER_SECONDS),
+    );
+    expect(status).toBe(503);
+    expect(headers).toEqual({ 'Retry-After': '5' });
+    expect(body).toEqual({
+      type: 'https://api.pazarsync.com/errors/auth-unavailable',
+      title: 'Authentication service unavailable',
+      status: 503,
+      code: 'AUTH_UNAVAILABLE',
+      detail: 'The authentication service could not verify the session',
+    });
   });
 
   it('maps EncryptionKeyError to 500 SERVER_CONFIG_ERROR without leaking the message', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AdminAccessError,
+  AuthUnavailableError,
   ConflictError,
   ForbiddenError,
   InvalidReferenceError,
@@ -109,6 +110,17 @@ describe('RateLimitedError', () => {
     expect(err.status).toBe(429);
     expect(err.code).toBe('RATE_LIMITED');
     expect(err.retryAfterSeconds).toBe(30);
+  });
+});
+
+describe('AuthUnavailableError', () => {
+  it('carries status 503, code AUTH_UNAVAILABLE and the given Retry-After', () => {
+    const err = new AuthUnavailableError(7);
+    expect(err.status).toBe(503);
+    expect(err.code).toBe('AUTH_UNAVAILABLE');
+    expect(err.retryAfterSeconds).toBe(7);
+    expect(err.name).toBe('AuthUnavailableError');
+    expect(err.message).toBe('The authentication service could not verify the session');
   });
 });
 

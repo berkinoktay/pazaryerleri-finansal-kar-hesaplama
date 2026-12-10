@@ -10,8 +10,17 @@ import { ApiError } from '@/lib/api-error';
 export interface ErrorFallbackProps {
   /** Next's `error.tsx` passes the thrown error here. Logged for debugging. */
   error?: Error & { digest?: string };
-  /** Next's `error.tsx` passes a retry-the-segment callback here. */
+  /**
+   * Next's `error.tsx` passes this: clears the boundary state and re-renders the segment from
+   * the payload it already has, so a Server Component error throws again at once. Used only
+   * when `retry` is not given.
+   */
   reset?: () => void;
+  /**
+   * Next's `error.tsx` passes this: re-fetches the segment from the server and re-renders it;
+   * preferred over `reset`.
+   */
+  retry?: () => void;
 }
 
 /**
@@ -37,9 +46,10 @@ function pickSupportId(error: unknown): string | undefined {
   return undefined;
 }
 
-export function ErrorFallback({ error, reset }: ErrorFallbackProps): React.ReactElement {
+export function ErrorFallback({ error, reset, retry }: ErrorFallbackProps): React.ReactElement {
   const t = useTranslations('errorBoundary');
   const [copied, setCopied] = useState(false);
+  const onRetry = retry ?? reset;
 
   useEffect(() => {
     // Ops diagnostic — stays out of the UI, surfaces in browser devtools
@@ -74,7 +84,7 @@ export function ErrorFallback({ error, reset }: ErrorFallbackProps): React.React
         <h1 className="text-foreground text-2xl font-bold tracking-tight">{t('title')}</h1>
         <p className="text-muted-foreground text-sm">{t('description')}</p>
         <div className="gap-sm flex justify-center">
-          {reset !== undefined ? <Button onClick={reset}>{t('retry')}</Button> : null}
+          {onRetry !== undefined ? <Button onClick={onRetry}>{t('retry')}</Button> : null}
           <Button variant="ghost" asChild>
             <Link href="/">{t('home')}</Link>
           </Button>

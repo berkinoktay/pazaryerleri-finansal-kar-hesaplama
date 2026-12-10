@@ -2,52 +2,10 @@ import createIntlMiddleware from 'next-intl/middleware';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { routing } from './i18n/routing';
+import { decideRouteAccessForPaths, routedPathnames } from './lib/route-access';
 import { updateSession } from './lib/supabase/middleware';
 
 const intl = createIntlMiddleware(routing);
-
-// Routes that DO require an authenticated session.
-//
-// `/design` — the design system showcase. Auth-gated so end users can't
-// browse it via /tr/design or /en/design; it lives in the (showcase)
-// route group but the group itself doesn't gate access (route groups
-// are organizational, not authorization). Adding the path here makes
-// the gate explicit and uniform with /dashboard.
-const PROTECTED = [
-  '/dashboard',
-  '/onboarding',
-  '/auth/verified',
-  '/design',
-  '/live-performance',
-  '/returns',
-] as const;
-
-// Routes where an already-authenticated user should bounce back to
-// the dashboard (guests only).
-const GUEST_ONLY = [
-  '/login',
-  '/register',
-  '/check-email',
-  '/forgot-password',
-  // `/reset-password` is NOT guest-only: the user hits it from the
-  // recovery email link with an active recovery session (technically
-  // authenticated). The form itself handles the "no recovery session"
-  // fallback.
-] as const;
-
-/**
- * Strip the optional locale prefix so path-matching can use clean
- * values like '/dashboard' regardless of whether the request hit
- * '/dashboard' (default locale) or '/en/dashboard'.
- */
-function stripLocale(pathname: string): string {
-  const segments = pathname.split('/').filter(Boolean);
-  const first = segments[0] as (typeof routing.locales)[number] | undefined;
-  if (first !== undefined && routing.locales.includes(first)) {
-    return '/' + segments.slice(1).join('/');
-  }
-  return pathname;
-}
 
 /**
  * Pull the explicit locale prefix from a pathname, or `null` when the
@@ -70,37 +28,59 @@ function withLocale(target: string, pathname: string): string {
   return locale !== null ? `/${locale}${target}` : target;
 }
 
-function isInGroup(path: string, group: readonly string[]): boolean {
-  return group.some((p) => path === p || path.startsWith(p + '/'));
+/**
+ * Copies the session cookies `updateSession()` wrote (a refreshed token pair,
+ * or the removal of a dead session) onto the response the proxy returns. Every
+ * response needs them, redirects included: a browser left with a refresh token
+ * GoTrue already rotated is signed out once the reuse window has passed.
+ */
+function withSessionCookies(response: NextResponse, sessionResponse: NextResponse): NextResponse {
+  for (const cookie of sessionResponse.cookies.getAll()) {
+    response.cookies.set(cookie);
+  }
+  return response;
 }
 
 export default async function proxy(request: NextRequest) {
-  const { response: sessionResponse, user } = await updateSession(request);
+  const { response: sessionResponse, status } = await updateSession(request);
 
-  const cleanPath = stripLocale(request.nextUrl.pathname);
-
-  if (isInGroup(cleanPath, PROTECTED) && user === null) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = withLocale('/login', request.nextUrl.pathname);
-    redirectUrl.searchParams.set('redirect', request.nextUrl.pathname);
-    return NextResponse.redirect(redirectUrl);
-  }
-
-  if (isInGroup(cleanPath, GUEST_ONLY) && user !== null) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = withLocale('/dashboard', request.nextUrl.pathname);
-    redirectUrl.search = '';
-    return NextResponse.redirect(redirectUrl);
-  }
-
-  // Delegate to next-intl for locale routing. next-intl returns its
-  // own NextResponse; copy the refreshed session cookies onto it so
-  // the browser sees a single consistent response.
+  // next-intl runs before the decision because its rewrite target is the page
+  // actually served: it decodes and sanitizes the path, so a request path that
+  // matches no route can still be rewritten to a protected page. The decision
+  // covers both paths; a redirect below discards this response (not the
+  // session cookies).
   const intlResponse = intl(request);
-  for (const cookie of sessionResponse.cookies.getAll()) {
-    intlResponse.cookies.set(cookie);
+
+  // The route lists, the path forms and the access rules live in
+  // `lib/route-access.ts`; every routed path is matched in every decoded form.
+  const decision = decideRouteAccessForPaths(
+    routedPathnames(request.nextUrl.pathname, intlResponse),
+    routing.locales,
+    status,
+  );
+  switch (decision) {
+    case 'redirect-login': {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.pathname = withLocale('/login', request.nextUrl.pathname);
+      redirectUrl.searchParams.set('redirect', request.nextUrl.pathname);
+      return withSessionCookies(NextResponse.redirect(redirectUrl), sessionResponse);
+    }
+    case 'redirect-dashboard': {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.pathname = withLocale('/dashboard', request.nextUrl.pathname);
+      redirectUrl.search = '';
+      return withSessionCookies(NextResponse.redirect(redirectUrl), sessionResponse);
+    }
+    case 'continue':
+      break;
+    default: {
+      const _exhaustive: never = decision;
+      throw new Error(`Unhandled route decision: ${_exhaustive}`);
+    }
   }
-  return intlResponse;
+
+  // Hand back next-intl's locale-routing response, with the session cookies.
+  return withSessionCookies(intlResponse, sessionResponse);
 }
 
 export const config = {

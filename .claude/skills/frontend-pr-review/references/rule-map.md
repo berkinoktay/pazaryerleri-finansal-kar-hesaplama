@@ -95,7 +95,7 @@ Format per row: **what to look for** · severity · **source of truth**.
 
 - `params` / `searchParams` are async — `await` them. · 🟡 · `apps/web/CLAUDE.md` "Next.js 16 Specifics"
 - Every page exports `metadata`. · 🟡 · same
-- `proxy.ts` (not `middleware.ts`); new protected route → `PROTECTED` array. · 🟡 · same + "Route access rules"
+- `proxy.ts` (not `middleware.ts`); new protected route → `API_GATED_ROUTES` or `SELF_RENDERED_PROTECTED_ROUTES` in `lib/route-access.ts`. · 🟡 · same + "Route access rules"
 
 ## TypeScript discipline (shared)
 

@@ -121,7 +121,11 @@ export const authMiddleware = createMiddleware(async (c, next) => {
   const token = c.req.header('Authorization')?.replace('Bearer ', '');
   if (!token) throw new UnauthorizedError();
   const { data, error } = await supabase.auth.getUser(token);
-  if (error || !data.user) throw new UnauthorizedError('Invalid token');
+  // GoTrue could not answer (network, 5xx, 429): 503, never 401 — a 401 signs the user out.
+  if (error !== null && isGoTrueUnavailable(error)) {
+    throw goTrueUnavailableError('getUser', error, requestId);
+  }
+  if (error !== null || data.user === null) throw new UnauthorizedError('Invalid or expired token');
   c.set('userId', data.user.id);
   c.set('email', data.user.email);
   await next();
@@ -143,7 +147,7 @@ export const orgContextMiddleware = createMiddleware(async (c, next) => {
 
 ### Platform admin routes (`/v1/admin`)
 
-`/v1/admin` routes run `cors → logger → auth → rateLimit → platformAdmin → handler`; there is no org context. `platformAdminMiddleware` is mounted ONCE on the parent app for `/admin/*`: it reads `platform_admins` on every request, then asks GoTrue to re-verify the bearer token and allows only an AAL2 session with a TOTP factor (`AdminAccessError` `PLATFORM_ADMIN_REQUIRED` / `MFA_REQUIRED`, both 403).
+`/v1/admin` routes run `cors → logger → auth → rateLimit → platformAdmin → handler`; there is no org context. `platformAdminMiddleware` is mounted ONCE on the parent app for `/admin/*`: it reads `platform_admins` on every request, then asks GoTrue to re-verify the bearer token and allows only an AAL2 session with a TOTP factor (`AdminAccessError` `PLATFORM_ADMIN_REQUIRED` / `MFA_REQUIRED`, both 403). When GoTrue cannot answer the assurance check, the gate refuses with 503 `AUTH_UNAVAILABLE` (`AuthUnavailableError`), never a 401.
 
 A new admin route goes on the admin sub-app (`src/routes/admin/`), never on another router and never with its own copy of the gate. Its handler reads the caller through `requirePlatformAdminContext`, and every admin write calls `recordAdminAction` inside its own transaction. Admin rights are granted and revoked only with the `admin:platform` CLI.
 
@@ -196,17 +200,18 @@ export type OrderListInput = z.infer<typeof orderListSchema>;
 
 Domain error vocabulary (`apps/api/src/lib/errors.ts`) — every error thrown in a route/service/middleware must be one of these (or bubble up to INTERNAL_ERROR):
 
-| Class                   | HTTP | `code`              | When to use                                                                           |
-| ----------------------- | ---- | ------------------- | ------------------------------------------------------------------------------------- |
-| `UnauthorizedError`     | 401  | `UNAUTHENTICATED`   | Auth middleware — missing/expired/invalid Bearer token                                |
-| `ForbiddenError`        | 403  | `FORBIDDEN`         | Role/membership check fails, or cross-tenant access attempt                           |
-| `NotFoundError`         | 404  | `NOT_FOUND`         | Resource doesn't exist (or user cannot see it — don't leak existence)                 |
-| `ConflictError`         | 409  | `CONFLICT`          | Uniqueness violation user can fix (duplicate slug, already-invited email)             |
-| `ValidationError`       | 422  | `VALIDATION_ERROR`  | Semantic validation failures with field-level issues (auto from Zod)                  |
-| `InvalidReferenceError` | 422  | `INVALID_REFERENCE` | FK target doesn't exist (e.g. posting an order under a non-member store)              |
-| `RateLimitedError`      | 429  | `RATE_LIMITED`      | Our own rate limit hit — paired with `Retry-After` header                             |
-| `WorkbookConflictError` | 409  | its reason          | A campaign workbook conflict; its codes are the literal table in `problem-details.ts` |
-| `AdminAccessError`      | 403  | its reason          | The `/v1/admin` gate refuses: no platform admin row, or the session is not AAL2       |
+| Class                   | HTTP | `code`              | When to use                                                                                                                      |
+| ----------------------- | ---- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `UnauthorizedError`     | 401  | `UNAUTHENTICATED`   | Auth middleware — missing/expired/invalid Bearer token                                                                           |
+| `ForbiddenError`        | 403  | `FORBIDDEN`         | Role/membership check fails, or cross-tenant access attempt                                                                      |
+| `NotFoundError`         | 404  | `NOT_FOUND`         | Resource doesn't exist (or user cannot see it — don't leak existence)                                                            |
+| `ConflictError`         | 409  | `CONFLICT`          | Uniqueness violation user can fix (duplicate slug, already-invited email)                                                        |
+| `ValidationError`       | 422  | `VALIDATION_ERROR`  | Semantic validation failures with field-level issues (auto from Zod)                                                             |
+| `InvalidReferenceError` | 422  | `INVALID_REFERENCE` | FK target doesn't exist (e.g. posting an order under a non-member store)                                                         |
+| `RateLimitedError`      | 429  | `RATE_LIMITED`      | Our own rate limit hit — paired with `Retry-After` header                                                                        |
+| `WorkbookConflictError` | 409  | its reason          | A campaign workbook conflict; its codes are the literal table in `problem-details.ts`                                            |
+| `AdminAccessError`      | 403  | its reason          | The `/v1/admin` gate refuses: no platform admin row, or the session is not AAL2                                                  |
+| `AuthUnavailableError`  | 503  | `AUTH_UNAVAILABLE`  | Auth middleware and the admin assurance check: Supabase Auth could not answer; paired with `Retry-After`; the request is refused |
 
 `WorkbookConflictError` keeps `err.code` `CONFLICT` for `instanceof ConflictError` readers, but the wire `code` is its reason, taken from the literal `WORKBOOK_CONFLICT_PROBLEMS` table so `pnpm audit:errors` sees every code. A new reason needs, in the same commit, its literal there, its `tr`/`en` translation under `common.errors` and its `KNOWN_CODES` entry in `apps/web/src/providers/query-provider.tsx`.
 
