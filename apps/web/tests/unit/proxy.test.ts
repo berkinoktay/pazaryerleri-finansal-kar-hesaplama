@@ -65,6 +65,16 @@ describe('proxy', () => {
     expect(redirectTarget(response)?.pathname).toBe('/en/login');
   });
 
+  it("keeps the page's query inside the redirect parameter, not on /login", async () => {
+    const response = await run('/orders?status=RETURNED&page=3', 'anonymous');
+    const target = redirectTarget(response);
+
+    expect(response.status).toBe(REDIRECT_STATUS);
+    expect(target?.pathname).toBe('/login');
+    expect(target?.searchParams.get('redirect')).toBe('/orders?status=RETURNED&page=3');
+    expect([...(target?.searchParams.keys() ?? [])]).toEqual(['redirect']);
+  });
+
   it('redirects an anonymous visitor on encoded and control-character paths', async () => {
     const paths = [
       '/de%09sign',

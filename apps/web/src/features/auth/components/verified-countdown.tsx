@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { DEFAULT_REDIRECT_PATH } from '@/lib/safe-redirect';
 
 const COUNTDOWN_SECONDS = 5;
 
@@ -25,7 +26,7 @@ export function VerifiedCountdown(): React.ReactElement {
 
   useEffect(() => {
     if (seconds <= 0) {
-      router.push('/dashboard');
+      router.push(DEFAULT_REDIRECT_PATH);
       router.refresh();
       return;
     }
@@ -54,7 +55,7 @@ export function VerifiedCountdown(): React.ReactElement {
       </p>
       <Button
         onClick={() => {
-          router.push('/dashboard');
+          router.push(DEFAULT_REDIRECT_PATH);
           router.refresh();
         }}
       >
