@@ -7,6 +7,7 @@ import * as React from 'react';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { FilterTabs } from '@/components/patterns/filter-tabs';
 import { PageHeader } from '@/components/patterns/page-header';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import type { PlusTariffListItem } from '../api/list-plus-tariffs.api';
 import {
@@ -27,6 +28,8 @@ import { usePlusTariffRowActions } from './use-plus-tariff-row-actions';
 type StatusFilter = 'all' | 'active' | 'upcoming' | 'past';
 
 export interface PlusTariffsListViewProps {
+  /** The selected store: part of the table's row-set identity, so a store switch starts over. */
+  storeId: string;
   items: readonly PlusTariffListItem[];
   onOpen: (id: string) => void;
   onCreate: () => void;
@@ -49,6 +52,7 @@ export interface PlusTariffsListViewProps {
  * page. Search + status filtering are owned here so every control stays in sync.
  */
 export function PlusTariffsListView({
+  storeId,
   items,
   onOpen,
   onCreate,
@@ -161,6 +165,9 @@ export function PlusTariffsListView({
       <PlusTariffListTable
         rows={filtered}
         loading={loading}
+        // Store, status tab and search decide the row set: a change returns to page 1. The
+        // normalized term keeps the page on a trailing space or a letter case change.
+        rowSetKey={JSON.stringify([storeId, statusFilter, normalizeSearchTerm(query)])}
         actions={actions}
         tabsNode={tabsRow}
         searchValue={query}

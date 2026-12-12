@@ -124,6 +124,7 @@ export function FlashProductsListClient({
           (summary cells, tab counts, table rows) instead of a generic gray-bar page —
           PageHeader title/intent are static i18n. */}
       <FlashProductsListView
+        storeId={storeId}
         items={items}
         loading={list.isLoading}
         onOpen={openDetail}

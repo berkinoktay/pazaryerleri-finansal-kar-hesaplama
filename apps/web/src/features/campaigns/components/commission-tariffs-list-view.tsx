@@ -7,6 +7,7 @@ import * as React from 'react';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { FilterTabs } from '@/components/patterns/filter-tabs';
 import { PageHeader } from '@/components/patterns/page-header';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import type { CommissionTariffListItem } from '../api/list-tariffs.api';
 import {
@@ -26,6 +27,8 @@ import { useTariffRowActions } from './use-tariff-row-actions';
 type StatusFilter = 'all' | TariffValidity | 'draft';
 
 export interface CommissionTariffsListViewProps {
+  /** The selected store: part of the table's row-set identity, so a store switch starts over. */
+  storeId: string;
   items: readonly CommissionTariffListItem[];
   onOpen: (id: string) => void;
   onCreate: () => void;
@@ -48,6 +51,7 @@ export interface CommissionTariffsListViewProps {
  * page. Search + status filtering are owned here so every control stays in sync.
  */
 export function CommissionTariffsListView({
+  storeId,
   items,
   onOpen,
   onCreate,
@@ -168,6 +172,9 @@ export function CommissionTariffsListView({
       <CommissionTariffListTable
         rows={filtered}
         loading={loading}
+        // Store, status tab and search decide the row set: a change returns to page 1. The
+        // normalized term keeps the page on a trailing space or a letter case change.
+        rowSetKey={JSON.stringify([storeId, statusFilter, normalizeSearchTerm(query)])}
         actions={actions}
         tabsNode={tabsRow}
         searchValue={query}

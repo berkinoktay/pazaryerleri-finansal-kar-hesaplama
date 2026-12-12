@@ -126,6 +126,7 @@ export function MarketplaceCampaignsListClient({
   return (
     <CampaignAccessProvider value={access}>
       <MarketplaceCampaignsListView
+        storeId={storeId}
         items={items}
         loading={list.isLoading}
         onOpen={openDetail}

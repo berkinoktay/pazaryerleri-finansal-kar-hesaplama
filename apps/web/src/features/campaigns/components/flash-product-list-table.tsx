@@ -49,6 +49,12 @@ export interface FlashProductListTableProps {
   onDeleteMany: (ids: string[]) => void;
   /** Forwarded to DataTable: skeleton rows while the list query is in flight. */
   loading?: boolean;
+  /**
+   * Identity of the row set the table shows (store, status tab, search). A change returns the
+   * table to page 1 and clears the row selection (decision K2: a selection is valid only on the
+   * visible page).
+   */
+  rowSetKey: string;
 }
 
 /**
@@ -71,6 +77,7 @@ export function FlashProductListTable({
   onUpload,
   onDeleteMany,
   loading = false,
+  rowSetKey,
 }: FlashProductListTableProps): React.ReactElement {
   const tCols = useTranslations('flashProductsPage.list.columns');
   const tList = useTranslations('flashProductsPage.list');
@@ -180,6 +187,7 @@ export function FlashProductListTable({
         columns={columns}
         data={rows}
         loading={loading}
+        rowSetKey={rowSetKey}
         getRowId={(row) => row.id}
         enableRowSelection={canWrite}
         onRowClick={(row) => onOpen(row.id)}

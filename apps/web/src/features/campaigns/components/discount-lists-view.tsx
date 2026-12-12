@@ -7,6 +7,7 @@ import * as React from 'react';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { FilterTabs } from '@/components/patterns/filter-tabs';
 import { PageHeader } from '@/components/patterns/page-header';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import type { DiscountListListItem } from '../api/list-discount-lists.api';
 import {
@@ -28,6 +29,8 @@ import { useDiscountListRowActions } from './use-discount-list-row-actions';
 type StatusFilter = 'all' | 'exported' | 'pending';
 
 export interface DiscountListsViewProps {
+  /** The selected store: part of the table's row-set identity, so a store switch starts over. */
+  storeId: string;
   items: readonly DiscountListListItem[];
   onOpen: (id: string) => void;
   onCreate: () => void;
@@ -50,6 +53,7 @@ export interface DiscountListsViewProps {
  * there is no validity — the status axis is exported vs pending.
  */
 export function DiscountListsView({
+  storeId,
   items,
   onOpen,
   onCreate,
@@ -161,6 +165,9 @@ export function DiscountListsView({
       <DiscountListTable
         rows={filtered}
         loading={loading}
+        // Store, status tab and search decide the row set: a change returns to page 1. The
+        // normalized term keeps the page on a trailing space or a letter case change.
+        rowSetKey={JSON.stringify([storeId, statusFilter, normalizeSearchTerm(query)])}
         actions={actions}
         tabsNode={tabsRow}
         searchValue={query}

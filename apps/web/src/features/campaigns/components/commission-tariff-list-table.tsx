@@ -62,6 +62,12 @@ export interface CommissionTariffListTableProps {
   onDeleteMany: (ids: string[]) => void;
   /** Forwarded to DataTable: skeleton rows while the list query is in flight. */
   loading?: boolean;
+  /**
+   * Identity of the row set the table shows (store, status tab, search). A change returns the
+   * table to page 1 and clears the row selection (decision K2: a selection is valid only on the
+   * visible page).
+   */
+  rowSetKey: string;
 }
 
 /**
@@ -83,6 +89,7 @@ export function CommissionTariffListTable({
   onUpload,
   onDeleteMany,
   loading = false,
+  rowSetKey,
 }: CommissionTariffListTableProps): React.ReactElement {
   const tCols = useTranslations('commissionTariffsPage.list.columns');
   const tList = useTranslations('commissionTariffsPage.list');
@@ -209,6 +216,7 @@ export function CommissionTariffListTable({
         columns={columns}
         data={rows}
         loading={loading}
+        rowSetKey={rowSetKey}
         getRowId={(row) => row.id}
         enableRowSelection={canWrite}
         onRowClick={(row) => onOpen(row.id)}

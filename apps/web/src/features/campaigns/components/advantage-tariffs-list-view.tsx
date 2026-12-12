@@ -7,6 +7,7 @@ import * as React from 'react';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { FilterTabs } from '@/components/patterns/filter-tabs';
 import { PageHeader } from '@/components/patterns/page-header';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import type { AdvantageTariffListItem } from '../api/list-advantage-tariffs.api';
 import {
@@ -28,6 +29,8 @@ import { useAdvantageTariffRowActions } from './use-advantage-tariff-row-actions
 type StatusFilter = 'all' | 'exported' | 'pending';
 
 export interface AdvantageTariffsListViewProps {
+  /** The selected store: part of the table's row-set identity, so a store switch starts over. */
+  storeId: string;
   items: readonly AdvantageTariffListItem[];
   onOpen: (id: string) => void;
   onCreate: () => void;
@@ -52,6 +55,7 @@ export interface AdvantageTariffsListViewProps {
  * exported vs pending.
  */
 export function AdvantageTariffsListView({
+  storeId,
   items,
   onOpen,
   onCreate,
@@ -168,6 +172,9 @@ export function AdvantageTariffsListView({
       <AdvantageTariffListTable
         rows={filtered}
         loading={loading}
+        // Store, status tab and search decide the row set: a change returns to page 1. The
+        // normalized term keeps the page on a trailing space or a letter case change.
+        rowSetKey={JSON.stringify([storeId, statusFilter, normalizeSearchTerm(query)])}
         actions={actions}
         tabsNode={tabsRow}
         searchValue={query}

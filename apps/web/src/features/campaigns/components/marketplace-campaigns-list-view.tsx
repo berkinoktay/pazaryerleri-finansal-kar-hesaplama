@@ -8,6 +8,7 @@ import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { FilterTabs } from '@/components/patterns/filter-tabs';
 import { PageHeader } from '@/components/patterns/page-header';
 import { SearchInput } from '@/components/patterns/search-input';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import type { MarketplaceCampaignListItem } from '../api/list-marketplace-campaigns.api';
 import {
@@ -30,6 +31,8 @@ import { useMarketplaceCampaignRowActions } from './use-marketplace-campaign-row
 type StatusFilter = 'all' | 'exported' | 'pending';
 
 export interface MarketplaceCampaignsListViewProps {
+  /** The selected store: part of the table's row-set identity, so a store switch starts over. */
+  storeId: string;
   items: readonly MarketplaceCampaignListItem[];
   onOpen: (id: string) => void;
   /** Opens the upload dialog (tab-row button + the first-run empty state). */
@@ -52,6 +55,7 @@ export interface MarketplaceCampaignsListViewProps {
  * Search + status filtering are owned here so the desktop and mobile controls stay in sync.
  */
 export function MarketplaceCampaignsListView({
+  storeId,
   items,
   onOpen,
   onCreate,
@@ -168,6 +172,9 @@ export function MarketplaceCampaignsListView({
         <MarketplaceCampaignsTable
           rows={filtered}
           loading={loading}
+          // Store, status tab and search decide the row set: a change returns to page 1. The
+          // normalized term keeps the page on a trailing space or a letter case change.
+          rowSetKey={JSON.stringify([storeId, statusFilter, normalizeSearchTerm(query)])}
           actions={actions}
           tabsNode={tabsRow}
           searchValue={query}

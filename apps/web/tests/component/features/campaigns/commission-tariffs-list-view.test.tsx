@@ -47,6 +47,7 @@ function renderView(
     <NuqsTestHarness>
       <CampaignAccessProvider value={access}>
         <CommissionTariffsListView
+          storeId="00000000-0000-0000-0000-000000000088"
           items={items}
           onOpen={vi.fn()}
           onCreate={vi.fn()}
