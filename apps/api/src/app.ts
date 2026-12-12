@@ -60,8 +60,10 @@ export function createApp(): OpenAPIHono {
   // this API). File-download routes set `Content-Disposition` with the filename;
   // without exposing it the frontend reads `null` and mis-names the download (e.g.
   // a `.zip` saved as `.xlsx` → "corrupt file"). `X-Request-Id` is exposed so the
-  // client can surface the support/correlation id.
-  app.use('*', cors({ exposeHeaders: ['Content-Disposition', 'X-Request-Id'] }));
+  // client can surface the support/correlation id. `Retry-After` (on a 429 and on the
+  // 503 AUTH_UNAVAILABLE) is exposed so the web can read it into
+  // `ApiError.retryAfterSeconds`; the sync cooldown uses it on a 429.
+  app.use('*', cors({ exposeHeaders: ['Content-Disposition', 'X-Request-Id', 'Retry-After'] }));
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', bearerAuthScheme);
 

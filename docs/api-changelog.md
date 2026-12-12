@@ -96,6 +96,10 @@ section "Versioning" for details.
 
 ### Changed
 
+- **CORS exposes `Retry-After` (every route).** `Access-Control-Expose-Headers` now lists
+  `Retry-After` next to `Content-Disposition` and `X-Request-Id`, so a cross-origin browser client
+  can read it. The web's sync cooldown reads it from a `429 RATE_LIMITED`; a `503 AUTH_UNAVAILABLE`
+  carries it too, but no web code uses it there yet. No route schema changed.
 - **Authentication outage answer (every authenticated route).** When Supabase Auth cannot answer
   the token check (network failure, gateway error, 5xx, 429, or an error body that is not JSON),
   the API answers `503 AUTH_UNAVAILABLE` with `Retry-After: 5` instead of `401 UNAUTHENTICATED`.

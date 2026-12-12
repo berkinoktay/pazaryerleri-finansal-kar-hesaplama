@@ -129,7 +129,7 @@ Mixing them up causes silent session desync (cookies written by one context don'
 
 `proxy.ts` runs before every server render. It calls `updateSession()` to rotate near-expiry tokens (writing fresh cookies onto every response the proxy returns, redirects included) and to classify the session as `authenticated`, `anonymous` or `unavailable`, then applies the decision of `decideRouteAccessForPaths()` from `@/lib/route-access`:
 
-- Anonymous request to a protected route → 307 to `/login?redirect=<original>`.
+- Anonymous request to a protected route → 307 to `/login?redirect=<original path and query>` (sign-in follows it only through `safeRedirectPath`).
 - Authenticated request to a guest-only route → 307 to `/dashboard`.
 - Session check unavailable → see "Route access rules" below.
 
@@ -175,6 +175,8 @@ All Supabase Auth operations go through hooks in `@/features/auth/hooks/*`. Neve
 | Reset password      | `useResetPassword`  | `/dashboard`                       |
 | Current user (read) | `useCurrentUser`    | n/a                                |
 
+The sign-in `?redirect=` and the email callback's `?next=` go through `safeRedirectPath` (`@/lib/safe-redirect`): only a same-origin relative path is followed, anything else lands on `/dashboard`.
+
 ### Email callback
 
 `/auth/callback` (Route Handler, outside `[locale]` group) receives Supabase redirects from confirmation / recovery / magic-link emails. It reads the `?code=` query param, exchanges for a session, and redirects to `?next=...` or `/dashboard`. The URL stays stable across locales because Supabase Dashboard config depends on it.
@@ -187,7 +189,7 @@ All Supabase Auth operations go through hooks in `@/features/auth/hooks/*`. Neve
 
 The lists and the decision live in `apps/web/src/lib/route-access.ts` (pure, unit-tested); `proxy.ts` only applies the decision. The decision covers every decoded form (as received, percent-decoded repeatedly, and with dot segments resolved) of both the request path and the internal path the locale router rewrites it to, the strictest decision winning; a path that is undecodable, holds a decoded control character or space, or still changes after the decode limit fails closed (it continues only when signed in), so an encoded path cannot skip the check:
 
-- `PROTECTED_ROUTES` — the union of two groups. Anonymous hits → `/login?redirect=<path>`. Every dashboard route is protected.
+- `PROTECTED_ROUTES` — the union of two groups. Anonymous hits → `/login?redirect=<path and query>`. Every dashboard route is protected.
   - `API_GATED_ROUTES` — every dashboard route plus `/onboarding`. Every page under these prefixes reads user-specific data only through the API, which verifies the token on every request; the layout does not gate the page (layout and page render in parallel, and a client navigation does not re-render the layout). A new page under one of these prefixes must read user-specific data only through the API, or its prefix must move to `SELF_RENDERED_PROTECTED_ROUTES`. A unit test fails when a `(dashboard)` route folder is missing from it.
   - `SELF_RENDERED_PROTECTED_ROUTES` — protected pages that render without an API call.
 - `GUEST_ONLY_ROUTES` — `/login`, `/register`, `/check-email`, `/forgot-password`. Authenticated hits → `/dashboard`. (`/reset-password` deliberately isn't guest-only — recovery-session users need access to finish setting their new password.)

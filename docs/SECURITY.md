@@ -343,6 +343,7 @@ if (!store) return c.json({ type: '.../not-found', title: 'Not Found', status: 4
 - Every request body/query/param validated with Zod
 - Unknown fields rejected (`.strict()`)
 - Size limits on all endpoints (default: 1MB body)
+- Redirect targets taken from a query parameter (`/login?redirect=`, `/auth/callback?next=`) are followed only as same-origin relative paths, through `safeRedirectPath` (`apps/web/src/lib/safe-redirect.ts`); anything else falls back to `/dashboard`. Never navigate to a query-supplied target without it.
 
 ---
 
