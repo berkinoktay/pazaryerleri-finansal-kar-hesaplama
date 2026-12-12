@@ -20,6 +20,7 @@ import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpe
 import { hold } from '../../../helpers/hold';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
+import { spyOnScrollIntoView } from '../../../helpers/scroll-into-view';
 
 // Turkish copy comes from the catalog so the tests stay ASCII.
 const tCostCell = createTranslator({
@@ -574,6 +575,65 @@ describe('CostEntryCell direct entry', () => {
     );
     expect(screen.getByRole('alert')).toHaveTextContent(tQuickErrors('AMOUNT_TOO_LARGE'));
     expect(cellInput()).toHaveValue('175');
+  });
+
+  // On a phone the opened field, its confirm and the details button can sit off-screen.
+  it('opening the field scrolls its controls into view once, to the nearest edge', async () => {
+    const scroll = spyOnScrollIntoView();
+    try {
+      const { user, container } = renderCell();
+      expect(scroll.calls).toHaveLength(0);
+
+      await user.click(amountButton());
+
+      expect(scroll.calls).toHaveLength(1);
+      expect(scroll.calls[0]?.options).toEqual({ block: 'nearest', inline: 'nearest' });
+      const target = scroll.targetAt(0);
+      // The cell's own root, mounted straight into the container: no wider ancestor
+      // (a table cell is wider than a phone screen).
+      expect(target.parentElement).toBe(container);
+      expect(target).toContainElement(cellInput());
+      expect(target).toContainElement(confirmButton());
+      expect(target).toContainElement(detailsButton());
+    } finally {
+      scroll.restore();
+    }
+  });
+
+  it('typing and Escape do not scroll again; reopening the field does', async () => {
+    const scroll = spyOnScrollIntoView();
+    try {
+      const { user } = renderCell();
+
+      await typeInCell(user, '175');
+      expect(scroll.calls).toHaveLength(1);
+      await user.keyboard('{Escape}');
+      expect(queryCellInput()).toBeNull();
+      expect(scroll.calls).toHaveLength(1);
+
+      await user.click(amountButton());
+      expect(scroll.calls).toHaveLength(2);
+      expect(scroll.targetAt(1)).toContainElement(cellInput());
+    } finally {
+      scroll.restore();
+    }
+  });
+
+  it('a read-only cell never scrolls; a writable one does when its field opens', async () => {
+    const scroll = spyOnScrollIntoView();
+    try {
+      const { user, unmount } = renderCell({ canWrite: false });
+      await user.click(screen.getByText(formatCurrency('150.00')));
+      expect(queryCellInput()).toBeNull();
+      expect(scroll.calls).toHaveLength(0);
+
+      unmount();
+      renderCell();
+      await user.click(amountButton());
+      expect(scroll.calls).toHaveLength(1);
+    } finally {
+      scroll.restore();
+    }
   });
 });
 

@@ -27,6 +27,7 @@ import {
   within,
 } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
+import { spyOnScrollIntoView } from '../../../helpers/scroll-into-view';
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
 const STORE_ID = '00000000-0000-0000-0000-000000000002';
@@ -897,6 +898,30 @@ describe('LiveTodayProducts', () => {
       expect(within(costCell).getByText(/42,00/)).toBeInTheDocument();
       expect(within(costCell).queryAllByRole('button')).toHaveLength(0);
     });
+
+    it('opening the column field scrolls the controls inside the cost cell into view once', async () => {
+      serveQuickCost({});
+      const scroll = spyOnScrollIntoView();
+      try {
+        const { user } = renderTable();
+
+        const midRow = await findRow('8690000000002');
+        const costCell = cellUnder(midRow, tToday('columns.cost'));
+        await user.click(within(costCell).getByRole('button', { name: addCostName('v-mid') }));
+
+        expect(scroll.calls).toHaveLength(1);
+        expect(scroll.calls[0]?.options).toEqual({ block: 'nearest', inline: 'nearest' });
+        const target = scroll.targetAt(0);
+        // Inside the cost cell, not the cell itself: only the cost controls scroll.
+        expect(costCell).toContainElement(target);
+        expect(target).not.toBe(costCell);
+        expect(target).toContainElement(
+          within(costCell).getByRole('textbox', { name: tCostCell('purchaseInput') }),
+        );
+      } finally {
+        scroll.restore();
+      }
+    });
   });
 
   describe('on a phone', () => {
@@ -963,6 +988,40 @@ describe('LiveTodayProducts', () => {
 
       await waitFor(() => expect(traffic.puts).toHaveLength(1));
       expect(traffic.puts[0]).toEqual(singleRowPut('v-mid', '150.00'));
+    });
+
+    it('opening the inline field scrolls its controls inside the product cell into view', async () => {
+      serveQuickCost({});
+      const scroll = spyOnScrollIntoView();
+      try {
+        const { user } = renderTable();
+
+        const midRow = await findRow('8690000000002');
+        const productCell = productCellOf(midRow, '8690000000002');
+        await user.click(
+          await within(productCell).findByRole('button', { name: addCostName('v-mid') }),
+        );
+
+        expect(scroll.calls).toEqual([
+          expect.objectContaining({
+            options: expect.objectContaining({ block: 'nearest', inline: 'nearest' }),
+          }),
+        ]);
+        const target = scroll.targetAt(0);
+        // Inside the product cell, not the cell itself: on a phone that cell is wider than
+        // the screen, so only the cost controls scroll and the product identity stays out.
+        expect(productCell).toContainElement(target);
+        expect(target).not.toBe(productCell);
+        expect(within(target).queryAllByText('8690000000002')).toHaveLength(0);
+        expect(target).toContainElement(
+          within(productCell).getByRole('button', { name: tCostCell('saveAria') }),
+        );
+        expect(target).toContainElement(
+          within(productCell).getByRole('button', { name: detailsName('v-mid') }),
+        );
+      } finally {
+        scroll.restore();
+      }
     });
 
     it('opens the cost popover from the inline cost action', async () => {

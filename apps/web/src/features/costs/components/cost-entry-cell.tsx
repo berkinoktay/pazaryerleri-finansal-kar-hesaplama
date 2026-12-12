@@ -258,6 +258,15 @@ function WritableCostEntry({
     node.focus();
   }, []);
 
+  // The edit span's ref: it keeps editRef current and, when the field opens, scrolls the
+  // cell's controls (the field, its confirm button and the details button) into view, since
+  // on a phone they can open off-screen. Stable, so a re-render (a keystroke) never scrolls
+  // again; 'nearest' leaves controls that are already visible where they are.
+  const editSpanRef = React.useCallback((node: HTMLSpanElement | null): void => {
+    editRef.current = node;
+    node?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, []);
+
   // The popover saves through this entry: after any settled save the carried
   // answer is dropped, so a later save asks the conflict question again.
   const viewEntry: QuickCostEntry = {
@@ -426,7 +435,7 @@ function WritableCostEntry({
   return (
     <>
       {editing ? (
-        <span ref={editRef} onBlur={handleEditBlur} className="gap-3xs flex flex-col items-end">
+        <span ref={editSpanRef} onBlur={handleEditBlur} className="gap-3xs flex flex-col items-end">
           <span className="gap-3xs flex items-center">
             <MoneyInput
               ref={inputRef}
