@@ -1,5 +1,7 @@
 import { Decimal } from 'decimal.js';
 
+import { normalizeSearchTerm } from '@/lib/search-term';
+
 import type { DiscountRow } from './adapt-discount-list';
 
 /**
@@ -53,7 +55,7 @@ export function filterDiscountRows(
   rows: readonly DiscountRow[],
   filters: DiscountFilterState,
 ): DiscountRow[] {
-  const needle = filters.query.trim().toLocaleLowerCase('tr');
+  const needle = normalizeSearchTerm(filters.query);
   return rows.filter((row) => {
     if (needle !== '' && !matchesQuery(row, needle)) return false;
     if (filters.profitable && !isProfitPositive(row.discounted.netProfit)) return false;

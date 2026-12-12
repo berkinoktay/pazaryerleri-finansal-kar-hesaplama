@@ -1,5 +1,7 @@
 import { Decimal } from 'decimal.js';
 
+import { normalizeSearchTerm } from '@/lib/search-term';
+
 import type { FlashBand, FlashOfferKey, FlashProductRow } from './adapt-flash-product';
 import { resolveBestChoice } from './best-choice';
 
@@ -210,7 +212,7 @@ export function filterFlashRows(
   customPrices: FlashCustomPriceMap,
   filters: FlashProductFilterState,
 ): FlashProductRow[] {
-  const query = filters.query.trim().toLocaleLowerCase('tr');
+  const query = normalizeSearchTerm(filters.query);
   return rows.filter((row) => {
     if (
       query !== '' &&

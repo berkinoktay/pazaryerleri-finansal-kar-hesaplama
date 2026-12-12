@@ -1,3 +1,5 @@
+import { normalizeSearchTerm } from '@/lib/search-term';
+
 import type { MarketplaceCampaignListItem } from '../api/list-marketplace-campaigns.api';
 
 /**
@@ -80,7 +82,7 @@ export function matchesMarketplaceCampaignQuery(
   row: MarketplaceCampaignListRow,
   query: string,
 ): boolean {
-  const needle = query.trim().toLocaleLowerCase('tr');
+  const needle = normalizeSearchTerm(query);
   if (needle === '') return true;
   return row.name.toLocaleLowerCase('tr').includes(needle);
 }

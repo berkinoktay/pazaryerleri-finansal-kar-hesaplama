@@ -1,5 +1,7 @@
 import { Decimal } from 'decimal.js';
 
+import { normalizeSearchTerm } from '@/lib/search-term';
+
 import type {
   AdvantageBand,
   AdvantageTariffRow,
@@ -214,7 +216,7 @@ export function filterAdvantageRows(
   customPrices: AdvantageCustomPriceMap,
   filters: AdvantageTariffFilterState,
 ): AdvantageTariffRow[] {
-  const query = filters.query.trim().toLocaleLowerCase('tr');
+  const query = normalizeSearchTerm(filters.query);
   return rows.filter((row) => {
     if (
       query !== '' &&

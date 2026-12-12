@@ -1,3 +1,5 @@
+import { normalizeSearchTerm } from '@/lib/search-term';
+
 import type { DiscountListListItem } from '../api/list-discount-lists.api';
 
 /**
@@ -64,7 +66,7 @@ export function toListRows(items: readonly DiscountListListItem[]): DiscountList
 
 /** Case-insensitive match on the upload name (the only free-text field the list carries). */
 export function matchesDiscountListQuery(row: DiscountListRow, query: string): boolean {
-  const needle = query.trim().toLocaleLowerCase('tr');
+  const needle = normalizeSearchTerm(query);
   if (needle === '') return true;
   return row.name.toLocaleLowerCase('tr').includes(needle);
 }

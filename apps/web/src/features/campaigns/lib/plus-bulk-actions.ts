@@ -1,5 +1,7 @@
 import { Decimal } from 'decimal.js';
 
+import { normalizeSearchTerm } from '@/lib/search-term';
+
 import type { PlusBand, PlusTariffRow } from './adapt-plus-tariff';
 
 /**
@@ -157,7 +159,7 @@ export function filterPlusRows(
   customPrices: PlusCustomPriceMap,
   filters: PlusTariffFilterState,
 ): PlusTariffRow[] {
-  const query = filters.query.trim().toLocaleLowerCase('tr');
+  const query = normalizeSearchTerm(filters.query);
   return rows.filter((row) => {
     if (
       query !== '' &&

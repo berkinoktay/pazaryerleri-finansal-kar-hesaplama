@@ -1,3 +1,5 @@
+import { normalizeSearchTerm } from '@/lib/search-term';
+
 import type { PlusTariffListItem } from '../api/list-plus-tariffs.api';
 import type { PlusTariffValidity } from '../types';
 
@@ -38,7 +40,7 @@ export function toListRows(items: readonly PlusTariffListItem[]): PlusTariffList
 
 /** Case-insensitive match on the tariff name (the only free-text field the list carries). */
 export function matchesPlusTariffQuery(row: PlusTariffListRow, query: string): boolean {
-  const needle = query.trim().toLocaleLowerCase('tr');
+  const needle = normalizeSearchTerm(query);
   if (needle === '') return true;
   return row.name.toLocaleLowerCase('tr').includes(needle);
 }
