@@ -1,6 +1,7 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { createTranslator } from 'next-intl';
 import * as React from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProductsBulkCostActionBar } from '@/features/products/components/products-bulk-cost-action-bar';
 import type { ProductRow } from '@/features/products/components/products-bulk-cost-action-bar.types';
@@ -8,7 +9,7 @@ import type { ProductRow } from '@/features/products/components/products-bulk-co
 import trMessages from '../../../../messages/tr.json';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
-import { render, screen, waitFor, within } from '../../../helpers/render';
+import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 
 // The sibling products-bulk-cost-action-bar.test.tsx mocks the cost hooks for
 // the whole file; these tests need the real hooks so MSW can count requests.
@@ -29,6 +30,11 @@ const tDetach = createTranslator({
 });
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tDesi = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.bulkDesi',
+});
 const tCostCell = createTranslator({
   locale: 'tr',
   messages: trMessages,
@@ -44,6 +50,9 @@ const VARIANT_IDS = [
 ];
 const API = 'http://localhost:3001/v1';
 const DETACH_URL = `${API}/organizations/${ORG_ID}/cost-profile-attachments/detach`;
+const ATTACH_URL = `${API}/organizations/${ORG_ID}/cost-profile-attachments/attach`;
+const REPLACE_URL = `${API}/organizations/${ORG_ID}/cost-profile-attachments/replace`;
+const BULK_DESI_URL = `${API}/organizations/${ORG_ID}/stores/${STORE_ID}/products/variants/dimensional-weight`;
 const PROFILES_URL = `${API}/organizations/${ORG_ID}/cost-profiles`;
 const QUICK_COSTS_URL = `${API}/organizations/${ORG_ID}/quick-costs`;
 const IMPACT_URL = `${API}/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/today-order-impact`;
@@ -73,66 +82,129 @@ const SELECTED_ROWS: ProductRow[] = VARIANT_IDS.map((variantId, index) => ({
   }),
 }));
 
-// Serves the store's profiles and records every detach body.
-function serveProfilesCapturingDetaches(): unknown[] {
-  const bodies: unknown[] = [];
+function serveProfiles(): void {
   server.use(
-    http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, () =>
+    http.get(PROFILES_URL, () =>
       HttpResponse.json({ data: [PROFILE], meta: { nextCursor: null, hasMore: false } }),
     ),
-    http.post(DETACH_URL, async ({ request }) => {
+  );
+}
+
+// Records every body POSTed to `url` and answers `answer`.
+function capturePosts(url: string, answer: Record<string, unknown>): unknown[] {
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(url, async ({ request }) => {
       const body: unknown = await request.json();
       bodies.push(body);
-      return HttpResponse.json({ detached: VARIANT_IDS.length });
+      return HttpResponse.json(answer);
     }),
   );
   return bodies;
 }
 
+// Serves the store's profiles and records every detach body.
+function serveProfilesCapturingDetaches(): unknown[] {
+  serveProfiles();
+  return capturePosts(DETACH_URL, { detached: VARIANT_IDS.length });
+}
+
 // Removing the cost from the selection leaves four of today's orders without one.
-function serveBareImpact(): void {
+const BARE_IMPACT = {
+  businessDate: '2026-01-01',
+  changedOrderCount: 4,
+  uncalculableOrderCount: 4,
+  linkedProductCount: 0,
+  otherProductCount: 0,
+  sharedAcrossProducts: false,
+  otherProducts: [],
+};
+
+// Removing the cost leaves every one of today's orders calculable: the detach runs at once.
+const ZERO_IMPACT = { ...BARE_IMPACT, changedOrderCount: 1, uncalculableOrderCount: 0 };
+
+type ImpactAnswer = typeof BARE_IMPACT;
+
+// Answers every today's-impact preview with `answer`; returns the preview bodies.
+function serveImpact(answer: ImpactAnswer): unknown[] {
+  return capturePosts(IMPACT_URL, answer);
+}
+
+// Answers the today's-impact preview with `answer` only once the test releases it.
+function holdImpact(answer: ImpactAnswer): { release: () => void; previewCalls: () => number } {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
   server.use(
-    http.post(IMPACT_URL, () =>
-      HttpResponse.json({
-        businessDate: '2026-01-01',
-        changedOrderCount: 4,
-        uncalculableOrderCount: 4,
-        linkedProductCount: 0,
-        otherProductCount: 0,
-        sharedAcrossProducts: false,
-        otherProducts: [],
-      }),
-    ),
+    http.post(IMPACT_URL, async () => {
+      calls += 1;
+      await held;
+      return HttpResponse.json(answer);
+    }),
   );
+  return { release, previewCalls: () => calls };
+}
+
+/**
+ * Waits until a released preview has reached the client (no query in flight),
+ * then gives the code awaiting it a moment to act on it. A missing guard then
+ * shows up however slow the runner is: the grace starts once the late answer
+ * has landed, not when the test released it.
+ */
+async function previewLanded(queryClient: QueryClient): Promise<void> {
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+/**
+ * Renders the bar over the two selected products. `dropSelection` rerenders it
+ * with none, as the table does on a new page or a browser Back while a dialog
+ * is open (the open modal makes the page itself inert to an outside click).
+ */
+function renderBar(): {
+  user: ReturnType<typeof render>['user'];
+  onClearSelection: ReturnType<typeof vi.fn>;
+  dropSelection: () => void;
+  queryClient: QueryClient;
+} {
+  const queryClient = createTestQueryClient();
+  const onClearSelection = vi.fn();
+  const bar = (rows: ProductRow[]): React.ReactElement => (
+    <ProductsBulkCostActionBar
+      orgId={ORG_ID}
+      storeId={STORE_ID}
+      selectedRows={rows}
+      onClearSelection={onClearSelection}
+      canWrite
+    />
+  );
+  const { user, rerender } = render(bar(SELECTED_ROWS), { queryClient });
+  return { user, onClearSelection, dropSelection: () => rerender(bar([])), queryClient };
 }
 
 // Opens the bulk detach picker and picks the profile.
 async function pickProfileToDetach(): Promise<{
   user: ReturnType<typeof render>['user'];
   onClearSelection: ReturnType<typeof vi.fn>;
+  queryClient: QueryClient;
 }> {
-  const onClearSelection = vi.fn();
-  const { user } = render(
-    <ProductsBulkCostActionBar
-      orgId={ORG_ID}
-      storeId={STORE_ID}
-      selectedRows={SELECTED_ROWS}
-      onClearSelection={onClearSelection}
-      canWrite
-    />,
-  );
+  const { user, onClearSelection, queryClient } = renderBar();
   await user.click(screen.getByRole('button', { name: tBulk('detach') }));
   await user.click(
     await screen.findByRole('button', { name: new RegExp(tBulk('detachDialog.placeholder')) }),
   );
   await user.click(await screen.findByText(PROFILE.name));
-  return { user, onClearSelection };
+  return { user, onClearSelection, queryClient };
 }
 
 describe('ProductsBulkCostActionBar bulk detach', () => {
+  beforeEach(() => toastSuccess.mockClear());
+
   it("bulk detach asks first when today's orders become not calculable", async () => {
     const bodies = serveProfilesCapturingDetaches();
-    serveBareImpact();
+    serveImpact(BARE_IMPACT);
     const { user, onClearSelection } = await pickProfileToDetach();
 
     const dialog = await screen.findByRole('alertdialog');
@@ -150,7 +222,7 @@ describe('ProductsBulkCostActionBar bulk detach', () => {
 
   it('cancel sends no bulk detach request', async () => {
     const bodies = serveProfilesCapturingDetaches();
-    serveBareImpact();
+    serveImpact(BARE_IMPACT);
     const { user, onClearSelection } = await pickProfileToDetach();
 
     const dialog = await screen.findByRole('alertdialog');
@@ -159,6 +231,229 @@ describe('ProductsBulkCostActionBar bulk detach', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(bodies).toEqual([]);
     expect(onClearSelection).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['writes nothing', ZERO_IMPACT],
+    ['opens no impact dialog', BARE_IMPACT],
+  ])('closing the picker while the detach is being checked %s', async (_outcome, answer) => {
+    // Without the drop, a held "nothing to ask" answer detaches once it lands,
+    // and a held "ask first" answer pops the impact dialog out of nowhere.
+    const bodies = serveProfilesCapturingDetaches();
+    const preview = holdImpact(answer);
+    const { user, onClearSelection, queryClient } = await pickProfileToDetach();
+    await waitFor(() => expect(preview.previewCalls()).toBe(1));
+
+    try {
+      // One Escape closes the picker: the combobox closed its list on select.
+      await user.keyboard('{Escape}');
+      // The open modal hides the bar from the accessibility tree until it closes.
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // The dropped check no longer holds the bar busy.
+      expect(screen.getByRole('button', { name: tBulk('clearSelection') })).toBeEnabled();
+    } finally {
+      preview.release();
+    }
+
+    await previewLanded(queryClient);
+    expect(bodies).toEqual([]);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(onClearSelection).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('a dropped detach leaves a dialog reopened meanwhile open', async () => {
+    const bodies = serveProfilesCapturingDetaches();
+    const preview = holdImpact(ZERO_IMPACT);
+    const { user, queryClient } = await pickProfileToDetach();
+    await waitFor(() => expect(preview.previewCalls()).toBe(1));
+
+    try {
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // Reopened before the dropped preview lands.
+      await user.click(screen.getByRole('button', { name: tBulk('detach') }));
+      await screen.findByRole('dialog', { name: tBulk('detachDialog.title') });
+    } finally {
+      preview.release();
+    }
+
+    // The late answer leaves the picker open.
+    await previewLanded(queryClient);
+    const dialog = screen.getByRole('dialog', { name: tBulk('detachDialog.title') });
+    expect(
+      within(dialog).getByRole('button', {
+        name: new RegExp(tBulk('detachDialog.placeholder')),
+      }),
+    ).toBeEnabled();
+    expect(bodies).toEqual([]);
+  });
+});
+
+describe('ProductsBulkCostActionBar keeps the selection a dialog was opened with', () => {
+  // The table clears the selection on a new page, search, filter, tab or store; a
+  // dialog still open must not then count, preview or write an empty list.
+
+  it('attach writes the opened selection', async () => {
+    serveProfiles();
+    const bodies = capturePosts(ATTACH_URL, {
+      attached: VARIANT_IDS.length,
+      bufferEntriesPromoted: 0,
+    });
+    const { user, dropSelection } = renderBar();
+
+    await user.click(screen.getByRole('button', { name: tBulk('attach') }));
+    await screen.findByRole('dialog', { name: tBulk('attachDialog.title') });
+    dropSelection();
+    await user.click(
+      await screen.findByRole('button', { name: new RegExp(tBulk('attachDialog.placeholder')) }),
+    );
+    await user.click(await screen.findByText(PROFILE.name));
+
+    await waitFor(() =>
+      expect(bodies).toEqual([{ profileIds: [PROFILE_ID], variantIds: VARIANT_IDS }]),
+    );
+  });
+
+  it('detach previews and writes the opened selection', async () => {
+    const bodies = serveProfilesCapturingDetaches();
+    const previews = serveImpact(ZERO_IMPACT);
+    const { user, dropSelection } = renderBar();
+
+    await user.click(screen.getByRole('button', { name: tBulk('detach') }));
+    await screen.findByRole('dialog', { name: tBulk('detachDialog.title') });
+    dropSelection();
+    await user.click(
+      await screen.findByRole('button', { name: new RegExp(tBulk('detachDialog.placeholder')) }),
+    );
+    await user.click(await screen.findByText(PROFILE.name));
+
+    await waitFor(() =>
+      expect(bodies).toEqual([{ profileIds: [PROFILE_ID], variantIds: VARIANT_IDS }]),
+    );
+    expect(previews).toEqual([
+      { kind: 'COST_DETACH', profileIds: [PROFILE_ID], variantIds: VARIANT_IDS },
+    ]);
+  });
+
+  it('replace counts and writes the opened selection', async () => {
+    serveProfiles();
+    const bodies = capturePosts(REPLACE_URL, {
+      variantsAffected: VARIANT_IDS.length,
+      finalProfilesPerVariant: 1,
+      bufferEntriesPromoted: 0,
+    });
+    const { user, dropSelection } = renderBar();
+
+    await user.click(screen.getByRole('button', { name: tBulk('replace') }));
+    await screen.findByRole('dialog', { name: tBulk('replaceDialog.title') });
+    dropSelection();
+    await user.click(
+      await screen.findByRole('button', { name: new RegExp(tBulk('replaceDialog.placeholder')) }),
+    );
+    await user.click(await screen.findByText(PROFILE.name));
+
+    const confirm = await screen.findByRole('alertdialog');
+    expect(
+      within(confirm).getByText(tBulk('replaceConfirm.description', { count: VARIANT_IDS.length })),
+    ).toBeInTheDocument();
+    await user.click(
+      within(confirm).getByRole('button', { name: tBulk('replaceConfirm.confirm') }),
+    );
+
+    await waitFor(() =>
+      expect(bodies).toEqual([{ profileIds: [PROFILE_ID], variantIds: VARIANT_IDS }]),
+    );
+  });
+
+  it('desi counts and writes the opened selection', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.patch(BULK_DESI_URL, async ({ request }) => {
+        const body: unknown = await request.json();
+        bodies.push(body);
+        return HttpResponse.json({ updated: VARIANT_IDS.length });
+      }),
+    );
+    const { user, dropSelection } = renderBar();
+
+    await user.click(screen.getByRole('button', { name: tDesi('actionLabel') }));
+    await screen.findByRole('dialog', { name: tDesi('title') });
+    dropSelection();
+    const dialog = screen.getByRole('dialog', { name: tDesi('title') });
+    expect(
+      within(dialog).getByText(tDesi('description', { count: VARIANT_IDS.length })),
+    ).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText(tDesi('fieldLabel')), '2');
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: tDesi('apply', { count: VARIANT_IDS.length }),
+      }),
+    );
+
+    await waitFor(() =>
+      expect(bodies).toEqual([{ variantIds: VARIANT_IDS, dimensionalWeight: '2' }]),
+    );
+  });
+});
+
+describe('ProductsBulkCostActionBar bulk desi', () => {
+  it('a desi save that lands after its dialog was dismissed leaves a dialog opened meanwhile open', async () => {
+    // Holds the bulk desi PATCH until the test releases it.
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const desiBodies: unknown[] = [];
+    server.use(
+      http.patch(BULK_DESI_URL, async ({ request }) => {
+        const body: unknown = await request.json();
+        desiBodies.push(body);
+        await held;
+        return HttpResponse.json({ updated: VARIANT_IDS.length });
+      }),
+    );
+    serveProfiles();
+    const attachBodies = capturePosts(ATTACH_URL, {
+      attached: VARIANT_IDS.length,
+      bufferEntriesPromoted: 0,
+    });
+    const { user, onClearSelection } = renderBar();
+
+    await user.click(screen.getByRole('button', { name: tDesi('actionLabel') }));
+    const desiDialog = await screen.findByRole('dialog', { name: tDesi('title') });
+    await user.type(within(desiDialog).getByLabelText(tDesi('fieldLabel')), '2');
+    await user.click(
+      within(desiDialog).getByRole('button', {
+        name: tDesi('apply', { count: VARIANT_IDS.length }),
+      }),
+    );
+    await waitFor(() => expect(desiBodies).toHaveLength(1));
+
+    try {
+      // Dismissed while the save is in flight, then another dialog is opened.
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await user.click(screen.getByRole('button', { name: tBulk('attach') }));
+      await screen.findByRole('dialog', { name: tBulk('attachDialog.title') });
+    } finally {
+      release();
+    }
+
+    // The late save runs its dialog's close path (it clears the selection)...
+    await waitFor(() => expect(onClearSelection).toHaveBeenCalledTimes(1));
+    // ...which closes only the desi dialog: the attach dialog stays and still writes.
+    const attachDialog = screen.getByRole('dialog', { name: tBulk('attachDialog.title') });
+    await user.click(
+      within(attachDialog).getByRole('button', {
+        name: new RegExp(tBulk('attachDialog.placeholder')),
+      }),
+    );
+    await user.click(await screen.findByText(PROFILE.name));
+
+    await waitFor(() =>
+      expect(attachBodies).toEqual([{ profileIds: [PROFILE_ID], variantIds: VARIANT_IDS }]),
+    );
   });
 });
 

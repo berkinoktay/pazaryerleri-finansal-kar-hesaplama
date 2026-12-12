@@ -33,7 +33,7 @@ import {
 import { CostProfileHistoryList } from './cost-profile-history-list';
 import { CostProfileAttachedVariants } from './cost-profile-attached-variants';
 
-import type { CostProfileType, UpdateCostProfileInput } from '../types/cost-profile.types';
+import type { UpdateCostProfileInput } from '../types/cost-profile.types';
 
 // ─── Tab values (stable strings used as Radix value) ─────────────────────────
 const TAB_DETAIL = 'detail' as const;
@@ -181,7 +181,7 @@ export function CostProfileDetail({
 
   const headerMeta = profile ? (
     <div className="gap-sm flex flex-wrap items-center">
-      <CostProfileTypeBadge type={profile.type as CostProfileType} />
+      <CostProfileTypeBadge type={profile.type} />
       {isArchived ? (
         <Badge tone="warning" size="sm">
           {tDetail('header.archivedBadge')}

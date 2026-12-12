@@ -27,7 +27,6 @@ import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-pr
 import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-profiles';
 import { useReplaceCostProfiles } from '@/features/costs/hooks/use-replace-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
-import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
@@ -72,7 +71,10 @@ export interface ProductsBulkCostActionBarProps {
   canWrite: boolean;
 }
 
-type ActiveDialog = 'quickCost' | 'attach' | 'detach' | 'replace' | 'desi' | null;
+/** The dialogs that pick a profile from a combobox. */
+type PickerDialog = 'attach' | 'detach' | 'replace';
+type BulkDialog = 'quickCost' | PickerDialog | 'desi';
+type ActiveDialog = BulkDialog | null;
 
 /** The dialogs that pick from the store's cost profile list; only they read it. */
 const PROFILE_PICKER_DIALOGS: ReadonlySet<ActiveDialog> = new Set<ActiveDialog>([
@@ -119,6 +121,12 @@ export function ProductsBulkCostActionBar({
   const tPopover = useTranslations('products.costCell.popover');
 
   const [activeDialog, setActiveDialog] = React.useState<ActiveDialog>(null);
+  // The variant ids the open (or closing) dialog acts on, taken when its action
+  // opened it. The table clears the selection on a new page, search, filter,
+  // tab or store and after every write, so a dialog still open keeps counting,
+  // previewing and writing what the seller opened it with, never an empty list
+  // the API would refuse with a silent 422.
+  const [dialogVariantIds, setDialogVariantIds] = React.useState<string[]>([]);
   const [replaceProfileId, setReplaceProfileId] = React.useState<string | null>(null);
   const [replaceConfirmOpen, setReplaceConfirmOpen] = React.useState(false);
 
@@ -144,6 +152,8 @@ export function ProductsBulkCostActionBar({
   // A bulk detach that would leave today's orders without any cost asks first.
   const detachGate = useTodayImpactGate({ orgId, storeId });
   const detachGateBusy = detachGate.isChecking || detachGate.pending !== null;
+  // Id of the latest bulk detach; bumped when a detach still being checked is dropped.
+  const detachIdRef = React.useRef(0);
 
   const variantIds = React.useMemo(() => resolveVariantIds(selectedRows), [selectedRows]);
 
@@ -170,21 +180,46 @@ export function ProductsBulkCostActionBar({
       value: p.id,
       label: p.name,
       description: formatCurrency(p.amountGross),
-      icon: <CostProfileTypeBadge type={p.type as CostProfileType} iconOnly />,
+      icon: <CostProfileTypeBadge type={p.type} iconOnly />,
     }));
   }, [profilesQuery.data]);
 
   // ─── Action handlers ────────────────────────────────────────────────────────
 
+  function openDialog(dialog: BulkDialog): void {
+    setDialogVariantIds(variantIds);
+    setActiveDialog(dialog);
+  }
+
+  // Closes `dialog` only while it is still the open one. The bulk desi save
+  // can be dismissed mid-flight and closes its dialog when it lands; by then
+  // the seller may have opened another dialog, which must stay open.
+  function closeDialog(dialog: BulkDialog): void {
+    setActiveDialog((current) => (current === dialog ? null : current));
+  }
+
+  // Drops a detach whose preview is still loading (no impact dialog yet): the
+  // seller closed the picker, so the detach must not run once the preview lands.
+  function dropCheckingDetach(): void {
+    if (!detachGate.isChecking || detachGate.pending !== null) return;
+    detachGate.cancel();
+    detachIdRef.current += 1;
+  }
+
+  function closePicker(): void {
+    dropCheckingDetach();
+    setActiveDialog(null);
+  }
+
   function handleAttach(profileId: string | null) {
     if (profileId === null) return;
     const profile = profilesQuery.data?.data.find((p) => p.id === profileId);
-    const affected = variantIds.length;
+    const affected = dialogVariantIds.length;
     attachMutation.mutate(
       {
         orgId,
         profileIds: [profileId],
-        variantIds,
+        variantIds: dialogVariantIds,
         ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
       },
       {
@@ -199,28 +234,42 @@ export function ProductsBulkCostActionBar({
 
   async function handleDetach(profileId: string | null): Promise<void> {
     if (profileId === null || detachGateBusy) return;
+    detachIdRef.current += 1;
+    const detachId = detachIdRef.current;
     const profileIds = [profileId];
-    const affected = variantIds.length;
+    const affected = dialogVariantIds.length;
     // Set when the gate runs the detach itself (nothing to ask). Still false
     // once `run` resolves means the gate opened its dialog instead.
     let detachedAtOnce = false;
     try {
       await detachGate.run({
-        change: { kind: 'COST_DETACH', profileIds, variantIds },
+        change: { kind: 'COST_DETACH', profileIds, variantIds: dialogVariantIds },
         policy: 'WHEN_UNCALCULABLE',
         action: async () => {
           detachedAtOnce = true;
-          await detachMutation.mutateAsync({ orgId, profileIds, variantIds });
+          await detachMutation.mutateAsync({
+            orgId,
+            profileIds,
+            variantIds: dialogVariantIds,
+          });
           toast.success(t('toast.detached', { count: affected }));
           setActiveDialog(null);
           onClearSelection();
         },
       });
     } catch {
-      // A detach run at once failed: the global MutationCache onError has
-      // already toasted it; the picker stays open for another try.
+      // A detach run at once failed and the picker stays open for another try.
+      // The global MutationCache onError toasts most failures, but it silences
+      // VALIDATION_ERROR (and UNAUTHENTICATED, handled by the session-expired
+      // flow), so such a refusal shows no message here.
       return;
     }
+    // Dropped while checking (the picker closed): nothing was detached and no
+    // dialog opened, so any dialog the seller opened meanwhile (attach, replace,
+    // desi, quick cost or the detach picker again, all driven by activeDialog)
+    // is left open. Required: once cancel() clears isChecking the bar is no
+    // longer busy, so another dialog can open before the dropped preview lands.
+    if (detachIdRef.current !== detachId) return;
     // The impact dialog replaces the picker, as the replace confirm does.
     if (!detachedAtOnce) setActiveDialog(null);
   }
@@ -235,13 +284,13 @@ export function ProductsBulkCostActionBar({
   async function handleReplaceConfirm(): Promise<void> {
     if (replaceProfileId === null) return;
     const profile = profilesQuery.data?.data.find((p) => p.id === replaceProfileId);
-    const affected = variantIds.length;
+    const affected = dialogVariantIds.length;
     return new Promise<void>((resolve, reject) => {
       replaceMutation.mutate(
         {
           orgId,
           profileIds: [replaceProfileId],
-          variantIds,
+          variantIds: dialogVariantIds,
           ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
         },
         {
@@ -266,7 +315,7 @@ export function ProductsBulkCostActionBar({
     id: 'quickCost',
     label: t('quick.action'),
     icon: <Coins01Icon className="size-icon-sm" />,
-    onClick: () => setActiveDialog('quickCost'),
+    onClick: () => openDialog('quickCost'),
     tone: 'primary',
   };
 
@@ -276,26 +325,26 @@ export function ProductsBulkCostActionBar({
       id: 'attach',
       label: t('attach'),
       icon: <AddCircleIcon className="size-icon-sm" />,
-      onClick: () => setActiveDialog('attach'),
+      onClick: () => openDialog('attach'),
     },
     {
       id: 'detach',
       label: t('detach'),
       icon: <Delete01Icon className="size-icon-sm" />,
-      onClick: () => setActiveDialog('detach'),
+      onClick: () => openDialog('detach'),
     },
     {
       id: 'replace',
       label: t('replace'),
       icon: <RepeatIcon className="size-icon-sm" />,
-      onClick: () => setActiveDialog('replace'),
+      onClick: () => openDialog('replace'),
       tone: 'destructive' as const,
     },
     {
       id: 'desi',
       label: tDesi('actionLabel'),
       icon: <WeightScaleIcon className="size-icon-sm" />,
-      onClick: () => setActiveDialog('desi'),
+      onClick: () => openDialog('desi'),
       // Group break visually separates the cost cluster (the actions on the
       // left) from the dimensional-weight cluster (this action, and any
       // future per-weight bulk operations to the right of it).
@@ -303,14 +352,34 @@ export function ProductsBulkCostActionBar({
     },
   ];
 
-  // Config for the three combobox dialogs — same structure, different strings + handler.
+  // A picked profile goes to its dialog's handler. Dispatched by id instead of a
+  // handler in the dialog config: the detach handler reads a ref, and the React
+  // Compiler refuses a ref-reading function inside a value mapped during render.
+  function handlePick(dialog: PickerDialog, profileId: string | null): void {
+    switch (dialog) {
+      case 'attach':
+        handleAttach(profileId);
+        return;
+      case 'detach':
+        void handleDetach(profileId);
+        return;
+      case 'replace':
+        handleReplacePick(profileId);
+        return;
+      default: {
+        const _exhaustive: never = dialog;
+        throw new Error(`Unhandled bulk picker dialog: ${String(_exhaustive)}`);
+      }
+    }
+  }
+
+  // Config for the three combobox dialogs — same structure, different strings.
   const comboboxDialogs: Array<{
-    id: Exclude<ActiveDialog, null>;
+    id: PickerDialog;
     titleKey: Parameters<typeof t>[0];
     placeholderKey: Parameters<typeof t>[0];
     searchKey: Parameters<typeof t>[0];
     emptyKey: Parameters<typeof t>[0];
-    onChange: (id: string | null) => void;
     loading: boolean;
     disabled?: boolean;
   }> = [
@@ -320,7 +389,6 @@ export function ProductsBulkCostActionBar({
       placeholderKey: 'attachDialog.placeholder',
       searchKey: 'attachDialog.search',
       emptyKey: 'attachDialog.empty',
-      onChange: handleAttach,
       loading: attachMutation.isPending || profilesLoading,
       disabled: attachMutation.isPending,
     },
@@ -330,7 +398,6 @@ export function ProductsBulkCostActionBar({
       placeholderKey: 'detachDialog.placeholder',
       searchKey: 'detachDialog.search',
       emptyKey: 'detachDialog.empty',
-      onChange: (id) => void handleDetach(id),
       loading: detachMutation.isPending || detachGate.isChecking || profilesLoading,
       disabled: detachMutation.isPending || detachGateBusy,
     },
@@ -340,7 +407,6 @@ export function ProductsBulkCostActionBar({
       placeholderKey: 'replaceDialog.placeholder',
       searchKey: 'replaceDialog.search',
       emptyKey: 'replaceDialog.empty',
-      onChange: handleReplacePick,
       loading: profilesLoading,
     },
   ];
@@ -366,7 +432,9 @@ export function ProductsBulkCostActionBar({
         <Dialog
           key={dialog.id}
           open={activeDialog === dialog.id}
-          onOpenChange={(o) => !o && setActiveDialog(null)}
+          onOpenChange={(open) => {
+            if (!open) closePicker();
+          }}
         >
           <DialogContent className="max-w-input-narrow">
             <DialogHeader>
@@ -374,7 +442,7 @@ export function ProductsBulkCostActionBar({
             </DialogHeader>
             <Combobox
               value={null}
-              onChange={dialog.onChange}
+              onChange={(profileId) => handlePick(dialog.id, profileId)}
               options={profileOptions}
               placeholder={t(dialog.placeholderKey)}
               searchPlaceholder={t(dialog.searchKey)}
@@ -393,7 +461,7 @@ export function ProductsBulkCostActionBar({
         open={replaceConfirmOpen}
         onOpenChange={setReplaceConfirmOpen}
         title={t('replaceConfirm.title')}
-        description={t('replaceConfirm.description', { count: variantIds.length })}
+        description={t('replaceConfirm.description', { count: dialogVariantIds.length })}
         confirmLabel={t('replaceConfirm.confirm')}
         tone="destructive"
         onConfirm={handleReplaceConfirm}
@@ -408,10 +476,10 @@ export function ProductsBulkCostActionBar({
 
       <BulkDesiDialog
         open={activeDialog === 'desi'}
-        onOpenChange={(o) => setActiveDialog(o ? 'desi' : null)}
+        onOpenChange={(o) => (o ? setActiveDialog('desi') : closeDialog('desi'))}
         orgId={orgId}
         storeId={storeId}
-        variantIds={variantIds}
+        variantIds={dialogVariantIds}
         onClearSelection={onClearSelection}
       />
 
@@ -421,7 +489,7 @@ export function ProductsBulkCostActionBar({
           onOpenChange={(o) => setActiveDialog(o ? 'quickCost' : null)}
           orgId={orgId}
           storeId={storeId}
-          variantIds={variantIds}
+          variantIds={dialogVariantIds}
           onDone={() => {
             setActiveDialog(null);
             onClearSelection();

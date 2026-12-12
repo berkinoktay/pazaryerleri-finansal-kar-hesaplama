@@ -316,7 +316,7 @@ export function CostProfileEditImpactNote({
 export function profileToFormValues(profile: CostProfile): CostProfileFormValues {
   return {
     name: profile.name,
-    type: profile.type as CostProfileType,
+    type: profile.type,
     amountGross: profile.amountGross,
     vatRate: profile.vatRate,
     note: profile.note,

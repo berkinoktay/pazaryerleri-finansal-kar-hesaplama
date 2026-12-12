@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -11,7 +12,7 @@ import {
 import trMessages from '../../../../messages/tr.json';
 import { http, HttpResponse, server } from '../../../helpers/msw';
 import { MISSING_DESI_FIELDS, makeVariantSummary } from '../../../helpers/product-fixtures';
-import { render, screen, waitFor, within } from '../../../helpers/render';
+import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 
 // Turkish copy comes from the catalog so this file stays ASCII.
 const desiCell = trMessages.products.desiCell;
@@ -56,6 +57,42 @@ function serveBareDesiImpact(): void {
       }),
     ),
   );
+}
+
+// Answers the preview "nothing to ask" only once the test releases it.
+function holdZeroImpact(): { release: () => void; previewCalls: () => number } {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  server.use(
+    http.post(IMPACT_URL, async () => {
+      calls += 1;
+      await held;
+      return HttpResponse.json({
+        businessDate: '2026-01-01',
+        changedOrderCount: 1,
+        uncalculableOrderCount: 0,
+        linkedProductCount: 0,
+        otherProductCount: 0,
+        sharedAcrossProducts: false,
+        otherProducts: [],
+      });
+    }),
+  );
+  return { release, previewCalls: () => calls };
+}
+
+/**
+ * Waits until a released preview has reached the client (no query in flight),
+ * then gives the code awaiting it a moment to act on it. A missing guard then
+ * shows up however slow the runner is: the grace starts once the late answer
+ * has landed, not when the test released it.
+ */
+async function previewLanded(queryClient: QueryClient): Promise<void> {
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
 const MISSING_VARIANT = makeVariantSummary({ id: VARIANT_ID, ...MISSING_DESI_FIELDS });
@@ -108,13 +145,16 @@ function rejectPatches(): void {
 
 // Mirrors the products table: the popover trigger wraps the cell.
 function renderPopover(variant: VariantSummary, onSaved?: () => void) {
-  return render(
+  const queryClient = createTestQueryClient();
+  const result = render(
     <DesiCellPopover orgId={ORG_ID} storeId={STORE_ID} variant={variant} onSaved={onSaved}>
       <span>
         <DesiCell variant={variant} />
       </span>
     </DesiCellPopover>,
+    { queryClient },
   );
+  return { ...result, queryClient };
 }
 
 describe('DesiCellPopover', () => {
@@ -449,41 +489,47 @@ describe('DesiCellPopover', () => {
   it('cancelling the popover while the preview loads clears nothing', async () => {
     // The preview is held, then answers "nothing to ask": without the cancel the
     // reset would go through once it lands.
-    let releasePreview = (): void => {};
-    const previewHeld = new Promise<void>((resolve) => {
-      releasePreview = resolve;
-    });
-    let previewCalls = 0;
-    server.use(
-      http.post(IMPACT_URL, async () => {
-        previewCalls += 1;
-        await previewHeld;
-        return HttpResponse.json({
-          businessDate: '2026-01-01',
-          changedOrderCount: 1,
-          uncalculableOrderCount: 0,
-          linkedProductCount: 0,
-          otherProductCount: 0,
-          sharedAcrossProducts: false,
-          otherProducts: [],
-        });
-      }),
-    );
+    const preview = holdZeroImpact();
     const bodies = capturePatches();
-    const { user } = renderPopover(OVERRIDDEN_VARIANT);
+    const { user, queryClient } = renderPopover(OVERRIDDEN_VARIANT);
     await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
     await user.click(screen.getByRole('button', { name: popover.reset }));
-    await waitFor(() => expect(previewCalls).toBe(1));
+    await waitFor(() => expect(preview.previewCalls()).toBe(1));
 
     try {
       await user.click(screen.getByRole('button', { name: popover.cancel }));
       await waitFor(() => expect(screen.queryByLabelText(popover.title)).toBeNull());
     } finally {
-      releasePreview();
+      preview.release();
     }
 
-    // Give the released preview time to land; nothing is written.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Nothing is written once the released preview lands.
+    await previewLanded(queryClient);
+    expect(bodies).toEqual([]);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('a popover reopened before a dropped clear preview lands stays open', async () => {
+    const preview = holdZeroImpact();
+    const bodies = capturePatches();
+    const { user, queryClient } = renderPopover(OVERRIDDEN_VARIANT);
+    await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
+    await user.click(screen.getByRole('button', { name: popover.reset }));
+    await waitFor(() => expect(preview.previewCalls()).toBe(1));
+
+    try {
+      await user.click(screen.getByRole('button', { name: popover.cancel }));
+      await waitFor(() => expect(screen.queryByLabelText(popover.title)).toBeNull());
+      // Reopened before the dropped preview lands.
+      await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
+      await screen.findByLabelText(popover.title);
+    } finally {
+      preview.release();
+    }
+
+    // The late answer leaves the popover open.
+    await previewLanded(queryClient);
+    expect(screen.getByLabelText(popover.title)).toBeInTheDocument();
     expect(bodies).toEqual([]);
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });

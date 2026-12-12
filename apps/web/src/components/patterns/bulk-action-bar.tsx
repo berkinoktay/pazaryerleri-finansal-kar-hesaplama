@@ -216,7 +216,7 @@ export function BulkActionBar({
           onClick={onClear}
           disabled={busy}
           aria-label={resolvedClearLabel}
-          className="size-icon-lg p-0 pointer-coarse:size-11"
+          className="size-icon-lg shrink-0 p-0 pointer-coarse:size-11"
         >
           <Cancel01Icon className="size-icon-sm" />
         </Button>
