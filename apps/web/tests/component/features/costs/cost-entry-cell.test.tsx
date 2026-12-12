@@ -47,6 +47,11 @@ const tQuickErrors = createTranslator({
   namespace: 'costs.quickCost.errors',
 });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tClearConfirm = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickClearConfirm',
+});
 
 // --- Constants ---
 
@@ -56,6 +61,7 @@ const VARIANT_ID = 'variant-uuid-001';
 const PRODUCT_LABEL = 'Blue Shirt';
 const API = `http://localhost:3001/v1/organizations/${ORG_ID}`;
 const QUICK_COSTS_URL = `${API}/quick-costs`;
+const QUICK_CLEAR_URL = `${API}/quick-costs/clear`;
 const VARIANT_URL = `${API}/variants/${VARIANT_ID}/cost-profiles`;
 const ALL_PROFILES_URL = `${API}/cost-profiles`;
 const PROFILE_URL = `${API}/cost-profiles/profile-uuid-001`;
@@ -694,6 +700,30 @@ describe('CostEntryCell popover and dialogs', () => {
     expect(screen.getByRole('dialog', { name: tConflict('single.title', { count: 1 }) })).toBe(
       dialog,
     );
+  });
+
+  it.each([
+    ['confirmed', () => tClearConfirm('confirm')],
+    ['cancelled', () => tCommon('cancel')],
+  ])('a quick clear confirm %s hands the focus to the details button', async (_how, label) => {
+    serve({
+      variant: makeVariantCostProfilesResponse({
+        quickAmount: { amountGross: '150.00', vatRate: 20 },
+        currentCostTry: '150.00',
+      }),
+    });
+    server.use(http.post(QUICK_CLEAR_URL, () => HttpResponse.json({ clearedVariantCount: 1 })));
+    const { user } = renderCell();
+
+    await user.click(detailsButton());
+    await user.click(await screen.findByRole('button', { name: tPopover('clearQuick') }));
+    const confirm = await screen.findByRole('alertdialog', { name: tClearConfirm('title') });
+    const button = within(confirm).getByRole('button', { name: label() });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(detailsButton()).toHaveFocus());
   });
 });
 

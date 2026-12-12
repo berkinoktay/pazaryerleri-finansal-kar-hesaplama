@@ -24,6 +24,11 @@ export interface CostCellCreateBridgeProps {
    * dialog (purchase cost or extra expense). The dialog then hides its type select.
    */
   presetType?: CostProfileType;
+  /**
+   * Passed to the dialog: where the focus goes when it closes. The popover that opened it
+   * is already shut, so the popover's trigger takes it.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /**
@@ -51,6 +56,7 @@ export function CostCellCreateBridge({
   onOpenChange,
   onChanged,
   presetType,
+  onCloseAutoFocus,
 }: CostCellCreateBridgeProps): React.ReactElement {
   const attachMutation = useAttachCostProfiles({ onSuccess: onChanged });
 
@@ -70,6 +76,7 @@ export function CostCellCreateBridge({
       open={open}
       onOpenChange={onOpenChange}
       onSuccess={handleSuccess}
+      onCloseAutoFocus={onCloseAutoFocus}
       {...(presetType === undefined ? {} : { presetType })}
     />
   );

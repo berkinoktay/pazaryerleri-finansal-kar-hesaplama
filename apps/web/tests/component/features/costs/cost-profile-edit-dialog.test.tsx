@@ -1,4 +1,5 @@
 import { createTranslator } from 'next-intl';
+import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CostProfileCreateDialog } from '@/features/costs/components/cost-profile-create-dialog';
@@ -143,6 +144,35 @@ function renderEditDialog(): ReturnType<typeof render> & {
     />,
   );
   return { ...result, onOpenChange };
+}
+
+/**
+ * The owner of an edit dialog: it closes the dialog when the save closes it, renders a
+ * sentinel button outside and passes the test's onCloseAutoFocus to the dialog.
+ */
+function EditDialogOwner({
+  sentinel,
+  onCloseAutoFocus,
+}: {
+  sentinel: React.RefObject<HTMLButtonElement | null>;
+  onCloseAutoFocus: (event: Event) => void;
+}): React.ReactElement {
+  const [open, setOpen] = React.useState(true);
+  return (
+    <>
+      <button ref={sentinel} type="button">
+        Sentinel
+      </button>
+      <CostProfileCreateDialog
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        open={open}
+        onOpenChange={setOpen}
+        editProfile={PROFILE}
+        onCloseAutoFocus={onCloseAutoFocus}
+      />
+    </>
+  );
 }
 
 async function typeAmount(user: ReturnType<typeof render>['user'], amount: string): Promise<void> {
@@ -399,5 +429,57 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(screen.queryByText(tImpact('note', { count: 3 }))).toBeNull();
     expect(previewCalls()).toBe(0);
+  });
+
+  describe('focus after the priced-edit confirm closes', () => {
+    it('Cancel hands the focus to the save button and the dialog stays open', async () => {
+      serveImpact(SHARED_IMPACT);
+      servePatch();
+      const { user } = renderEditDialog();
+
+      await typeAmount(user, '30,00');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      const confirm = await screen.findByRole('alertdialog');
+      await user.click(within(confirm).getByRole('button', { name: tCommon('cancel') }));
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      const dialog = screen.getByRole('dialog', { name: PROFILE.name });
+      await waitFor(() =>
+        expect(within(dialog).getByRole('button', { name: tForm('submit') })).toHaveFocus(),
+      );
+    });
+
+    it('a confirmed save closes the dialog and both closes hand the focus to its onCloseAutoFocus', async () => {
+      serveImpact(SHARED_IMPACT);
+      const { bodies } = servePatch();
+      const sentinel = React.createRef<HTMLButtonElement>();
+      // The role of each closing surface whose close reached the owner's handler.
+      const closedFrom: (string | null)[] = [];
+      function handleCloseAutoFocus(event: Event): void {
+        event.preventDefault();
+        closedFrom.push(event.target instanceof Element ? event.target.getAttribute('role') : null);
+        sentinel.current?.focus();
+      }
+
+      const { user } = render(
+        <EditDialogOwner sentinel={sentinel} onCloseAutoFocus={handleCloseAutoFocus} />,
+      );
+      await typeAmount(user, '30,00');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      const confirm = await screen.findByRole('alertdialog');
+      await user.click(within(confirm).getByRole('button', { name: tEditConfirm('confirm') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(sentinel.current).toHaveFocus());
+      // The confirm and the dialog close in one commit here, so the dialog's own close
+      // alone would reach the sentinel. The confirm's close reaches the owner only once
+      // the save has gone through, which matters when the confirm outlives the dialog.
+      await waitFor(() => {
+        expect(closedFrom).toHaveLength(2);
+        expect(closedFrom).toEqual(expect.arrayContaining(['alertdialog', 'dialog']));
+      });
+    });
   });
 });

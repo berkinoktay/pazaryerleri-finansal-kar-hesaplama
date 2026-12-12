@@ -2324,6 +2324,135 @@ describe('CostCellPopover quick purchase form', () => {
     },
   );
 
+  describe('focus after a dialog the popover handed over to', () => {
+    type User = ReturnType<typeof render>['user'];
+    const openTrigger = (): HTMLElement => screen.getByRole('button', { name: 'Open' });
+
+    async function openCreateDialog(user: User): Promise<HTMLElement> {
+      await openPopover(user);
+      await user.click(screen.getByRole('button', { name: tPopover('newExtraProfile') }));
+      return screen.findByRole('dialog', { name: trMessages.costs.createDialog.title });
+    }
+
+    function serveCreate(status: 201 | 409): void {
+      server.use(
+        http.post(ALL_PROFILES_URL, () =>
+          status === 201
+            ? HttpResponse.json(makeCostProfile({ id: 'profile-uuid-009' }), { status })
+            : HttpResponse.json(problemApiError(409, 'CONFLICT').problem, { status }),
+        ),
+      );
+    }
+
+    async function submitCreate(user: User, dialog: HTMLElement): Promise<void> {
+      await user.type(within(dialog).getByLabelText(tCostForm('fields.name')), 'Kutu');
+      await user.type(within(dialog).getByLabelText(tCostForm('fields.amountGross')), '30,00');
+      await user.click(within(dialog).getByRole('button', { name: tCostForm('submit') }));
+    }
+
+    const closeWithCancel = (user: User, dialog: HTMLElement): Promise<void> =>
+      user.click(within(dialog).getByRole('button', { name: tCostForm('cancel') }));
+    const closeWithEscape = (user: User): Promise<void> => user.keyboard('{Escape}');
+
+    it.each([
+      ['Cancel', closeWithCancel],
+      ['Escape', closeWithEscape],
+    ])(
+      'closing the new profile dialog with %s hands the focus to the trigger',
+      async (_how, close) => {
+        serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+        const { user } = renderPopover();
+        const dialog = await openCreateDialog(user);
+
+        await close(user, dialog);
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        await waitFor(() => expect(openTrigger()).toHaveFocus());
+      },
+    );
+
+    it('a created and attached profile hands the focus to the trigger', async () => {
+      const traffic = serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+      serveCreate(201);
+      const { user } = renderPopover();
+      const dialog = await openCreateDialog(user);
+
+      await submitCreate(user, dialog);
+
+      await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(openTrigger()).toHaveFocus());
+    });
+
+    it('a refused create keeps the dialog open with the focus inside it', async () => {
+      const traffic = serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+      serveCreate(409);
+      const { user } = renderPopover();
+      const dialog = await openCreateDialog(user);
+
+      await submitCreate(user, dialog);
+
+      const submit = within(dialog).getByRole('button', { name: tCostForm('submit') });
+      await waitFor(() => expect(submit).toBeEnabled());
+      expect(dialog).toBeInTheDocument();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(traffic.attaches).toHaveLength(0);
+    });
+
+    it.each([
+      ['confirmed', () => tClearConfirm('confirm')],
+      ['cancelled', () => tCommon('cancel')],
+    ])('a quick clear confirm %s hands the focus to the trigger', async (_how, label) => {
+      serveQuick({
+        variant: [
+          {
+            body: makeVariantCostProfilesResponse({
+              quickAmount: QUICK_150,
+              currentCostTry: '150.00',
+            }),
+          },
+        ],
+      });
+      const { user } = renderPopover();
+      await openPopover(user);
+
+      await user.click(screen.getByRole('button', { name: tPopover('clearQuick') }));
+      const confirm = await screen.findByRole('alertdialog', { name: tClearConfirm('title') });
+      const button = within(confirm).getByRole('button', { name: label() });
+      await waitFor(() => expect(button).toBeEnabled());
+      await user.click(button);
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() => expect(openTrigger()).toHaveFocus());
+    });
+
+    it('cancelling the conflict dialog hands the focus to the trigger', async () => {
+      serveQuick({
+        variant: [
+          {
+            body: makeVariantCostProfilesResponse({
+              data: [COGS_PROFILE],
+              currentCostTry: '25.00',
+              defaultQuickVatRate: 20,
+            }),
+          },
+        ],
+        puts: [CONFLICT],
+      });
+      const { user } = renderPopover();
+      const input = await openPopover(user);
+      await user.type(input, '80,5{Enter}');
+
+      const dialog = await screen.findByRole('dialog', {
+        name: tConflict('single.title', { count: 1 }),
+      });
+      await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(openTrigger()).toHaveFocus());
+    });
+  });
+
   it('uncontrolled use (no open prop) opens from its trigger', async () => {
     serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
     const { user } = renderPopover();

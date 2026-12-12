@@ -9,6 +9,7 @@ import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { formatTrDecimal, parseTrDecimal } from '@/lib/parse-tr-decimal';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { cn } from '@/lib/utils';
@@ -112,6 +113,8 @@ export function DesiCellPopover({
   const busy = mutation.isPending || clearGate.isChecking || clearGate.pending !== null;
   // Id of the latest clear; bumped when a clear still being checked is dropped.
   const clearIdRef = React.useRef(0);
+  // The popover's trigger: the clear confirmation closes with the popover already shut.
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
 
   // Resync local state with the canonical value on every open transition.
   // Doing it in onOpenChange (instead of a useEffect-on-open) avoids the
@@ -230,13 +233,24 @@ export function DesiCellPopover({
     void requestClear();
   }
 
+  /**
+   * The clear confirmation closed. It replaced the popover and has no trigger of its own,
+   * so Radix would leave the focus on the body: the popover's trigger takes it. A focus
+   * that already moved on stays where it went.
+   */
+  function handleClearConfirmCloseAutoFocus(event: Event): void {
+    returnFocusOnClose(event, triggerRef.current);
+  }
+
   const synced = syncedDesi(variant);
   const inputMatchesSynced = inputEqualsSyncedDesi(value, synced);
 
   return (
     <>
       <Popover open={open} onOpenChange={handleOpenChange}>
-        <PopoverTrigger asChild>{children}</PopoverTrigger>
+        <PopoverTrigger asChild ref={triggerRef}>
+          {children}
+        </PopoverTrigger>
         <PopoverContent align="start" sideOffset={6} className="w-72 p-0">
           <form onSubmit={handleSave} className="p-md gap-sm flex flex-col" noValidate>
             <div className="gap-2xs flex flex-col">
@@ -312,6 +326,7 @@ export function DesiCellPopover({
         gate={clearGate}
         title={tClearConfirm('title')}
         confirmLabel={tClearConfirm('confirm')}
+        onCloseAutoFocus={handleClearConfirmCloseAutoFocus}
       />
     </>
   );

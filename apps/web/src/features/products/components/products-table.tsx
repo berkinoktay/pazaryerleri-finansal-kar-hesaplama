@@ -489,9 +489,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
               if (v === undefined) return <span className="text-muted-foreground">—</span>;
               return (
                 <DesiCellPopover orgId={props.orgId} storeId={props.storeId} variant={v}>
-                  <span className={INTERACTIVE_NUMERIC_CELL_CLASS}>
-                    <DesiCell variant={v} />
-                  </span>
+                  <DesiCell variant={v} className={INTERACTIVE_NUMERIC_CELL_CLASS} />
                 </DesiCellPopover>
               );
             }
@@ -509,9 +507,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
           const v = row.original.variant;
           return (
             <DesiCellPopover orgId={props.orgId} storeId={props.storeId} variant={v}>
-              <span className={INTERACTIVE_NUMERIC_CELL_CLASS}>
-                <DesiCell variant={v} />
-              </span>
+              <DesiCell variant={v} className={INTERACTIVE_NUMERIC_CELL_CLASS} />
             </DesiCellPopover>
           );
         },

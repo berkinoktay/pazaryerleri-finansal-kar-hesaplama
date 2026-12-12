@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import type {
@@ -53,6 +54,13 @@ interface CostProfileCreateDialogProps {
    * section: name, amount and VAT only). Ignored when editing.
    */
   presetType?: CostProfileType;
+  /**
+   * Passed to the dialog content: where the focus goes when the dialog closes. A dialog
+   * opened without a trigger of its own (a row action, a cost popover footer) would leave
+   * it on the body: call `event.preventDefault()` and focus the control the flow started
+   * from. A confirmed priced edit, which closes this dialog, hands its close to it as well.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /**
@@ -78,6 +86,7 @@ export function CostProfileCreateDialog({
   editProfile,
   onSuccess,
   presetType,
+  onCloseAutoFocus,
 }: CostProfileCreateDialogProps): React.ReactElement {
   const t = useTranslations('costs');
   const isEditing = editProfile !== null && editProfile !== undefined;
@@ -93,6 +102,12 @@ export function CostProfileCreateDialog({
 
   const isSubmitting = createMutation.isPending || updateMutation.isPending || editGateBusy;
 
+  // The form's save button: a cancelled priced-edit confirm hands the focus back to it.
+  const submitRef = React.useRef<HTMLButtonElement | null>(null);
+  // Set once the confirmed priced edit has saved (which closes this dialog too); reset when
+  // a priced edit starts. Read only in the confirm's close handler.
+  const editSavedRef = React.useRef(false);
+
   function handleOpenChange(next: boolean) {
     // Closing while a priced edit is still being checked drops that save.
     if (!next && editGate.isChecking && editGate.pending === null) editGate.cancel();
@@ -103,6 +118,7 @@ export function CostProfileCreateDialog({
   // the dialog is up the save runs from its confirm, and a rejection there
   // keeps the dialog open.
   async function savePricedEdit(profile: CostProfile, body: UpdateCostProfileInput) {
+    editSavedRef.current = false;
     try {
       await editGate.run({
         change: { kind: 'COST_PROFILE_EDIT', profileId: profile.id },
@@ -113,6 +129,7 @@ export function CostProfileCreateDialog({
             profileId: profile.id,
             body,
           });
+          editSavedRef.current = true;
           onOpenChange(false);
           onSuccess?.(updated);
         },
@@ -121,6 +138,25 @@ export function CostProfileCreateDialog({
       // A save run at once failed: the global MutationCache onError has
       // already toasted it; the form stays open with the typed values.
     }
+  }
+
+  /**
+   * The priced-edit confirm closed. It is a sibling of this dialog, not a child, and has no
+   * trigger of its own. Saved: this dialog closes as well, so the focus goes where the
+   * dialog's own close sends it. Cancelled: this dialog stays open and its save button
+   * takes the focus back. Both run only while the focus is lost, so whichever close runs
+   * first wins and the other leaves it alone.
+   */
+  function handleEditConfirmCloseAutoFocus(event: Event): void {
+    if (!editSavedRef.current) {
+      returnFocusOnClose(event, submitRef.current);
+      return;
+    }
+    if (onCloseAutoFocus === undefined) {
+      event.preventDefault();
+      return;
+    }
+    onCloseAutoFocus(event);
   }
 
   function handleSubmit(values: CostProfileFormValues) {
@@ -162,7 +198,7 @@ export function CostProfileCreateDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="max-w-modal">
+        <DialogContent className="max-w-modal" onCloseAutoFocus={onCloseAutoFocus}>
           <DialogHeader>
             <DialogTitle>{isEditing ? editProfile?.name : t('createDialog.title')}</DialogTitle>
             <DialogDescription>
@@ -177,6 +213,7 @@ export function CostProfileCreateDialog({
             onSubmit={handleSubmit}
             onCancel={() => handleOpenChange(false)}
             isSubmitting={isSubmitting}
+            submitRef={submitRef}
             {...(!isEditing && presetType !== undefined ? { lockedType: presetType } : {})}
             footerNote={
               editProfile !== null && editProfile !== undefined ? (
@@ -195,6 +232,7 @@ export function CostProfileCreateDialog({
         }
         confirmLabel={t('editConfirm.confirm')}
         tone="default"
+        onCloseAutoFocus={handleEditConfirmCloseAutoFocus}
       />
     </>
   );

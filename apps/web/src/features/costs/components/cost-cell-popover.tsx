@@ -51,7 +51,7 @@ import { readAmountDraft, sameAmount } from '@/features/costs/lib/quick-amount-d
 import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import { CostProfileType, isPurchaseProfile } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
-import { isFocusLost } from '@/lib/is-focus-lost';
+import { isFocusLost, returnFocusOnClose } from '@/lib/is-focus-lost';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { useIsMounted } from '@/lib/use-is-mounted';
 import { cn } from '@/lib/utils';
@@ -98,6 +98,11 @@ export interface CostCellPopoverProps {
 export interface CostCellPopoverViewProps extends CostCellPopoverProps {
   /** The quick-cost controller of the row; its conflict and clear dialogs live at the owner. */
   entry: QuickCostEntry;
+  /**
+   * The popover's trigger, for the owner's dialogs: they close with the popover already
+   * shut, so the trigger takes the focus back. The view keeps its own ref when omitted.
+   */
+  triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 /**
@@ -133,6 +138,9 @@ export function CostCellPopover({
   const open = openProp ?? uncontrolledOpen;
   // The draft the conflict dialog hands back; the caller's draft applies when there is none.
   const [ownDraft, setOwnDraft] = React.useState<QuickPurchaseDraft | null>(null);
+  // The popover's trigger: the conflict dialog and the clear confirmation close with the
+  // popover already shut.
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
 
   function handleOpenChange(next: boolean): void {
     if (!next) setOwnDraft(null);
@@ -143,6 +151,15 @@ export function CostCellPopover({
   function handleVatRequired(input: QuickCostSubmitInput, detachedProfileIds: string[]): void {
     setOwnDraft({ amountGross: input.amountGross, vatRequired: true, detachedProfileIds });
     handleOpenChange(true);
+  }
+
+  /**
+   * The conflict dialog or the clear confirmation closed. Neither has a trigger of its own,
+   * so Radix would leave the focus on the body: the popover's trigger takes it. A VAT answer
+   * reopens the popover, which takes the focus itself, so it is left alone.
+   */
+  function handleDialogCloseAutoFocus(event: Event): void {
+    returnFocusOnClose(event, triggerRef.current);
   }
 
   // The panel saves through this entry: after any settled save the carried
@@ -170,6 +187,7 @@ export function CostCellPopover({
         onOpenChange={handleOpenChange}
         title={title}
         purchaseDraft={ownDraft ?? purchaseDraft}
+        triggerRef={triggerRef}
       >
         {children}
       </CostCellPopoverView>
@@ -182,6 +200,7 @@ export function CostCellPopover({
           mode="SINGLE"
           originVariantId={variantId}
           onVatRequired={handleVatRequired}
+          onCloseAutoFocus={handleDialogCloseAutoFocus}
         />
       ) : null}
 
@@ -189,6 +208,7 @@ export function CostCellPopover({
         gate={entry.clearGate}
         title={tClearConfirm('title')}
         confirmLabel={tClearConfirm('confirm')}
+        onCloseAutoFocus={handleDialogCloseAutoFocus}
       />
     </>
   );
@@ -243,6 +263,7 @@ export function CostCellPopoverView({
   onOpenChange,
   title,
   purchaseDraft = null,
+  triggerRef: triggerRefProp,
 }: CostCellPopoverViewProps): React.ReactElement {
   const t = useTranslations('products.costCell.popover');
   const tCommon = useTranslations('common');
@@ -261,7 +282,9 @@ export function CostCellPopoverView({
   // the focus, and its removal would drop it on the body. Cleared once handed over.
   const [focusEditOf, setFocusEditOf] = React.useState<string | null>(null);
   // The popover's trigger: a confirm this panel opened closes with the popover already shut.
-  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
+  // The owner's ref when it passes one (its own dialogs return the focus there too).
+  const ownTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const triggerRef = triggerRefProp ?? ownTriggerRef;
   // Bumped when the picker attaches a purchase cost profile: the attach removes
   // the quick amount, so the purchase form remounts empty instead of keeping the
   // old amount beside the "comes from the profile" hint. Back to 0 on close.
@@ -453,14 +476,13 @@ export function CostCellPopoverView({
   }
 
   /**
-   * A confirm this panel opened (a detach, an amount save that reaches another product) has
-   * closed. The popover shut when it opened and the dialog has no trigger of its own, so Radix
-   * would leave the focus on the body: the popover's trigger takes it. A focus that already
-   * moved on stays where it went.
+   * A confirm or dialog this panel opened (a detach, an amount save that reaches another
+   * product, a new profile) has closed. The popover shut when it opened and the dialog has no
+   * trigger of its own, so Radix would leave the focus on the body: the popover's trigger
+   * takes it. A focus that already moved on stays where it went.
    */
   function handleConfirmCloseAutoFocus(event: Event): void {
-    event.preventDefault();
-    if (isFocusLost()) triggerRef.current?.focus();
+    returnFocusOnClose(event, triggerRef.current);
   }
 
   function openCreateDialog(type: CostProfileType) {
@@ -700,6 +722,7 @@ export function CostCellPopoverView({
         onOpenChange={setCreateOpen}
         onChanged={onChanged}
         presetType={createType}
+        onCloseAutoFocus={handleConfirmCloseAutoFocus}
       />
 
       <TodayImpactConfirm

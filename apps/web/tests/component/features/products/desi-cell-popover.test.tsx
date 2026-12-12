@@ -143,14 +143,12 @@ function rejectPatches(): void {
   );
 }
 
-// Mirrors the products table: the popover trigger wraps the cell.
+// Mirrors the products table: the cell's button is the popover trigger itself.
 function renderPopover(variant: VariantSummary, onSaved?: () => void) {
   const queryClient = createTestQueryClient();
   const result = render(
     <DesiCellPopover orgId={ORG_ID} storeId={STORE_ID} variant={variant} onSaved={onSaved}>
-      <span>
-        <DesiCell variant={variant} />
-      </span>
+      <DesiCell variant={variant} />
     </DesiCellPopover>,
     { queryClient },
   );
@@ -571,5 +569,51 @@ describe('DesiCellPopover', () => {
     await waitFor(() => expect(bodies).toEqual([{ dimensionalWeight: '2' }]));
     expect(previewCalls).toBe(0);
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  describe('focus after the popover closes', () => {
+    it('Cancel returns the focus to the cell button', async () => {
+      const { user } = renderPopover(OVERRIDDEN_VARIANT);
+      await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
+      await user.click(screen.getByRole('button', { name: popover.cancel }));
+
+      await waitFor(() => expect(screen.queryByLabelText(popover.title)).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: desiCell.overrideAria })).toHaveFocus(),
+      );
+    });
+
+    it('a saved value returns the focus to the cell button', async () => {
+      const bodies = capturePatches();
+      const { user } = renderPopover(MISSING_VARIANT);
+      await user.click(screen.getByRole('button', { name: desiCell.addDesi }));
+      await user.type(screen.getByLabelText(popover.title), '1,5');
+      await user.click(screen.getByRole('button', { name: popover.save }));
+
+      await waitFor(() => expect(bodies).toEqual([{ dimensionalWeight: '1.5' }]));
+      await waitFor(() => expect(screen.queryByLabelText(popover.title)).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: desiCell.addDesi })).toHaveFocus(),
+      );
+    });
+
+    it.each([
+      ['confirmed', () => tClear('confirm')],
+      ['cancelled', () => tCommon('cancel')],
+    ])('a clear confirm %s returns the focus to the cell button', async (_how, label) => {
+      capturePatches();
+      serveBareDesiImpact();
+      const { user } = renderPopover(OVERRIDE_WITHOUT_SYNCED);
+      await user.click(screen.getByRole('button', { name: desiCell.overrideAria }));
+      await user.click(screen.getByRole('button', { name: popover.reset }));
+
+      const dialog = await screen.findByRole('alertdialog');
+      await user.click(within(dialog).getByRole('button', { name: label() }));
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: desiCell.overrideAria })).toHaveFocus(),
+      );
+    });
   });
 });
