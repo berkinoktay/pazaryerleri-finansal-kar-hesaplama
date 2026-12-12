@@ -46,17 +46,22 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
     },
     { history: 'push' },
   );
-  const q = filters.q;
+  // Trimmed on read too: an untrimmed URL (an old history entry, a bookmark) queries the
+  // same cache key as its trimmed form and is never rewritten by the search effect.
+  const q = filters.q.trim();
   const typeFilter: CostProfileType | '' = filters.type ?? '';
   const showArchived = filters.archived;
 
   // Search keeps a local echo so each keystroke doesn't push a history entry;
   // the settled value lands in the URL (and the server query) after ~250ms
-  // idle. Mirrors the products page pattern.
+  // idle. Mirrors the products page pattern. The URL gets the trimmed text:
+  // the API rejects a search that is empty once trimmed, and trimming at the
+  // source keeps one cache key per search (the box keeps what was typed).
   const [qInput, setQInput] = React.useState(q);
   React.useEffect(() => {
-    if (qInput === q) return;
-    const handle = window.setTimeout(() => void setFilters({ q: qInput }), 250);
+    const settled = qInput.trim();
+    if (settled === q) return;
+    const handle = window.setTimeout(() => void setFilters({ q: settled }), 250);
     return () => window.clearTimeout(handle);
   }, [qInput, q, setFilters]);
 

@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
@@ -6,6 +7,7 @@ import {
   ProductsBulkCostActionBar,
   resolveVariantIds,
 } from '@/features/products/components/products-bulk-cost-action-bar';
+import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import type { ProductRow } from '@/features/products/components/products-bulk-cost-action-bar.types';
 import type {
   ProductWithVariants,
@@ -13,14 +15,15 @@ import type {
 } from '@/features/products/api/list-products.api';
 
 import trMessages from '../../../../messages/tr.json';
+import { problemApiError } from '../../../helpers/api-error';
+import { makeCostProfile } from '../../../helpers/cost-fixtures';
+import { server, http, HttpResponse } from '../../../helpers/msw';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
-import { render, screen, within } from '../../../helpers/render';
+import { render, screen, waitFor, within } from '../../../helpers/render';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
-vi.mock('@/features/costs/hooks/use-cost-profiles', () => ({
-  useCostProfiles: () => ({ data: null, isLoading: false }),
-}));
+// The profile list is served over MSW (see PROFILES_URL); the mutations stay mocked.
 vi.mock('@/features/costs/hooks/use-attach-cost-profiles', () => ({
   useAttachCostProfiles: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -110,7 +113,40 @@ const tQuick = createTranslator({
   namespace: 'products.bulkCost.quick',
 });
 
-function renderBar(rows: ProductRow[], onClear = vi.fn(), canWrite = true) {
+const tPopover = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell.popover',
+});
+
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+
+const PROFILES_URL = 'http://localhost:3001/v1/organizations/org-1/cost-profiles';
+
+const PACKAGING_PROFILE = makeCostProfile({ id: 'profile-uuid-002', name: 'Paketleme' });
+
+function serveProfiles(profiles: CostProfile[]): void {
+  server.use(
+    http.get(PROFILES_URL, () =>
+      HttpResponse.json({ data: profiles, meta: { nextCursor: null, hasMore: false } }),
+    ),
+  );
+}
+
+function serveFailedProfiles(): void {
+  server.use(
+    http.get(PROFILES_URL, () =>
+      HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 }),
+    ),
+  );
+}
+
+function renderBar(
+  rows: ProductRow[],
+  onClear = vi.fn(),
+  canWrite = true,
+  queryClient?: QueryClient,
+) {
   return render(
     <NextIntlClientProvider locale="tr" messages={messages}>
       <ProductsBulkCostActionBar
@@ -121,6 +157,7 @@ function renderBar(rows: ProductRow[], onClear = vi.fn(), canWrite = true) {
         canWrite={canWrite}
       />
     </NextIntlClientProvider>,
+    queryClient === undefined ? {} : { queryClient },
   );
 }
 
@@ -152,6 +189,9 @@ function stubPhoneViewport(): void {
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('<ProductsBulkCostActionBar>', () => {
+  // A picker dialog reads the store's profile list; an empty one by default.
+  beforeEach(() => serveProfiles([]));
+
   describe('visibility', () => {
     it('stays hidden at a single selected row (bulk cost ops are a ≥2 affordance)', () => {
       renderBar([makeParentRow('p1', ['v1'])]);
@@ -259,6 +299,70 @@ describe('<ProductsBulkCostActionBar>', () => {
       expect(screen.queryByRole('button', { name: selectionCopy.more })).toBeNull();
       // clear + attach + detach + replace + desi
       expect(barButtons()).toHaveLength(5);
+    });
+  });
+
+  describe('when the profile list fails', () => {
+    const twoRows = (): ProductRow[] => [makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])];
+
+    async function openAttachPicker(user: ReturnType<typeof render>['user']): Promise<void> {
+      await user.click(screen.getByRole('button', { name: bulkCopy.attach }));
+      const dialog = await screen.findByRole('dialog', { name: bulkCopy.attachDialog.title });
+      await user.click(
+        within(dialog).getByRole('button', { name: bulkCopy.attachDialog.placeholder }),
+      );
+    }
+
+    it('the picker shows the load error instead of the empty text', async () => {
+      serveFailedProfiles();
+      const { user } = renderBar(twoRows());
+
+      await openAttachPicker(user);
+
+      // The dialog shows the same text in its own alert row; this checks the dropdown.
+      const listbox = await screen.findByRole('listbox');
+      expect(await within(listbox).findByText(tPopover('profilesLoadError'))).toBeInTheDocument();
+      expect(screen.queryByText(bulkCopy.attachDialog.empty)).toBeNull();
+    });
+
+    it('the dialog shows the load error with a retry that loads the list', async () => {
+      serveFailedProfiles();
+      const { user } = renderBar(twoRows());
+
+      await user.click(screen.getByRole('button', { name: bulkCopy.attach }));
+      const dialog = await screen.findByRole('dialog', { name: bulkCopy.attachDialog.title });
+      const alert = await within(dialog).findByRole('alert');
+      expect(alert).toHaveTextContent(tPopover('profilesLoadError'));
+
+      serveProfiles([PACKAGING_PROFILE]);
+      await user.click(within(alert).getByRole('button', { name: tCommon('retry') }));
+      await waitFor(() => expect(within(dialog).queryByRole('alert')).toBeNull());
+
+      await user.click(
+        within(dialog).getByRole('button', { name: bulkCopy.attachDialog.placeholder }),
+      );
+      expect(await screen.findByRole('option', { name: /Paketleme/ })).toBeInTheDocument();
+    });
+
+    it('closing and reopening the dialog loads the list again', async () => {
+      serveFailedProfiles();
+      // Keeps the failed query cached (as the app does), so the reopen must refetch it.
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { user } = renderBar(twoRows(), vi.fn(), true, queryClient);
+
+      await openAttachPicker(user);
+      await within(await screen.findByRole('listbox')).findByText(tPopover('profilesLoadError'));
+      // The first Escape closes the picker, the second the dialog.
+      await user.keyboard('{Escape}');
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+      serveProfiles([PACKAGING_PROFILE]);
+      await openAttachPicker(user);
+
+      expect(await screen.findByRole('option', { name: /Paketleme/ })).toBeInTheDocument();
+      expect(screen.queryByText(tPopover('profilesLoadError'))).toBeNull();
+      queryClient.clear();
     });
   });
 

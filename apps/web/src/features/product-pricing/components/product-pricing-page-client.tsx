@@ -46,15 +46,20 @@ export function ProductPricingPageClient({
   // update; the URL write is debounced to ~250ms idle. Seeded from the URL
   // once on mount — handleClearFilters resets both layers together. (Margin
   // bounds no longer need this: the chip editor commits explicitly.)
-  const [qInput, setQInput] = React.useState(filters.q);
+  // Trimmed on read too: an untrimmed URL (an old history entry, a bookmark) queries the
+  // same cache key as its trimmed form and is never rewritten by the search effect.
+  const q = filters.q.trim();
+  const [qInput, setQInput] = React.useState(q);
 
   React.useEffect(() => {
-    if (qInput === filters.q) return;
+    // Trimmed: the API rejects a search that is empty once trimmed.
+    const settled = qInput.trim();
+    if (settled === q) return;
     const handle = window.setTimeout(() => {
-      void setFilters({ q: qInput });
+      void setFilters({ q: settled });
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(handle);
-  }, [qInput, filters.q, setFilters]);
+  }, [qInput, q, setFilters]);
 
   const query = useProductPricingList(
     noStoreSelected
@@ -63,7 +68,7 @@ export function ProductPricingPageClient({
           orgId,
           storeId,
           sortBy: filters.sortBy,
-          q: filters.q.length > 0 ? filters.q : undefined,
+          q: q.length > 0 ? q : undefined,
           ...(filters.lossOnly ? { profitStatus: 'loss' as const } : {}),
           marginMin: filters.marginMin.length > 0 ? filters.marginMin : undefined,
           marginMax: filters.marginMax.length > 0 ? filters.marginMax : undefined,
@@ -93,7 +98,7 @@ export function ProductPricingPageClient({
 
   const hasActiveFilters =
     filters.sortBy !== PRODUCT_PRICING_DEFAULT_SORT ||
-    filters.q.length > 0 ||
+    q.length > 0 ||
     filters.lossOnly ||
     filters.marginMin.length > 0 ||
     filters.marginMax.length > 0 ||

@@ -33,6 +33,9 @@ export function useCostProfiles(
       return listCostProfiles({ orgId: args.orgId, storeId: args.storeId, filters: args.filters });
     },
     enabled: args !== null,
+    // Every caller is a profile picker that renders its own load error with a
+    // retry (`CostProfilePickerLoadError`), so the global toast stays quiet.
+    meta: { silent: true },
   });
 }
 

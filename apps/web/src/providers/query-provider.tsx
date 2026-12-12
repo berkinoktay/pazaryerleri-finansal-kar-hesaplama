@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { ApiError, AUTH_UNAVAILABLE, PAYLOAD_TOO_LARGE } from '@/lib/api-error';
+import { ApiError, AUTH_UNAVAILABLE, NETWORK_ERROR, PAYLOAD_TOO_LARGE } from '@/lib/api-error';
 
 const DEFAULT_STALE_TIME_MS = 30_000;
 
@@ -14,6 +14,12 @@ const DEFAULT_STALE_TIME_MS = 30_000;
  * id, so several queries failing at once during an auth outage show one toast.
  */
 const AUTH_UNAVAILABLE_TOAST_ID = 'auth-unavailable';
+
+/**
+ * Fixed sonner id for NETWORK_ERROR, for the same reason: every query that
+ * fails while the API is unreachable shows one toast.
+ */
+const NETWORK_ERROR_TOAST_ID = 'network-error';
 
 /**
  * Codes handled elsewhere — must NOT trigger the global toast:
@@ -155,10 +161,15 @@ export function QueryProvider({ children }: { children: React.ReactNode }): Reac
       // a persistent top banner. Suppress the toast so we don't stack
       // two signals for the same condition.
       if (
-        error.code === 'NETWORK_ERROR' &&
+        error.code === NETWORK_ERROR &&
         typeof navigator !== 'undefined' &&
         navigator.onLine === false
       ) {
+        return;
+      }
+      // API unreachable while online: one toast however many queries fail.
+      if (error.code === NETWORK_ERROR) {
+        toast.error(t(NETWORK_ERROR), { id: NETWORK_ERROR_TOAST_ID });
         return;
       }
       const key: KnownErrorKey = KNOWN_CODES.has(error.code)

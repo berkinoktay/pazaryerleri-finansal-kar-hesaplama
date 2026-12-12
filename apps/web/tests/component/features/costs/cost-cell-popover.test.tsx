@@ -1,5 +1,5 @@
 import { formatCurrency } from '@pazarsync/utils';
-import type { QueryClient } from '@tanstack/react-query';
+import { onlineManager, type QueryClient } from '@tanstack/react-query';
 import { type JsonBodyType } from 'msw';
 import { createTranslator } from 'next-intl';
 import * as React from 'react';
@@ -2330,5 +2330,79 @@ describe('CostCellPopover quick purchase form', () => {
 
     expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull();
     expect(await openPopover(user)).toBeInTheDocument();
+  });
+
+  it('a failed profile list shows a load error with a retry, not "no results"; retry loads it', async () => {
+    serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+    server.use(
+      http.get(ALL_PROFILES_URL, () =>
+        HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 }),
+      ),
+    );
+    const { user } = renderPopover();
+    await openPopover(user);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(tPopover('profilesLoadError'));
+    expect(screen.queryByText(tPopover('noResults'))).toBeNull();
+    // An alert with a button is not a valid child of the listbox.
+    expect(screen.getByRole('listbox')).not.toContainElement(alert);
+
+    server.use(
+      http.get(ALL_PROFILES_URL, () =>
+        HttpResponse.json({
+          data: [PACKAGING_PROFILE],
+          meta: { nextCursor: null, hasMore: false },
+        }),
+      ),
+    );
+    await user.click(within(alert).getByRole('button', { name: tCommon('retry') }));
+
+    // The retry button leaves with the error row: the focus moves to the search box.
+    expect(screen.getByPlaceholderText(tPopover('searchPlaceholder'))).toHaveFocus();
+    expect(await screen.findByRole('option', { name: /Paketleme/ })).toBeInTheDocument();
+    expect(screen.queryByText(tPopover('profilesLoadError'))).toBeNull();
+  });
+
+  it('a profile list paused offline shows the loading status, not "no results"', async () => {
+    serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+    const queryClient = createTestQueryClient();
+    onlineManager.setOnline(false);
+    try {
+      const { user } = renderPopover({}, queryClient);
+      await user.click(screen.getByRole('button', { name: 'Open' }));
+
+      await screen.findByPlaceholderText(tPopover('searchPlaceholder'));
+      const listbox = screen.getByRole('listbox');
+      expect(within(listbox).getByRole('status')).toBeInTheDocument();
+      expect(screen.queryByText(tPopover('noResults'))).toBeNull();
+    } finally {
+      // Cancels the paused reads first: back online they would resume and reach the next
+      // test's handlers.
+      queryClient.clear();
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it('the profile list retry also answers Enter inside the picker', async () => {
+    serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+    let profileReads = 0;
+    server.use(
+      http.get(ALL_PROFILES_URL, () => {
+        profileReads += 1;
+        return HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 });
+      }),
+    );
+    const { user } = renderPopover();
+    await openPopover(user);
+
+    const alert = await screen.findByRole('alert');
+    within(alert)
+      .getByRole('button', { name: tCommon('retry') })
+      .focus();
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(profileReads).toBe(2));
+    expect(screen.getByPlaceholderText(tPopover('searchPlaceholder'))).toHaveFocus();
   });
 });

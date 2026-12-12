@@ -18,6 +18,10 @@ import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Combobox, type ComboboxOption } from '@/components/patterns/combobox';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  CostProfilePickerLoadError,
+  pickerStateOf,
+} from '@/features/costs/components/cost-profile-picker-status';
 import { CostProfileTypeBadge } from '@/features/costs/components/cost-profile-type-badge';
 import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-profiles';
 import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-profiles';
@@ -112,6 +116,7 @@ export function ProductsBulkCostActionBar({
   const t = useTranslations('products.bulkCost');
   const tDesi = useTranslations('products.bulkDesi');
   const tDetachConfirm = useTranslations('costs.detachConfirm');
+  const tPopover = useTranslations('products.costCell.popover');
 
   const [activeDialog, setActiveDialog] = React.useState<ActiveDialog>(null);
   const [replaceProfileId, setReplaceProfileId] = React.useState<string | null>(null);
@@ -122,6 +127,16 @@ export function ProductsBulkCostActionBar({
       ? { orgId, storeId, filters: { archived: 'false' } }
       : null,
   );
+  // A failed list is not an empty catalog: the dialog shows the load error with
+  // a retry, and the picker says it did not load. Closing and reopening the
+  // dialog fetches it again too: the observer moves back to the failed query,
+  // which has no data, so React Query refetches it.
+  const profilesPickerState = pickerStateOf(profilesQuery);
+  const profilesFailed = profilesPickerState === 'error';
+  // Gated on an open picker dialog: a closing dialog stays mounted for its exit animation
+  // while the query already moved to the disabled key, which is pending without fetching.
+  const profilesLoading =
+    PROFILE_PICKER_DIALOGS.has(activeDialog) && profilesPickerState === 'loading';
 
   const attachMutation = useAttachCostProfiles();
   const detachMutation = useDetachCostProfiles();
@@ -306,7 +321,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'attachDialog.search',
       emptyKey: 'attachDialog.empty',
       onChange: handleAttach,
-      loading: attachMutation.isPending || profilesQuery.isLoading,
+      loading: attachMutation.isPending || profilesLoading,
       disabled: attachMutation.isPending,
     },
     {
@@ -316,7 +331,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'detachDialog.search',
       emptyKey: 'detachDialog.empty',
       onChange: (id) => void handleDetach(id),
-      loading: detachMutation.isPending || detachGate.isChecking || profilesQuery.isLoading,
+      loading: detachMutation.isPending || detachGate.isChecking || profilesLoading,
       disabled: detachMutation.isPending || detachGateBusy,
     },
     {
@@ -326,7 +341,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'replaceDialog.search',
       emptyKey: 'replaceDialog.empty',
       onChange: handleReplacePick,
-      loading: profilesQuery.isLoading,
+      loading: profilesLoading,
     },
   ];
 
@@ -363,10 +378,13 @@ export function ProductsBulkCostActionBar({
               options={profileOptions}
               placeholder={t(dialog.placeholderKey)}
               searchPlaceholder={t(dialog.searchKey)}
-              emptyMessage={t(dialog.emptyKey)}
+              emptyMessage={profilesFailed ? tPopover('profilesLoadError') : t(dialog.emptyKey)}
               loading={dialog.loading}
               disabled={dialog.disabled}
             />
+            {profilesFailed ? (
+              <CostProfilePickerLoadError onRetry={() => void profilesQuery.refetch()} />
+            ) : null}
           </DialogContent>
         </Dialog>
       ))}

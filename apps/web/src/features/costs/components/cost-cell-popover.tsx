@@ -13,7 +13,6 @@ import { TodayImpactNote } from '@/components/patterns/today-impact-note';
 import { Button } from '@/components/ui/button';
 import {
   Command,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -25,6 +24,11 @@ import {
   CostProfileTypeIconSquare,
   ProfileAmount,
 } from '@/features/costs/components/cost-profile-glyphs';
+import {
+  CostProfilePickerLoadError,
+  CostProfilePickerStatus,
+  pickerStateOf,
+} from '@/features/costs/components/cost-profile-picker-status';
 import { QuickCostConflictDialog } from '@/features/costs/components/quick-cost-conflict-dialog';
 import {
   QuickPurchaseForm,
@@ -268,11 +272,15 @@ export function CostCellPopoverView({
   // The picker's search text. Controlled so an attach clears it: the attached profile leaves
   // the list at once, and a search left behind would filter what remains to "no results".
   const [pickerSearch, setPickerSearch] = React.useState('');
+  // The picker's search box: a retry takes the focus there, since the retry button leaves the
+  // DOM with the error row and the non-modal popover would drop the focus on the body.
+  const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const attachedQuery = useVariantCostProfiles(open ? { orgId, variantId } : null);
   const allProfilesQuery = useCostProfiles(
     open ? { orgId, storeId, filters: { archived: 'false' } } : null,
   );
+  const pickerState = pickerStateOf(allProfilesQuery);
 
   const attachMutation = useAttachCostProfiles({ onSuccess: onChanged });
   const detachMutation = useDetachCostProfiles({ onSuccess: onChanged });
@@ -614,31 +622,23 @@ export function CostCellPopoverView({
           {/* Inline cmdk — flat input integrates with the panel via wrapperClassName override */}
           <Command className="border-border border-t">
             <CommandInput
+              ref={pickerInputRef}
               value={pickerSearch}
               onValueChange={setPickerSearch}
               placeholder={t('searchPlaceholder')}
               className="text-sm"
               wrapperClassName="border-0 shadow-none rounded-none m-0 border-b border-border h-9 px-md"
             />
+            {pickerState === 'error' ? (
+              <CostProfilePickerLoadError
+                onRetry={() => {
+                  pickerInputRef.current?.focus();
+                  void allProfilesQuery.refetch();
+                }}
+              />
+            ) : null}
             <CommandList className="max-h-48">
-              {allProfilesQuery.isLoading ? (
-                // Loading is NOT an empty catalog: skeleton option rows keep
-                // CommandEmpty ("no results") for genuinely empty responses.
-                <div
-                  role="status"
-                  aria-busy
-                  aria-label={tCommon('loading')}
-                  className="p-xs gap-3xs flex flex-col"
-                >
-                  <Skeleton className="h-8 w-full" />
-                  <Skeleton className="h-8 w-4/5" />
-                  <Skeleton className="h-8 w-full" />
-                </div>
-              ) : (
-                <CommandEmpty className="text-muted-foreground px-md py-sm text-xs">
-                  {t('noResults')}
-                </CommandEmpty>
-              )}
+              <CostProfilePickerStatus state={pickerState} emptyLabel={t('noResults')} />
               {availablePurchase.length > 0 ? (
                 <CommandGroup heading={t('pickerPurchaseGroup')} className="p-xs">
                   {availablePurchase.map((profile) => (

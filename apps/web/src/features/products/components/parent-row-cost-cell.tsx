@@ -13,7 +13,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Command,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -27,7 +26,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Skeleton } from '@/components/ui/skeleton';
 import {
   CostProfileTypeIconSquare,
   ProfileAmount,
@@ -36,6 +34,11 @@ import {
   COST_POPOVER_CONTENT_CLASS,
   CostPopoverSection,
 } from '@/features/costs/components/cost-cell-popover';
+import {
+  CostProfilePickerLoadError,
+  CostProfilePickerStatus,
+  pickerStateOf,
+} from '@/features/costs/components/cost-profile-picker-status';
 import { QuickCostConflictDialog } from '@/features/costs/components/quick-cost-conflict-dialog';
 import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
@@ -246,7 +249,6 @@ function WritableParentCost({
   const t = useTranslations('products.costCell');
   const tParent = useTranslations('products.parentCostCell');
   const tErrors = useTranslations('costs.quickCost.errors');
-  const tCommon = useTranslations('common');
   const errorId = React.useId();
   const popoverTitleId = React.useId();
 
@@ -278,6 +280,9 @@ function WritableParentCost({
   const amountButtonNodeRef = React.useRef<HTMLButtonElement | null>(null);
   // Written only in the differ-confirm's handlers: the field takes the focus back.
   const focusFieldRef = React.useRef(false);
+  // The picker's search box: a retry takes the focus there, since the retry button leaves the
+  // DOM with the error row and the non-modal popover would drop the focus on the body.
+  const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // The differ-confirm has no trigger, so its close returns the focus nowhere: once it has
   // unmounted, the field it opened from takes the focus back (a DOM focus, nothing else).
@@ -300,6 +305,7 @@ function WritableParentCost({
   const allProfilesQuery = useCostProfiles(
     popoverOpen ? { orgId, storeId, filters: { archived: 'false' } } : null,
   );
+  const pickerState = pickerStateOf(allProfilesQuery);
   const attachMutation = useAttachCostProfiles();
   const availableProfiles = allProfilesQuery.data?.data ?? [];
 
@@ -660,29 +666,24 @@ function WritableParentCost({
           {/* Inline cmdk: attach a profile to every listed variant */}
           <Command className="border-border border-t">
             <CommandInput
+              ref={pickerInputRef}
               placeholder={tParent('applyToAllSearch')}
               className="text-sm"
               wrapperClassName="border-0 shadow-none rounded-none m-0 border-b border-border h-9 px-md"
             />
+            {pickerState === 'error' ? (
+              <CostProfilePickerLoadError
+                onRetry={() => {
+                  pickerInputRef.current?.focus();
+                  void allProfilesQuery.refetch();
+                }}
+              />
+            ) : null}
             <CommandList className="max-h-56">
-              {allProfilesQuery.isLoading ? (
-                // Loading is NOT an empty catalog: skeleton option rows keep
-                // CommandEmpty ("no results") for genuinely empty responses.
-                <div
-                  role="status"
-                  aria-busy
-                  aria-label={tCommon('loading')}
-                  className="p-xs gap-3xs flex flex-col"
-                >
-                  <Skeleton className="h-8 w-full" />
-                  <Skeleton className="h-8 w-4/5" />
-                  <Skeleton className="h-8 w-full" />
-                </div>
-              ) : (
-                <CommandEmpty className="text-muted-foreground px-md py-sm text-xs">
-                  {tParent('applyToAllEmpty')}
-                </CommandEmpty>
-              )}
+              <CostProfilePickerStatus
+                state={pickerState}
+                emptyLabel={tParent('applyToAllEmpty')}
+              />
               {availableProfiles.length > 0 ? (
                 <CommandGroup className="p-xs">
                   {availableProfiles.map((profile) => (

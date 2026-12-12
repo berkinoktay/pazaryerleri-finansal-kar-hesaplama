@@ -1,5 +1,7 @@
 import { createApiClient, type Middleware, type paths } from '@pazarsync/api-client';
 
+import { networkError } from '@/lib/api-error';
+
 /**
  * Event bus for auth-related signals the apiClient emits. A Client
  * Component subscriber (SessionExpiredHandler) reacts to these by
@@ -26,6 +28,11 @@ export const AUTH_SESSION_EXPIRED = 'session-expired';
  * the session refresh failed for a retryable reason). The rejection
  * propagates out of the client call (`apiClient.GET(...)` rejects with
  * the same `ApiError` instance) and no request is sent.
+ *
+ * A request that cannot be sent or answered at all (fetch rejects: API
+ * down, DNS, CORS, connection reset) rejects with a NETWORK_ERROR
+ * `ApiError` (status 0), so the global toast can name it. A request the
+ * caller aborted keeps its abort error: React Query owns cancellation.
  *
  * Two pre-built instances exist:
  *   - `@/lib/api-client/browser` → Client Components (browser Supabase)
@@ -57,6 +64,12 @@ export function makeApiClient({ getAccessToken }: ApiClientOptions) {
         authEvents.dispatchEvent(new Event(AUTH_SESSION_EXPIRED));
       }
       return undefined;
+    },
+    // Called only when fetch itself rejects; an onRequest throw (the token
+    // getter's AUTH_UNAVAILABLE) never reaches here.
+    onError({ request, error }) {
+      if (request.signal.aborted) return undefined;
+      return networkError(error);
     },
   };
   client.use(authMiddleware);
