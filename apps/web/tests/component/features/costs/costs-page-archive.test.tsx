@@ -152,4 +152,148 @@ describe('CostsPageClient archive', () => {
     expect(descriptionElement).not.toHaveTextContent(/etkilenmez/);
     expect(await within(dialog).findAllByText(tImpact('pastDaysUnchanged'))).toHaveLength(1);
   });
+
+  describe('focus after the archive confirm closes', () => {
+    const SECOND_PROFILE = {
+      ...PROFILE,
+      id: '00000000-0000-0000-0000-0000000000c2',
+      name: 'Shipping cost',
+      type: 'SHIPPING',
+    };
+
+    // Serves the active profiles; an archived one leaves the next read.
+    function serveArchivableList(rows: (typeof PROFILE)[]): void {
+      let active = rows;
+      server.use(
+        http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, () =>
+          HttpResponse.json({ data: active, meta: { nextCursor: null, hasMore: false } }),
+        ),
+        http.post(
+          `${API}/organizations/${ORG_ID}/cost-profiles/:profileId/archive`,
+          ({ params }) => {
+            const archived = active.find((profile) => profile.id === params['profileId']);
+            active = active.filter((profile) => profile.id !== params['profileId']);
+            return HttpResponse.json({ ...archived, archivedAt: '2026-05-02T00:00:00Z' });
+          },
+        ),
+      );
+    }
+
+    // The action menu button of the row that shows `name`, read at the moment of the call.
+    function rowActionsOf(name: string): HTMLElement {
+      const row = screen.getByText(name).closest('tr');
+      if (row === null) throw new Error(`No row shows ${name}`);
+      return within(row).getByRole('button', { name: tCommon('dataTable.rowActions.trigger') });
+    }
+
+    // Renders the page and opens the archive confirm of the row that shows `name`, once its
+    // impact has loaded.
+    async function archiveRow(name: string): Promise<{
+      dialog: HTMLElement;
+      user: ReturnType<typeof render>['user'];
+    }> {
+      const { user } = render(
+        <NuqsTestHarness>
+          <CostsPageClient orgId={ORG_ID} storeId={STORE_ID} />
+        </NuqsTestHarness>,
+      );
+      await screen.findByText(name);
+      await user.click(rowActionsOf(name));
+      const menu = await screen.findByRole('menu');
+      await user.click(within(menu).getByText(tCosts('table.actions.archive')));
+      const dialog = await screen.findByRole('alertdialog');
+      await within(dialog).findByText(tImpact('uncalculableCost', { count: 3 }));
+      return { dialog, user };
+    }
+
+    it("a cancel hands the focus back to the row's action menu button", async () => {
+      serveArchivableList([PROFILE, SECOND_PROFILE]);
+      serveBareImpact();
+      const { dialog, user } = await archiveRow(SECOND_PROFILE.name);
+
+      await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() => expect(rowActionsOf(SECOND_PROFILE.name)).toHaveFocus());
+    });
+
+    it("opening and cancelling the confirm keeps every row's action menu button mounted", async () => {
+      // A remounted button is a new node: a focus handed to the old one would land nowhere.
+      serveArchivableList([PROFILE, SECOND_PROFILE]);
+      serveBareImpact();
+      const { user } = render(
+        <NuqsTestHarness>
+          <CostsPageClient orgId={ORG_ID} storeId={STORE_ID} />
+        </NuqsTestHarness>,
+      );
+      await screen.findByText(SECOND_PROFILE.name);
+      const ownBefore = rowActionsOf(PROFILE.name);
+      const otherBefore = rowActionsOf(SECOND_PROFILE.name);
+
+      await user.click(ownBefore);
+      const menu = await screen.findByRole('menu');
+      await user.click(within(menu).getByText(tCosts('table.actions.archive')));
+      const dialog = await screen.findByRole('alertdialog');
+      await within(dialog).findByText(tImpact('uncalculableCost', { count: 3 }));
+      await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+      expect(rowActionsOf(PROFILE.name)).toBe(ownBefore);
+      expect(rowActionsOf(SECOND_PROFILE.name)).toBe(otherBefore);
+    });
+
+    it("an archived row hands the focus to the next row's action menu button", async () => {
+      serveArchivableList([PROFILE, SECOND_PROFILE]);
+      serveBareImpact();
+      const { dialog, user } = await archiveRow(PROFILE.name);
+
+      await user.click(within(dialog).getByRole('button', { name: tCosts('archive.confirm') }));
+
+      await waitFor(() => expect(screen.queryByText(PROFILE.name)).toBeNull());
+      await waitFor(() => expect(rowActionsOf(SECOND_PROFILE.name)).toHaveFocus());
+    });
+
+    it('a list read that lands after the hand-over leaves the focus on the next row', async () => {
+      // The read after the archive is held until the focus has moved, as a slow network does.
+      let active = [PROFILE, SECOND_PROFILE];
+      let holdReads = false;
+      let releaseRead = (): void => {};
+      const readGate = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      server.use(
+        http.get(`${API}/organizations/${ORG_ID}/cost-profiles`, async () => {
+          if (holdReads) await readGate;
+          return HttpResponse.json({ data: active, meta: { nextCursor: null, hasMore: false } });
+        }),
+        http.post(ARCHIVE_URL, () => {
+          active = [SECOND_PROFILE];
+          holdReads = true;
+          return HttpResponse.json({ ...PROFILE, archivedAt: '2026-05-02T00:00:00Z' });
+        }),
+      );
+      serveBareImpact();
+      const { dialog, user } = await archiveRow(PROFILE.name);
+
+      await user.click(within(dialog).getByRole('button', { name: tCosts('archive.confirm') }));
+      await waitFor(() => expect(rowActionsOf(SECOND_PROFILE.name)).toHaveFocus());
+      releaseRead();
+
+      await waitFor(() => expect(screen.queryByText(PROFILE.name)).toBeNull());
+      expect(rowActionsOf(SECOND_PROFILE.name)).toHaveFocus();
+    });
+
+    it("archiving the only row hands the focus to the header's create button", async () => {
+      serveArchivableList([PROFILE]);
+      serveBareImpact();
+      const { dialog, user } = await archiveRow(PROFILE.name);
+
+      await user.click(within(dialog).getByRole('button', { name: tCosts('archive.confirm') }));
+
+      await waitFor(() => expect(screen.queryByText(PROFILE.name)).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: tCosts('page.createCta') })).toHaveFocus(),
+      );
+    });
+  });
 });

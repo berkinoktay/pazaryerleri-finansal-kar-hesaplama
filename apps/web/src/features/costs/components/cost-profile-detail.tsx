@@ -162,6 +162,8 @@ export function CostProfileDetail({
   const headerActionRef = React.useRef<HTMLButtonElement | null>(null);
   // The form's save button.
   const submitRef = React.useRef<HTMLButtonElement | null>(null);
+  // The attached variants tab: it takes the focus when the last variant is detached.
+  const variantsTabRef = React.useRef<HTMLButtonElement | null>(null);
 
   // The two confirms have no trigger of their own, so Radix would leave the focus on the
   // body when they close: the control the flow started from takes it. A focus that already
@@ -267,7 +269,7 @@ export function CostProfileDetail({
               </span>
             ) : null}
           </TabsTrigger>
-          <TabsTrigger value={TAB_VARIANTS}>
+          <TabsTrigger ref={variantsTabRef} value={TAB_VARIANTS}>
             {tDetail('tabs.attachedVariants')}
             {variants.length > 0 ? (
               <span className="bg-muted text-muted-foreground ml-xs text-2xs rounded-full px-1.5 py-px font-medium tabular-nums">
@@ -344,6 +346,7 @@ export function CostProfileDetail({
                 profileId={profileId}
                 variants={variants}
                 isLoading={variantsLoading}
+                emptyFocusTargetRef={variantsTabRef}
               />
             </CardContent>
           </Card>

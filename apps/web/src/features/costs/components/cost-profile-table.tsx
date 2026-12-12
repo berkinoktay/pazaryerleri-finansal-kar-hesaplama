@@ -46,6 +46,8 @@ export interface CostProfileTableProps {
   onEditClick: (profile: CostProfile) => void;
   onArchiveClick: (profile: CostProfile) => void;
   onRestoreClick: (profile: CostProfile) => void;
+  /** Receives each row's action menu button as it mounts, and null as it unmounts. */
+  onRowActionsTriggerRef?: (profile: CostProfile, trigger: HTMLButtonElement | null) => void;
 }
 
 /**
@@ -131,27 +133,29 @@ export function CostProfileTable(props: CostProfileTableProps): React.ReactEleme
           );
         },
       },
-      createRowActionsColumn<CostProfile>((profile) =>
-        profile.archivedAt !== null
-          ? [
-              { label: tActions('edit'), icon: <Edit01Icon />, onSelect: props.onEditClick },
-              {
-                label: tActions('restore'),
-                icon: <ArrowReloadVerticalIcon />,
-                onSelect: props.onRestoreClick,
-                separatorBefore: true,
-              },
-            ]
-          : [
-              { label: tActions('edit'), icon: <Edit01Icon />, onSelect: props.onEditClick },
-              {
-                label: tActions('archive'),
-                icon: <Archive01Icon />,
-                onSelect: props.onArchiveClick,
-                tone: 'warning',
-                separatorBefore: true,
-              },
-            ],
+      createRowActionsColumn<CostProfile>(
+        (profile) =>
+          profile.archivedAt !== null
+            ? [
+                { label: tActions('edit'), icon: <Edit01Icon />, onSelect: props.onEditClick },
+                {
+                  label: tActions('restore'),
+                  icon: <ArrowReloadVerticalIcon />,
+                  onSelect: props.onRestoreClick,
+                  separatorBefore: true,
+                },
+              ]
+            : [
+                { label: tActions('edit'), icon: <Edit01Icon />, onSelect: props.onEditClick },
+                {
+                  label: tActions('archive'),
+                  icon: <Archive01Icon />,
+                  onSelect: props.onArchiveClick,
+                  tone: 'warning',
+                  separatorBefore: true,
+                },
+              ],
+        { onTriggerRef: props.onRowActionsTriggerRef },
       ),
     ],
     [
@@ -163,6 +167,7 @@ export function CostProfileTable(props: CostProfileTableProps): React.ReactEleme
       props.onEditClick,
       props.onArchiveClick,
       props.onRestoreClick,
+      props.onRowActionsTriggerRef,
     ],
   );
 

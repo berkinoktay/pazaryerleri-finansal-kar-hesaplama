@@ -602,5 +602,54 @@ describe('CostProfileDetail', () => {
         expect(screen.getByRole('button', { name: tForm('submit') })).toHaveFocus(),
       );
     });
+
+    it('detaching the last variant hands the focus to the attached variants tab', async () => {
+      setupDefaultHandlers();
+      // One variant until the detach runs; the default preview answers zero, so it runs at once.
+      let attached = [
+        {
+          linkId: 'link-1',
+          productVariantId: 'variant-1',
+          barcode: '8680000000001',
+          stockCode: 'SKU-001',
+          productId: 'product-1',
+          productTitle: 'Cotton shirt',
+          productImageUrl: null,
+          attachedAt: '2026-04-01T10:00:00Z',
+          attachedBy: null,
+        },
+      ];
+      server.use(
+        http.get(
+          `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}/attached-variants`,
+          () =>
+            HttpResponse.json({
+              data: attached,
+              meta: { cursor: null, hasMore: false, total: attached.length },
+            }),
+        ),
+        http.post(
+          `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profile-attachments/detach`,
+          () => {
+            attached = [];
+            return HttpResponse.json({ detached: 1 });
+          },
+        ),
+      );
+      const variantsTab = (): HTMLElement =>
+        screen.getByRole('tab', { name: new RegExp(`^${tDetail('tabs.attachedVariants')}`) });
+      const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+      await screen.findByRole('tab', { name: new RegExp(`^${tDetail('tabs.attachedVariants')}`) });
+      await user.click(variantsTab());
+
+      await user.click(
+        await screen.findByRole('button', {
+          name: tDetail('attachedVariants.detachLabel', { stockCode: 'SKU-001' }),
+        }),
+      );
+
+      await screen.findByText(tDetail('attachedVariants.empty.title'));
+      await waitFor(() => expect(variantsTab()).toHaveFocus());
+    });
   });
 });

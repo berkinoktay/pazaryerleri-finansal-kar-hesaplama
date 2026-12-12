@@ -8,6 +8,8 @@ import * as React from 'react';
 import { PageHeader } from '@/components/patterns/page-header';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Button } from '@/components/ui/button';
+import { returnFocusOnClose } from '@/lib/is-focus-lost';
+import { pickNeighbourId } from '@/lib/pick-neighbour-id';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import { CostProfileType, type CostProfile } from '../types/cost-profile.types';
@@ -25,6 +27,28 @@ interface CostsPageClientProps {
   orgId: string | null;
   /** Active store. Cost profiles are store-scoped; null = the org has no store. */
   storeId: string | null;
+}
+
+/** Where the focus goes when the create or edit dialog closes. */
+type DialogReturnTarget =
+  | { kind: 'element'; element: HTMLElement }
+  | { kind: 'row'; profileId: string };
+
+/** An archive in flight: the row it started from, the row after it, and whether it went through. */
+interface ArchivePlan {
+  own: string;
+  neighbour: string | null;
+  archived: boolean;
+}
+
+/** True when `b` comes after `a` in the document. */
+function precedes(a: Node, b: Node): boolean {
+  return (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+}
+
+/** Ids of the registered row buttons, in the order the rows appear on the page. */
+function idsInDocumentOrder(buttons: ReadonlyMap<string, HTMLElement>): string[] {
+  return [...buttons.entries()].sort(([, a], [, b]) => (precedes(a, b) ? -1 : 1)).map(([id]) => id);
 }
 
 /**
@@ -69,6 +93,26 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
   const [createOpen, setCreateOpen] = React.useState(false);
   const [editProfile, setEditProfile] = React.useState<CostProfile | null>(null);
 
+  // ─── Focus targets: the dialogs have no trigger of their own ───────────
+  // Each row's action menu button by profile id, kept as the rows mount and unmount.
+  const rowActionsRef = React.useRef(new Map<string, HTMLButtonElement>());
+  const registerRowActions = React.useCallback(
+    (profile: CostProfile, trigger: HTMLButtonElement | null): void => {
+      if (trigger === null) {
+        rowActionsRef.current.delete(profile.id);
+        return;
+      }
+      rowActionsRef.current.set(profile.id, trigger);
+    },
+    [],
+  );
+  // The header's create button: the fallback when the control a flow started from is gone.
+  const headerCtaRef = React.useRef<HTMLButtonElement | null>(null);
+  // What opened the create or edit dialog.
+  const dialogReturnRef = React.useRef<DialogReturnTarget | null>(null);
+  // The latest archive; its confirm reads it when it closes.
+  const archivePlanRef = React.useRef<ArchivePlan | null>(null);
+
   // ─── Queries (cursor-paginated — every page reachable via load-more) ────
   const query = useCostProfilesInfinite(
     orgId !== null && storeId !== null
@@ -95,34 +139,96 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
   };
 
   // ─── Mutations ──────────────────────────────────────────────────────────
-  const archive = useArchiveCostProfile();
-  const restore = useRestoreCostProfile();
+  const { mutateAsync: archiveProfile } = useArchiveCostProfile();
+  const { mutate: restoreProfile } = useRestoreCostProfile();
   // The empty fallback is never sent: the archive row action renders only on
   // the store-scoped branch below, and handleArchiveClick guards both ids.
   const archiveGate = useTodayImpactGate({ orgId: orgId ?? '', storeId: storeId ?? '' });
+  const { run: runArchiveGate } = archiveGate;
+
+  // The three row handlers below are stable: the table rebuilds its columns when one changes,
+  // which remounts every row's action menu button and would drop a focus handed to one. So
+  // none of them depends on state that changes while a flow runs (the archive gate's).
 
   // ALWAYS: the dialog opens at once and the archive runs only from its confirm,
-  // so `run` never runs the action itself and cannot reject.
-  function handleArchiveClick(profile: CostProfile) {
-    if (orgId === null || storeId === null) return;
-    if (archiveGate.isChecking || archiveGate.pending !== null) return;
-    void archiveGate.run({
-      change: { kind: 'COST_PROFILE_ARCHIVE', profileId: profile.id },
-      policy: 'ALWAYS',
-      action: async () => {
-        await archive.mutateAsync({ orgId, profileId: profile.id });
-      },
-    });
-  }
+  // so `run` never runs the action itself and cannot reject. No busy guard is needed:
+  // `run` opens the modal confirm in the click that started it (ALWAYS never enters the
+  // checking state), and the confirm covers the rows until it closes, so no second archive
+  // can start while one is asked or written.
+  const handleArchiveClick = React.useCallback(
+    (profile: CostProfile): void => {
+      if (orgId === null || storeId === null) return;
+      const plan: ArchivePlan = {
+        own: profile.id,
+        neighbour: pickNeighbourId(idsInDocumentOrder(rowActionsRef.current), profile.id),
+        archived: false,
+      };
+      archivePlanRef.current = plan;
+      void runArchiveGate({
+        change: { kind: 'COST_PROFILE_ARCHIVE', profileId: profile.id },
+        policy: 'ALWAYS',
+        action: async () => {
+          await archiveProfile({ orgId, profileId: profile.id });
+          plan.archived = true;
+        },
+      });
+    },
+    [orgId, storeId, runArchiveGate, archiveProfile],
+  );
 
-  function handleRestore(profile: CostProfile) {
-    if (orgId === null) return;
-    restore.mutate({ orgId, profileId: profile.id });
-  }
+  const handleRestore = React.useCallback(
+    (profile: CostProfile): void => {
+      if (orgId === null) return;
+      restoreProfile({ orgId, profileId: profile.id });
+    },
+    [orgId, restoreProfile],
+  );
 
-  function handleEdit(profile: CostProfile) {
+  const handleEdit = React.useCallback((profile: CostProfile): void => {
+    dialogReturnRef.current = { kind: 'row', profileId: profile.id };
     setEditProfile(profile);
     setCreateOpen(true);
+  }, []);
+
+  function handleCreateClick(event: React.MouseEvent<HTMLButtonElement>): void {
+    dialogReturnRef.current = { kind: 'element', element: event.currentTarget };
+    setCreateOpen(true);
+  }
+
+  function handleDialogSuccess(): void {
+    // A created profile fills the list, so the empty state and its button leave once the list
+    // is read again: the header's create button takes the focus instead. An edit keeps its row.
+    if (dialogReturnRef.current?.kind === 'element') dialogReturnRef.current = null;
+  }
+
+  function dialogReturnElement(): HTMLElement | undefined {
+    const target = dialogReturnRef.current;
+    if (target === null) return undefined;
+    switch (target.kind) {
+      case 'element':
+        return target.element;
+      case 'row':
+        return rowActionsRef.current.get(target.profileId);
+      default: {
+        const _exhaustive: never = target;
+        throw new Error(`Unhandled dialog return target: ${JSON.stringify(_exhaustive)}`);
+      }
+    }
+  }
+
+  // The create or edit dialog closed: the button that opened it takes the focus back (a row's
+  // action menu button for an edit), or the header's create button when that one is gone.
+  function handleDialogCloseAutoFocus(event: Event): void {
+    returnFocusOnClose(event, dialogReturnElement(), headerCtaRef.current);
+  }
+
+  // The archive confirm closed: an archived row leaves the list, so the next row's action menu
+  // button takes the focus (the previous row's when it was last); a cancel keeps the row's own.
+  function handleArchiveConfirmCloseAutoFocus(event: Event): void {
+    const plan = archivePlanRef.current;
+    const rowId = plan === null ? null : plan.archived ? plan.neighbour : plan.own;
+    const rowActions = rowId === null ? undefined : rowActionsRef.current.get(rowId);
+    returnFocusOnClose(event, rowActions, headerCtaRef.current);
   }
 
   // Cost profiles are store-scoped: with no active store there is nothing to
@@ -145,7 +251,7 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
         title={t('page.title')}
         intent={t('page.description')}
         actions={
-          <Button onClick={() => setCreateOpen(true)} size="sm">
+          <Button ref={headerCtaRef} onClick={handleCreateClick} size="sm">
             <PlusSignIcon className="size-icon-xs" />
             {t('page.createCta')}
           </Button>
@@ -160,7 +266,7 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
       <CostProfileTable
         data={profiles}
         loading={isLoading}
-        empty={<CostProfileEmptyState onCreateClick={() => setCreateOpen(true)} />}
+        empty={<CostProfileEmptyState onCreateClick={handleCreateClick} />}
         q={qInput}
         onSearchChange={setQInput}
         advancedFilter={{
@@ -182,6 +288,7 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
         onEditClick={handleEdit}
         onArchiveClick={handleArchiveClick}
         onRestoreClick={handleRestore}
+        onRowActionsTriggerRef={registerRowActions}
       />
 
       {orgId !== null && storeId !== null ? (
@@ -194,6 +301,8 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
             setCreateOpen(open);
             if (!open) setEditProfile(null);
           }}
+          onSuccess={handleDialogSuccess}
+          onCloseAutoFocus={handleDialogCloseAutoFocus}
         />
       ) : null}
 
@@ -203,6 +312,7 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
         description={t('archive.confirmDescription')}
         tone="default"
         confirmLabel={t('archive.confirm')}
+        onCloseAutoFocus={handleArchiveConfirmCloseAutoFocus}
       />
     </div>
   );

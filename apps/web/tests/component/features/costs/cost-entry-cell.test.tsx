@@ -17,6 +17,7 @@ import { EM_DASH } from '@/lib/format-percent';
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
+import { hold } from '../../../helpers/hold';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
@@ -132,15 +133,6 @@ const BUSY: WriteReply = {
   status: 503,
   body: problemApiError(503, 'COST_WRITE_BUSY').problem,
 };
-
-/** A pending answer the test releases. */
-function hold(): { promise: Promise<void>; release: () => void } {
-  let release = (): void => {};
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-}
 
 interface ServeOptions {
   /** The quick-cost PUT's answers in order; the last one repeats. */
