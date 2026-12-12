@@ -10,6 +10,7 @@ import {
   type PaginationState,
   type Row,
   type RowData,
+  type RowSelectionState,
   type SortingState,
   type Table as TanstackTable,
   type VisibilityState,
@@ -84,6 +85,16 @@ function normalizePinning(pinning: ColumnPinningState): ColumnPinningState {
     ? [...right.filter((id) => id !== ROW_ACTIONS_COLUMN_ID), ROW_ACTIONS_COLUMN_ID]
     : right;
   return { left: nextLeft, right: nextRight };
+}
+
+/** State updater: back to the first page; returns `prev` itself when already there (no-op). */
+function toFirstPage(prev: PaginationState): PaginationState {
+  return prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 };
+}
+
+/** State updater: an empty selection; returns `prev` itself when nothing is selected (no-op). */
+function clearSelection(prev: RowSelectionState): RowSelectionState {
+  return Object.keys(prev).length === 0 ? prev : {};
 }
 
 /**
@@ -349,6 +360,17 @@ export interface DataTableProps<TData, TValue> {
    */
   rowCount?: number;
   /**
+   * Identity of the row set the table shows. When it changes, a client-paginated table
+   * returns to its first page and the row selection is cleared (a selection is valid only on
+   * the visible page). With a controlled `paginationState` the page belongs to the parent, so
+   * the key only clears the selection. Build it from every input that decides which rows are
+   * in `data` (store, tab, search, filters, page for a server-paginated table), never from the
+   * rows themselves, so a refetch keeps the page and the selection. A change made through the
+   * table itself (sorting, or a column filter set by DataTableToolbar `searchColumn` / faceted
+   * filters) already clears the selection and the client page on its own, without the key.
+   */
+  rowSetKey?: string;
+  /**
    * Optional floating action bar slot. Receives the table instance so it
    * can read selection state (`table.getSelectedRowModel()`) and fire
    * deselect (`table.resetRowSelection()`). Rendered outside the bordered
@@ -406,6 +428,7 @@ export function DataTable<TData, TValue>({
   onPaginationChange,
   pageCount,
   rowCount,
+  rowSetKey,
   fab,
 }: DataTableProps<TData, TValue>): React.ReactElement {
   const t = useTranslations('common.dataTable');
@@ -421,8 +444,10 @@ export function DataTable<TData, TValue>({
     pageSize: 10,
   });
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
-  const [rowSelection, setRowSelection] = React.useState({});
+  const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
   const [expanded, setExpanded] = React.useState<ExpandedState>({});
+  // The `rowSetKey` the current page + selection belong to; a mismatch below resets both.
+  const [seenRowSetKey, setSeenRowSetKey] = React.useState(rowSetKey);
   // Internal pinning state used only when caller didn't lift it. Seed
   // from `initialColumnPinning` so a feature page can declare "select
   // column starts pinned-left" once at mount.
@@ -462,6 +487,11 @@ export function DataTable<TData, TValue>({
     } else {
       setInternalSorting(updater);
     }
+    // A new order puts different rows on every page: start over on page 1 (the server-mode
+    // filter hooks do the same for a controlled page) and drop the selection, which was made
+    // on the rows the old order showed.
+    if (!isPaginationControlled) setInternalPagination(toFirstPage);
+    setRowSelection(clearSelection);
   };
   const handleColumnFiltersChange: OnChangeFn<ColumnFiltersState> = (updater) => {
     if (isFilteringControlled) {
@@ -469,8 +499,20 @@ export function DataTable<TData, TValue>({
     } else {
       setInternalColumnFilters(updater);
     }
+    // The table's own column filters (DataTableToolbar `searchColumn`, faceted filters) never
+    // reach `data`, so `rowSetKey` cannot see them: a new filter is a new row set, so start over
+    // on page 1 and drop the selection here, as `handleSortingChange` does.
+    if (!isPaginationControlled) setInternalPagination(toFirstPage);
+    setRowSelection(clearSelection);
   };
   const handlePaginationChange: OnChangeFn<PaginationState> = (updater) => {
+    // A selection is valid only on the visible page: moving to another page (or resizing the
+    // page) clears it, in both pagination modes.
+    const current = paginationState ?? internalPagination;
+    const next = typeof updater === 'function' ? updater(current) : updater;
+    if (next.pageIndex !== current.pageIndex || next.pageSize !== current.pageSize) {
+      setRowSelection(clearSelection);
+    }
     if (isPaginationControlled) {
       onPaginationChange?.(updater);
     } else {
@@ -518,9 +560,11 @@ export function DataTable<TData, TValue>({
     // produced a fresh array and silently bounced them back to page 1. Row identity is
     // already stable via `getRowId`, so paging state is safe to retain across these
     // reference churns. Server-paginated tables are unaffected (TanStack already defaults
-    // this OFF when `manualPagination` is true). Trade-off: a client-side filter that
-    // shrinks the set no longer auto-returns to page 1 — features owning the filtered
-    // `data` reset their own page when that matters.
+    // this OFF when `manualPagination` is true). Data churn alone must never move the page;
+    // a real change of the row set returns to page 1 through `rowSetKey` when it comes from
+    // outside the table (store, tab, a feature's search or filters), and explicitly in
+    // `handleColumnFiltersChange` / `handleSortingChange` for the table's own column filters
+    // and sort.
     autoResetPageIndex: false,
     pageCount: isPaginationControlled ? pageCount : undefined,
     rowCount: isPaginationControlled ? rowCount : undefined,
@@ -534,14 +578,30 @@ export function DataTable<TData, TValue>({
     getSubRows,
   });
 
+  // A new `rowSetKey` means a different row set: back to page 1 (client pagination only; a
+  // controlled page belongs to the parent) and an empty selection. Guarded adjust-during-render
+  // like the clamp below, not an effect, and not a remount through a React `key` (that would
+  // drop the toolbar search focus on every keystroke, plus column visibility, expansion and
+  // sorting). It works whether the new rows arrive at once or after an empty loading render.
+  if (rowSetKey !== seenRowSetKey) {
+    setSeenRowSetKey(rowSetKey);
+    if (!isPaginationControlled) setInternalPagination(toFirstPage);
+    setRowSelection(clearSelection);
+  }
+
   // With autoResetPageIndex off (above), a client-side set that SHRINKS — a feature's search or
   // filter chips narrowing `data`, a row removed — can leave the current page past the last one:
   // an empty body that reads as "no matching rows" while the matches sit on earlier pages. Step
   // back to the last page that exists. Adjusting state during render (guarded, so it settles in
   // one extra pass) is React's alternative to a fix-up effect and never paints the empty page.
+  // The updater reads `prev` so a `rowSetKey` reset queued above in the same render (page 1)
+  // wins over a shrink: it must land on page 1, not on the new last page.
   const clientPageCount = isPaginationControlled ? 0 : table.getPageCount();
   if (clientPageCount > 0 && internalPagination.pageIndex >= clientPageCount) {
-    setInternalPagination((prev) => ({ ...prev, pageIndex: clientPageCount - 1 }));
+    setInternalPagination((prev) => ({
+      ...prev,
+      pageIndex: Math.min(prev.pageIndex, clientPageCount - 1),
+    }));
   }
 
   // Single source for cell-count math: the visible LEAF columns. Drives the
@@ -549,7 +609,10 @@ export function DataTable<TData, TValue>({
   // column can never desync the three against the rendered header/rows.
   const visibleLeafColumns = table.getVisibleLeafColumns();
   const visibleLeafCount = visibleLeafColumns.length;
-  const selectedCount = Object.keys(rowSelection).length;
+  // Top-level selected rows of the current data (what a bulk action acts on): the raw
+  // `rowSelection` keys also hold the sub-rows selected with their parent and stale ids of
+  // rows no longer in `data`.
+  const selectedCount = table.getSelectedRowModel().rows.length;
   // Skeleton fills the page rhythm without flooding the DOM on large page sizes.
   const skeletonRowCount = Math.min(table.getState().pagination.pageSize, 12);
 
