@@ -110,6 +110,8 @@ export function DesiCellPopover({
   const mutation = useUpdateVariantDimensionalWeight({ onSaved });
   const clearGate = useTodayImpactGate({ orgId, storeId });
   const busy = mutation.isPending || clearGate.isChecking || clearGate.pending !== null;
+  // Id of the latest clear; bumped when a clear still being checked is dropped.
+  const clearIdRef = React.useRef(0);
 
   // Resync local state with the canonical value on every open transition.
   // Doing it in onOpenChange (instead of a useEffect-on-open) avoids the
@@ -125,6 +127,7 @@ export function DesiCellPopover({
     // is already closed, so this never drops a dialog the seller is reading.
     if (!next && clearGate.isChecking && clearGate.pending === null) {
       clearGate.cancel();
+      clearIdRef.current += 1;
     }
     setOpen(next);
   }
@@ -166,6 +169,8 @@ export function DesiCellPopover({
   // would be left without a desi.
   async function requestClear(): Promise<void> {
     if (busy) return;
+    clearIdRef.current += 1;
+    const clearId = clearIdRef.current;
     // Set when the gate clears at once (nothing to ask). Still false once `run`
     // resolves means the gate opened its dialog instead.
     let clearedAtOnce = false;
@@ -183,6 +188,9 @@ export function DesiCellPopover({
       // code (if any) is shown under the input.
       return;
     }
+    // Dropped while checking (the popover closed): no dialog opened and nothing
+    // was cleared, so a popover reopened meanwhile is left open.
+    if (clearIdRef.current !== clearId) return;
     // The impact dialog replaces the popover.
     if (!clearedAtOnce) setOpen(false);
   }

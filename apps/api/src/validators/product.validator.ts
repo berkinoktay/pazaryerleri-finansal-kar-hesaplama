@@ -4,7 +4,11 @@ import { Decimal } from 'decimal.js';
 import { SyncStatus, SyncType } from '@pazarsync/db';
 import type { Prisma, SyncLog } from '@pazarsync/db';
 import { ProductVariantStatus, SyncErrorCode, isSyncErrorCode } from '@pazarsync/db/enums';
-import { SELLER_DESI_MAX_INCLUSIVE, SELLER_DESI_MIN_INCLUSIVE } from '@pazarsync/utils';
+import {
+  DESI_WRITE_MAX_VARIANT_IDS,
+  SELLER_DESI_MAX_INCLUSIVE,
+  SELLER_DESI_MIN_INCLUSIVE,
+} from '@pazarsync/utils';
 
 import { csvParam, decimalBoundParam, intBoundParam } from '../lib/query-params';
 import { TableMetaSchema, TablePaginationQuerySchema } from '../openapi';
@@ -1056,22 +1060,22 @@ export const VariantDimensionalWeightResponseSchema = z
 
 // ─── Bulk variant dimensional-weight update ────────────────────────────
 // Same value-validation rules as the single-variant endpoint, plus a
-// non-empty array of UUIDs. The hard cap (200) is a safety rail: the
-// products table paginates at 100, so a "select all visible + neighbor
-// page" worst case stays under it; anything larger is almost certainly
-// a script that should be using the per-variant endpoint in a controlled
-// loop with its own progress reporting.
-
-const BULK_DIMENSIONAL_WEIGHT_VARIANT_LIMIT = 200;
+// non-empty array of UUIDs. The cap (DESI_WRITE_MAX_VARIANT_IDS, shared
+// with the web) counts variants, not products: a selected parent row
+// expands to all its variants, so one page of the products table can
+// exceed it. The web refuses a selection above it before sending. It
+// stays at or below COST_WRITE_MAX_VARIANT_IDS, the cap of the
+// today-order impact preview, so every accepted bulk desi selection also
+// fits its DESI_CLEAR preview.
 
 export const BulkUpdateVariantDimensionalWeightBodySchema = z
   .object({
     variantIds: z
       .array(z.string().uuid('INVALID_VARIANT_ID'))
       .min(1, 'INVALID_VARIANT_IDS_EMPTY')
-      .max(BULK_DIMENSIONAL_WEIGHT_VARIANT_LIMIT, 'INVALID_VARIANT_IDS_TOO_MANY')
+      .max(DESI_WRITE_MAX_VARIANT_IDS, 'INVALID_VARIANT_IDS_TOO_MANY')
       .openapi({
-        description: `Variant UUIDs to update. 1–${BULK_DIMENSIONAL_WEIGHT_VARIANT_LIMIT.toString()} items.`,
+        description: `Variant UUIDs to update. 1–${DESI_WRITE_MAX_VARIANT_IDS.toString()} items.`,
         example: ['7a1a1a1a-1111-4111-8111-111111111111'],
       }),
     dimensionalWeight: z

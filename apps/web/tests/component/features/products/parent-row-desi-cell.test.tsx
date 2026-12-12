@@ -1,7 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { delay } from 'msw';
+import { createTranslator } from 'next-intl';
 import type * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
+
+import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
 import type { ListProductsResponse } from '@/features/products/api/list-products.api';
 import { ParentRowDesiCell } from '@/features/products/components/parent-row-desi-cell';
@@ -14,7 +17,7 @@ import {
   makeProductWithVariants,
   makeVariantSummary,
 } from '../../../helpers/product-fixtures';
-import { render, screen, waitFor } from '../../../helpers/render';
+import { createTestQueryClient, render, screen, waitFor } from '../../../helpers/render';
 
 const toastSuccess = vi.hoisted(() => vi.fn());
 vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
@@ -25,6 +28,11 @@ const parentDesi = trMessages.products.parentDesi;
 const bulkDesi = trMessages.products.bulkDesi;
 const withCount = (template: string, count: number): string =>
   template.replace('{count}', String(count));
+const tParentDesi = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.parentDesi',
+});
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
 const STORE_ID = '00000000-0000-0000-0000-000000000002';
@@ -167,6 +175,43 @@ describe('ParentRowDesiCell', () => {
 
     await user.click(screen.getByRole('button', { name: desiCell.addDesi }));
     expect(screen.getByLabelText(bulkDesi.fieldLabel)).toHaveValue('');
+  });
+
+  it('refuses a product with more variants than one write accepts and sends nothing', async () => {
+    const bodies = captureBulkPatches();
+    const variantCount = DESI_WRITE_MAX_VARIANT_IDS + 1;
+    const product = makeProductWithVariants({
+      id: '00000000-0000-0000-0000-0000000000p2',
+      variants: Array.from({ length: variantCount }, (_, i) =>
+        makeVariantSummary({
+          id: `00000000-0000-0000-0001-${i.toString(16).padStart(12, '0')}`,
+          ...MISSING_DESI_FIELDS,
+        }),
+      ),
+    });
+    const queryClient = createTestQueryClient();
+    const { user } = render(
+      <ParentRowDesiCell orgId={ORG_ID} storeId={STORE_ID} product={product} />,
+      { queryClient },
+    );
+    await user.click(screen.getByRole('button', { name: desiCell.addDesi }));
+
+    expect(
+      screen.getByText(
+        tParentDesi('tooManyVariants', {
+          count: variantCount,
+          max: DESI_WRITE_MAX_VARIANT_IDS,
+        }),
+      ),
+    ).toBeInTheDocument();
+    const apply = screen.getByRole('button', { name: withCount(bulkDesi.apply, variantCount) });
+    expect(apply).toBeDisabled();
+
+    await user.type(screen.getByLabelText(bulkDesi.fieldLabel), '2{Enter}');
+    // Let a write that slipped through land before reading "nothing was sent".
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(bodies).toEqual([]);
   });
 
   it('returns focus to the call to action when the popover closes', async () => {

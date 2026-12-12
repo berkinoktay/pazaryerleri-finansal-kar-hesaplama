@@ -31,6 +31,8 @@ import {
   totalStock,
 } from '../lib/format-product';
 import {
+  DEFAULT_PRODUCT_LIST_SORT,
+  isProductListSortExtended,
   type ProductListSortExtended,
   type ProductOverrideMissing,
 } from '../lib/products-filter-parsers';
@@ -110,6 +112,11 @@ interface ProductsTableProps {
   onRetry?: () => void;
   empty?: React.ReactNode;
   pagination?: { page: number; perPage: number; total: number; totalPages: number };
+  /**
+   * Identity of the list query the rows came from. A change clears the row selection
+   * (decision K2: a selection is valid only on the visible page).
+   */
+  rowSetKey: string;
 
   // URL-driven filter state — passed in so the toolbar's controlled-search
   // input stays in sync with the URL.
@@ -585,6 +592,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
       error={props.error}
       onRetry={props.onRetry}
       empty={props.empty}
+      rowSetKey={props.rowSetKey}
       enableRowSelection
       getRowId={(row) => (row.kind === 'parent' ? `p:${row.product.id}` : `v:${row.variant.id}`)}
       getRowCanExpand={(row) =>
@@ -675,8 +683,11 @@ function sortToTanstack(sort: ProductListSortExtended): SortingState {
 
 function tanstackToSort(state: SortingState): ProductListSortExtended {
   const head = state[0];
-  if (head === undefined) return '-platformCreatedAt';
-  return (head.desc ? `-${head.id}` : head.id) as ProductListSortExtended;
+  if (head === undefined) return DEFAULT_PRODUCT_LIST_SORT;
+  const sort = head.desc ? `-${head.id}` : head.id;
+  // Only sortable columns produce ids; an id the list does not accept falls back to the
+  // default, as the URL parser does.
+  return isProductListSortExtended(sort) ? sort : DEFAULT_PRODUCT_LIST_SORT;
 }
 
 // ─── Cell sub-components ──────────────────────────────────────────

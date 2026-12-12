@@ -1,10 +1,13 @@
 import { type ColumnDef } from '@tanstack/react-table';
+import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it } from 'vitest';
 
 import { DataTable } from '@/components/patterns/data-table';
 import { DataTablePagination } from '@/components/patterns/data-table-pagination';
+import { DataTableToolbar } from '@/components/patterns/data-table-toolbar';
 
+import trMessages from '../../messages/tr.json';
 import { render, screen } from '../helpers/render';
 
 interface Row {
@@ -109,5 +112,135 @@ describe('DataTable — a shrinking client-side set never strands the table past
     await user.click(screen.getByRole('button', { name: 'one page' }));
     expect(screen.getByText('Ürün 1')).toBeInTheDocument();
     expect(screen.getByText('Ürün 3')).toBeInTheDocument();
+  });
+});
+
+const tNav = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.pagination',
+});
+
+/** The numbered page button of DataTablePagination, by its catalog label. */
+function pageButton(page: number): HTMLElement {
+  return screen.getByRole('button', { name: tNav('page', { page: String(page) }) });
+}
+
+const NAMED_COLUMNS: ColumnDef<Row>[] = [{ accessorKey: 'name', header: 'Name' }];
+
+function makeNamedRows(prefix: string, n: number): Row[] {
+  return Array.from({ length: n }, (_, i) => ({
+    id: `${prefix}-${i + 1}`,
+    name: `${prefix} ${i + 1}`,
+  }));
+}
+
+/**
+ * A client-paginated table whose row set identity comes from the parent, the way a feature
+ * passes its store / tab / search / filter inputs as `rowSetKey`.
+ */
+function KeyedTable({ rowSetKey, rows }: { rowSetKey?: string; rows: Row[] }): React.ReactElement {
+  return (
+    <DataTable<Row, unknown>
+      columns={NAMED_COLUMNS}
+      data={rows}
+      getRowId={(row) => row.id}
+      rowSetKey={rowSetKey}
+      pagination={(table) => <DataTablePagination table={table} />}
+    />
+  );
+}
+
+describe('DataTable - a new rowSetKey returns a client-paginated table to page 1', () => {
+  it('lands on page 1 when the new rows arrive in the same render as the new key', async () => {
+    const { user, rerender } = render(
+      <KeyedTable rowSetKey="a" rows={makeNamedRows('Alpha', 25)} />,
+    );
+    await user.click(pageButton(3));
+    expect(screen.getByText('Alpha 21')).toBeInTheDocument();
+
+    rerender(<KeyedTable rowSetKey="b" rows={makeNamedRows('Beta', 25)} />);
+
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('Beta 1')).toBeInTheDocument();
+    expect(screen.queryByText('Beta 21')).not.toBeInTheDocument();
+  });
+
+  it('lands on page 1 when the new key first renders an empty (loading) set', async () => {
+    const { user, rerender } = render(
+      <KeyedTable rowSetKey="a" rows={makeNamedRows('Alpha', 25)} />,
+    );
+    await user.click(pageButton(3));
+    expect(screen.getByText('Alpha 21')).toBeInTheDocument();
+
+    rerender(<KeyedTable rowSetKey="b" rows={[]} />);
+    rerender(<KeyedTable rowSetKey="b" rows={makeNamedRows('Beta', 25)} />);
+
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('Beta 1')).toBeInTheDocument();
+    expect(screen.queryByText('Beta 21')).not.toBeInTheDocument();
+  });
+
+  it('lands on page 1, not the new last page, when the new key also shrinks the set', async () => {
+    const { user, rerender } = render(
+      <KeyedTable rowSetKey="a" rows={makeNamedRows('Alpha', 25)} />,
+    );
+    await user.click(pageButton(3));
+    expect(screen.getByText('Alpha 21')).toBeInTheDocument();
+
+    // 15 rows = 2 pages: the shrink clamp alone would stop on page 2.
+    rerender(<KeyedTable rowSetKey="b" rows={makeNamedRows('Beta', 15)} />);
+
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('Beta 1')).toBeInTheDocument();
+    expect(screen.queryByText('Beta 11')).not.toBeInTheDocument();
+  });
+
+  it('keeps the page when the key stays the same and only the data array is new', async () => {
+    const { user, rerender } = render(
+      <KeyedTable rowSetKey="a" rows={makeNamedRows('Alpha', 25)} />,
+    );
+    await user.click(pageButton(3));
+    expect(screen.getByText('Alpha 21')).toBeInTheDocument();
+
+    // A refetch: same key, a fresh array of the same rows.
+    rerender(<KeyedTable rowSetKey="a" rows={makeNamedRows('Alpha', 25)} />);
+
+    expect(pageButton(3)).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('Alpha 21')).toBeInTheDocument();
+  });
+});
+
+describe('DataTable - a sort change returns a client-paginated table to page 1', () => {
+  it('goes back to page 1 when a sortable column header is clicked', async () => {
+    const { user } = render(<KeyedTable rows={makeNamedRows('Alpha', 25)} />);
+    await user.click(pageButton(3));
+    expect(pageButton(3)).toHaveAttribute('aria-current', 'page');
+
+    await user.click(screen.getByRole('button', { name: /^Name/ }));
+
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+  });
+});
+
+describe("DataTable - the table's own column filter returns a client-paginated table to page 1", () => {
+  it('goes back to page 1 when the toolbar search changes', async () => {
+    const { user } = render(
+      <DataTable<Row, unknown>
+        columns={NAMED_COLUMNS}
+        data={makeNamedRows('Alpha', 25)}
+        getRowId={(row) => row.id}
+        toolbar={(table) => <DataTableToolbar table={table} searchColumn="name" />}
+        pagination={(table) => <DataTablePagination table={table} />}
+      />,
+    );
+    await user.click(pageButton(3));
+    expect(screen.getByText('Alpha 21')).toBeInTheDocument();
+
+    // Every row matches, so page 3 still exists: only the filter reset can move the page.
+    await user.type(screen.getByRole('textbox'), 'Alpha');
+
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('Alpha 1')).toBeInTheDocument();
   });
 });

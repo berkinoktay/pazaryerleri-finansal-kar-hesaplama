@@ -62,9 +62,8 @@ export function ProductsPageClient({
   // No status chip means no status param: the backend applies its default
   // listing scope (not delisted, not archived), so the page never narrows
   // the list on its own.
-  const productsQuery = useProducts(
-    noStoreSelected ? null : filtersToListProductsArgs(orgId, storeId, filters),
-  );
+  const listArgs = noStoreSelected ? null : filtersToListProductsArgs(orgId, storeId, filters);
+  const productsQuery = useProducts(listArgs);
   const facetsQuery = useProductFacets(orgId, storeId);
   const { activeSyncs, recentSyncs } = useStoreSyncs(storeId);
   const filterFields = useProductFilterFields(facetsQuery.data);
@@ -177,6 +176,9 @@ export function ProductsPageClient({
           orgId={orgId}
           storeId={storeId}
           data={data}
+          // The selection belongs to the list query the visible page came from (decision K2: a
+          // new page, per-page, search, filter, tab, sort, deep-linked product or store clears it).
+          rowSetKey={JSON.stringify(listArgs)}
           // The step back to the last page reads as a load, not an empty page.
           loading={isInitialLoad || stepBackPage !== null}
           error={listFailed}

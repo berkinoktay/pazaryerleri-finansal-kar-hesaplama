@@ -12,3 +12,11 @@
  */
 export const SELLER_DESI_MIN_INCLUSIVE = '1';
 export const SELLER_DESI_MAX_INCLUSIVE = '999.99';
+
+/**
+ * The most variant ids one bulk desi write
+ * (PATCH .../products/variants/dimensional-weight) accepts. Kept at or below
+ * COST_WRITE_MAX_VARIANT_IDS so every bulk desi selection also fits its
+ * DESI_CLEAR today-order impact preview.
+ */
+export const DESI_WRITE_MAX_VARIANT_IDS = 200;

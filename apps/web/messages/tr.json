@@ -3227,6 +3227,7 @@
         "detached": "{count} varyanttan maliyet kaldırıldı",
         "replaced": "{count} varyantın maliyet profilleri güncellendi"
       },
+      "tooMany": "Seçim {count} varyant içeriyor; tek seferde en fazla {max} varyant değiştirilebilir. Seçimi daralt.",
       "quick": {
         "action": "Alış maliyeti gir",
         "title": "{count} varyanta alış maliyeti gir",
@@ -3251,15 +3252,18 @@
         "applied": "{count} varyanta {value} desi uygulandı",
         "cleared": "{count} varyantın girilen desisi kaldırıldı"
       },
+      "tooMany": "Seçim {count} varyant içeriyor; desi tek seferde en fazla {max} varyanta yazılabilir. Seçimi daralt.",
       "errors": {
         "INVALID_DIMENSIONAL_WEIGHT_FORMAT": "Geçerli bir sayı gir (örn. 1,5).",
         "INVALID_DIMENSIONAL_WEIGHT_TOO_SMALL": "Desi en az 1 olmalı.",
-        "INVALID_DIMENSIONAL_WEIGHT_TOO_LARGE": "Desi en fazla 999,99 olabilir."
+        "INVALID_DIMENSIONAL_WEIGHT_TOO_LARGE": "Desi en fazla 999,99 olabilir.",
+        "INVALID_VARIANT_IDS_TOO_MANY": "Bu değişiklik, tek seferde desi yazılabilecek varyant sayısını aşıyor."
       }
     },
     "parentDesi": {
       "title": "Tüm varyantlara desi gir",
-      "description": "Girdiğin desi bu ürünün {count} varyantına uygulanır."
+      "description": "Girdiğin desi bu ürünün {count} varyantına uygulanır.",
+      "tooManyVariants": "Bu üründe {count} varyant listeleniyor; desi tek seferde en fazla {max} varyanta yazılabilir."
     }
   },
   "costs": {

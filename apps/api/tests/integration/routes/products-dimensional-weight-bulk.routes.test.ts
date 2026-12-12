@@ -19,6 +19,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
 import { ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
 import { createApp } from '@/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
@@ -234,13 +235,22 @@ describe('PATCH .../products/variants/dimensional-weight (bulk)', () => {
     expect(body.errors.some((e) => e.code === 'INVALID_VARIANT_IDS_EMPTY')).toBe(true);
   });
 
-  it('rejects > 200 variantIds with 422 INVALID_VARIANT_IDS_TOO_MANY', async () => {
+  it('rejects more than DESI_WRITE_MAX_VARIANT_IDS variantIds with 422 INVALID_VARIANT_IDS_TOO_MANY', async () => {
     const ctx = await setupCtx();
-    const variantIds = Array.from({ length: 201 }, () => randomUUID());
+    const variantIds = Array.from({ length: DESI_WRITE_MAX_VARIANT_IDS + 1 }, () => randomUUID());
     const res = await bulkPatch(ctx, { variantIds, dimensionalWeight: '1.00' });
     expect(res.status).toBe(422);
     const body = (await res.json()) as { errors: { code: string }[] };
     expect(body.errors.some((e) => e.code === 'INVALID_VARIANT_IDS_TOO_MANY')).toBe(true);
+  });
+
+  it('accepts exactly DESI_WRITE_MAX_VARIANT_IDS variantIds', async () => {
+    const ctx = await setupCtx();
+    // Unknown ids are filtered out like another tenant's, so nothing is written.
+    const variantIds = Array.from({ length: DESI_WRITE_MAX_VARIANT_IDS }, () => randomUUID());
+    const res = await bulkPatch(ctx, { variantIds, dimensionalWeight: '1.00' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ updated: 0 });
   });
 
   it('rejects out-of-range dimensionalWeight with 422 (below 1 or above the cap); 1 is the valid floor', async () => {

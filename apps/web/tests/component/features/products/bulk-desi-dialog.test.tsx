@@ -1,12 +1,16 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { delay } from 'msw';
 import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 
+import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
+
 import { BulkDesiDialog } from '@/features/products/components/bulk-desi-dialog';
 
 import trMessages from '../../../../messages/tr.json';
+import { validationApiError } from '../../../helpers/api-error';
 import { http, HttpResponse, server } from '../../../helpers/msw';
-import { render, screen, waitFor, within } from '../../../helpers/render';
+import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 
 const toastSuccess = vi.hoisted(() => vi.fn());
 vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
@@ -32,6 +36,39 @@ const tClear = createTranslator({
 });
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tBulkDesi = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.bulkDesi',
+});
+
+/** `count` distinct variant ids (UUID-shaped, as the API expects). */
+function makeVariantIds(count: number): string[] {
+  return Array.from(
+    { length: count },
+    (_, i) => `00000000-0000-0000-0001-${i.toString(16).padStart(12, '0')}`,
+  );
+}
+
+// Counts the impact previews (the reset's DESI_CLEAR check) that reach the API.
+function countImpactPosts(): { count: number } {
+  const counter = { count: 0 };
+  server.use(
+    http.post(IMPACT_URL, () => {
+      counter.count += 1;
+      return HttpResponse.json({
+        businessDate: '2026-01-01',
+        changedOrderCount: 0,
+        uncalculableOrderCount: 0,
+        linkedProductCount: 0,
+        otherProductCount: 0,
+        sharedAcrossProducts: false,
+        otherProducts: [],
+      });
+    }),
+  );
+  return counter;
+}
 
 // Clearing the selection's desi leaves two of today's orders without one.
 function serveBareDesiImpact(): void {
@@ -62,7 +99,7 @@ function captureBulkPatches(): unknown[] {
   return bodies;
 }
 
-function renderDialog() {
+function renderDialog(variantIds: string[] = VARIANT_IDS, queryClient?: QueryClient) {
   const onOpenChange = vi.fn();
   const onClearSelection = vi.fn();
   const result = render(
@@ -71,11 +108,24 @@ function renderDialog() {
       onOpenChange={onOpenChange}
       orgId={ORG_ID}
       storeId={STORE_ID}
-      variantIds={VARIANT_IDS}
+      variantIds={variantIds}
       onClearSelection={onClearSelection}
     />,
+    { queryClient },
   );
   return { ...result, onOpenChange, onClearSelection };
+}
+
+/**
+ * Waits until no write and no impact preview is in flight, then gives a late
+ * request a moment to land, so "nothing was sent" is not read too early.
+ */
+async function requestsSettled(queryClient: QueryClient): Promise<void> {
+  await waitFor(() => {
+    expect(queryClient.isMutating()).toBe(0);
+    expect(queryClient.isFetching()).toBe(0);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
 const applyButtonName = withCount(bulkDesi.apply, VARIANT_IDS.length);
@@ -225,5 +275,88 @@ describe('BulkDesiDialog', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(bodies).toEqual([]);
     expect(onClearSelection).not.toHaveBeenCalled();
+  });
+
+  describe('variant limit', () => {
+    it('refuses more variants than one write accepts before sending anything', async () => {
+      const bodies = captureBulkPatches();
+      const impact = countImpactPosts();
+      const overLimit = DESI_WRITE_MAX_VARIANT_IDS + 1;
+      const queryClient = createTestQueryClient();
+      const { user, onClearSelection } = renderDialog(makeVariantIds(overLimit), queryClient);
+
+      expect(
+        screen.getByText(
+          tBulkDesi('tooMany', { count: overLimit, max: DESI_WRITE_MAX_VARIANT_IDS }),
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: withCount(bulkDesi.apply, overLimit) }),
+      ).toBeDisabled();
+      expect(screen.getByRole('button', { name: bulkDesi.clearAll })).toBeDisabled();
+
+      await user.type(screen.getByLabelText(bulkDesi.fieldLabel), '2{Enter}');
+
+      expect(screen.getByLabelText(bulkDesi.fieldLabel)).toHaveValue('2');
+      await requestsSettled(queryClient);
+      expect(bodies).toEqual([]);
+      expect(impact.count).toBe(0);
+      expect(onClearSelection).not.toHaveBeenCalled();
+    });
+
+    it('sends exactly DESI_WRITE_MAX_VARIANT_IDS variants in one write', async () => {
+      const bodies = captureBulkPatches();
+      const variantIds = makeVariantIds(DESI_WRITE_MAX_VARIANT_IDS);
+      const { user, onClearSelection } = renderDialog(variantIds);
+
+      expect(
+        screen.queryByText(
+          tBulkDesi('tooMany', {
+            count: DESI_WRITE_MAX_VARIANT_IDS,
+            max: DESI_WRITE_MAX_VARIANT_IDS,
+          }),
+        ),
+      ).toBeNull();
+      await user.type(screen.getByLabelText(bulkDesi.fieldLabel), '2');
+      await user.click(
+        screen.getByRole('button', {
+          name: withCount(bulkDesi.apply, DESI_WRITE_MAX_VARIANT_IDS),
+        }),
+      );
+
+      await waitFor(() => expect(bodies).toEqual([{ variantIds, dimensionalWeight: '2' }]));
+      await waitFor(() => expect(onClearSelection).toHaveBeenCalledTimes(1));
+    });
+
+    // Version skew: the API may hold a lower limit than this web build.
+    it('names a too-many refusal from the API and keeps the dialog open', async () => {
+      server.use(
+        http.patch(BULK_URL, () =>
+          HttpResponse.json(
+            validationApiError([{ field: 'variantIds', code: 'INVALID_VARIANT_IDS_TOO_MANY' }])
+              .problem,
+            { status: 422 },
+          ),
+        ),
+      );
+      const { user, onOpenChange, onClearSelection } = renderDialog();
+      const input = screen.getByLabelText(bulkDesi.fieldLabel);
+
+      await user.type(input, '2');
+      await user.click(screen.getByRole('button', { name: applyButtonName }));
+
+      expect(
+        await screen.findByText(bulkDesi.errors.INVALID_VARIANT_IDS_TOO_MANY),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(onClearSelection).not.toHaveBeenCalled();
+      // The refusal is about the variant list: the typed value stays valid,
+      // and editing it does not hide the refusal.
+      expect(input).not.toBeInvalid();
+      await user.type(input, '5');
+      expect(screen.getByText(bulkDesi.errors.INVALID_VARIANT_IDS_TOO_MANY)).toBeInTheDocument();
+      expect(input).not.toBeInvalid();
+    });
   });
 });

@@ -90,6 +90,7 @@ export function ParentRowDesiCell({
           inputId={`parent-desi-${product.id}`}
           allowClearAll={false}
           showHelp={false}
+          tooManyMessage={(limit) => t('tooManyVariants', limit)}
           onDone={() => setOpen(false)}
           onCancel={() => setOpen(false)}
         />

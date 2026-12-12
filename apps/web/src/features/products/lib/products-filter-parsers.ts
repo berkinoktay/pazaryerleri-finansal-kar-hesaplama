@@ -69,6 +69,16 @@ export const PRODUCT_LIST_SORTS_EXTENDED = [
 ] as const;
 export type ProductListSortExtended = (typeof PRODUCT_LIST_SORTS_EXTENDED)[number];
 
+/** The products list order when the URL carries none: newest listings first. */
+export const DEFAULT_PRODUCT_LIST_SORT: ProductListSortExtended = '-platformCreatedAt';
+
+const PRODUCT_LIST_SORT_SET: ReadonlySet<string> = new Set(PRODUCT_LIST_SORTS_EXTENDED);
+
+/** Narrows a URL or table sort value to an order the products list accepts. */
+export function isProductListSortExtended(value: string): value is ProductListSortExtended {
+  return PRODUCT_LIST_SORT_SET.has(value);
+}
+
 export const PRODUCT_PER_PAGE_OPTIONS = [10, 25, 50, 100] as const;
 
 export const productsFiltersParsers = {
@@ -92,7 +102,7 @@ export const productsFiltersParsers = {
   page: parseAsInteger.withDefault(1),
   perPage: parseAsInteger.withDefault(25),
   sort: parseAsStringEnum<ProductListSortExtended>([...PRODUCT_LIST_SORTS_EXTENDED]).withDefault(
-    '-platformCreatedAt',
+    DEFAULT_PRODUCT_LIST_SORT,
   ),
 };
 

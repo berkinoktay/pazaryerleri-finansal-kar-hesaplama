@@ -127,6 +127,7 @@ const baseProps = {
   storeId: '00000000-0000-0000-0000-000000000002',
   loading: false,
   pagination: { page: 1, perPage: 25, total: 1, totalPages: 1 },
+  rowSetKey: 'list-query-a',
   q: '',
   overrideMissing: null,
   sort: '-platformModifiedAt' as const,
@@ -775,5 +776,90 @@ describe('ProductsTable store switch', () => {
     await user.click(screen.getByRole('button', { name: desiMessages.popover.save }));
 
     await waitFor(() => expect(requestedStoreIds).toEqual([nextStoreId]));
+  });
+});
+
+// Decision K2: a selection is valid only on the visible page; a new list query clears it.
+describe('ProductsTable selection', () => {
+  const tTable = createTranslator({
+    locale: 'tr',
+    messages: trMessages,
+    namespace: 'common.dataTable',
+  });
+  /** The sr-only live region text DataTable announces for a selection of `count` rows. */
+  const selectedText = (count: number): string => tTable('selection.selectedCount', { count });
+  // Every row checkbox shares one label.
+  const rowCheckboxes = (): HTMLElement[] =>
+    screen.getAllByRole('checkbox', { name: trMessages.products.a11y.selectRow });
+
+  function soloProduct(id: string): ProductWithVariants {
+    return makeProduct({
+      id: `p-${id}`,
+      title: `Product ${id}`,
+      variantCount: 1,
+      variants: [makeVariant({ id: `v-${id}`, stockCode: `STK-${id.toUpperCase()}` })],
+    });
+  }
+
+  // Rendered with the full tr.json catalog from the shared render helper.
+  function selectionTree(data: ProductWithVariants[], rowSetKey: string): React.ReactElement {
+    return (
+      <TestScope>
+        <ProductsTable {...baseProps} rowSetKey={rowSetKey} data={data} />
+      </TestScope>
+    );
+  }
+
+  it('announces one selected row for a selected product with three variants', async () => {
+    const product = makeProduct({
+      id: 'p-multi',
+      title: 'Multi Product',
+      variantCount: 3,
+      variants: [
+        makeVariant({ id: 'v-s', size: 'S', stockCode: 'STK-S' }),
+        makeVariant({ id: 'v-m', size: 'M', stockCode: 'STK-M' }),
+        makeVariant({ id: 'v-l', size: 'L', stockCode: 'STK-L' }),
+      ],
+    });
+    const { user } = render(selectionTree([product], 'list-query-a'));
+
+    const [checkbox] = rowCheckboxes();
+    if (checkbox === undefined) throw new Error('No row checkbox rendered');
+    await user.click(checkbox);
+
+    expect(screen.getByText(selectedText(1))).toBeInTheDocument();
+    expect(screen.queryByText(selectedText(4))).not.toBeInTheDocument();
+  });
+
+  it('clears the selection when the list query changes', async () => {
+    const data = [soloProduct('a'), soloProduct('b')];
+    const { user, rerender } = render(selectionTree(data, 'list-query-a'));
+
+    const [first] = rowCheckboxes();
+    if (first === undefined) throw new Error('No row checkbox rendered');
+    await user.click(first);
+    expect(screen.getByText(selectedText(1))).toBeInTheDocument();
+
+    // A new search, filter, tab, sort, page or store: same rows here, another query.
+    rerender(selectionTree(data, 'list-query-b'));
+
+    expect(rowCheckboxes()[0]).not.toBeChecked();
+    expect(screen.queryByText(selectedText(1))).not.toBeInTheDocument();
+  });
+
+  it('keeps the selection when the same list query refetches', async () => {
+    const data = [soloProduct('a'), soloProduct('b')];
+    const { user, rerender } = render(selectionTree(data, 'list-query-a'));
+
+    const [first] = rowCheckboxes();
+    if (first === undefined) throw new Error('No row checkbox rendered');
+    await user.click(first);
+    expect(screen.getByText(selectedText(1))).toBeInTheDocument();
+
+    // A refetch: a fresh array of the same rows, under the same key.
+    rerender(selectionTree([...data], 'list-query-a'));
+
+    expect(rowCheckboxes()[0]).toBeChecked();
+    expect(screen.getByText(selectedText(1))).toBeInTheDocument();
   });
 });

@@ -297,10 +297,13 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
     [allRows],
   );
 
+  // The normalized search term: the filter below matches it, and the table's row-set key
+  // reads it, so an edit that keeps the matches (a trailing space, a letter case) keeps the page.
+  const term = search.trim().toLocaleLowerCase('tr');
+
   // Tab + search filter the data array client-side (the table then sorts /
   // paginates the result). hasActiveFilters drives the empty-vs-no-results split.
   const rows = React.useMemo(() => {
-    const term = search.trim().toLocaleLowerCase('tr');
     return allRows.filter((row) => {
       if (tab === 'missing' && row.costStatus !== 'missing') return false;
       if (tab === 'missingDesi' && !row.isDimensionalWeightMissing) return false;
@@ -309,7 +312,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
       if (term !== '' && !haystack.toLocaleLowerCase('tr').includes(term)) return false;
       return true;
     });
-  }, [allRows, tab, search]);
+  }, [allRows, tab, term]);
 
   const hasActiveFilters = tab !== 'all' || search.trim() !== '';
 
@@ -546,6 +549,9 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
         tabs={tabs}
         toolbar={toolbar}
         pagination={(table) => <DataTablePagination table={table} />}
+        // Store, tab and search decide the row set: a change returns to page 1. The key reads the
+        // filter's normalized term, so a trailing space or a letter case change keeps the page.
+        rowSetKey={JSON.stringify([storeId, tab, term])}
         hasActiveFilters={hasActiveFilters}
         onClearFilters={clearFilters}
         empty={<EmptyState title={t('emptyTitle')} embedded />}

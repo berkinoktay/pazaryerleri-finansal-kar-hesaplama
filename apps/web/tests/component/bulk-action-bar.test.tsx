@@ -68,6 +68,24 @@ describe('<BulkActionBar>', () => {
       // The clear (X) is gone — one fewer button, only the actions remain.
       expect(screen.getAllByRole('button')).toHaveLength(withClear - 1);
     });
+
+    it('keeps every button at its size in a crowded bar (no flex shrink)', () => {
+      render(
+        <BulkActionBar
+          selectedCount={2}
+          onClear={vi.fn()}
+          overflowAfter={1}
+          actions={makeActions()}
+        />,
+      );
+      // happy-dom has no layout: pin the class that stops a 44px touch target
+      // (the clear button included) from shrinking in a full row on a phone.
+      const buttons = screen.getAllByRole('button');
+      expect(buttons.length).toBeGreaterThan(2);
+      for (const button of buttons) {
+        expect(button).toHaveClass('shrink-0');
+      }
+    });
   });
 
   describe('actions', () => {

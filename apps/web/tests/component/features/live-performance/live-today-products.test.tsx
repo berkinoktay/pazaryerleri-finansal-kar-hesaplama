@@ -1061,3 +1061,214 @@ describe('LiveTodayProducts', () => {
     expect(screen.getByText('Düşük Ürün')).toBeInTheDocument();
   });
 });
+
+const OTHER_STORE_ID = '00000000-0000-0000-0000-000000000003';
+const OTHER_STORE_URL = `${API}/organizations/${ORG_ID}/stores/${OTHER_STORE_ID}/live-performance/today-products`;
+
+const tNav = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.pagination',
+});
+
+/** The numbered page button of DataTablePagination, by its catalog label. */
+function pageButton(page: number): HTMLElement {
+  return screen.getByRole('button', { name: tNav('page', { page: String(page) }) });
+}
+
+/** The product tab whose accessible name (label plus count chip) carries `label`. */
+function productsTab(label: string): HTMLElement {
+  return screen.getByRole('tab', { name: (accessibleName) => accessibleName.includes(label) });
+}
+
+/**
+ * The toolbar search box. It has no label, so its catalog placeholder is the only stable handle
+ * (a placeholder does not feed the accessible name `getByRole` matches on).
+ */
+function searchBox(): HTMLElement {
+  return screen.getByPlaceholderText(tToday('searchPlaceholder'));
+}
+
+/**
+ * Puts `text` into the empty search box in one input event. Fast per-key typing races the nuqs
+ * testing adapter's URL flush and drops keys, so the paging tests paste instead.
+ */
+async function enterSearch(user: ReturnType<typeof render>['user'], text: string): Promise<void> {
+  await user.click(searchBox());
+  await user.paste(text);
+}
+
+/** Whether a product row with this exact name is on the visible page. */
+function isListed(productName: string): boolean {
+  return screen.queryAllByText(productName).length > 0;
+}
+
+/**
+ * `n` products named `<prefix> product 1..n`; the first `missingCount` lack a cost. Units sold
+ * fall with the number, so the default units-sold sort keeps the numbering order.
+ */
+function makeProductRows(prefix: string, n: number, missingCount: number): TodayProductRow[] {
+  return Array.from({ length: n }, (_, i): TodayProductRow => {
+    const missing = i < missingCount;
+    return {
+      variantId: `${prefix}-v-${i + 1}`,
+      barcode: `${prefix}-bc-${i + 1}`,
+      stockCode: null,
+      productName: `${prefix} product ${i + 1}`,
+      thumbUrl: null,
+      orderCount: 1,
+      unitsSold: n - i,
+      revenue: '100.00',
+      costStatus: missing ? 'missing' : 'costed',
+      currentCostTry: missing ? null : '10.00',
+      profileCount: missing ? 0 : 1,
+      sharedProfileCount: missing ? 0 : 1,
+      quickAmount: null,
+      unresolved: false,
+      vendorMissing: false,
+      dimensionalWeight: '1',
+      syncedDimensionalWeight: '1',
+      isDimensionalWeightOverridden: false,
+      isDimensionalWeightMissing: false,
+    };
+  });
+}
+
+function renderPagedTable(storeId: string, queryClient?: QueryClient) {
+  return render(
+    <TestScope orgId={ORG_ID} storeId={storeId}>
+      <NuqsTestHarness>
+        <LiveTodayProducts orgId={ORG_ID} storeId={storeId} />
+      </NuqsTestHarness>
+    </TestScope>,
+    { queryClient },
+  );
+}
+
+// 25 products = 3 pages at the default page size of 10; 15 of them lack a cost, so the
+// cost-missing tab still has 2 pages and page 2 would survive a tab switch on its own.
+describe('LiveTodayProducts - paging', () => {
+  it('returns to page 1 when the product tab changes', async () => {
+    server.use(http.get(URL, () => HttpResponse.json({ data: makeProductRows('Paged', 25, 15) })));
+    const { user } = renderPagedTable(STORE_ID);
+
+    await waitFor(() => expect(isListed('Paged product 1')).toBe(true));
+    await user.click(pageButton(2));
+    expect(isListed('Paged product 11')).toBe(true);
+
+    await user.click(productsTab(tToday('tabs.missing')));
+
+    await waitFor(() => expect(pageButton(1)).toHaveAttribute('aria-current', 'page'));
+    expect(isListed('Paged product 1')).toBe(true);
+    expect(isListed('Paged product 11')).toBe(false);
+  });
+
+  it('returns to page 1 when the store changes', async () => {
+    server.use(
+      http.get(URL, () => HttpResponse.json({ data: makeProductRows('Paged', 25, 0) })),
+      http.get(OTHER_STORE_URL, () => HttpResponse.json({ data: makeProductRows('Other', 25, 0) })),
+    );
+    const { user, rerender } = renderPagedTable(STORE_ID);
+
+    await waitFor(() => expect(isListed('Paged product 1')).toBe(true));
+    await user.click(pageButton(2));
+    expect(isListed('Paged product 11')).toBe(true);
+
+    // A store switch re-renders the same table with a new store (no remount).
+    rerender(
+      <TestScope orgId={ORG_ID} storeId={OTHER_STORE_ID}>
+        <NuqsTestHarness>
+          <LiveTodayProducts orgId={ORG_ID} storeId={OTHER_STORE_ID} />
+        </NuqsTestHarness>
+      </TestScope>,
+    );
+
+    await waitFor(() => expect(isListed('Other product 1')).toBe(true));
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    expect(isListed('Other product 11')).toBe(false);
+  });
+
+  it('stays on page 2 when a refetch brings changed products under the same filters', async () => {
+    // The first read serves 25 products; every later read serves 26 (a new order for a new
+    // product), so the refetch hands the table a new row array while store, tab and search stay.
+    let reads = 0;
+    server.use(
+      http.get(URL, () => {
+        reads += 1;
+        return HttpResponse.json({ data: makeProductRows('Paged', reads === 1 ? 25 : 26, 0) });
+      }),
+    );
+    const queryClient = createTestQueryClient();
+    const { user } = renderPagedTable(STORE_ID, queryClient);
+
+    await waitFor(() => expect(isListed('Paged product 1')).toBe(true));
+    await user.click(pageButton(2));
+    const readsBeforeRefetch = reads;
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: liveKeys.all });
+    });
+
+    expect(reads).toBeGreaterThan(readsBeforeRefetch);
+    // The new rows reached the table: the all-products tab counts 26.
+    await waitFor(() => expect(productsTab(tToday('tabs.all'))).toHaveAccessibleName(/26/));
+    expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+    expect(isListed('Paged product 11')).toBe(true);
+    expect(isListed('Paged product 1')).toBe(false);
+  });
+
+  it('returns to page 1 when the search changes', async () => {
+    server.use(http.get(URL, () => HttpResponse.json({ data: makeProductRows('Paged', 25, 0) })));
+    const { user } = renderPagedTable(STORE_ID);
+
+    await waitFor(() => expect(isListed('Paged product 1')).toBe(true));
+    await user.click(pageButton(2));
+    expect(isListed('Paged product 11')).toBe(true);
+
+    // Matches product 1 and products 10-19: 11 rows on 2 pages, so page 2 would still exist
+    // (it would show product 19 alone and hide the first 10 matches).
+    await enterSearch(user, 'product 1');
+
+    await waitFor(() => expect(pageButton(1)).toHaveAttribute('aria-current', 'page'));
+    expect(isListed('Paged product 1')).toBe(true);
+    expect(isListed('Paged product 19')).toBe(false);
+  });
+
+  it('keeps the page when the search only gains a trailing space', async () => {
+    server.use(http.get(URL, () => HttpResponse.json({ data: makeProductRows('Paged', 25, 0) })));
+    const { user } = renderPagedTable(STORE_ID);
+
+    await waitFor(() => expect(isListed('Paged product 1')).toBe(true));
+    // Every product matches, so the search keeps all 3 pages.
+    await enterSearch(user, 'Paged');
+    await user.click(pageButton(2));
+    expect(isListed('Paged product 11')).toBe(true);
+
+    // A single key cannot race the adapter's URL flush.
+    await user.type(searchBox(), ' ');
+
+    // The box re-renders from the URL state, so the new term has reached the table.
+    expect(searchBox()).toHaveValue('Paged ');
+    expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+    expect(isListed('Paged product 11')).toBe(true);
+  });
+
+  it('keeps the page when the search only changes letter case', async () => {
+    server.use(http.get(URL, () => HttpResponse.json({ data: makeProductRows('Paged', 25, 0) })));
+    const { user } = renderPagedTable(STORE_ID);
+
+    await waitFor(() => expect(isListed('Paged product 1')).toBe(true));
+    // Every product matches either way, so the search keeps all 3 pages.
+    await enterSearch(user, 'paged');
+    await user.click(pageButton(2));
+    expect(isListed('Paged product 11')).toBe(true);
+
+    // Replace the whole term in one input event (select all, then paste).
+    await user.tripleClick(searchBox());
+    await user.paste('PAGED');
+
+    expect(searchBox()).toHaveValue('PAGED');
+    expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+    expect(isListed('Paged product 11')).toBe(true);
+  });
+});
