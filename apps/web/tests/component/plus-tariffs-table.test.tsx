@@ -125,6 +125,8 @@ const ROWS: readonly PlusTariffRow[] = [row];
 const EMPTY_SELECTION: PlusSelectionMap = {};
 const EMPTY_CUSTOM_PRICES: PlusCustomPriceMap = {};
 const noop = (): void => {};
+/** The default row set identity; only the row set tests below change it. */
+const ROW_SET_KEY = 'row-set';
 
 /**
  * Mirror of the detail-client's ref-based draft store: uncommitted what-if prices live
@@ -179,9 +181,11 @@ function customCardIn(rowEl: HTMLElement): HTMLElement {
 function TableHarness({
   rows = ROWS,
   selection = EMPTY_SELECTION,
+  rowSetKey = ROW_SET_KEY,
 }: {
   rows?: readonly PlusTariffRow[];
   selection?: PlusSelectionMap;
+  rowSetKey?: string;
 }): React.ReactElement {
   const [customEstimates, setCustomEstimates] = React.useState<Record<string, string | null>>({});
   const handleCustomEstimate = React.useCallback(
@@ -208,6 +212,7 @@ function TableHarness({
         onCustomDraftChange={onCustomDraftChange}
         hasActiveFilters={false}
         onClearFilters={noop}
+        rowSetKey={rowSetKey}
       />
     </TariffScopeProvider>
   );
@@ -281,6 +286,7 @@ function StatefulTableHarness({ rows }: { rows: readonly PlusTariffRow[] }): Rea
         onCustomDraftChange={onCustomDraftChange}
         hasActiveFilters={false}
         onClearFilters={noop}
+        rowSetKey={ROW_SET_KEY}
       />
     </TariffScopeProvider>
   );
@@ -324,6 +330,7 @@ function DraftPersistenceHarness({ rows }: { rows: readonly PlusTariffRow[] }): 
           onCustomDraftChange={onCustomDraftChange}
           hasActiveFilters={false}
           onClearFilters={noop}
+          rowSetKey={ROW_SET_KEY}
         />
       ) : null}
     </TariffScopeProvider>
@@ -496,6 +503,37 @@ describe('PlusTariffsTable — draft survives a pagination unmount', () => {
 
     // The null draft wins over the persisted 150 — the remount stays empty.
     expect(screen.getByPlaceholderText(/fiyat girin/i)).toHaveValue('');
+  });
+});
+
+const tPagination = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.pagination',
+});
+
+/** The numbered page button of DataTablePagination, by its catalog label. */
+function pageButton(page: number): HTMLElement {
+  return screen.getByRole('button', { name: tPagination('page', { page: String(page) }) });
+}
+
+/** 25 rows: three pages at DataTable's page size of 10. */
+const PAGED_ROWS: readonly PlusTariffRow[] = Array.from({ length: 25 }, (_, index) => ({
+  ...row,
+  id: `paged-${index + 1}`,
+  productTitle: `Paged product ${String(index + 1).padStart(2, '0')}`,
+}));
+
+describe('PlusTariffsTable - row set identity', () => {
+  it('returns to page 1 when the row set key changes', async () => {
+    const { user, rerender } = render(<TableHarness rows={PAGED_ROWS} rowSetKey="filters-a" />);
+    await user.click(pageButton(2));
+    expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+
+    // Same rows: only the key (a period, search or filter change in the detail client) differs.
+    rerender(<TableHarness rows={PAGED_ROWS} rowSetKey="filters-b" />);
+
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
   });
 });
 

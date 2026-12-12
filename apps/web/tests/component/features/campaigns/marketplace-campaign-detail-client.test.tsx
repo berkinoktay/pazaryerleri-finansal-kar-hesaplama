@@ -1,3 +1,4 @@
+import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -24,7 +25,7 @@ import trMessages from '../../../../messages/tr.json';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { NuqsTestHarness } from '../../../helpers/nuqs';
-import { render, screen, waitFor } from '../../../helpers/render';
+import { render, screen, waitFor, within } from '../../../helpers/render';
 
 const ORG_ID = '00000000-0000-0000-0000-000000000099';
 const STORE_ID = '00000000-0000-0000-0000-000000000088';
@@ -550,4 +551,106 @@ describe('MarketplaceCampaignDetailClient — access', () => {
     expect(screen.getByRole('button', { name: PAGE.templates.delete })).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
+});
+
+// --- Row set identity (decision K2) ---
+
+describe('MarketplaceCampaignDetailClient - row set identity (decision K2)', () => {
+  const tPagination = createTranslator({
+    locale: 'tr',
+    messages: trMessages,
+    namespace: 'common.pagination',
+  });
+  /** Three pages at DataTable's page size of 10. */
+  const PAGED_ROW_COUNT = 25;
+  /** Every paged title holds it; it has no `I`, which Turkish lower-casing would make dotless. */
+  const SEARCH_TERM = 'paged';
+
+  function pagedTitle(index: number): string {
+    return `Paged product ${String(index + 1).padStart(2, '0')}`;
+  }
+
+  /** 25 rows that all still profit at the maximum price, every title matching the search. */
+  function pagedResponse() {
+    return {
+      ...twoRowResponse(),
+      items: Array.from({ length: PAGED_ROW_COUNT }, (_, index) =>
+        unitItem(`paged-item-${index + 1}`, pagedTitle(index), '30.00'),
+      ),
+    };
+  }
+
+  /** The numbered page button of DataTablePagination, by its catalog label. */
+  function pageButton(page: number): HTMLElement {
+    return screen.getByRole('button', { name: tPagination('page', { page: String(page) }) });
+  }
+
+  /** The first of the (desktop + mobile) toolbar copies' search boxes. */
+  function searchBox(): HTMLElement {
+    const [element] = screen.getAllByPlaceholderText(PAGE.search);
+    if (element === undefined) throw new Error('no search box');
+    return element;
+  }
+
+  /** Waits for the paged campaign, then opens page 2 of the table. */
+  async function openPageTwo(user: ReturnType<typeof render>['user']): Promise<void> {
+    await user.click(
+      await screen.findByRole('button', { name: tPagination('page', { page: '2' }) }),
+    );
+    expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+  }
+
+  it(
+    'returns to page 1 when a search is entered on page 2',
+    async () => {
+      server.use(http.get(BASE, () => HttpResponse.json(pagedResponse())));
+      const { user } = renderClient();
+      await openPageTwo(user);
+
+      // Every row matches, so the search keeps all 3 pages: only the row set key moves the page.
+      await user.click(searchBox());
+      await user.paste(SEARCH_TERM);
+
+      await waitFor(() => expect(searchBox()).toHaveValue(SEARCH_TERM));
+      expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
+
+  it(
+    'returns to page 1 when a filter chip is turned on on page 2',
+    async () => {
+      server.use(http.get(BASE, () => HttpResponse.json(pagedResponse())));
+      const { user } = renderClient();
+      await openPageTwo(user);
+
+      // Every row still profits at the maximum, so the chip keeps all 3 pages.
+      await user.click(first(PAGE.filters.profitable));
+
+      await waitFor(() =>
+        expect(first(PAGE.filters.profitable)).toHaveAttribute('aria-pressed', 'true'),
+      );
+      expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
+
+  it(
+    'keeps page 2 when the maximum price is picked on a row of it',
+    async () => {
+      server.use(http.get(BASE, () => HttpResponse.json(pagedResponse())));
+      const { user } = renderClient();
+      await openPageTwo(user);
+
+      // The first row of page 2 (row 11), picked in the table, not in the mobile cards.
+      const maxCard = within(screen.getByRole('table')).getByRole('button', {
+        name: TABLE.selectMaxAria.replace('{product}', pagedTitle(10)),
+      });
+      await user.click(maxCard);
+
+      expect(maxCard).toHaveAttribute('aria-pressed', 'true');
+      expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
 });

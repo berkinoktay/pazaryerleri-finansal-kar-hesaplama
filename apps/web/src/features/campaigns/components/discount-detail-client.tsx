@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Link, useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api-error';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import { useDeleteDiscountList } from '../hooks/use-delete-discount-list';
 import { useDiscountListDetail } from '../hooks/use-discount-list-detail';
@@ -374,6 +375,12 @@ export function DiscountDetailClient({
             toolbar={toolbar}
             hasActiveFilters={hasFilters}
             onClearFilters={resetFilters}
+            // Store, list and URL filters decide the row set; ticking a product never moves it.
+            rowSetKey={JSON.stringify([
+              storeId,
+              listId,
+              { ...filters, query: normalizeSearchTerm(filters.query) },
+            ])}
           />
         </div>
         <div className="gap-sm flex flex-col md:hidden">

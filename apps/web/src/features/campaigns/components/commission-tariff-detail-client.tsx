@@ -14,6 +14,7 @@ import { PageSkeleton } from '@/components/patterns/page-skeleton';
 import { Button } from '@/components/ui/button';
 import { useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api-error';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import { useCommissionTariffDetail } from '../hooks/use-commission-tariff-detail';
 import { useDeleteTariff } from '../hooks/use-delete-tariff';
@@ -473,6 +474,13 @@ export function CommissionTariffDetailClient({
               toolbar={toolbar}
               hasActiveFilters={hasActiveFilters}
               onClearFilters={resetFilters}
+              // Store, tariff, period and URL filters decide the row set; a pick never moves it.
+              rowSetKey={JSON.stringify([
+                storeId,
+                tariffId,
+                activePeriod.id,
+                { ...filters, query: normalizeSearchTerm(filters.query) },
+              ])}
             />
           </div>
           <div className="gap-sm flex flex-col md:hidden">

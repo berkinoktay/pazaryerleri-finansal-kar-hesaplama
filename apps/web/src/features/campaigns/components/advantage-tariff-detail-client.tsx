@@ -14,6 +14,7 @@ import { PageSkeleton } from '@/components/patterns/page-skeleton';
 import { Button } from '@/components/ui/button';
 import { useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api-error';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import { useAdvantageTariffDetail } from '../hooks/use-advantage-tariff-detail';
 import { useDeleteAdvantageTariff } from '../hooks/use-delete-advantage-tariff';
@@ -427,6 +428,12 @@ export function AdvantageTariffDetailClient({
               toolbar={toolbar}
               hasActiveFilters={hasActiveFilters}
               onClearFilters={resetFilters}
+              // Store, tariff and URL filters decide the row set; picking a tier never moves it.
+              rowSetKey={JSON.stringify([
+                storeId,
+                tariffId,
+                { ...filters, query: normalizeSearchTerm(filters.query) },
+              ])}
             />
           </div>
           <div className="gap-sm flex flex-col md:hidden">

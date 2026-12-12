@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Link, useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api-error';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import type { TargetMarginResult } from '../api/suggest-target-margin.api';
 import { useDeleteMarketplaceCampaign } from '../hooks/use-delete-marketplace-campaign';
@@ -449,6 +450,12 @@ export function MarketplaceCampaignDetailClient({
               toolbar={toolbar}
               hasActiveFilters={hasFilters}
               onClearFilters={resetFilters}
+              // Store, campaign and URL filters decide the row set; a price pick never moves it.
+              rowSetKey={JSON.stringify([
+                storeId,
+                campaignId,
+                { ...filters, query: normalizeSearchTerm(filters.query) },
+              ])}
             />
           </div>
           <div className="gap-sm flex flex-col md:hidden">

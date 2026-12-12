@@ -89,6 +89,8 @@ const ROWS: readonly CommissionTariffRow[] = [row];
 const EMPTY_SELECTION: SelectionMap = {};
 const EMPTY_CUSTOM_PRICES: CustomPriceMap = {};
 const noop = (): void => {};
+/** A fixed row set identity: these harnesses never change which rows are listed. */
+const ROW_SET_KEY = 'row-set';
 
 /**
  * Mirror of the detail-client's ref-based draft store: uncommitted what-if prices live in
@@ -149,6 +151,7 @@ function TableHarness({
         onCustomDraftChange={onCustomDraftChange}
         hasActiveFilters={false}
         onClearFilters={noop}
+        rowSetKey={ROW_SET_KEY}
       />
     </TariffScopeProvider>
   );
@@ -258,6 +261,7 @@ function StatefulTableHarness({
         onCustomDraftChange={onCustomDraftChange}
         hasActiveFilters={false}
         onClearFilters={noop}
+        rowSetKey={ROW_SET_KEY}
       />
     </TariffScopeProvider>
   );
@@ -402,6 +406,7 @@ function DraftPersistenceHarness({
           onCustomDraftChange={onCustomDraftChange}
           hasActiveFilters={false}
           onClearFilters={noop}
+          rowSetKey={ROW_SET_KEY}
         />
       ) : null}
     </TariffScopeProvider>
