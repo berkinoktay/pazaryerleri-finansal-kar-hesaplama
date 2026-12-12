@@ -1,8 +1,13 @@
 import { NuqsTestHarness } from '../../../helpers/nuqs';
+import { createTranslator } from 'next-intl';
 import { describe, expect, it } from 'vitest';
 
 import { OrderStatus } from '@pazarsync/db/enums';
 
+import type {
+  LiveOrderRow,
+  LivePerformanceOrders,
+} from '@/features/live-performance/api/get-live-orders.api';
 import { LiveOrdersTable } from '@/features/live-performance/components/live-orders-table';
 
 import trMessages from '../../../../messages/tr.json';
@@ -229,5 +234,129 @@ describe('LiveOrdersTable', () => {
       expect(screen.queryByText(tOrders.emptyCancelledTitle)).toBeInTheDocument(),
     );
     expect(screen.queryByText(tOrders.emptyTitle)).not.toBeInTheDocument();
+  });
+});
+
+const OTHER_STORE_ID = '00000000-0000-0000-0000-000000000003';
+const OTHER_ORDERS_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/stores/${OTHER_STORE_ID}/live-performance/orders`;
+
+const tNav = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.pagination',
+});
+
+/** The numbered page button of DataTablePagination, by its catalog label. */
+function pageButton(page: number): HTMLElement {
+  return screen.getByRole('button', { name: tNav('page', { page: String(page) }) });
+}
+
+/** `n` calculated orders numbered `<prefix>-1` .. `<prefix>-n`, in that order. */
+function makeOrders(prefix: string, n: number): LiveOrderRow[] {
+  return Array.from(
+    { length: n },
+    (_, i): LiveOrderRow => ({
+      source: 'orders',
+      platformOrderId: `${prefix}-po-${i + 1}`,
+      platformOrderNumber: `${prefix}-${i + 1}`,
+      orderId: null,
+      bufferId: null,
+      orderDate: '2026-05-28T09:30:00Z',
+      status: OrderStatus.PROCESSING,
+      revenue: '100.00',
+      profit: '20.00',
+      margin: '20.00',
+      promotionDisplays: null,
+    }),
+  );
+}
+
+function ordersResponse(rows: LiveOrderRow[]): LivePerformanceOrders {
+  return {
+    data: rows,
+    total: rows.length,
+    counts: { all: rows.length, calculated: rows.length, pending: 0, cancelled: 0 },
+  };
+}
+
+/** Whether the order with this exact number is on the visible page. */
+function isListed(orderNumber: string): boolean {
+  return screen.queryByText(orderNumber) !== null;
+}
+
+// 12 orders = 2 pages at the default page size of 10.
+describe('LiveOrdersTable - paging', () => {
+  it('shows 10 orders per page and the rest on page 2', async () => {
+    server.use(http.get(ORDERS_URL, () => HttpResponse.json(ordersResponse(makeOrders('A', 12)))));
+    const { user } = render(
+      <NuqsTestHarness>
+        <LiveOrdersTable orgId={ORG_ID} storeId={STORE_ID} />
+      </NuqsTestHarness>,
+    );
+
+    await waitFor(() => expect(isListed('A-1')).toBe(true));
+    expect(isListed('A-10')).toBe(true);
+    expect(isListed('A-11')).toBe(false);
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+
+    await user.click(pageButton(2));
+
+    expect(isListed('A-11')).toBe(true);
+    expect(isListed('A-12')).toBe(true);
+    expect(isListed('A-1')).toBe(false);
+  });
+
+  it('returns to page 1 when the filter tab changes', async () => {
+    // The calculated feed has 2 pages too, so page 2 would survive the switch on its own.
+    server.use(
+      http.get(ORDERS_URL, ({ request }) => {
+        const filter = new URL(request.url).searchParams.get('filter');
+        return HttpResponse.json(
+          ordersResponse(filter === 'calculated' ? makeOrders('C', 12) : makeOrders('A', 12)),
+        );
+      }),
+    );
+    const { user } = render(
+      <NuqsTestHarness>
+        <LiveOrdersTable orgId={ORG_ID} storeId={STORE_ID} />
+      </NuqsTestHarness>,
+    );
+
+    await waitFor(() => expect(isListed('A-1')).toBe(true));
+    await user.click(pageButton(2));
+    expect(isListed('A-11')).toBe(true);
+
+    await user.click(screen.getByRole('tab', { name: nameContains(tOrders.tabs.calculated) }));
+
+    await waitFor(() => expect(isListed('C-1')).toBe(true));
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    expect(isListed('C-11')).toBe(false);
+  });
+
+  it('returns to page 1 when the store changes', async () => {
+    server.use(
+      http.get(ORDERS_URL, () => HttpResponse.json(ordersResponse(makeOrders('A', 12)))),
+      http.get(OTHER_ORDERS_URL, () => HttpResponse.json(ordersResponse(makeOrders('B', 12)))),
+    );
+    const { user, rerender } = render(
+      <NuqsTestHarness>
+        <LiveOrdersTable orgId={ORG_ID} storeId={STORE_ID} />
+      </NuqsTestHarness>,
+    );
+
+    await waitFor(() => expect(isListed('A-1')).toBe(true));
+    await user.click(pageButton(2));
+    expect(isListed('A-11')).toBe(true);
+
+    // A store switch re-renders the same table with a new store (no remount).
+    rerender(
+      <NuqsTestHarness>
+        <LiveOrdersTable orgId={ORG_ID} storeId={OTHER_STORE_ID} />
+      </NuqsTestHarness>,
+    );
+
+    await waitFor(() => expect(isListed('B-1')).toBe(true));
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    expect(isListed('B-11')).toBe(false);
   });
 });

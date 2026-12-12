@@ -9,6 +9,7 @@ import { OrderStatus } from '@pazarsync/db/enums';
 
 import { Currency } from '@/components/patterns/currency';
 import { DataTable } from '@/components/patterns/data-table';
+import { DataTablePagination } from '@/components/patterns/data-table-pagination';
 import { EmptyState } from '@/components/patterns/empty-state';
 import { FilterTabs } from '@/components/patterns/filter-tabs';
 import { ProfitBadge } from '@/components/patterns/profit-badge';
@@ -197,6 +198,10 @@ export function LiveOrdersTable({
         onRetry={() => void query.refetch()}
         onRowClick={onRowClick !== undefined ? (row) => onRowClick(row) : undefined}
         tabs={tabs}
+        // The endpoint returns the whole business day, so the table pages it client-side.
+        pagination={(table) => <DataTablePagination table={table} />}
+        // Store and filter decide the row set: a change returns to page 1.
+        rowSetKey={JSON.stringify([storeId, filter])}
         empty={
           <EmptyState
             title={filter === 'cancelled' ? t('emptyCancelledTitle') : t('emptyTitle')}

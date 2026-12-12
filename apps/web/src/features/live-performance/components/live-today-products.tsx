@@ -546,6 +546,9 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
         tabs={tabs}
         toolbar={toolbar}
         pagination={(table) => <DataTablePagination table={table} />}
+        // Store, tab and search decide the row set: a change returns to page 1. The trimmed term
+        // matches the filter above, so a trailing space keeps the page.
+        rowSetKey={JSON.stringify([storeId, tab, search.trim()])}
         hasActiveFilters={hasActiveFilters}
         onClearFilters={clearFilters}
         empty={<EmptyState title={t('emptyTitle')} embedded />}
