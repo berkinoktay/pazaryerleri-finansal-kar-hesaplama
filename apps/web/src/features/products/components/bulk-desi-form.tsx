@@ -5,6 +5,8 @@ import { useTranslations } from 'next-intl';
 import * as React from 'react';
 import { toast } from 'sonner';
 
+import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
+
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,8 +16,9 @@ import { cn } from '@/lib/utils';
 
 import type { BulkDesiMutation } from '../hooks/use-bulk-update-variant-dimensional-weight';
 import {
-  pickDimensionalWeightErrorCode,
-  type DimensionalWeightErrorCode,
+  BULK_DESI_TOO_MANY_CODE,
+  pickBulkDesiErrorCode,
+  type BulkDesiErrorCode,
 } from '../lib/dimensional-weight-errors';
 import { parseDesiInput } from '../lib/dimensional-weight-input';
 
@@ -41,6 +44,12 @@ export interface BulkDesiFormProps {
   /** Shows the "overwrites the Trendyol value" note under the field. */
   showHelp: boolean;
   /**
+   * Words the refusal shown when there are more variants than one bulk desi
+   * write accepts. The host words it, because "the selection" and "this
+   * product" read differently.
+   */
+  tooManyMessage: (limit: { count: number; max: number }) => string;
+  /**
    * Runs after a successful save, once the toast is shown, even when the
    * form has unmounted meanwhile.
    */
@@ -58,6 +67,11 @@ export interface BulkDesiFormProps {
  * error here: clearing goes through the explicit reset action, which asks
  * first when today's orders would be left without a desi.
  *
+ * More variants than one bulk desi write accepts (DESI_WRITE_MAX_VARIANT_IDS)
+ * are refused before sending: the host's message replaces the help line,
+ * apply and reset are disabled, and neither the write nor the reset's impact
+ * preview is sent.
+ *
  * The form keeps its own draft state. Its hosts render it inside
  * DialogContent / PopoverContent, which unmount on close, so every opening
  * starts empty.
@@ -70,14 +84,16 @@ export function BulkDesiForm({
   inputId,
   allowClearAll,
   showHelp,
+  tooManyMessage,
   onDone,
   onCancel,
 }: BulkDesiFormProps): React.ReactElement {
   const t = useTranslations('products.bulkDesi');
   const tClearConfirm = useTranslations('products.desiCell.clearConfirm');
   const count = variantIds.length;
+  const overLimit = count > DESI_WRITE_MAX_VARIANT_IDS;
   const [value, setValue] = React.useState('');
-  const [errorCode, setErrorCode] = React.useState<DimensionalWeightErrorCode | null>(null);
+  const [errorCode, setErrorCode] = React.useState<BulkDesiErrorCode | null>(null);
   const clearGate = useTodayImpactGate({ orgId, storeId });
   const busy = mutation.isPending || clearGate.isChecking || clearGate.pending !== null;
 
@@ -89,6 +105,7 @@ export function BulkDesiForm({
   // mid-save (a dialog dismissed with Escape). The promise settles anyway, so
   // the toast and onDone always run.
   async function submit(next: { payload: string; display: string } | null): Promise<void> {
+    if (overLimit) return;
     setErrorCode(null);
     try {
       const data = await mutation.mutateAsync({
@@ -106,8 +123,9 @@ export function BulkDesiForm({
     } catch (err) {
       // Not swallowed: the global MutationCache onError already toasts every
       // code it does not silence; this only adds the inline message for the
-      // desi validation codes (VALIDATION_ERROR is silenced globally).
-      const code = pickDimensionalWeightErrorCode(err);
+      // desi validation codes and the too-many refusal (VALIDATION_ERROR is
+      // silenced globally).
+      const code = pickBulkDesiErrorCode(err);
       if (code !== null) setErrorCode(code);
     }
   }
@@ -115,6 +133,8 @@ export function BulkDesiForm({
   // `submit` settles every outcome itself (toast, inline code), so `run` never
   // rejects here; on a failed clear the dialog closes and the form shows it.
   function requestClearAll(): void {
+    // Before the gate runs: over the limit no DESI_CLEAR preview is sent either.
+    if (overLimit) return;
     if (busy) return;
     void clearGate.run({
       change: { kind: 'DESI_CLEAR', variantIds },
@@ -125,6 +145,7 @@ export function BulkDesiForm({
 
   function handleApply(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (overLimit) return;
     const parsed = parseDesiInput(value);
     switch (parsed.kind) {
       case 'empty':
@@ -143,7 +164,19 @@ export function BulkDesiForm({
     }
   }
 
-  const message = errorCode !== null ? t(`errors.${errorCode}`) : showHelp ? t('help') : null;
+  // The limit outranks an error code and the help text: nothing else can be done
+  // until the selection is narrowed.
+  const message = overLimit
+    ? tooManyMessage({ count, max: DESI_WRITE_MAX_VARIANT_IDS })
+    : errorCode !== null
+      ? t(`errors.${errorCode}`)
+      : showHelp
+        ? t('help')
+        : null;
+  const messageIsError = overLimit || errorCode !== null;
+  // The server's too-many refusal is about the variant list, not the typed
+  // value: it leaves the field valid, and editing the value does not hide it.
+  const valueInvalid = errorCode !== null && errorCode !== BULK_DESI_TOO_MANY_CODE;
 
   return (
     <>
@@ -162,12 +195,12 @@ export function BulkDesiForm({
             value={value}
             onChange={(e) => {
               setValue(e.target.value);
-              setErrorCode(null);
+              setErrorCode((current) => (current === BULK_DESI_TOO_MANY_CODE ? current : null));
             }}
-            aria-invalid={errorCode !== null}
+            aria-invalid={valueInvalid}
             className={cn(
               'tabular-nums',
-              errorCode !== null && 'border-destructive focus-visible:ring-destructive',
+              valueInvalid && 'border-destructive focus-visible:ring-destructive',
             )}
             disabled={mutation.isPending}
           />
@@ -175,7 +208,7 @@ export function BulkDesiForm({
             <p
               className={cn(
                 'text-xs',
-                errorCode !== null ? 'text-destructive' : 'text-muted-foreground',
+                messageIsError ? 'text-destructive' : 'text-muted-foreground',
               )}
             >
               {message}
@@ -192,7 +225,7 @@ export function BulkDesiForm({
               variant="ghost"
               size="sm"
               onClick={requestClearAll}
-              disabled={busy}
+              disabled={busy || overLimit}
               className="gap-2xs text-muted-foreground hover:text-foreground mr-auto"
             >
               <Refresh01Icon className="size-icon-xs" />
@@ -209,7 +242,7 @@ export function BulkDesiForm({
             >
               {t('cancel')}
             </Button>
-            <Button type="submit" size="sm" disabled={busy}>
+            <Button type="submit" size="sm" disabled={busy || overLimit}>
               {t('apply', { count })}
             </Button>
           </div>

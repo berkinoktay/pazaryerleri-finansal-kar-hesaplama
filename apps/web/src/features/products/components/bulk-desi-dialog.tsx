@@ -69,6 +69,7 @@ export function BulkDesiDialog({
           inputId="bulk-desi-input"
           allowClearAll
           showHelp
+          tooManyMessage={(limit) => t('tooMany', limit)}
           onDone={() => {
             onOpenChange(false);
             onClearSelection();

@@ -3227,6 +3227,7 @@
         "detached": "Cost removed from {count} variants",
         "replaced": "Cost profiles updated on {count} variants"
       },
+      "tooMany": "The selection holds {count} variants; at most {max} can be changed at once. Narrow the selection.",
       "quick": {
         "action": "Write purchase cost",
         "title": "Write a purchase cost to {count} variants",
@@ -3251,15 +3252,18 @@
         "applied": "Applied desi {value} to {count} variants",
         "cleared": "Removed the entered desi from {count} variants"
       },
+      "tooMany": "The selection holds {count} variants; desi can be set on at most {max} at once. Narrow the selection.",
       "errors": {
         "INVALID_DIMENSIONAL_WEIGHT_FORMAT": "Enter a valid number (e.g. 1.5).",
         "INVALID_DIMENSIONAL_WEIGHT_TOO_SMALL": "Desi must be at least 1.",
-        "INVALID_DIMENSIONAL_WEIGHT_TOO_LARGE": "Desi can be at most 999.99."
+        "INVALID_DIMENSIONAL_WEIGHT_TOO_LARGE": "Desi can be at most 999.99.",
+        "INVALID_VARIANT_IDS_TOO_MANY": "This change covers more variants than desi can be set on at once."
       }
     },
     "parentDesi": {
       "title": "Enter desi for all variants",
-      "description": "The desi you enter applies to all {count} variants of this product."
+      "description": "The desi you enter applies to all {count} variants of this product.",
+      "tooManyVariants": "This product lists {count} variants; desi can be set on at most {max} at once."
     }
   },
   "costs": {

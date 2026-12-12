@@ -3,6 +3,8 @@ import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
+
 import { ProductsBulkCostActionBar } from '@/features/products/components/products-bulk-cost-action-bar';
 import type { ProductRow } from '@/features/products/components/products-bulk-cost-action-bar.types';
 
@@ -159,11 +161,12 @@ async function previewLanded(queryClient: QueryClient): Promise<void> {
 }
 
 /**
- * Renders the bar over the two selected products. `dropSelection` rerenders it
- * with none, as the table does on a new page or a browser Back while a dialog
- * is open (the open modal makes the page itself inert to an outside click).
+ * Renders the bar over the selected products (the two of SELECTED_ROWS unless
+ * `rows` says otherwise). `dropSelection` rerenders it with none, as the table
+ * does on a new page or a browser Back while a dialog is open (the open modal
+ * makes the page itself inert to an outside click).
  */
-function renderBar(): {
+function renderBar(rows: ProductRow[] = SELECTED_ROWS): {
   user: ReturnType<typeof render>['user'];
   onClearSelection: ReturnType<typeof vi.fn>;
   dropSelection: () => void;
@@ -180,7 +183,7 @@ function renderBar(): {
       canWrite
     />
   );
-  const { user, rerender } = render(bar(SELECTED_ROWS), { queryClient });
+  const { user, rerender } = render(bar(rows), { queryClient });
   return { user, onClearSelection, dropSelection: () => rerender(bar([])), queryClient };
 }
 
@@ -549,4 +552,120 @@ describe('ProductsBulkCostActionBar write purchase cost', () => {
       expect(body).toEqual({ kind: 'QUICK_COST_SET', variantIds: VARIANT_IDS });
     }
   });
+});
+
+describe('ProductsBulkCostActionBar variant limit', () => {
+  // Under decision K2 a selection is one page, but each selected parent row
+  // expands to all its variants, so one page can pass the cost write cap.
+
+  /** A selected parent row whose product carries `variantCount` variants. */
+  function bigParentRow(index: number, variantCount: number): ProductRow {
+    return {
+      kind: 'parent',
+      product: makeProductWithVariants({
+        id: `00000000-0000-0000-0000-0000000000e${String(index)}`,
+        variants: Array.from({ length: variantCount }, (_, i) =>
+          makeVariantSummary({
+            id: `00000000-0000-0000-000${String(index)}-${i.toString(16).padStart(12, '0')}`,
+          }),
+        ),
+      }),
+    };
+  }
+
+  // Every URL a picker could reach: its profile list, the writes and the preview.
+  function captureCostTraffic(): () => number {
+    const profileLists = { count: 0 };
+    server.use(
+      http.get(PROFILES_URL, () => {
+        profileLists.count += 1;
+        return HttpResponse.json({ data: [PROFILE], meta: { nextCursor: null, hasMore: false } });
+      }),
+    );
+    const attaches = capturePosts(ATTACH_URL, { attached: 0, bufferEntriesPromoted: 0 });
+    const detaches = capturePosts(DETACH_URL, { detached: 0 });
+    const replaces = capturePosts(REPLACE_URL, {
+      variantsAffected: 0,
+      finalProfilesPerVariant: 1,
+      bufferEntriesPromoted: 0,
+    });
+    const previews = serveImpact(ZERO_IMPACT);
+    return () =>
+      profileLists.count + attaches.length + detaches.length + replaces.length + previews.length;
+  }
+
+  const PICKERS = {
+    attach: {
+      title: 'attachDialog.title',
+      placeholder: 'attachDialog.placeholder',
+      search: 'attachDialog.search',
+    },
+    detach: {
+      title: 'detachDialog.title',
+      placeholder: 'detachDialog.placeholder',
+      search: 'detachDialog.search',
+    },
+    replace: {
+      title: 'replaceDialog.title',
+      placeholder: 'replaceDialog.placeholder',
+      search: 'replaceDialog.search',
+    },
+  } as const;
+
+  it.each(['attach', 'detach', 'replace'] as const)(
+    '%s refuses a selection over the cap and sends nothing',
+    async (action) => {
+      const requests = captureCostTraffic();
+      const rows = [bigParentRow(1, 250), bigParentRow(2, 251)];
+      const { user, onClearSelection, queryClient } = renderBar(rows);
+
+      await user.click(screen.getByRole('button', { name: tBulk(action) }));
+      const dialog = await screen.findByRole('dialog', { name: tBulk(PICKERS[action].title) });
+
+      expect(
+        within(dialog).getByText(
+          tBulk('tooMany', { count: 250 + 251, max: COST_WRITE_MAX_VARIANT_IDS }),
+        ),
+      ).toBeInTheDocument();
+      const trigger = within(dialog).getByRole('button', {
+        name: new RegExp(tBulk(PICKERS[action].placeholder)),
+      });
+      expect(trigger).toBeDisabled();
+
+      await user.click(trigger);
+      // Let any request that slipped through land before counting.
+      await previewLanded(queryClient);
+      // A picker that still opened would show its search field.
+      expect(screen.queryByPlaceholderText(tBulk(PICKERS[action].search))).toBeNull();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(requests()).toBe(0);
+      expect(onClearSelection).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['attach', 'detach', 'replace'] as const)(
+    '%s accepts a selection exactly at the cap',
+    async (action) => {
+      captureCostTraffic();
+      const rows = [bigParentRow(1, 250), bigParentRow(2, 250)];
+      const { user } = renderBar(rows);
+
+      await user.click(screen.getByRole('button', { name: tBulk(action) }));
+      const dialog = await screen.findByRole('dialog', { name: tBulk(PICKERS[action].title) });
+
+      expect(
+        within(dialog).queryByText(
+          tBulk('tooMany', {
+            count: COST_WRITE_MAX_VARIANT_IDS,
+            max: COST_WRITE_MAX_VARIANT_IDS,
+          }),
+        ),
+      ).toBeNull();
+      expect(
+        within(dialog).getByRole('button', {
+          name: new RegExp(tBulk(PICKERS[action].placeholder)),
+        }),
+      ).toBeEnabled();
+    },
+  );
 });

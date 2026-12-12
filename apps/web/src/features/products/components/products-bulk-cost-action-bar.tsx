@@ -11,12 +11,13 @@ import { useTranslations } from 'next-intl';
 import * as React from 'react';
 import { toast } from 'sonner';
 
-import { formatCurrency } from '@pazarsync/utils';
+import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
 
 import { BulkActionBar, type BulkAction } from '@/components/patterns/bulk-action-bar';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Combobox, type ComboboxOption } from '@/components/patterns/combobox';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   CostProfilePickerLoadError,
@@ -129,22 +130,26 @@ export function ProductsBulkCostActionBar({
   const [dialogVariantIds, setDialogVariantIds] = React.useState<string[]>([]);
   const [replaceProfileId, setReplaceProfileId] = React.useState<string | null>(null);
   const [replaceConfirmOpen, setReplaceConfirmOpen] = React.useState(false);
+  // One page of parent rows can expand past the cost write cap: the picker
+  // dialogs then say so and send nothing (no write, no detach preview, not even
+  // the profile list of a picker that cannot be used), as the quick cost dialog
+  // does.
+  const costOverLimit = dialogVariantIds.length > COST_WRITE_MAX_VARIANT_IDS;
+  const profilePickerUsable = PROFILE_PICKER_DIALOGS.has(activeDialog) && !costOverLimit;
 
   const profilesQuery = useCostProfiles(
-    PROFILE_PICKER_DIALOGS.has(activeDialog)
-      ? { orgId, storeId, filters: { archived: 'false' } }
-      : null,
+    profilePickerUsable ? { orgId, storeId, filters: { archived: 'false' } } : null,
   );
   // A failed list is not an empty catalog: the dialog shows the load error with
   // a retry, and the picker says it did not load. Closing and reopening the
   // dialog fetches it again too: the observer moves back to the failed query,
   // which has no data, so React Query refetches it.
   const profilesPickerState = pickerStateOf(profilesQuery);
-  const profilesFailed = profilesPickerState === 'error';
-  // Gated on an open picker dialog: a closing dialog stays mounted for its exit animation
-  // while the query already moved to the disabled key, which is pending without fetching.
-  const profilesLoading =
-    PROFILE_PICKER_DIALOGS.has(activeDialog) && profilesPickerState === 'loading';
+  const profilesFailed = profilePickerUsable && profilesPickerState === 'error';
+  // Gated on an open, usable picker dialog: a closing dialog stays mounted for its exit
+  // animation while the query already moved to the disabled key, which is pending without
+  // fetching, and a picker over the cap never fetches the list at all.
+  const profilesLoading = profilePickerUsable && profilesPickerState === 'loading';
 
   const attachMutation = useAttachCostProfiles();
   const detachMutation = useDetachCostProfiles();
@@ -212,7 +217,7 @@ export function ProductsBulkCostActionBar({
   }
 
   function handleAttach(profileId: string | null) {
-    if (profileId === null) return;
+    if (profileId === null || costOverLimit) return;
     const profile = profilesQuery.data?.data.find((p) => p.id === profileId);
     const affected = dialogVariantIds.length;
     attachMutation.mutate(
@@ -233,7 +238,8 @@ export function ProductsBulkCostActionBar({
   }
 
   async function handleDetach(profileId: string | null): Promise<void> {
-    if (profileId === null || detachGateBusy) return;
+    // Before the id bump and the gate: over the cap no preview is sent either.
+    if (profileId === null || detachGateBusy || costOverLimit) return;
     detachIdRef.current += 1;
     const detachId = detachIdRef.current;
     const profileIds = [profileId];
@@ -275,7 +281,8 @@ export function ProductsBulkCostActionBar({
   }
 
   function handleReplacePick(profileId: string | null) {
-    if (profileId === null) return;
+    // Over the cap the replace confirm never opens.
+    if (profileId === null || costOverLimit) return;
     setReplaceProfileId(profileId);
     setActiveDialog(null);
     setReplaceConfirmOpen(true);
@@ -390,7 +397,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'attachDialog.search',
       emptyKey: 'attachDialog.empty',
       loading: attachMutation.isPending || profilesLoading,
-      disabled: attachMutation.isPending,
+      disabled: attachMutation.isPending || costOverLimit,
     },
     {
       id: 'detach',
@@ -399,7 +406,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'detachDialog.search',
       emptyKey: 'detachDialog.empty',
       loading: detachMutation.isPending || detachGate.isChecking || profilesLoading,
-      disabled: detachMutation.isPending || detachGateBusy,
+      disabled: detachMutation.isPending || detachGateBusy || costOverLimit,
     },
     {
       id: 'replace',
@@ -408,6 +415,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'replaceDialog.search',
       emptyKey: 'replaceDialog.empty',
       loading: profilesLoading,
+      disabled: costOverLimit,
     },
   ];
 
@@ -440,6 +448,16 @@ export function ProductsBulkCostActionBar({
             <DialogHeader>
               <DialogTitle>{t(dialog.titleKey)}</DialogTitle>
             </DialogHeader>
+            {costOverLimit ? (
+              <Alert tone="warning" size="sm">
+                <AlertDescription>
+                  {t('tooMany', {
+                    count: dialogVariantIds.length,
+                    max: COST_WRITE_MAX_VARIANT_IDS,
+                  })}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <Combobox
               value={null}
               onChange={(profileId) => handlePick(dialog.id, profileId)}
