@@ -1,6 +1,6 @@
 import { Decimal } from 'decimal.js';
 
-import { normalizeSearchTerm } from '@/lib/search-term';
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
 
 import type { DiscountRow } from './adapt-discount-list';
 
@@ -34,10 +34,11 @@ export function hasActiveDiscountFilters(filters: DiscountFilterState): boolean 
 }
 
 function matchesQuery(row: DiscountRow, needle: string): boolean {
-  const haystack = [row.productTitle, row.barcode, row.modelCode]
-    .filter((value): value is string => value !== null)
-    .join(' ')
-    .toLocaleLowerCase('tr');
+  const haystack = foldSearchText(
+    [row.productTitle, row.barcode, row.modelCode]
+      .filter((value): value is string => value !== null)
+      .join(' '),
+  );
   return haystack.includes(needle);
 }
 

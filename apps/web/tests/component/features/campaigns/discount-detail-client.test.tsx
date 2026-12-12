@@ -465,9 +465,9 @@ describe('DiscountDetailClient — access', () => {
   });
 });
 
-// --- Row set identity (decision K2) ---
+// --- Row set identity ---
 
-describe('DiscountDetailClient - row set identity (decision K2)', () => {
+describe('DiscountDetailClient - row set identity', () => {
   const PAGE = trMessages.discountsPage;
   const tPagination = createTranslator({
     locale: 'tr',

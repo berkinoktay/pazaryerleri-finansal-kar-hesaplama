@@ -180,7 +180,7 @@ describe('CommissionTariffDetailClient - access', () => {
   });
 });
 
-// --- Row set identity (decision K2) ---
+// --- Row set identity ---
 
 const tPagination = createTranslator({
   locale: 'tr',
@@ -253,7 +253,7 @@ async function openPageTwo(user: ReturnType<typeof render>['user']): Promise<voi
   expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
 }
 
-describe('CommissionTariffDetailClient - row set identity (decision K2)', () => {
+describe('CommissionTariffDetailClient - row set identity', () => {
   it(
     'returns to page 1 when a search is entered on page 2',
     async () => {

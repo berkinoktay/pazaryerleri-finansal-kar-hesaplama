@@ -1,6 +1,6 @@
 import { Decimal } from 'decimal.js';
 
-import { normalizeSearchTerm } from '@/lib/search-term';
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
 
 import type { FlashBand, FlashOfferKey, FlashProductRow } from './adapt-flash-product';
 import { resolveBestChoice } from './best-choice';
@@ -217,7 +217,7 @@ export function filterFlashRows(
     if (
       query !== '' &&
       ![row.productTitle, row.modelCode, row.barcode].some((field) =>
-        (field ?? '').toLocaleLowerCase('tr').includes(query),
+        foldSearchText(field ?? '').includes(query),
       )
     ) {
       return false;

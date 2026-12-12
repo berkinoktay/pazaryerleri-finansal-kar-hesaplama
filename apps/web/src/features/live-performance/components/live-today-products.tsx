@@ -31,7 +31,7 @@ import {
 } from '@/features/products/components/desi-cell-popover';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { formatTrDecimal } from '@/lib/parse-tr-decimal';
-import { normalizeSearchTerm } from '@/lib/search-term';
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
 import { useCan } from '@/providers/current-scope';
 
 import type { TodayProductRow } from '../api/get-live-today-products.api';
@@ -310,7 +310,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
       if (tab === 'missingDesi' && !row.isDimensionalWeightMissing) return false;
       // Çözülemeyen satırın aranabilir kimliği barkoddur (ürün adı yok).
       const haystack = row.productName ?? row.barcode;
-      if (term !== '' && !haystack.toLocaleLowerCase('tr').includes(term)) return false;
+      if (term !== '' && !foldSearchText(haystack).includes(term)) return false;
       return true;
     });
   }, [allRows, tab, term]);

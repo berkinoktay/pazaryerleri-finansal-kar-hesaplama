@@ -1,4 +1,4 @@
-import { normalizeSearchTerm } from '@/lib/search-term';
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
 
 import type { CommissionTariffListItem } from '../api/list-tariffs.api';
 import type { TariffValidity } from '../types';
@@ -46,7 +46,7 @@ export function toListRows(items: readonly CommissionTariffListItem[]): TariffLi
 export function matchesTariffQuery(row: TariffListRow, query: string): boolean {
   const needle = normalizeSearchTerm(query);
   if (needle === '') return true;
-  return row.name.toLocaleLowerCase('tr').includes(needle);
+  return foldSearchText(row.name).includes(needle);
 }
 
 export interface TariffListStats {

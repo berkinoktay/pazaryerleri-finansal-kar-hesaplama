@@ -176,8 +176,8 @@ export function ProductsPageClient({
           orgId={orgId}
           storeId={storeId}
           data={data}
-          // The selection belongs to the list query the visible page came from (decision K2: a
-          // new page, per-page, search, filter, tab, sort, deep-linked product or store clears it).
+          // The selection belongs to the list query the visible page came from: a new page,
+          // per-page, search, filter, tab, sort, deep-linked product or store clears it.
           rowSetKey={JSON.stringify(listArgs)}
           // The step back to the last page reads as a load, not an empty page.
           loading={isInitialLoad || stepBackPage !== null}

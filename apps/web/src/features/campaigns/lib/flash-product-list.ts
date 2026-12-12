@@ -1,4 +1,4 @@
-import { normalizeSearchTerm } from '@/lib/search-term';
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
 
 import type { FlashProductListItem } from '../api/list-flash-products.api';
 
@@ -51,7 +51,7 @@ export function toListRows(items: readonly FlashProductListItem[]): FlashProduct
 export function matchesFlashProductQuery(row: FlashProductListRow, query: string): boolean {
   const needle = normalizeSearchTerm(query);
   if (needle === '') return true;
-  return row.name.toLocaleLowerCase('tr').includes(needle);
+  return foldSearchText(row.name).includes(needle);
 }
 
 export interface FlashProductListStats {

@@ -113,8 +113,8 @@ interface ProductsTableProps {
   empty?: React.ReactNode;
   pagination?: { page: number; perPage: number; total: number; totalPages: number };
   /**
-   * Identity of the list query the rows came from. A change clears the row selection
-   * (decision K2: a selection is valid only on the visible page).
+   * Identity of the list query the rows came from. A change clears the row selection: a
+   * selection is valid only on the visible page.
    */
   rowSetKey: string;
 

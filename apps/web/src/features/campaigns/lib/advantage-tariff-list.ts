@@ -1,4 +1,4 @@
-import { normalizeSearchTerm } from '@/lib/search-term';
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
 
 import type { AdvantageTariffListItem } from '../api/list-advantage-tariffs.api';
 
@@ -47,7 +47,7 @@ export function toListRows(items: readonly AdvantageTariffListItem[]): Advantage
 export function matchesAdvantageTariffQuery(row: AdvantageTariffListRow, query: string): boolean {
   const needle = normalizeSearchTerm(query);
   if (needle === '') return true;
-  return row.name.toLocaleLowerCase('tr').includes(needle);
+  return foldSearchText(row.name).includes(needle);
 }
 
 export interface AdvantageTariffListStats {

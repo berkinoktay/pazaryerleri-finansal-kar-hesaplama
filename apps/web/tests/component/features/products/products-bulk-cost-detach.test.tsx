@@ -555,7 +555,7 @@ describe('ProductsBulkCostActionBar write purchase cost', () => {
 });
 
 describe('ProductsBulkCostActionBar variant limit', () => {
-  // Under decision K2 a selection is one page, but each selected parent row
+  // A selection is one page, but each selected parent row
   // expands to all its variants, so one page can pass the cost write cap.
 
   /** A selected parent row whose product carries `variantCount` variants. */

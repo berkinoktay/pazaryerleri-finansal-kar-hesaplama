@@ -1,6 +1,6 @@
 import { Decimal } from 'decimal.js';
 
-import { normalizeSearchTerm } from '@/lib/search-term';
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
 
 import type {
   AdvantageBand,
@@ -221,7 +221,7 @@ export function filterAdvantageRows(
     if (
       query !== '' &&
       ![row.productTitle, row.stockCode, row.barcode].some((field) =>
-        (field ?? '').toLocaleLowerCase('tr').includes(query),
+        foldSearchText(field ?? '').includes(query),
       )
     ) {
       return false;

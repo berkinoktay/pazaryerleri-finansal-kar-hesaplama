@@ -275,7 +275,7 @@ function pageButton(page: number): HTMLElement {
   return screen.getByRole('button', { name: tNav('page', { page: String(page) }) });
 }
 
-describe.each(CASES)('<$name> row set identity (decision K2)', (listCase) => {
+describe.each(CASES)('<$name> row set identity', (listCase) => {
   it('clears the selection when a status tab narrows the rows', async () => {
     const { user } = render(<WritableScope>{listCase.view(STORE_ID)}</WritableScope>);
 

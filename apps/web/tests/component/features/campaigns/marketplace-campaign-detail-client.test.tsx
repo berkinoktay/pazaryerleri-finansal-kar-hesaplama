@@ -553,9 +553,9 @@ describe('MarketplaceCampaignDetailClient — access', () => {
   });
 });
 
-// --- Row set identity (decision K2) ---
+// --- Row set identity ---
 
-describe('MarketplaceCampaignDetailClient - row set identity (decision K2)', () => {
+describe('MarketplaceCampaignDetailClient - row set identity', () => {
   const tPagination = createTranslator({
     locale: 'tr',
     messages: trMessages,

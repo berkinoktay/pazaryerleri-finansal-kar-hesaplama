@@ -51,8 +51,8 @@ export interface DiscountListTableProps {
   loading?: boolean;
   /**
    * Identity of the row set the table shows (store, status tab, search). A change returns the
-   * table to page 1 and clears the row selection (decision K2: a selection is valid only on the
-   * visible page).
+   * table to page 1 and clears the row selection: a selection is valid only for the rows the
+   * seller can see.
    */
   rowSetKey: string;
 }

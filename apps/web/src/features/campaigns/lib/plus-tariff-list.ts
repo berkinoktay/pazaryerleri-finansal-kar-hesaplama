@@ -1,4 +1,4 @@
-import { normalizeSearchTerm } from '@/lib/search-term';
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
 
 import type { PlusTariffListItem } from '../api/list-plus-tariffs.api';
 import type { PlusTariffValidity } from '../types';
@@ -42,7 +42,7 @@ export function toListRows(items: readonly PlusTariffListItem[]): PlusTariffList
 export function matchesPlusTariffQuery(row: PlusTariffListRow, query: string): boolean {
   const needle = normalizeSearchTerm(query);
   if (needle === '') return true;
-  return row.name.toLocaleLowerCase('tr').includes(needle);
+  return foldSearchText(row.name).includes(needle);
 }
 
 export interface PlusTariffListStats {
