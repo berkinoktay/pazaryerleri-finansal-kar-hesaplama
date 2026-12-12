@@ -31,8 +31,8 @@ const ONBOARDING_PATH = '/onboarding/create-organization';
  *     HTTP status for any other body, an empty one included (for an empty
  *     body openapi-fetch can return neither `error` nor `data`, hence the
  *     `data === undefined` check).
- *   - A network failure rejects with the fetch error itself (the client has no
- *     `onError` middleware to turn it into an `ApiError`).
+ *   - A network failure rejects with a `NETWORK_ERROR` `ApiError` (status 0),
+ *     built by the client's `onError` middleware, the fetch error as its `cause`.
  *   - The server token getter rejects with an `AUTH_UNAVAILABLE` `ApiError`,
  *     without sending a request, when the session refresh fails for a
  *     retryable reason.

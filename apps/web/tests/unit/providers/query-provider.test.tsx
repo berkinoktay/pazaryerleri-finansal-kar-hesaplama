@@ -210,7 +210,39 @@ describe('QueryProvider', () => {
     );
 
     await waitFor(() => expect(toastError).toHaveBeenCalled());
-    expect(toastError).toHaveBeenCalledWith('Bağlantı hatası. İnternetini kontrol et.');
+    expect(toastError).toHaveBeenCalledWith(trMessages.common.errors.NETWORK_ERROR, {
+      id: 'network-error',
+    });
+  });
+
+  it('toasts NETWORK_ERROR with the fixed toast id for every failing query while online', async () => {
+    renderHook(
+      () => {
+        useQuery({
+          queryKey: ['test', 'network-error', 'first'],
+          queryFn: () => {
+            throw makeError('NETWORK_ERROR', 0);
+          },
+          retry: false,
+        });
+        useQuery({
+          queryKey: ['test', 'network-error', 'second'],
+          queryFn: () => {
+            throw makeError('NETWORK_ERROR', 0);
+          },
+          retry: false,
+        });
+      },
+      { wrapper },
+    );
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
+    expect(toastError).toHaveBeenNthCalledWith(1, trMessages.common.errors.NETWORK_ERROR, {
+      id: 'network-error',
+    });
+    expect(toastError).toHaveBeenNthCalledWith(2, trMessages.common.errors.NETWORK_ERROR, {
+      id: 'network-error',
+    });
   });
 
   it.each(WORKBOOK_CONFLICT_CODES)(

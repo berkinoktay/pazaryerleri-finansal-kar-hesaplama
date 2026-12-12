@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ApiError, authUnavailableError, throwApiError } from '@/lib/api-error';
+import { ApiError, authUnavailableError, networkError, throwApiError } from '@/lib/api-error';
 
 describe('ApiError', () => {
   it('carries status + code + detail + problem', () => {
@@ -163,5 +163,27 @@ describe('authUnavailableError', () => {
     expect(err.problem.type).toBe('https://api.pazarsync.com/errors/auth-unavailable');
     expect(err.retryAfterSeconds).toBeUndefined();
     expect(err.requestId).toBeUndefined();
+  });
+});
+
+describe('networkError', () => {
+  it('builds a status 0 ApiError with the NETWORK_ERROR code', () => {
+    const err = networkError();
+
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(0);
+    expect(err.code).toBe('NETWORK_ERROR');
+    expect(err.problem.code).toBe('NETWORK_ERROR');
+    expect(err.problem.status).toBe(0);
+    expect(err.problem.type).toBe('https://api.pazarsync.com/errors/network');
+    expect(err.retryAfterSeconds).toBeUndefined();
+    expect(err.requestId).toBeUndefined();
+    expect(err.cause).toBeUndefined();
+  });
+
+  it('keeps the rejected fetch error as its cause', () => {
+    const fetchError = new TypeError('fetch failed');
+
+    expect(networkError(fetchError).cause).toBe(fetchError);
   });
 });

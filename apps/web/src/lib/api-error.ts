@@ -34,6 +34,17 @@ export const AUTH_UNAVAILABLE = 'AUTH_UNAVAILABLE';
 const AUTH_UNAVAILABLE_STATUS = 503;
 const AUTH_UNAVAILABLE_TYPE = 'https://api.pazarsync.com/errors/auth-unavailable';
 
+/**
+ * Code of the error a client call rejects with when the request cannot be sent or answered at all
+ * (fetch rejects: API down, DNS, CORS, connection reset). Status 0, no response. Toasted once with
+ * a fixed toast id while the browser is online; silent while offline (the network banner owns it).
+ */
+export const NETWORK_ERROR = 'NETWORK_ERROR';
+
+const NETWORK_ERROR_STATUS = 0;
+const NETWORK_ERROR_TYPE = 'https://api.pazarsync.com/errors/network';
+const NETWORK_ERROR_DETAIL = 'Network request failed';
+
 export interface ProblemDetails {
   type: string;
   title: string;
@@ -64,8 +75,9 @@ export class ApiError extends Error {
     detail: string,
     problem: ProblemDetails,
     retryAfterSeconds?: number,
+    options?: ErrorOptions,
   ) {
-    super(`[${status.toString()} ${code}] ${detail}`);
+    super(`[${status.toString()} ${code}] ${detail}`, options);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
@@ -117,13 +129,7 @@ export function throwApiError(error: unknown, response: Response | undefined): n
   }
 
   if (response === undefined) {
-    throw new ApiError(0, 'NETWORK_ERROR', 'Network request failed', {
-      type: 'https://api.pazarsync.com/errors/network',
-      title: 'Network error',
-      status: 0,
-      code: 'NETWORK_ERROR',
-      detail: 'Network request failed',
-    });
+    throw networkError();
   }
 
   // Non-ProblemDetails error body (e.g. upstream 502 HTML, proxy gateway
@@ -164,6 +170,29 @@ export function authUnavailableError(): ApiError {
       code: AUTH_UNAVAILABLE,
       detail: 'The session could not be verified',
     },
+  );
+}
+
+/**
+ * The `ApiError` a client call rejects with when the request cannot be sent or answered at all.
+ * Built on the client because no response exists; it carries no request id and no `Retry-After`.
+ * `cause` keeps the rejected fetch error (on the server its own `cause` names ECONNREFUSED,
+ * ENOTFOUND or a TLS failure), so logs still tell those apart.
+ */
+export function networkError(cause?: unknown): ApiError {
+  return new ApiError(
+    NETWORK_ERROR_STATUS,
+    NETWORK_ERROR,
+    NETWORK_ERROR_DETAIL,
+    {
+      type: NETWORK_ERROR_TYPE,
+      title: 'Network error',
+      status: NETWORK_ERROR_STATUS,
+      code: NETWORK_ERROR,
+      detail: NETWORK_ERROR_DETAIL,
+    },
+    undefined,
+    cause === undefined ? undefined : { cause },
   );
 }
 

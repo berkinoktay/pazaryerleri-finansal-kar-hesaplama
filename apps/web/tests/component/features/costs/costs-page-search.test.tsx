@@ -1,0 +1,118 @@
+import { createTranslator } from 'next-intl';
+import * as React from 'react';
+import { describe, expect, it, vi } from 'vitest';
+
+// The table and the empty state render next-intl's <Link>, which pulls in
+// `next/navigation`; stubbed the same way as costs-page-archive.test.tsx.
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => '/',
+}));
+
+vi.mock('@/i18n/navigation', () => ({
+  Link: ({ href, children, ...props }: { href: unknown; children: React.ReactNode }) => (
+    <a href={typeof href === 'string' ? href : '#'} {...props}>
+      {children}
+    </a>
+  ),
+}));
+
+import { CostsPageClient } from '@/features/costs/components/costs-page-client';
+
+import trMessages from '../../../../messages/tr.json';
+import { HttpResponse, http, server } from '../../../helpers/msw';
+import { NuqsTestHarness } from '../../../helpers/nuqs';
+import { render, screen, waitFor } from '../../../helpers/render';
+
+// Expected copy comes from the catalog so these tests stay ASCII.
+const tCosts = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs' });
+
+const ORG_ID = '00000000-0000-0000-0000-000000000001';
+const STORE_ID = '00000000-0000-0000-0000-0000000000a1';
+const LIST_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles`;
+
+// Longer than the page's 250ms search debounce.
+const PAST_DEBOUNCE_MS = 400;
+
+const PROFILE = {
+  id: '00000000-0000-0000-0000-0000000000c1',
+  organizationId: ORG_ID,
+  storeId: STORE_ID,
+  name: 'Packaging cost',
+  type: 'PACKAGING',
+  amountGross: '10.00',
+  vatRate: 20,
+  note: null,
+  archivedAt: null,
+  createdBy: null,
+  updatedBy: null,
+  createdAt: '2026-05-01T00:00:00Z',
+  updatedAt: '2026-05-01T00:00:00Z',
+};
+
+// Serves the one-profile list and records the `q` of each list request that carried one.
+function serveListRecordingSearches(): string[] {
+  const searches: string[] = [];
+  server.use(
+    http.get(LIST_URL, ({ request }) => {
+      const q = new URL(request.url).searchParams.get('q');
+      if (q !== null) searches.push(q);
+      return HttpResponse.json({ data: [PROFILE], meta: { nextCursor: null, hasMore: false } });
+    }),
+  );
+  return searches;
+}
+
+async function renderPage(initialSearchParams = ''): Promise<{
+  searchBox: HTMLElement;
+  user: ReturnType<typeof render>['user'];
+}> {
+  const { user } = render(
+    <NuqsTestHarness initialSearchParams={initialSearchParams}>
+      <CostsPageClient orgId={ORG_ID} storeId={STORE_ID} />
+    </NuqsTestHarness>,
+  );
+  await screen.findByText(PROFILE.name);
+  const searchBox = screen.getByPlaceholderText(tCosts('table.filters.searchPlaceholder'));
+  return { searchBox, user };
+}
+
+function waitPastDebounce(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, PAST_DEBOUNCE_MS));
+}
+
+describe('CostsPageClient search', () => {
+  it('sends no search for text that is only spaces', async () => {
+    const searches = serveListRecordingSearches();
+    const { searchBox, user } = await renderPage();
+
+    await user.type(searchBox, '   ');
+    await waitPastDebounce();
+
+    expect(searches).toHaveLength(0);
+    // The box keeps what was typed.
+    expect(searchBox).toHaveValue('   ');
+  });
+
+  it('sends the search without its surrounding spaces', async () => {
+    const searches = serveListRecordingSearches();
+    const { searchBox, user } = await renderPage();
+
+    await user.type(searchBox, '  pack ');
+
+    await waitFor(() => expect(searches).toContain('pack'));
+    await waitPastDebounce();
+    expect(searches.every((q) => q === 'pack')).toBe(true);
+  });
+
+  it('reads an untrimmed search from the URL without its surrounding spaces', async () => {
+    const searches = serveListRecordingSearches();
+    const { searchBox } = await renderPage('?q=pack%20');
+
+    await waitPastDebounce();
+
+    expect(searches.length).toBeGreaterThan(0);
+    expect(searches.every((q) => q === 'pack')).toBe(true);
+    expect(searchBox).toHaveValue('pack');
+  });
+});

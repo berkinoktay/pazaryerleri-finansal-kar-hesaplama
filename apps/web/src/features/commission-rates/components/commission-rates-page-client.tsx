@@ -46,15 +46,20 @@ export function CommissionRatesPageClient({
   // resets both layers in a single transition for the in-app reset path,
   // and we accept that browser back/forward won't repaint the draft
   // value (acceptable v1 trade-off for filter pages).
-  const [qInput, setQInput] = React.useState(filters.q);
+  // Trimmed on read too: an untrimmed URL (an old history entry, a bookmark) queries the
+  // same cache key as its trimmed form and is never rewritten by the search effect.
+  const q = filters.q.trim();
+  const [qInput, setQInput] = React.useState(q);
 
   React.useEffect(() => {
-    if (qInput === filters.q) return;
+    // Trimmed: the API rejects a search that is empty once trimmed.
+    const settled = qInput.trim();
+    if (settled === q) return;
     const handle = window.setTimeout(() => {
-      void setFilters({ q: qInput });
+      void setFilters({ q: settled });
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(handle);
-  }, [qInput, filters.q, setFilters]);
+  }, [qInput, q, setFilters]);
 
   const query = useCommissionRates(
     noStoreSelected
@@ -64,7 +69,7 @@ export function CommissionRatesPageClient({
           storeId,
           ruleKind: filters.ruleKind,
           productScope: filters.productScope,
-          q: filters.q.length > 0 ? filters.q : undefined,
+          q: q.length > 0 ? q : undefined,
           sort: filters.sort,
           page: filters.page,
           perPage: filters.perPage,
@@ -86,7 +91,7 @@ export function CommissionRatesPageClient({
   const totalPages = result?.pagination.totalPages ?? 0;
   const isInitialLoad = query.isLoading;
 
-  const hasActiveFilter = filters.q.length > 0 || filters.productScope === 'active';
+  const hasActiveFilter = q.length > 0 || filters.productScope === 'active';
   // The tariff's import freshness — every row shares the same fetchedAt
   // (platform-global reference data), so the first row is representative.
   const tariffFetchedAt = rows[0]?.fetchedAt;

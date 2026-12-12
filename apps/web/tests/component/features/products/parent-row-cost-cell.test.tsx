@@ -306,6 +306,37 @@ describe('ParentRowCostCell display', () => {
       'overflow-y-auto',
     );
   });
+
+  it('a failed profile list shows a load error with a retry, not the empty text; retry loads it', async () => {
+    serve();
+    server.use(
+      http.get(ALL_PROFILES_URL, () =>
+        HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 }),
+      ),
+    );
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(detailsButton());
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(tPopover('profilesLoadError'));
+    expect(within(alert).getByRole('button', { name: tCommon('retry') })).toBeInTheDocument();
+    expect(screen.queryByText(tParent('applyToAllEmpty'))).toBeNull();
+    // An alert with a button is not a valid child of the listbox.
+    expect(screen.getByRole('listbox')).not.toContainElement(alert);
+
+    server.use(
+      http.get(ALL_PROFILES_URL, () =>
+        HttpResponse.json({ data: [PROFILE], meta: { nextCursor: null, hasMore: false } }),
+      ),
+    );
+    await user.click(within(alert).getByRole('button', { name: tCommon('retry') }));
+
+    // The retry button leaves with the error row: the focus moves to the search box.
+    expect(screen.getByPlaceholderText(tParent('applyToAllSearch'))).toHaveFocus();
+    expect(await screen.findByRole('option', { name: /Supplier price/ })).toBeInTheDocument();
+    expect(screen.queryByText(tPopover('profilesLoadError'))).toBeNull();
+  });
 });
 
 describe('ParentRowCostCell direct entry', () => {

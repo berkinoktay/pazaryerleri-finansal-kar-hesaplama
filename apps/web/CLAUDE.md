@@ -361,6 +361,7 @@ Frontend mirrors the backend's RFC 7807 contract end-to-end. Three concrete prim
 - **Silences** `VALIDATION_ERROR` (forms render field-level inline errors via `form.setError`)
 - **Silences** `NETWORK_ERROR` when `navigator.onLine === false` (handled by `NetworkStatusBanner` — persistent top banner + auto-invalidate on reconnect)
 - **Toasts** `AUTH_UNAVAILABLE` with a fixed toast id, so several failing queries show one toast; it does not sign the user out
+- **Toasts** `NETWORK_ERROR` (online) with a fixed toast id too. A request that cannot reach the API at all (fetch rejects) becomes a `NETWORK_ERROR` `ApiError` in the client's `onError` middleware, the fetch error kept as its `cause`; a request the caller aborted keeps its abort error
 - **Retry policy** bails immediately on 4xx; one retry for 5xx / network
 
 **Campaign workbook uploads** render their refusals inline, not as toasts: `WorkbookUploadDialog` shows a 422 on `file`, the 413 and the 409 `UPLOAD_QUOTA_EXCEEDED` (with the limit from its `meta`; silenced in the global toast) through `useWorkbookErrorMessage`, and any other field issue without an input of its own through `UploadUnplacedIssues`. Each workbook file code maps to one message bucket in `features/campaigns/lib/workbook-error-bucket.ts` (a complete `Record`, so a new code is a compile error until it has a bucket); a page overrides a bucket only with a typed full message key in `WORKBOOK_VERTICALS`. Every other workbook 409 (each conflict under its own code) toasts through `KNOWN_CODES`.
