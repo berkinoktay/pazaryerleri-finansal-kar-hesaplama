@@ -1,3 +1,5 @@
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
+
 import type { CommissionTariffListItem } from '../api/list-tariffs.api';
 import type { TariffValidity } from '../types';
 
@@ -42,9 +44,9 @@ export function toListRows(items: readonly CommissionTariffListItem[]): TariffLi
 
 /** Case-insensitive match on the tariff name (the only free-text field the list carries). */
 export function matchesTariffQuery(row: TariffListRow, query: string): boolean {
-  const needle = query.trim().toLocaleLowerCase('tr');
+  const needle = normalizeSearchTerm(query);
   if (needle === '') return true;
-  return row.name.toLocaleLowerCase('tr').includes(needle);
+  return foldSearchText(row.name).includes(needle);
 }
 
 export interface TariffListStats {

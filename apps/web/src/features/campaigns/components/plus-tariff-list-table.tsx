@@ -60,6 +60,12 @@ export interface PlusTariffListTableProps {
   onDeleteMany: (ids: string[]) => void;
   /** Forwarded to DataTable: skeleton rows while the list query is in flight. */
   loading?: boolean;
+  /**
+   * Identity of the row set the table shows (store, status tab, search). A change returns the
+   * table to page 1 and clears the row selection: a selection is valid only for the rows the
+   * seller can see.
+   */
+  rowSetKey: string;
 }
 
 /**
@@ -81,6 +87,7 @@ export function PlusTariffListTable({
   onUpload,
   onDeleteMany,
   loading = false,
+  rowSetKey,
 }: PlusTariffListTableProps): React.ReactElement {
   const tCols = useTranslations('plusCommissionTariffsPage.list.columns');
   const tList = useTranslations('plusCommissionTariffsPage.list');
@@ -178,6 +185,7 @@ export function PlusTariffListTable({
         columns={columns}
         data={rows}
         loading={loading}
+        rowSetKey={rowSetKey}
         getRowId={(row) => row.id}
         enableRowSelection={canWrite}
         onRowClick={(row) => onOpen(row.id)}

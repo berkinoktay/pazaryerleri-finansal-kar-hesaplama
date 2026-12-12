@@ -1,3 +1,4 @@
+import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it } from 'vitest';
 
@@ -17,6 +18,7 @@ import { TariffScopeProvider } from '@/features/campaigns/lib/tariff-scope';
 
 import { render, screen, waitFor, within } from '../helpers/render';
 import { HttpResponse, http, server } from '../helpers/msw';
+import trMessages from '../../messages/tr.json';
 
 const SCOPE = {
   orgId: '00000000-0000-0000-0000-000000000001',
@@ -168,6 +170,8 @@ const ROWS: readonly FlashProductRow[] = [row];
 const EMPTY_SELECTION: FlashSelectionMap = {};
 const EMPTY_CUSTOM_PRICES: FlashCustomPriceMap = {};
 const noop = (): void => {};
+/** The default row set identity; only the row set tests below change it. */
+const ROW_SET_KEY = 'row-set';
 
 /**
  * Column visibility is Berkin's rule (computed over the FULL set): a 24h / 3h column shows
@@ -234,7 +238,13 @@ function customCardIn(rowEl: HTMLElement): HTMLElement {
  * prices stay empty (the seller hasn't committed anything — the bug reproduces during LIVE
  * typing, before any commit re-seeds the input).
  */
-function TableHarness({ rows = ROWS }: { rows?: readonly FlashProductRow[] }): React.ReactElement {
+function TableHarness({
+  rows = ROWS,
+  rowSetKey = ROW_SET_KEY,
+}: {
+  rows?: readonly FlashProductRow[];
+  rowSetKey?: string;
+}): React.ReactElement {
   const [customEstimates, setCustomEstimates] = React.useState<Record<string, string | null>>({});
   const handleCustomEstimate = React.useCallback(
     (rowId: string, netProfit: string | null): void => {
@@ -263,6 +273,7 @@ function TableHarness({ rows = ROWS }: { rows?: readonly FlashProductRow[] }): R
         onCustomDraftChange={onCustomDraftChange}
         hasActiveFilters={false}
         onClearFilters={noop}
+        rowSetKey={rowSetKey}
       />
     </TariffScopeProvider>
   );
@@ -339,6 +350,7 @@ function StatefulTableHarness({ rows }: { rows: readonly FlashProductRow[] }): R
         onCustomDraftChange={onCustomDraftChange}
         hasActiveFilters={false}
         onClearFilters={noop}
+        rowSetKey={ROW_SET_KEY}
       />
     </TariffScopeProvider>
   );
@@ -388,6 +400,7 @@ function DraftPersistenceHarness({
           onCustomDraftChange={onCustomDraftChange}
           hasActiveFilters={false}
           onClearFilters={noop}
+          rowSetKey={ROW_SET_KEY}
         />
       ) : null}
     </TariffScopeProvider>
@@ -591,6 +604,37 @@ describe('FlashProductsTable — draft survives a pagination unmount', () => {
 
     // The null draft wins over the persisted 150 — the remount stays empty.
     expect(screen.getByPlaceholderText(/fiyat girin/i)).toHaveValue('');
+  });
+});
+
+const tPagination = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.pagination',
+});
+
+/** The numbered page button of DataTablePagination, by its catalog label. */
+function pageButton(page: number): HTMLElement {
+  return screen.getByRole('button', { name: tPagination('page', { page: String(page) }) });
+}
+
+/** 25 rows: three pages at DataTable's page size of 10. */
+const PAGED_ROWS: readonly FlashProductRow[] = Array.from({ length: 25 }, (_, index) => ({
+  ...row,
+  id: `paged-${index + 1}`,
+  productTitle: `Paged product ${String(index + 1).padStart(2, '0')}`,
+}));
+
+describe('FlashProductsTable - row set identity', () => {
+  it('returns to page 1 when the row set key changes', async () => {
+    const { user, rerender } = render(<TableHarness rows={PAGED_ROWS} rowSetKey="filters-a" />);
+    await user.click(pageButton(2));
+    expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+
+    // Same rows: only the key (a search or filter change in the detail client) differs.
+    rerender(<TableHarness rows={PAGED_ROWS} rowSetKey="filters-b" />);
+
+    expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
   });
 });
 

@@ -122,6 +122,7 @@ export function AdvantageTariffsListClient({
           skeleton data (summary cells, tab counts, table rows) instead of a
           generic gray-bar page — PageHeader title/intent are static i18n. */}
       <AdvantageTariffsListView
+        storeId={storeId}
         items={items}
         loading={list.isLoading}
         onOpen={openDetail}

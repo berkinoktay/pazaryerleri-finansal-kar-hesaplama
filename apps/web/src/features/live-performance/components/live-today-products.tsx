@@ -31,6 +31,7 @@ import {
 } from '@/features/products/components/desi-cell-popover';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { formatTrDecimal } from '@/lib/parse-tr-decimal';
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
 import { useCan } from '@/providers/current-scope';
 
 import type { TodayProductRow } from '../api/get-live-today-products.api';
@@ -299,7 +300,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
 
   // The normalized search term: the filter below matches it, and the table's row-set key
   // reads it, so an edit that keeps the matches (a trailing space, a letter case) keeps the page.
-  const term = search.trim().toLocaleLowerCase('tr');
+  const term = normalizeSearchTerm(search);
 
   // Tab + search filter the data array client-side (the table then sorts /
   // paginates the result). hasActiveFilters drives the empty-vs-no-results split.
@@ -309,7 +310,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
       if (tab === 'missingDesi' && !row.isDimensionalWeightMissing) return false;
       // Çözülemeyen satırın aranabilir kimliği barkoddur (ürün adı yok).
       const haystack = row.productName ?? row.barcode;
-      if (term !== '' && !haystack.toLocaleLowerCase('tr').includes(term)) return false;
+      if (term !== '' && !foldSearchText(haystack).includes(term)) return false;
       return true;
     });
   }, [allRows, tab, term]);

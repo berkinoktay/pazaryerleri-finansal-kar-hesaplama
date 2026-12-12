@@ -1,3 +1,5 @@
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
+
 import type { AdvantageTariffListItem } from '../api/list-advantage-tariffs.api';
 
 /**
@@ -43,9 +45,9 @@ export function toListRows(items: readonly AdvantageTariffListItem[]): Advantage
 
 /** Case-insensitive match on the tariff name (the only free-text field the list carries). */
 export function matchesAdvantageTariffQuery(row: AdvantageTariffListRow, query: string): boolean {
-  const needle = query.trim().toLocaleLowerCase('tr');
+  const needle = normalizeSearchTerm(query);
   if (needle === '') return true;
-  return row.name.toLocaleLowerCase('tr').includes(needle);
+  return foldSearchText(row.name).includes(needle);
 }
 
 export interface AdvantageTariffListStats {

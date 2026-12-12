@@ -1,5 +1,7 @@
 import { Decimal } from 'decimal.js';
 
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
+
 import type { CommissionTariffRow, PriceBand } from '../types';
 
 /** Chosen band key per row (`band1`..`band4`), or null when none is chosen. */
@@ -173,12 +175,12 @@ export function filterRows(
   selection: SelectionMap,
   filters: TariffFilterState,
 ): CommissionTariffRow[] {
-  const query = filters.query.trim().toLocaleLowerCase('tr');
+  const query = normalizeSearchTerm(filters.query);
   return rows.filter((row) => {
     if (
       query !== '' &&
       ![row.productTitle, row.stockCode, row.barcode].some((field) =>
-        (field ?? '').toLocaleLowerCase('tr').includes(query),
+        foldSearchText(field ?? '').includes(query),
       )
     ) {
       return false;

@@ -104,6 +104,10 @@ export interface MarketplaceCampaignItemsTableProps {
   toolbar?: React.ReactNode;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
+  /**
+   * Identity of the filtered row set (store, campaign, URL filters): a change returns to page 1.
+   */
+  rowSetKey: string;
 }
 
 /**
@@ -122,6 +126,7 @@ export function MarketplaceCampaignItemsTable({
   toolbar,
   hasActiveFilters,
   onClearFilters,
+  rowSetKey,
 }: MarketplaceCampaignItemsTableProps): React.ReactElement {
   const t = useTranslations('marketplaceCampaignsPage.table');
   // Local (not persisted): every campaign opens at 100%; the seller can shrink it for the session.
@@ -207,6 +212,7 @@ export function MarketplaceCampaignItemsTable({
       <DataTable<MarketplaceCampaignRow, unknown>
         columns={columns}
         data={data}
+        rowSetKey={rowSetKey}
         getRowId={(row) => row.id}
         initialColumnPinning={{ left: ['product'] }}
         // A campaign always has products, so zero rows means the search / chips hide them all:

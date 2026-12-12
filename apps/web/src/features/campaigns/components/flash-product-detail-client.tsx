@@ -14,6 +14,7 @@ import { PageSkeleton } from '@/components/patterns/page-skeleton';
 import { Button } from '@/components/ui/button';
 import { useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api-error';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import { useFlashProductDetail } from '../hooks/use-flash-product-detail';
 import { useDeleteFlashProducts } from '../hooks/use-delete-flash-products';
@@ -423,6 +424,12 @@ export function FlashProductDetailClient({
               toolbar={toolbar}
               hasActiveFilters={hasActiveFilters}
               onClearFilters={resetFilters}
+              // Store, list and URL filters decide the row set; picking an offer never moves it.
+              rowSetKey={JSON.stringify([
+                storeId,
+                listId,
+                { ...filters, query: normalizeSearchTerm(filters.query) },
+              ])}
             />
           </div>
           <div className="gap-sm flex flex-col md:hidden">

@@ -140,6 +140,11 @@ export interface CommissionTariffsTableProps {
   toolbar?: React.ReactNode;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
+  /**
+   * Identity of the filtered row set (store, tariff, period tab, URL filters): a change returns
+   * to page 1.
+   */
+  rowSetKey: string;
 }
 
 export function CommissionTariffsTable({
@@ -157,6 +162,7 @@ export function CommissionTariffsTable({
   toolbar,
   hasActiveFilters,
   onClearFilters,
+  rowSetKey,
 }: CommissionTariffsTableProps): React.ReactElement {
   const t = useTranslations('commissionTariffsPage');
   // Local (not persisted): every tariff opens at its normal 100% size; the
@@ -288,6 +294,7 @@ export function CommissionTariffsTable({
       <DataTable<CommissionTariffRow, unknown>
         columns={columns}
         data={[...rows]}
+        rowSetKey={rowSetKey}
         tabs={tabs}
         getRowId={(row) => row.id}
         initialColumnPinning={{ left: ['product'] }}

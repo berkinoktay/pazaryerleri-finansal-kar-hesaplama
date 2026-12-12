@@ -155,6 +155,8 @@ export interface FlashProductsTableProps {
   toolbar?: React.ReactNode;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
+  /** Identity of the filtered row set (store, list, URL filters): a change returns to page 1. */
+  rowSetKey: string;
 }
 
 export function FlashProductsTable({
@@ -173,6 +175,7 @@ export function FlashProductsTable({
   toolbar,
   hasActiveFilters,
   onClearFilters,
+  rowSetKey,
 }: FlashProductsTableProps): React.ReactElement {
   const t = useTranslations('flashProductsPage');
   const tSlot = useTranslations('flashProductsPage.slot');
@@ -325,6 +328,7 @@ export function FlashProductsTable({
       <DataTable<FlashProductRow, unknown>
         columns={columns}
         data={[...rows]}
+        rowSetKey={rowSetKey}
         getRowId={(row) => row.id}
         initialColumnPinning={{ left: ['product'] }}
         hasActiveFilters={hasActiveFilters}

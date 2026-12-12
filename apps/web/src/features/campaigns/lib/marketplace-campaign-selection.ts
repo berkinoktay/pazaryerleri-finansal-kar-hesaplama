@@ -1,5 +1,7 @@
 import { Decimal } from 'decimal.js';
 
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
+
 import type { EstimateCampaignItemResult } from '../api/estimate-campaign-item.api';
 import type { TargetMarginResult } from '../api/suggest-target-margin.api';
 import type { UpdateCampaignSelectionsBody } from '../api/update-campaign-selections.api';
@@ -355,12 +357,12 @@ export function filterCampaignRows(
   filters: CampaignFilterState,
   presentation: CampaignScenarioPresentation,
 ): MarketplaceCampaignRow[] {
-  const needle = filters.query.trim().toLocaleLowerCase('tr');
+  const needle = normalizeSearchTerm(filters.query);
   return rows.filter((row) => {
     if (
       needle !== '' &&
       ![row.productTitle, row.barcode, row.productCode].some((field) =>
-        (field ?? '').toLocaleLowerCase('tr').includes(needle),
+        foldSearchText(field ?? '').includes(needle),
       )
     ) {
       return false;

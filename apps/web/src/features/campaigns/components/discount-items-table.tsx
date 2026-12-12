@@ -109,6 +109,8 @@ export interface DiscountItemsTableProps {
   toolbar?: React.ReactNode;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
+  /** Identity of the filtered row set (store, list, URL filters): a change returns to page 1. */
+  rowSetKey: string;
 }
 
 /**
@@ -131,6 +133,7 @@ export function DiscountItemsTable({
   toolbar,
   hasActiveFilters,
   onClearFilters,
+  rowSetKey,
 }: DiscountItemsTableProps): React.ReactElement {
   const t = useTranslations('discountsPage.table');
   const tScenario = useTranslations('discountsPage.scenario');
@@ -288,6 +291,7 @@ export function DiscountItemsTable({
       <DataTable<DiscountRow, unknown>
         columns={columns}
         data={data}
+        rowSetKey={rowSetKey}
         getRowId={(row) => row.id}
         initialColumnPinning={{ left: ['include', 'product'] }}
         hasActiveFilters={hasActiveFilters}

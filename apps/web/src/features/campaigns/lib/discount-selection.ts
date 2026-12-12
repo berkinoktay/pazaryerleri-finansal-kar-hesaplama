@@ -1,5 +1,7 @@
 import { Decimal } from 'decimal.js';
 
+import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
+
 import type { DiscountRow } from './adapt-discount-list';
 
 /**
@@ -32,10 +34,11 @@ export function hasActiveDiscountFilters(filters: DiscountFilterState): boolean 
 }
 
 function matchesQuery(row: DiscountRow, needle: string): boolean {
-  const haystack = [row.productTitle, row.barcode, row.modelCode]
-    .filter((value): value is string => value !== null)
-    .join(' ')
-    .toLocaleLowerCase('tr');
+  const haystack = foldSearchText(
+    [row.productTitle, row.barcode, row.modelCode]
+      .filter((value): value is string => value !== null)
+      .join(' '),
+  );
   return haystack.includes(needle);
 }
 
@@ -53,7 +56,7 @@ export function filterDiscountRows(
   rows: readonly DiscountRow[],
   filters: DiscountFilterState,
 ): DiscountRow[] {
-  const needle = filters.query.trim().toLocaleLowerCase('tr');
+  const needle = normalizeSearchTerm(filters.query);
   return rows.filter((row) => {
     if (needle !== '' && !matchesQuery(row, needle)) return false;
     if (filters.profitable && !isProfitPositive(row.discounted.netProfit)) return false;

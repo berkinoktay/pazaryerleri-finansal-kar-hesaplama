@@ -140,6 +140,11 @@ export interface PlusTariffsTableProps {
   toolbar?: React.ReactNode;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
+  /**
+   * Identity of the filtered row set (store, tariff, period tab, URL filters): a change returns
+   * to page 1.
+   */
+  rowSetKey: string;
 }
 
 export function PlusTariffsTable({
@@ -157,6 +162,7 @@ export function PlusTariffsTable({
   toolbar,
   hasActiveFilters,
   onClearFilters,
+  rowSetKey,
 }: PlusTariffsTableProps): React.ReactElement {
   const t = useTranslations('plusCommissionTariffsPage');
   // Local (not persisted): every tariff opens at its normal 100% size; the seller can
@@ -278,6 +284,7 @@ export function PlusTariffsTable({
       <DataTable<PlusTariffRow, unknown>
         columns={columns}
         data={[...rows]}
+        rowSetKey={rowSetKey}
         tabs={tabs}
         getRowId={(row) => row.id}
         initialColumnPinning={{ left: ['product'] }}

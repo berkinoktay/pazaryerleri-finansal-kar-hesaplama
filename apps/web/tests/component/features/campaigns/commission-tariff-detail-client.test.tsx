@@ -1,3 +1,4 @@
+import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -28,7 +29,7 @@ import trMessages from '../../../../messages/tr.json';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { NuqsTestHarness } from '../../../helpers/nuqs';
-import { render, screen, waitFor } from '../../../helpers/render';
+import { render, screen, waitFor, within } from '../../../helpers/render';
 
 const ORG_ID = '00000000-0000-0000-0000-000000000099';
 const STORE_ID = '00000000-0000-0000-0000-000000000088';
@@ -118,10 +119,18 @@ function detailResponse(): CommissionTariffDetail {
 /** The member's role; defaults to an owner on Trendyol. */
 type ScopeOptions = Pick<TestScopeProps, 'role'>;
 
-function renderClient(scope: ScopeOptions = {}): ReturnType<typeof render> {
-  server.use(http.get(DETAIL_URL, () => HttpResponse.json(detailResponse())));
+interface ViewOptions {
+  /** The tariff the API answers with; defaults to the two-row fixture above. */
+  detail?: CommissionTariffDetail;
+  /** The URL query the page opens with. */
+  searchParams?: string;
+}
+
+function renderClient(scope: ScopeOptions = {}, view: ViewOptions = {}): ReturnType<typeof render> {
+  const detail = view.detail ?? detailResponse();
+  server.use(http.get(DETAIL_URL, () => HttpResponse.json(detail)));
   return render(
-    <NuqsTestHarness>
+    <NuqsTestHarness initialSearchParams={view.searchParams ?? ''}>
       <TestScope orgId={ORG_ID} storeId={STORE_ID} {...scope}>
         <CommissionTariffDetailClient orgId={ORG_ID} storeId={STORE_ID} tariffId={TARIFF_ID} />
       </TestScope>
@@ -169,4 +178,184 @@ describe('CommissionTariffDetailClient - access', () => {
     expect(screen.getAllByRole('button', { name: TABLE.selectBand }).length).toBeGreaterThan(0);
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
+});
+
+// --- Row set identity ---
+
+const tPagination = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.pagination',
+});
+const REMOVE_FILTER = trMessages.common.advancedFilter.removeFilter;
+
+/** Three pages at DataTable's page size of 10. */
+const PAGED_ROW_COUNT = 25;
+/** Every paged title holds it; it has no `I`, which Turkish lower-casing would make dotless. */
+const SEARCH_TERM = 'paged';
+/** `SEARCH_TERM` in capitals: the same normalized term, so the same matches. */
+const UPPER_CASE_SEARCH_TERM = 'PAGED';
+const FIRST_RANGE = 'First range';
+const SECOND_RANGE = 'Second range';
+// These walk 25 rows through several steps: past the default 5 s cap on a loaded machine.
+const LONG_FLOW_TIMEOUT_MS = 15_000;
+
+/** A period of 25 profitable rows with no stored band, every title matching `SEARCH_TERM`. */
+function pagedPeriod(
+  id: string,
+  dateRangeLabel: string,
+): CommissionTariffDetail['periods'][number] {
+  return {
+    id,
+    dateRangeLabel,
+    dayCount: 3,
+    validity: 'active',
+    items: Array.from({ length: PAGED_ROW_COUNT }, (_, index) => ({
+      ...detailItem(),
+      id: `${id}-item-${index + 1}`,
+      productTitle: `Paged product ${String(index + 1).padStart(2, '0')}`,
+      selectedBand: null,
+    })),
+  };
+}
+
+/** Two periods of 25 rows each, so a period switch keeps three pages too. */
+function pagedResponse(): CommissionTariffDetail {
+  return {
+    ...detailResponse(),
+    periods: [pagedPeriod('period-one', FIRST_RANGE), pagedPeriod('period-two', SECOND_RANGE)],
+  };
+}
+
+/** The first match: the toolbar and the period tabs render once for the table, once for cards. */
+function firstOf(elements: HTMLElement[]): HTMLElement {
+  const [element] = elements;
+  if (element === undefined) throw new Error('No matching element');
+  return element;
+}
+
+/** The numbered page button of DataTablePagination, by its catalog label. */
+function pageButton(page: number): HTMLElement {
+  return screen.getByRole('button', { name: tPagination('page', { page: String(page) }) });
+}
+
+function searchBox(): HTMLElement {
+  return firstOf(screen.getAllByPlaceholderText(PAGE.search));
+}
+
+function periodTab(rangeLabel: string): HTMLElement {
+  return firstOf(screen.getAllByRole('tab', { name: (name) => name.includes(rangeLabel) }));
+}
+
+/** Waits for the paged tariff, then opens page 2 of the table. */
+async function openPageTwo(user: ReturnType<typeof render>['user']): Promise<void> {
+  await user.click(await screen.findByRole('button', { name: tPagination('page', { page: '2' }) }));
+  expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+}
+
+describe('CommissionTariffDetailClient - row set identity', () => {
+  it(
+    'returns to page 1 when a search is entered on page 2',
+    async () => {
+      const { user } = renderClient({}, { detail: pagedResponse() });
+      await openPageTwo(user);
+
+      // Every row matches, so the search keeps all 3 pages: only the row set key moves the page.
+      await user.click(searchBox());
+      await user.paste(SEARCH_TERM);
+
+      await waitFor(() => expect(searchBox()).toHaveValue(SEARCH_TERM));
+      expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
+
+  it(
+    'keeps page 2 when the search term only gains a trailing space',
+    async () => {
+      const { user } = renderClient(
+        {},
+        { detail: pagedResponse(), searchParams: `q=${SEARCH_TERM}` },
+      );
+      await openPageTwo(user);
+
+      // The key reads the normalized term, which the trailing space does not change.
+      await user.type(searchBox(), ' ');
+
+      await waitFor(() => expect(searchBox()).toHaveValue(`${SEARCH_TERM} `));
+      expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
+
+  it(
+    'keeps page 2 when the search term only changes letter case',
+    async () => {
+      const { user } = renderClient(
+        {},
+        { detail: pagedResponse(), searchParams: `q=${SEARCH_TERM}` },
+      );
+      await openPageTwo(user);
+
+      // One paste over the whole term, so no partial term passes through the key on the way.
+      await user.tripleClick(searchBox());
+      await user.paste(UPPER_CASE_SEARCH_TERM);
+
+      await waitFor(() => expect(searchBox()).toHaveValue(UPPER_CASE_SEARCH_TERM));
+      expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
+
+  it(
+    'returns to page 1 when a filter chip is removed on page 2',
+    async () => {
+      const { user } = renderClient(
+        {},
+        { detail: pagedResponse(), searchParams: 'profit=profitable' },
+      );
+      await openPageTwo(user);
+
+      // Every row is profitable, so dropping the chip keeps all 3 pages.
+      await user.click(firstOf(screen.getAllByRole('button', { name: REMOVE_FILTER })));
+
+      await waitFor(() =>
+        expect(screen.queryAllByRole('button', { name: REMOVE_FILTER })).toHaveLength(0),
+      );
+      expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
+
+  it(
+    'returns to page 1 when another period tab is opened on page 2',
+    async () => {
+      const { user } = renderClient({}, { detail: pagedResponse() });
+      await openPageTwo(user);
+
+      // The second period also holds 25 rows, so only the row set key moves the page.
+      await user.click(periodTab(SECOND_RANGE));
+
+      await waitFor(() => expect(periodTab(SECOND_RANGE)).toHaveAttribute('aria-selected', 'true'));
+      expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
+
+  it(
+    'keeps page 2 when a band is picked on a visible row',
+    async () => {
+      const { user } = renderClient({}, { detail: pagedResponse() });
+      await openPageTwo(user);
+
+      const table = within(screen.getByRole('table'));
+      await user.click(firstOf(table.getAllByRole('button', { name: TABLE.selectBand })));
+
+      await waitFor(() =>
+        expect(table.getAllByRole('button', { name: TABLE.bandSelected })).toHaveLength(1),
+      );
+      expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
 });

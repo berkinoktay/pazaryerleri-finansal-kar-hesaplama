@@ -148,6 +148,8 @@ export interface AdvantageTariffsTableProps {
   toolbar?: React.ReactNode;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
+  /** Identity of the filtered row set (store, tariff, URL filters): a change returns to page 1. */
+  rowSetKey: string;
 }
 
 export function AdvantageTariffsTable({
@@ -164,6 +166,7 @@ export function AdvantageTariffsTable({
   toolbar,
   hasActiveFilters,
   onClearFilters,
+  rowSetKey,
 }: AdvantageTariffsTableProps): React.ReactElement {
   const t = useTranslations('productLabelsPage');
   const tTier = useTranslations('productLabelsPage.tier');
@@ -291,6 +294,7 @@ export function AdvantageTariffsTable({
       <DataTable<AdvantageTariffRow, unknown>
         columns={columns}
         data={[...rows]}
+        rowSetKey={rowSetKey}
         getRowId={(row) => row.id}
         initialColumnPinning={{ left: ['product'] }}
         hasActiveFilters={hasActiveFilters}

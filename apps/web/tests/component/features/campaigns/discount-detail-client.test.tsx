@@ -1,3 +1,4 @@
+import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -462,4 +463,111 @@ describe('DiscountDetailClient — access', () => {
     expect(screen.getByRole('button', { name: PAGE.templates.delete })).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
+});
+
+// --- Row set identity ---
+
+describe('DiscountDetailClient - row set identity', () => {
+  const PAGE = trMessages.discountsPage;
+  const tPagination = createTranslator({
+    locale: 'tr',
+    messages: trMessages,
+    namespace: 'common.pagination',
+  });
+  /** Three pages at DataTable's page size of 10. */
+  const PAGED_ROW_COUNT = 25;
+  /** Every paged title holds it; it has no `I`, which Turkish lower-casing would make dotless. */
+  const SEARCH_TERM = 'paged';
+  // These walk 25 rows through several steps: past the default 5 s cap on a loaded machine.
+  const LONG_FLOW_TIMEOUT_MS = 15_000;
+
+  /** 25 rows that all still profit at the discounted price, every title matching the search. */
+  function pagedResponse() {
+    const base = detailResponse();
+    const [item] = base.items;
+    if (item === undefined) throw new Error('fixture has no item');
+    return {
+      ...base,
+      items: Array.from({ length: PAGED_ROW_COUNT }, (_, index) => ({
+        ...item,
+        id: `paged-item-${index + 1}`,
+        productTitle: `Paged product ${String(index + 1).padStart(2, '0')}`,
+      })),
+    };
+  }
+
+  /** The first match: the toolbar renders once for the table, once for the mobile cards. */
+  function firstOf(elements: HTMLElement[]): HTMLElement {
+    const [element] = elements;
+    if (element === undefined) throw new Error('No matching element');
+    return element;
+  }
+
+  /** The numbered page button of DataTablePagination, by its catalog label. */
+  function pageButton(page: number): HTMLElement {
+    return screen.getByRole('button', { name: tPagination('page', { page: String(page) }) });
+  }
+
+  function searchBox(): HTMLElement {
+    return firstOf(screen.getAllByPlaceholderText(PAGE.search));
+  }
+
+  /** Waits for the paged list, then opens page 2 of the table. */
+  async function openPageTwo(user: ReturnType<typeof render>['user']): Promise<void> {
+    await user.click(
+      await screen.findByRole('button', { name: tPagination('page', { page: '2' }) }),
+    );
+    expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+  }
+
+  it(
+    'returns to page 1 when a search is entered on page 2',
+    async () => {
+      server.use(http.get(DETAIL_URL, () => HttpResponse.json(pagedResponse())));
+      const { user } = renderClient();
+      await openPageTwo(user);
+
+      // Every row matches, so the search keeps all 3 pages: only the row set key moves the page.
+      await user.click(searchBox());
+      await user.paste(SEARCH_TERM);
+
+      await waitFor(() => expect(searchBox()).toHaveValue(SEARCH_TERM));
+      expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
+
+  it(
+    'returns to page 1 when a filter chip is turned on on page 2',
+    async () => {
+      server.use(http.get(DETAIL_URL, () => HttpResponse.json(pagedResponse())));
+      const { user } = renderClient();
+      await openPageTwo(user);
+
+      // Every row still profits, so the chip keeps all 3 pages.
+      const profitable = firstOf(screen.getAllByRole('button', { name: PAGE.filters.profitable }));
+      await user.click(profitable);
+
+      await waitFor(() => expect(profitable).toHaveAttribute('aria-pressed', 'true'));
+      expect(pageButton(1)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
+
+  it(
+    'keeps page 2 when a product on it is ticked',
+    async () => {
+      server.use(http.get(DETAIL_URL, () => HttpResponse.json(pagedResponse())));
+      const { user } = renderClient();
+      await openPageTwo(user);
+
+      const table = within(screen.getByRole('table'));
+      const checkbox = firstOf(table.getAllByRole('checkbox', { name: PAGE.table.includeRow }));
+      await user.click(checkbox);
+
+      expect(checkbox).toBeChecked();
+      expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+    },
+    LONG_FLOW_TIMEOUT_MS,
+  );
 });
