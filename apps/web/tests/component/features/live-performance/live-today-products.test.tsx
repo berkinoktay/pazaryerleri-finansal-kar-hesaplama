@@ -1252,4 +1252,23 @@ describe('LiveTodayProducts - paging', () => {
     expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
     expect(isListed('Paged product 11')).toBe(true);
   });
+
+  it('keeps the page when the search only changes letter case', async () => {
+    server.use(http.get(URL, () => HttpResponse.json({ data: makeProductRows('Paged', 25, 0) })));
+    const { user } = renderPagedTable(STORE_ID);
+
+    await waitFor(() => expect(isListed('Paged product 1')).toBe(true));
+    // Every product matches either way, so the search keeps all 3 pages.
+    await enterSearch(user, 'paged');
+    await user.click(pageButton(2));
+    expect(isListed('Paged product 11')).toBe(true);
+
+    // Replace the whole term in one input event (select all, then paste).
+    await user.tripleClick(searchBox());
+    await user.paste('PAGED');
+
+    expect(searchBox()).toHaveValue('PAGED');
+    expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+    expect(isListed('Paged product 11')).toBe(true);
+  });
 });

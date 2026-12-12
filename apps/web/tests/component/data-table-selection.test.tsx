@@ -161,6 +161,21 @@ describe('DataTable - a selection is valid only on the visible page', () => {
     expect(screen.queryByText(selectedText(1))).not.toBeInTheDocument();
   });
 
+  it('clears the selection when the set shrinks and the page steps back', async () => {
+    const { user, rerender } = render(<PagedTable rows={makeRows(25)} />);
+    await user.click(pageButton(3));
+    await user.click(rowCheckbox('Row 21'));
+    expect(screen.getByText(selectedText(1))).toBeInTheDocument();
+
+    // Rows 1-10 leave (a refetch): 15 rows, 2 pages; page 3 no longer exists and Row 21 is
+    // still in the data, now on page 2.
+    rerender(<PagedTable rows={makeRows(25).slice(10)} />);
+
+    expect(pageButton(2)).toHaveAttribute('aria-current', 'page');
+    expect(rowCheckbox('Row 21')).not.toBeChecked();
+    expect(screen.queryByText(selectedText(1))).not.toBeInTheDocument();
+  });
+
   it('clears the selection when rowSetKey changes', async () => {
     const rows = makeRows(25);
     const { user, rerender } = render(<PagedTable rowSetKey="a" rows={rows} />);

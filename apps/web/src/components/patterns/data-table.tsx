@@ -595,13 +595,15 @@ export function DataTable<TData, TValue>({
   // back to the last page that exists. Adjusting state during render (guarded, so it settles in
   // one extra pass) is React's alternative to a fix-up effect and never paints the empty page.
   // The updater reads `prev` so a `rowSetKey` reset queued above in the same render (page 1)
-  // wins over a shrink: it must land on page 1, not on the new last page.
+  // wins over a shrink: it must land on page 1, not on the new last page. Stepping back is a page
+  // change too, so the selection made on the old page is dropped.
   const clientPageCount = isPaginationControlled ? 0 : table.getPageCount();
   if (clientPageCount > 0 && internalPagination.pageIndex >= clientPageCount) {
     setInternalPagination((prev) => ({
       ...prev,
       pageIndex: Math.min(prev.pageIndex, clientPageCount - 1),
     }));
+    setRowSelection(clearSelection);
   }
 
   // Single source for cell-count math: the visible LEAF columns. Drives the
