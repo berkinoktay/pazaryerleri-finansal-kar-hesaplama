@@ -189,6 +189,9 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
   const canWrite = useCan(CAPABILITIES.DATA_WRITE);
 
   const rows = React.useMemo(() => projectRows(props.data), [props.data]);
+  // The header's select-all checkbox outlives the bulk bar: it takes the focus when the bar
+  // closes while holding it, and after a bulk write ends the selection.
+  const selectAllRef = React.useRef<HTMLButtonElement>(null);
 
   const columns = React.useMemo<ColumnDef<ProductRow>[]>(
     () => [
@@ -200,6 +203,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
         meta: { skeleton: 'checkbox' },
         header: ({ table }) => (
           <Checkbox
+            ref={selectAllRef}
             checked={
               table.getIsAllPageRowsSelected() ||
               (table.getIsSomePageRowsSelected() ? 'indeterminate' : false)
@@ -660,6 +664,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
           selectedRows={getSelectedRowOriginals(table)}
           onClearSelection={() => table.resetRowSelection()}
           canWrite={canWrite}
+          selectAllRef={selectAllRef}
         />
       )}
     />

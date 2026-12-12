@@ -23,6 +23,11 @@ export interface BulkDesiDialogProps {
   variantIds: string[];
   /** Closes the host bulk-action selection (table.rowSelection) on success. */
   onClearSelection: () => void;
+  /**
+   * Passed to DialogContent. The dialog has no trigger, so its close would drop the focus on
+   * the body: the host calls `event.preventDefault()` and focuses the control it opened from.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /**
@@ -47,6 +52,7 @@ export function BulkDesiDialog({
   storeId,
   variantIds,
   onClearSelection,
+  onCloseAutoFocus,
 }: BulkDesiDialogProps): React.ReactElement {
   const t = useTranslations('products.bulkDesi');
   const mutation = useBulkUpdateVariantDimensionalWeight();
@@ -56,7 +62,7 @@ export function BulkDesiDialog({
       {/* Default modal width: the footer's three nowrap buttons ("reset all",
           cancel, apply) do not fit the narrow single-field width and pushed
           the content out of the card. */}
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t('title')}</DialogTitle>
           <DialogDescription>{t('description', { count: variantIds.length })}</DialogDescription>

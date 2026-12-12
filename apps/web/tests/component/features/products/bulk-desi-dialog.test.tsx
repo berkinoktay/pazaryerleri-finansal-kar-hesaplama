@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { delay } from 'msw';
 import { createTranslator } from 'next-intl';
+import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
@@ -8,7 +9,7 @@ import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 import { BulkDesiDialog } from '@/features/products/components/bulk-desi-dialog';
 
 import trMessages from '../../../../messages/tr.json';
-import { validationApiError } from '../../../helpers/api-error';
+import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { http, HttpResponse, server } from '../../../helpers/msw';
 import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -275,6 +276,74 @@ describe('BulkDesiDialog', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(bodies).toEqual([]);
     expect(onClearSelection).not.toHaveBeenCalled();
+  });
+
+  describe('focus', () => {
+    it('cancelling the clear-all confirm returns the focus to the reset button', async () => {
+      captureBulkPatches();
+      serveBareDesiImpact();
+      const { user } = renderDialog();
+      const resetButton = screen.getByRole('button', { name: bulkDesi.clearAll });
+
+      await user.click(resetButton);
+      const confirm = await screen.findByRole('alertdialog');
+      await user.click(within(confirm).getByRole('button', { name: tCommon('cancel') }));
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() => expect(resetButton).toHaveFocus());
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('a confirmed clear that fails returns the focus to the reset button', async () => {
+      let attempts = 0;
+      server.use(
+        http.patch(BULK_URL, () => {
+          attempts += 1;
+          return HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, {
+            status: 500,
+          });
+        }),
+      );
+      serveBareDesiImpact();
+      const { user, onClearSelection } = renderDialog();
+      const resetButton = screen.getByRole('button', { name: bulkDesi.clearAll });
+
+      await user.click(resetButton);
+      const confirm = await screen.findByRole('alertdialog');
+      await user.click(within(confirm).getByRole('button', { name: tClear('confirm') }));
+
+      await waitFor(() => expect(attempts).toBe(1));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() => expect(resetButton).toHaveFocus());
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(onClearSelection).not.toHaveBeenCalled();
+    });
+
+    it('closing with Cancel runs the onCloseAutoFocus prop', async () => {
+      const onCloseAutoFocus = vi.fn();
+
+      /** Owns `open` the way the bar does. */
+      function OpenHarness(): React.ReactElement {
+        const [open, setOpen] = React.useState(true);
+        return (
+          <BulkDesiDialog
+            open={open}
+            onOpenChange={setOpen}
+            orgId={ORG_ID}
+            storeId={STORE_ID}
+            variantIds={VARIANT_IDS}
+            onClearSelection={vi.fn()}
+            onCloseAutoFocus={onCloseAutoFocus}
+          />
+        );
+      }
+      const { user } = render(<OpenHarness />);
+
+      await user.click(screen.getByRole('button', { name: bulkDesi.cancel }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(onCloseAutoFocus).toHaveBeenCalledOnce());
+    });
   });
 
   describe('variant limit', () => {

@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
 import { Spinner } from '@/components/ui/spinner';
+import { focusFirst } from '@/lib/is-focus-lost';
 import { cn } from '@/lib/utils';
 
 /**
@@ -45,6 +46,9 @@ import { cn } from '@/lib/utils';
  * - Responsive: on coarse pointers the action labels collapse to icon-only and
  *   touch targets grow to 44px; pass `overflowAfter` to spill extra actions into
  *   a "More" dropdown.
+ * - Focus (opt-in): `ref` names the control that opened an action, for a dialog
+ *   that returns the focus there; `returnFocusRef` takes the focus when the bar
+ *   closes while holding it.
  *
  * @useWhen exposing batch operations on selected items (DataTable rows, multi-select grids) — for one-shot per-row actions stay in the row's actions cell
  */
@@ -54,6 +58,11 @@ import { cn } from '@/lib/utils';
 // motion scale). Only used so the slide-out can paint; under
 // prefers-reduced-motion the bar unmounts immediately with no linger.
 const EXIT_DURATION_MS = 150;
+
+/** A disabled control cannot take the focus back. */
+function enabledControl(control: HTMLButtonElement | null): HTMLButtonElement | null {
+  return control !== null && !control.disabled ? control : null;
+}
 
 export interface BulkAction {
   /** Stable key for React. */
@@ -79,7 +88,31 @@ export interface BulkAction {
   groupBreakBefore?: boolean;
 }
 
+/**
+ * Read through the bar's `ref`. An action that opens a dialog gives that dialog no trigger,
+ * so the dialog's close asks the bar which control to hand the focus back to.
+ */
+export interface BulkActionBarHandle {
+  /**
+   * The control that opens action `id`: its inline button, or the "More" trigger when the
+   * action sits in the overflow menu (read from the current `actions` and `overflowAfter`).
+   * Null while the bar is closed or closing, for an unknown id, and when that control is
+   * disabled (a busy bar or a disabled action).
+   */
+  actionControl: (id: string) => HTMLButtonElement | null;
+}
+
 export interface BulkActionBarProps {
+  /** Exposes the bar's `BulkActionBarHandle`. */
+  ref?: React.Ref<BulkActionBarHandle>;
+  /**
+   * Takes the focus when the bar closes while holding it (its clear button, Escape to clear,
+   * or a write that ends the selection), so the focus does not drop to the page body. Use a
+   * control that outlives the bar, such as the table's select-all checkbox. Omitted: the
+   * focus is left where it is. Pass a stable ref (from `useRef`): the closing timer restarts
+   * whenever the ref object changes.
+   */
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
   /** Number of selected items. The bar is hidden below `minSelected`. */
   selectedCount: number;
   /**
@@ -122,6 +155,8 @@ export interface BulkActionBarProps {
 }
 
 export function BulkActionBar({
+  ref,
+  returnFocusRef,
   selectedCount,
   onClear,
   actions,
@@ -136,6 +171,8 @@ export function BulkActionBar({
   const t = useTranslations('common.dataTable.selection');
 
   const isOpen = selectedCount >= minSelected;
+  const regionRef = React.useRef<HTMLDivElement>(null);
+  const moreTriggerRef = React.useRef<HTMLButtonElement>(null);
 
   // Presence machine: keep the bar mounted through its exit animation so it
   // slides out instead of popping. `lingering` holds it on screen for one exit
@@ -157,14 +194,44 @@ export function BulkActionBar({
 
   React.useEffect(() => {
     if (!lingering) return;
+    // The bar is leaving while it holds the focus (its clear button, Escape to clear, or a
+    // write that ended the selection): hand the focus to a control that stays.
+    if (returnFocusRef !== undefined && regionRef.current?.contains(document.activeElement)) {
+      focusFirst(returnFocusRef.current);
+    }
     const prefersReduced =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const timer = setTimeout(() => setLingering(false), prefersReduced ? 0 : EXIT_DURATION_MS);
     return () => clearTimeout(timer);
-  }, [lingering]);
+  }, [lingering, returnFocusRef]);
 
   const present = isOpen || lingering;
+
+  React.useImperativeHandle(
+    ref,
+    () => ({
+      actionControl(id: string): HTMLButtonElement | null {
+        // A closing bar lingers on screen only for its exit animation.
+        if (!isOpen || busy) return null;
+        const action = actions.find((candidate) => candidate.id === id);
+        if (action === undefined || action.disabled === true) return null;
+        // Mirrors the render below: past `overflowAfter` the action sits in the More menu.
+        if (overflowAfter !== undefined && actions.indexOf(action) >= overflowAfter) {
+          return enabledControl(moreTriggerRef.current);
+        }
+        const region = regionRef.current;
+        if (region === null) return null;
+        for (const control of region.querySelectorAll('[data-bulk-action-id]')) {
+          if (control instanceof HTMLButtonElement && control.dataset.bulkActionId === id) {
+            return enabledControl(control);
+          }
+        }
+        return null;
+      },
+    }),
+    [isOpen, busy, actions, overflowAfter],
+  );
 
   // Escape clears the selection. Suspended while busy (clearing mid-mutation
   // races the optimistic update) and skipped when a child Radix overlay already
@@ -192,6 +259,7 @@ export function BulkActionBar({
 
   const bar = (
     <div
+      ref={regionRef}
       role="region"
       aria-label={resolvedCountLabel}
       aria-busy={busy || undefined}
@@ -246,6 +314,8 @@ export function BulkActionBar({
                   size="sm"
                   onClick={action.onClick}
                   disabled={busy || action.disabled}
+                  // Read by the handle's actionControl.
+                  data-bulk-action-id={action.id}
                   // Touch: grow to a 44px target. When the action has an icon,
                   // the label collapses to icon-only on coarse pointers (the
                   // label stays as the accessible name via sr-only).
@@ -270,6 +340,7 @@ export function BulkActionBar({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
+                    ref={moreTriggerRef}
                     type="button"
                     variant="ghost"
                     size="sm"

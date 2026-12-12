@@ -53,6 +53,11 @@ export interface BulkQuickCostDialogProps {
   variantIds: readonly string[];
   /** Runs after a successful write: the host closes the dialog and clears the selection. */
   onDone: () => void;
+  /**
+   * Passed to DialogContent. The dialog has no trigger, so its close would drop the focus on
+   * the body: the host calls `event.preventDefault()` and focuses the control it opened from.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /**
@@ -80,6 +85,7 @@ export function BulkQuickCostDialog({
   onOpenChange,
   variantIds,
   onDone,
+  onCloseAutoFocus,
 }: BulkQuickCostDialogProps): React.ReactElement {
   const t = useTranslations('products.bulkCost.quick');
   // Taken again at every opening only. A guarded setState during render, no effect.
@@ -117,7 +123,7 @@ export function BulkQuickCostDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t('title', { count: ids.length })}</DialogTitle>
           <DialogDescription>{t('description')}</DialogDescription>

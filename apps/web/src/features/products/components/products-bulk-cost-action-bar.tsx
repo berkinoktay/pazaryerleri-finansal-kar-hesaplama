@@ -13,7 +13,11 @@ import { toast } from 'sonner';
 
 import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
 
-import { BulkActionBar, type BulkAction } from '@/components/patterns/bulk-action-bar';
+import {
+  BulkActionBar,
+  type BulkAction,
+  type BulkActionBarHandle,
+} from '@/components/patterns/bulk-action-bar';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Combobox, type ComboboxOption } from '@/components/patterns/combobox';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
@@ -29,6 +33,7 @@ import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-pr
 import { useReplaceCostProfiles } from '@/features/costs/hooks/use-replace-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import { BulkDesiDialog } from './bulk-desi-dialog';
@@ -70,6 +75,12 @@ export interface ProductsBulkCostActionBarProps {
    * write is not offered a write the API would refuse. UX only.
    */
   canWrite: boolean;
+  /**
+   * The table's select-all checkbox. Takes the focus when the bar closes while holding it,
+   * and when a dialog closes after a write that ended the selection (the bar is gone, so
+   * the control that opened the dialog is too).
+   */
+  selectAllRef?: React.RefObject<HTMLElement | null>;
 }
 
 /** The dialogs that pick a profile from a combobox. */
@@ -115,6 +126,7 @@ export function ProductsBulkCostActionBar({
   selectedRows,
   onClearSelection,
   canWrite,
+  selectAllRef,
 }: ProductsBulkCostActionBarProps): React.ReactElement | null {
   const t = useTranslations('products.bulkCost');
   const tDesi = useTranslations('products.bulkDesi');
@@ -159,6 +171,7 @@ export function ProductsBulkCostActionBar({
   const detachGateBusy = detachGate.isChecking || detachGate.pending !== null;
   // Id of the latest bulk detach; bumped when a detach still being checked is dropped.
   const detachIdRef = React.useRef(0);
+  const barRef = React.useRef<BulkActionBarHandle>(null);
 
   const variantIds = React.useMemo(() => resolveVariantIds(selectedRows), [selectedRows]);
 
@@ -214,6 +227,16 @@ export function ProductsBulkCostActionBar({
   function closePicker(): void {
     dropCheckingDetach();
     setActiveDialog(null);
+  }
+
+  // Every dialog the bar opens has no trigger, so its own close would drop the focus on the
+  // body. It goes back to the control that opened `dialog` (its inline button, or More when
+  // the action sits in the overflow menu); after a write the selection is cleared in the same
+  // batch as the close, the closing bar names no control, and select-all takes it. A busy bar
+  // names none either. A dialog that hands over to another (a picker to its confirm) finds
+  // the focus already on that one and leaves it.
+  function handleDialogCloseAutoFocus(dialog: BulkDialog, event: Event): void {
+    returnFocusOnClose(event, barRef.current?.actionControl(dialog), selectAllRef?.current);
   }
 
   function handleAttach(profileId: string | null) {
@@ -422,6 +445,8 @@ export function ProductsBulkCostActionBar({
   return (
     <>
       <BulkActionBar
+        ref={barRef}
+        returnFocusRef={selectAllRef}
         selectedCount={selectedCount}
         onClear={onClearSelection}
         actions={actions}
@@ -444,7 +469,10 @@ export function ProductsBulkCostActionBar({
             if (!open) closePicker();
           }}
         >
-          <DialogContent className="max-w-input-narrow">
+          <DialogContent
+            className="max-w-input-narrow"
+            onCloseAutoFocus={(event) => handleDialogCloseAutoFocus(dialog.id, event)}
+          >
             <DialogHeader>
               <DialogTitle>{t(dialog.titleKey)}</DialogTitle>
             </DialogHeader>
@@ -484,12 +512,14 @@ export function ProductsBulkCostActionBar({
         tone="destructive"
         onConfirm={handleReplaceConfirm}
         loading={replaceMutation.isPending}
+        onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('replace', event)}
       />
 
       <TodayImpactConfirm
         gate={detachGate}
         title={tDetachConfirm('title')}
         confirmLabel={tDetachConfirm('confirm')}
+        onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('detach', event)}
       />
 
       <BulkDesiDialog
@@ -499,6 +529,7 @@ export function ProductsBulkCostActionBar({
         storeId={storeId}
         variantIds={dialogVariantIds}
         onClearSelection={onClearSelection}
+        onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('desi', event)}
       />
 
       {canWrite ? (
@@ -512,6 +543,7 @@ export function ProductsBulkCostActionBar({
             setActiveDialog(null);
             onClearSelection();
           }}
+          onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('quickCost', event)}
         />
       ) : null}
     </>
