@@ -558,8 +558,9 @@ export function CostCellPopoverView({
         },
       });
     } catch {
-      // A save run at once failed: the global MutationCache onError has
-      // already toasted it; the editor stays open for another try.
+      // A save run at once failed; the editor stays open for another try. The global
+      // MutationCache onError toasts most failures but silences a VALIDATION_ERROR, so an
+      // amount the API refuses as invalid shows no message here.
       return;
     }
     // Dropped while checking (Escape, Cancel, the popover closed): no dialog

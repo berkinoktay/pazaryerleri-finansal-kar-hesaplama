@@ -15,9 +15,13 @@ export interface UrlSearchDraft {
 
 /**
  * A search box over a URL search param. The box keeps its own text so a keystroke pushes no
- * history entry; the trimmed text is written after SEARCH_DEBOUNCE_MS idle (an all-space text
- * writes nothing). A change of the URL search this hook did not write (Back, Forward, a link)
- * replaces the box text and drops an edit still waiting for its debounce.
+ * history entry; the trimmed text is written after SEARCH_DEBOUNCE_MS idle. An all-space text
+ * counts as an empty search: it clears an active search and writes nothing when none is set.
+ * A change of the URL search this hook did not write (Back, Forward, a link) replaces the box
+ * text and drops an edit still waiting for its debounce.
+ *
+ * `writeSearch` should keep its identity across renders: the debounce restarts whenever it
+ * changes, so a new function on every render delays the write until renders pause.
  *
  * `writeSearch` must update the value read back as `urlSearch` in the same call (nuqs
  * useQueryStates setters do: they emit the new state synchronously, before the throttled URL

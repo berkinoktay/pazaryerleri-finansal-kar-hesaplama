@@ -41,11 +41,16 @@ export function ProductPricingPageClient({
   // this state only drives the mobile Sheet.
   const [panelItem, setPanelItem] = React.useState<ProductPricingItem | null>(null);
 
+  // Stable while the filter setter is, so an unrelated re-render does not restart the debounce.
+  const writeSearch = React.useCallback(
+    (search: string): void => void setFilters({ q: search }),
+    [setFilters],
+  );
   const {
     search: q,
     draft: qInput,
     setDraft: setQInput,
-  } = useUrlSearchDraft(filters.q, (search) => void setFilters({ q: search }));
+  } = useUrlSearchDraft(filters.q, writeSearch);
 
   const query = useProductPricingList(
     noStoreSelected
