@@ -316,6 +316,27 @@ describe('cost-profile-attachment service', () => {
       );
     });
 
+    it('attach with the ids spelled in uppercase does not count a link that already exists', async () => {
+      const user = await createUserProfile();
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+
+      const profile = await seedProfile(org.id, { storeId: store.id });
+      const variant = await seedVariant(org.id, store.id);
+      await seedLink(org.id, profile.id, variant.id);
+
+      const result = await attachCostProfiles(
+        org.id,
+        [profile.id.toUpperCase()],
+        [variant.id.toUpperCase()],
+        user.id,
+        ALL_STORES,
+      );
+
+      expect(result.attached).toBe(0);
+      expect(result.changedVariantCount).toBe(0);
+    });
+
     it('throws CostProfileArchivedCannotAttachError for an archived profile', async () => {
       const user = await createUserProfile();
       const org = await createOrganization();

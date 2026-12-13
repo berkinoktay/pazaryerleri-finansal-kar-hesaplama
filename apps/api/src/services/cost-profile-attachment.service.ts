@@ -206,8 +206,10 @@ interface LinkPair {
   readonly productVariantId: string;
 }
 
+// Postgres returns uuids in lowercase while a request may spell them in uppercase, so
+// links are compared and variants reported in the database's spelling.
 function linkKey(profileId: string, productVariantId: string): string {
-  return `${profileId}:${productVariantId}`;
+  return `${profileId.toLowerCase()}:${productVariantId.toLowerCase()}`;
 }
 
 /**
@@ -275,7 +277,7 @@ async function insertMissingLinks(
   });
   return {
     count: created.count,
-    variantIds: [...new Set(missing.map((pair) => pair.productVariantId))],
+    variantIds: [...new Set(missing.map((pair) => pair.productVariantId.toLowerCase()))],
   };
 }
 
