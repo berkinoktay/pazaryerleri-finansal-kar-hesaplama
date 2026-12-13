@@ -898,7 +898,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunuzda yok.",
-      "NO_COST": "Maliyet yok — bu ürüne bir maliyet profili ekleyin.",
+      "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik."
     },
     "reasonShort": {
@@ -1115,7 +1115,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunuzda yok.",
-      "NO_COST": "Maliyet yok — bu ürüne bir maliyet profili ekleyin.",
+      "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik."
     },
     "reasonShort": {
@@ -1316,7 +1316,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunuzda yok.",
-      "NO_COST": "Maliyet yok — bu ürüne bir maliyet profili ekleyin.",
+      "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik.",
       "NO_COMMISSION": "Komisyon oranı çözülemedi — bu ürün için komisyon tarifesi bandı veya kategori komisyonu bulunamadı."
     },
@@ -1534,7 +1534,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunuzda yok.",
-      "NO_COST": "Maliyet yok — bu ürüne bir maliyet profili ekleyin.",
+      "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik."
     },
     "reasonShort": {
@@ -1704,7 +1704,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunuzda yok.",
-      "NO_COST": "Maliyet yok — bu ürün için bir maliyet profili ekleyin.",
+      "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik.",
       "NO_COMMISSION": "Komisyon yok — bu ürün için komisyon oranı çözülemedi."
     },
@@ -3640,7 +3640,7 @@
         },
         "noMatches": {
           "title": "Eşleşen ürün bulunamadı",
-          "description": "Arama veya sıralama sonuçları daralttı. Sonuçları temizleyerek tüm ürünleri görüntüle.",
+          "description": "Arama veya sıralama sonuçları daralttı. Maliyeti ya da desisi eksik ürünler burada listelenmez. Sonuçları temizleyerek tüm ürünleri görüntüle.",
           "action": "Sıfırla"
         }
       }

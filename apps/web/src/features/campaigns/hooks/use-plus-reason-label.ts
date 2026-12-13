@@ -7,7 +7,7 @@ import type { TariffItemReason } from './use-reason-label';
 
 /**
  * Returns a mapper from the backend not-calculable `reason` to a human sentence
- * (e.g. "Maliyet yok - bu urune bir maliyet profili ekleyin."), scoped to the
+ * (e.g. the `plusCommissionTariffsPage.reason.NO_COST` sentence), scoped to the
  * Plus tariff namespace. Shared by the table, the mobile cards, and the breakdown
  * modal so the seller always learns WHY a product's profit is missing. Concrete
  * keys per branch - next-intl's typed `t` cannot take a union.
