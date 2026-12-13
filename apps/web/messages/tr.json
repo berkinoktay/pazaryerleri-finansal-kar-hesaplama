@@ -3233,6 +3233,7 @@
         "replaceUnchanged": "Değişiklik olmadı: seçilen varyantların maliyetleri zaten tam olarak böyleydi."
       },
       "tooMany": "Seçim {count} varyant içeriyor; tek seferde en fazla {max} varyant değiştirilebilir. Seçimi daralt.",
+      "writeRefused": "Bu değişiklik geçersiz bulunduğu için reddedildi ve hiçbir şey kaydedilmedi. Sayfayı yenileyip yeniden dene.",
       "quick": {
         "action": "Alış maliyeti gir",
         "title": "{count} varyanta alış maliyeti gir",
