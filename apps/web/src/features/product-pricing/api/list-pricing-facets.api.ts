@@ -9,10 +9,10 @@ export type PricingFacetsResponse = components['schemas']['ProductFacetsResponse
  * Brand + category option lists for the pricing filter toolbar. Reuses the
  * store-scoped products `/facets` endpoint, whose brand/category counts only
  * include products with at least one variant in the default listing scope
- * (still in Trendyol's feed, not ARCHIVED). The pricing list also returns
- * archived and delisted variants, so a brand or category whose products are
- * all archived or delisted has rows in the pricing table but no option here.
- * That gap is accepted until the pricing list adopts the same scope.
+ * (still in Trendyol's feed, not ARCHIVED). The pricing list applies the same
+ * listing scope, so an archived or delisted variant appears in neither list.
+ * The pricing list additionally keeps only calculable variants, so an option
+ * here can still lead to an empty pricing table.
  * Feature-local (not imported from features/products) to respect the feature
  * boundary; the shared contract is the generated `ProductFacetsResponse` schema.
  */

@@ -85,7 +85,25 @@ describe('CostProfileTable empty body', () => {
     // The embedded empty body and its "create first profile" CTA render INSIDE
     // the table body.
     expect(screen.getByText(messages.costs.empty.title)).toBeInTheDocument();
+    expect(screen.getByText(messages.costs.empty.description)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: messages.costs.empty.action })).toBeInTheDocument();
+  });
+
+  it('without a create handler the empty state shows the read-only description and no button', () => {
+    render(
+      <NextIntlClientProvider
+        locale="tr"
+        messages={messages}
+        formats={FORMATS}
+        timeZone="Europe/Istanbul"
+      >
+        <CostProfileEmptyState />
+      </NextIntlClientProvider>,
+    );
+
+    expect(screen.getByText(messages.costs.empty.descriptionReadOnly)).toBeInTheDocument();
+    expect(screen.queryByText(messages.costs.empty.description)).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('shows the no-results (clear search) state — not the create CTA — when a search is active but nothing matches', () => {

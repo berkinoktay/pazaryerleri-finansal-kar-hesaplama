@@ -3069,6 +3069,7 @@
       "noProducts": {
         "title": "No products synced yet",
         "description": "Run the first sync to get started.",
+        "descriptionReadOnly": "Products appear here once the store syncs.",
         "cta": "Sync now"
       },
       "filtered": "No products match the filters.",
@@ -3282,6 +3283,7 @@
     "empty": {
       "title": "No cost profiles yet",
       "description": "Create cost profiles to attach to product variants. Each profile represents a cost type (raw materials, packaging, etc.).",
+      "descriptionReadOnly": "Cost profiles added for this store appear here. Each profile represents a cost type (raw materials, packaging, etc.).",
       "action": "Create your first cost profile"
     },
     "noStore": {
@@ -3379,7 +3381,7 @@
       },
       "detailTab": {
         "title": "Profile details",
-        "description": "Changes apply to all new orders; past orders are not affected."
+        "description": "A change to the amount, VAT rate or type also reaches today's orders until the day closes at 00:00; orders of earlier days do not change."
       },
       "historyTab": {
         "title": "Change history",
@@ -3640,8 +3642,8 @@
           "cta": "Connect store"
         },
         "noProducts": {
-          "title": "No approved products yet",
-          "description": "No approved products to price were found for this store. They will appear here as products sync."
+          "title": "No products to price yet",
+          "description": "No product ready for pricing was found for this store. Products missing a cost or desi are not listed here. They appear here once they sync and their cost and desi are entered."
         },
         "noMatches": {
           "title": "No products match",

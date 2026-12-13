@@ -35,11 +35,16 @@ interface ProductsEmptyStateProps {
   /** Resets every active search / filter. Wires the `filtered` variant's
    *  "Clear filters" button (the shared no-results state). */
   onClearFilters?: () => void;
+  /** Whether the reader may start a sync. The `no-products` variant tells a
+   *  reader who cannot (the page hides its sync control) that products appear
+   *  once the store syncs, instead of asking them to run the first sync. */
+  canSync?: boolean;
 }
 
 export function ProductsEmptyState({
   variant,
   onClearFilters,
+  canSync = true,
 }: ProductsEmptyStateProps): React.ReactElement {
   const t = useTranslations('products.empty');
 
@@ -64,7 +69,7 @@ export function ProductsEmptyState({
         embedded
         icon={PackageIcon}
         title={t('noProducts.title')}
-        description={t('noProducts.description')}
+        description={canSync ? t('noProducts.description') : t('noProducts.descriptionReadOnly')}
       />
     );
   }

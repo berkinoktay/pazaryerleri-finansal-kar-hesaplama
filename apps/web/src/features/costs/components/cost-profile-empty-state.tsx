@@ -15,7 +15,11 @@ interface CostProfileEmptyStateProps {
    * (zero profiles for the active store).
    */
   variant?: 'list' | 'no-store';
-  /** Gets the click, so the page knows which button opened its dialog. */
+  /**
+   * Gets the click, so the page knows which button opened its dialog. The page
+   * omits it for a reader without DATA_WRITE: the `list` variant then shows the
+   * read-only description and no create button.
+   */
   onCreateClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
@@ -57,7 +61,9 @@ export function CostProfileEmptyState({
       embedded
       icon={LayerAddIcon}
       title={t('empty.title')}
-      description={t('empty.description')}
+      description={
+        onCreateClick !== undefined ? t('empty.description') : t('empty.descriptionReadOnly')
+      }
       action={
         onCreateClick !== undefined ? (
           <Button onClick={onCreateClick} size="sm">

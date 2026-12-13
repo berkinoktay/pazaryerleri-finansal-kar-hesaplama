@@ -1,5 +1,6 @@
 'use client';
 
+import { CAPABILITIES } from '@pazarsync/utils';
 import * as React from 'react';
 
 import { PageHeader } from '@/components/patterns/page-header';
@@ -9,6 +10,7 @@ import { PageSyncFooterTrace } from '@/features/sync/components/page-sync-footer
 import { StaleDataBanner } from '@/features/sync/components/stale-data-banner';
 import { useStoreSyncs } from '@/features/sync/hooks/use-store-syncs';
 import { toSyncCenterLogs } from '@/features/sync/lib/derive-sync-snapshot';
+import { useCan } from '@/providers/current-scope';
 
 import { useProductFacets } from '../hooks/use-product-facets';
 import { useProductFilterFields } from '../hooks/use-product-filter-fields';
@@ -68,6 +70,9 @@ export function ProductsPageClient({
   const { activeSyncs, recentSyncs } = useStoreSyncs(storeId);
   const filterFields = useProductFilterFields(facetsQuery.data);
   const refresh = useRefreshProducts(orgId, storeId);
+  // The same capability that hides the header's sync control (useStartPageSync),
+  // so the empty state never asks a reader to run a sync they cannot start.
+  const canSync = useCan(CAPABILITIES.SYNC_TRIGGER);
 
   // A page that came back empty past the new last page (the seller emptied
   // the last page of an override tab) moves back to that last page. The URL
@@ -189,6 +194,7 @@ export function ProductsPageClient({
               <ProductsEmptyState
                 variant={emptyVariant}
                 onClearFilters={() => void setFilters({ q: '', filters: [], page: 1 })}
+                canSync={canSync}
               />
             ) : undefined
           }

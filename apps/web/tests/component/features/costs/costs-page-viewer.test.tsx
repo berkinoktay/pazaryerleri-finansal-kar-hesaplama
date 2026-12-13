@@ -99,6 +99,17 @@ describe('CostsPageClient for a viewer', () => {
     expect(await screen.findByText(tCosts('empty.title'))).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: tCosts('empty.action') })).toBeNull();
     expect(createCta()).toBeNull();
+    expect(screen.getByText(tCosts('empty.descriptionReadOnly'))).toBeInTheDocument();
+    expect(screen.queryByText(tCosts('empty.description'))).toBeNull();
+  });
+
+  it('a member with no profiles sees the create wording and its button', async () => {
+    serveList([]);
+    renderPage('MEMBER');
+
+    expect(await screen.findByText(tCosts('empty.description'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: tCosts('empty.action') })).toBeInTheDocument();
+    expect(screen.queryByText(tCosts('empty.descriptionReadOnly'))).toBeNull();
   });
 
   it('a member sees the create button', async () => {
