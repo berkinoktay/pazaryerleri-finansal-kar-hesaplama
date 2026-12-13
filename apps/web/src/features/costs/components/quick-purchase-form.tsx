@@ -70,9 +70,10 @@ function vatSelectValue(rate: number | null): string {
  * rate, Save, and Clear when the variant has a quick amount.
  *
  * Every save sends the selected rate, so the rate shown is the rate saved. The
- * amount is read from the field's own text (`readAmountDraft`): an English
- * decimal point, a sign or an amount above the column ceiling is refused with
- * an inline message, never reinterpreted. Enter submits; blur never commits.
+ * amount is read from the field's own text (`readAmountDraft`): a dot followed
+ * by one or two digits is the decimal ("12.50"), three digits after a dot stay a
+ * thousands group ("1.250"), and a sign, a misplaced dot or an amount above the
+ * column ceiling is refused with an inline message, never reinterpreted. Enter submits; blur never commits.
  * When neither the amount nor the rate was touched, Save sends nothing.
  *
  * The seed is read once per mount, so the owner mounts the form once per

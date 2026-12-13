@@ -91,8 +91,9 @@ function amountFaceOf(isMissing: boolean, missingTone: 'quiet' | 'alert'): Amoun
  *   purchase cost comes from a profile; the server then answers with the conflict dialog).
  * - Enter or the confirm button commits; Escape discards; blur never commits and never drops a
  *   changed draft (iOS "Done" blurs, which is why the confirm button exists).
- * - The text is read with `readAmountDraft`: an English decimal point, a sign or an amount
- *   above the column ceiling is refused inline, never reinterpreted.
+ * - The text is read with `readAmountDraft`: a dot followed by one or two digits is the decimal
+ *   ("12.50"), three digits after a dot stay a thousands group ("1.250"), and a sign, a
+ *   misplaced dot or an amount above the column ceiling is refused inline, never reinterpreted.
  * - The save sends no VAT rate, so the server applies the variant's default rate.
  * - After a save the cell keeps showing what the backend last said, marked busy, until the
  *   row's quick amount changes: it never echoes the typed amount as the cost.

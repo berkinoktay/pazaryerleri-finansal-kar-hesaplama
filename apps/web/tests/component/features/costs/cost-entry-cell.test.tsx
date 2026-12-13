@@ -515,7 +515,26 @@ describe('CostEntryCell direct entry', () => {
     });
   });
 
-  it.each(['12.50', '-150'])(
+  it('reads a dot followed by one or two digits as the decimal and refuses a misplaced dot', async () => {
+    const traffic = serve();
+    const { user } = renderCell();
+
+    await typeInCell(user, '1.25.0{Enter}');
+    expect(cellInput()).toHaveAccessibleDescription(tPopover('amountInvalid'));
+    expect(traffic.puts).toHaveLength(0);
+
+    await user.clear(cellInput());
+    await user.type(cellInput(), '12.50{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '12.50',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it.each(['-150'])(
     'refuses "%s" with the invalid message on the field and sends nothing',
     async (text) => {
       const traffic = serve();

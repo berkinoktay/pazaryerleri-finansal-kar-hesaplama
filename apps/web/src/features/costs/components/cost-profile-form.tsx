@@ -28,15 +28,14 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 
+import { AMOUNT_MAX_FRACTION_DIGITS, VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { CostProfileType } from '../types/cost-profile.types';
 import type { CostProfile } from '../types/cost-profile.types';
 import {
-  AMOUNT_MAX_FRACTION_DIGITS,
   AMOUNT_INVALID_ERROR_CODE,
   costProfileFormSchema,
   type CostProfileFormValues,
-  VAT_RATE_OPTIONS,
 } from '../validation/cost-profile.schema';
 
 import { CostProfileTypeBadge } from './cost-profile-type-badge';

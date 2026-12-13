@@ -13,10 +13,7 @@ import { z } from 'zod';
 
 import { CostProfileType } from '@pazarsync/db/enums';
 
-const VAT_RATES = [0, 1, 8, 10, 18, 20] as const;
-
-/** The API takes the amount with at most two fraction digits. */
-export const AMOUNT_MAX_FRACTION_DIGITS = 2;
+import { AMOUNT_MAX_FRACTION_DIGITS, VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
 
 /**
  * Message code for an amount that is not a valid amount: unparsable text
@@ -68,10 +65,8 @@ export const costProfileFormSchema = z.object({
   vatRate: z
     .number()
     .int()
-    .refine((v) => (VAT_RATES as readonly number[]).includes(v)),
+    .refine((v) => VAT_RATE_OPTIONS.some((rate) => rate === v)),
   note: z.string().max(2000).nullable(),
 });
 
 export type CostProfileFormValues = z.infer<typeof costProfileFormSchema>;
-
-export const VAT_RATE_OPTIONS = VAT_RATES;

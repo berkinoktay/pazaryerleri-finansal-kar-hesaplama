@@ -893,22 +893,28 @@ describe('CostCellPopover', () => {
     expect(bodies).toHaveLength(0);
   });
 
-  it('the amount editor refuses a dot decimal instead of saving it as a thousands grouping', async () => {
+  it('the amount editor reads a dot and two digits as the decimal', async () => {
     const { bodies } = serveProfilesCountingPatches();
     const { bodies: previewBodies } = serveImpactKeepingBodies(ZERO_IMPACT);
     const { user, input } = await openAmountEditor();
     // The note's own preview has landed.
     await screen.findByText(tImpact('note', { count: 0 }));
 
-    // "12.50" would parse to 1250 in Turkish notation.
+    // A third digit after the comma is still refused, never rounded.
     await user.clear(input);
-    await user.type(input, '12.50{Enter}');
-
+    await user.type(input, '12,505{Enter}');
     expect(screen.getByText(tPopover('amountInvalid'))).toBeInTheDocument();
     expect(input).toHaveAttribute('aria-invalid', 'true');
     expect(bodies).toHaveLength(0);
     // Only the note asked for a preview; the refused save did not.
     expect(previewBodies).toHaveLength(1);
+
+    // "12.50" is 12.50, never a thousands grouping read as 1250.
+    await user.clear(input);
+    await user.type(input, '12.50{Enter}');
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({ amountGross: '12.50' });
   });
 
   it('Escape leaves edit mode without a request', async () => {
@@ -1992,7 +1998,7 @@ describe('CostCellPopover quick purchase form', () => {
     ).toBeNull();
   });
 
-  it('refuses a dot decimal and a minus sign; blur sends nothing and keeps the text', async () => {
+  it('reads a dot followed by two digits as the decimal', async () => {
     const traffic = serveQuick({
       variant: [{ body: makeVariantCostProfilesResponse({ defaultQuickVatRate: 20 }) }],
     });
@@ -2000,6 +2006,24 @@ describe('CostCellPopover quick purchase form', () => {
     const input = await openPopover(user);
 
     await user.type(input, '12.50{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '12.50',
+      vatRate: 20,
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('refuses a misplaced dot and a minus sign; blur sends nothing and keeps the text', async () => {
+    const traffic = serveQuick({
+      variant: [{ body: makeVariantCostProfilesResponse({ defaultQuickVatRate: 20 }) }],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+
+    await user.type(input, '1.25.0{Enter}');
     expect(screen.getByText(tPopover('amountInvalid'))).toBeInTheDocument();
     expect(input).toHaveAttribute('aria-invalid', 'true');
 
