@@ -32,6 +32,13 @@ export interface QuickCostEntryArgs {
   mode: QuickCostEntryMode;
   /** The variants written (VARIANTS target, in every mode) and whose caches are patched. */
   variantIds: readonly string[];
+  /**
+   * Runs after a successful quick amount set (never after a clear or a profile
+   * update) with the server's count of targets that changed. It runs from the
+   * mutation's own options, so it fires even if the caller unmounts before the
+   * request settles, and it runs before `onChanged`.
+   */
+  onSet?: (changedVariantCount: number) => void;
   onChanged?: () => void;
 }
 
@@ -128,8 +135,13 @@ function canUpdateProfileFor(mode: QuickCostEntryMode, conflict: QuickCostConfli
  * target that raised it, so a list refetch never changes what the retry writes.
  */
 export function useQuickCostEntry(args: QuickCostEntryArgs): QuickCostEntry {
-  const { orgId, storeId, mode, variantIds, onChanged } = args;
-  const setMutation = useSetQuickCost({ onSuccess: onChanged });
+  const { orgId, storeId, mode, variantIds, onSet, onChanged } = args;
+  const setMutation = useSetQuickCost({
+    onSuccess: (data) => {
+      onSet?.(data.changedVariantCount);
+      onChanged?.();
+    },
+  });
   const clearMutation = useClearQuickCost({ onSuccess: onChanged });
   const updateMutation = useUpdateCostProfile();
   const clearGate = useTodayImpactGate({ orgId, storeId });

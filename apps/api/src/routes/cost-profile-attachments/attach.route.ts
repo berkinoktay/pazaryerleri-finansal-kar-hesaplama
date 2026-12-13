@@ -26,6 +26,15 @@ const orgIdParam = z.object({
 const attachResponseSchema = z
   .object({
     attached: z.number().int().openapi({ description: 'Number of new link rows created.' }),
+    changedVariantCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .openapi({
+        description:
+          'Listed variants whose cost links changed: a new link, or a quick amount removed ' +
+          'by a purchase cost set. 0 when nothing changed.',
+      }),
     bufferEntriesPromoted: z.number().int().openapi({
       description:
         'Live Performance buffer entries flipped PENDING → PROMOTING because this attach made their order fully calculable.',
@@ -40,7 +49,8 @@ const attachRoute = createRoute({
   summary: 'Attach cost profiles to product variants',
   description:
     'Links every profileId to every variantId (Cartesian product). Idempotent — ' +
-    'duplicate pairs are silently skipped. Returns the count of new link rows created. ' +
+    'duplicate pairs are silently skipped. Returns the count of new link rows created ' +
+    'and the count of listed variants whose cost links changed (0 when nothing changed). ' +
     'All profileIds must belong to the organization and must not be archived. ' +
     'All variantIds must belong to the organization. A variant has one purchase cost ' +
     'source: a set holding a purchase cost (COGS) profile deletes the quick amount of ' +

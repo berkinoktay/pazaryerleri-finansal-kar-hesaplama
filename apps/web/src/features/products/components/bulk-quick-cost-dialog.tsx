@@ -3,7 +3,6 @@
 import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
-import { toast } from 'sonner';
 
 import { MoneyInput } from '@/components/patterns/money-input';
 import { TodayImpactNote } from '@/components/patterns/today-impact-note';
@@ -41,6 +40,8 @@ import {
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 
+import { announceBulkWrite } from '../lib/bulk-write-toast';
+
 export interface BulkQuickCostDialogProps {
   orgId: string;
   storeId: string;
@@ -71,8 +72,9 @@ export interface BulkQuickCostDialogProps {
  * inside DialogContent, which unmounts on close, so every opening starts empty
  * and asks the conflict question again.
  *
- * Every count it shows is the deduped target count. Above the write cap it
- * says so and sends nothing (the 422 would be silent): no write, no preview.
+ * The title and the cap count the deduped targets; the toast counts what the
+ * server changed. Above the write cap it says so and sends nothing (the 422
+ * would be silent): no write, no preview.
  *
  * It counts, previews and writes the ids it opened with: a success clears the
  * host's selection while the dialog still plays its close animation, and the
@@ -99,20 +101,27 @@ export function BulkQuickCostDialog({
 
   /**
    * Any successful write: the form's own submit, or "write to all" in the
-   * conflict dialog. The count is the deduped target count, never
-   * `changedVariantCount` (0 for targets that already had this amount).
+   * conflict dialog. The toast counts what the server changed
+   * (`changedVariantCount`), not the targets: targets that already had this
+   * amount and VAT rate are not counted, and 0 has its own message. The dialog
+   * closes either way.
    */
-  function handleWritten(): void {
-    toast.success(t('success', { count: ids.length }));
+  function handleWritten(changedVariantCount: number): void {
+    announceBulkWrite(changedVariantCount, {
+      changed: t('success', { count: changedVariantCount }),
+      unchanged: t('unchanged'),
+    });
     onDone();
   }
 
+  // BULK only sets: the dialog has no clear, and BULK never offers the profile
+  // update, so `onSet` sees every write this controller makes.
   const entry = useQuickCostEntry({
     orgId,
     storeId,
     mode: 'BULK',
     variantIds: ids,
-    onChanged: handleWritten,
+    onSet: handleWritten,
   });
 
   function handleOpenChange(next: boolean): void {

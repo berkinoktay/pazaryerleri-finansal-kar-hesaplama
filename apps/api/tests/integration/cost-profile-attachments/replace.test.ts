@@ -70,7 +70,7 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/replace', () =>
     expect(res.status).toBe(401);
   });
 
-  it('replaces profile set and returns variantsAffected and finalProfilesPerVariant', async () => {
+  it('replaces profile set and returns the changed count and finalProfilesPerVariant', async () => {
     const user = await createAuthenticatedTestUser();
     const org = await createOrganization();
     await createMembership(org.id, user.id);
@@ -95,18 +95,46 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/replace', () =>
     });
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      variantsAffected: number;
-      finalProfilesPerVariant: number;
-    };
-    expect(body.variantsAffected).toBe(1);
-    expect(body.finalProfilesPerVariant).toBe(1);
+    const body: unknown = await res.json();
+    expect(body).toMatchObject({
+      variantsAffected: 1,
+      changedVariantCount: 1,
+      finalProfilesPerVariant: 1,
+    });
 
     const links = await prisma.productVariantCostProfile.findMany({
       where: { productVariantId: variant.id },
     });
     expect(links).toHaveLength(1);
     expect(links[0]?.profileId).toBe(profile2!.id);
+  });
+
+  it('a second identical replace answers changedVariantCount 0', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+
+    const profile = await seedProfile(org.id, store.id);
+    const variant = await seedVariant(org.id, store.id);
+
+    const path = `/v1/organizations/${org.id}/cost-profile-attachments/replace`;
+    const headers = { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' };
+    const body = JSON.stringify({ variantIds: [variant.id], profileIds: [profile.id] });
+
+    const first = await app.request(path, { method: 'POST', headers, body });
+    expect(first.status).toBe(200);
+    const firstBody: unknown = await first.json();
+    expect(firstBody).toMatchObject({ variantsAffected: 1, changedVariantCount: 1 });
+
+    const second = await app.request(path, { method: 'POST', headers, body });
+    expect(second.status).toBe(200);
+    const secondBody: unknown = await second.json();
+    expect(secondBody).toMatchObject({
+      variantsAffected: 0,
+      changedVariantCount: 0,
+      finalProfilesPerVariant: 1,
+    });
   });
 
   it('replace keeps the attachedAt of a profile that stays in the set', async () => {
@@ -171,11 +199,12 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/replace', () =>
     });
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      variantsAffected: number;
-      finalProfilesPerVariant: number;
-    };
-    expect(body.finalProfilesPerVariant).toBe(0);
+    const body: unknown = await res.json();
+    expect(body).toMatchObject({
+      variantsAffected: 1,
+      changedVariantCount: 1,
+      finalProfilesPerVariant: 0,
+    });
 
     const links = await prisma.productVariantCostProfile.findMany({
       where: { productVariantId: variant.id },

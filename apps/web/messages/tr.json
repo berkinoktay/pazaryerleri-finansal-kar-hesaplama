@@ -3227,7 +3227,10 @@
       "toast": {
         "attached": "{count} varyanta maliyet eklendi",
         "detached": "{count} varyanttan maliyet kaldırıldı",
-        "replaced": "{count} varyantın maliyet profilleri güncellendi"
+        "replaced": "{count} varyantın maliyet profilleri güncellendi",
+        "attachUnchanged": "Değişiklik olmadı: seçilen varyantlarda bu maliyet zaten vardı.",
+        "detachUnchanged": "Değişiklik olmadı: seçilen varyantların hiçbirinde bu maliyet yoktu.",
+        "replaceUnchanged": "Değişiklik olmadı: seçilen varyantların maliyetleri zaten tam olarak böyleydi."
       },
       "tooMany": "Seçim {count} varyant içeriyor; tek seferde en fazla {max} varyant değiştirilebilir. Seçimi daralt.",
       "quick": {
@@ -3237,7 +3240,8 @@
         "vatEachOwn": "Her varyantın kendi oranı",
         "submit": "Kaydet",
         "tooMany": "Seçim {count} varyant içeriyor; tek seferde en fazla {max} varyanta yazılabilir. Seçimi daralt.",
-        "success": "{count} varyantın alış maliyeti kaydedildi."
+        "success": "{count} varyantın alış maliyeti kaydedildi.",
+        "unchanged": "Değişiklik olmadı: seçilen varyantların alış maliyeti zaten buydu."
       }
     },
     "bulkDesi": {

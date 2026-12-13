@@ -3225,9 +3225,12 @@
         "confirm": "Yes, replace"
       },
       "toast": {
-        "attached": "Cost attached to {count} variants",
-        "detached": "Cost removed from {count} variants",
-        "replaced": "Cost profiles updated on {count} variants"
+        "attached": "{count, plural, one {Cost attached to # variant} other {Cost attached to # variants}}",
+        "detached": "{count, plural, one {Cost removed from # variant} other {Cost removed from # variants}}",
+        "replaced": "{count, plural, one {Cost profiles updated on # variant} other {Cost profiles updated on # variants}}",
+        "attachUnchanged": "Nothing changed: the selected variants already had this cost.",
+        "detachUnchanged": "Nothing changed: none of the selected variants had this cost.",
+        "replaceUnchanged": "Nothing changed: the selected variants already had exactly this cost."
       },
       "tooMany": "The selection holds {count} variants; at most {max} can be changed at once. Narrow the selection.",
       "quick": {
@@ -3237,7 +3240,8 @@
         "vatEachOwn": "Each variant's own rate",
         "submit": "Write",
         "tooMany": "The selection holds {count} variants; at most {max} can be written at once. Narrow the selection.",
-        "success": "{count, plural, one {The purchase cost was written to # variant.} other {The purchase cost was written to # variants.}}"
+        "success": "{count, plural, one {The purchase cost was written to # variant.} other {The purchase cost was written to # variants.}}",
+        "unchanged": "Nothing changed: the selected variants already had this purchase cost."
       }
     },
     "bulkDesi": {

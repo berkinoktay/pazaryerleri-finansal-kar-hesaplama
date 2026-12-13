@@ -13,10 +13,12 @@ import { server, http, HttpResponse } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
 const toastSuccess = vi.hoisted(() => vi.fn());
-vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
+const toastInfo = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { success: toastSuccess, info: toastInfo, error: vi.fn() } }));
 
 beforeEach(() => {
   toastSuccess.mockClear();
+  toastInfo.mockClear();
 });
 
 // Turkish copy comes from the catalog so the tests stay ASCII.
@@ -295,7 +297,8 @@ describe('BulkQuickCostDialog', () => {
   });
 
   it('409 opens the bulk conflict dialog with Cancel focused and no profile update; write to all resends with detach', async () => {
-    const traffic = serve([CONFLICT, saved()]);
+    // Two targets, one changed: the toast counts the one the server changed.
+    const traffic = serve([CONFLICT, saved(1)]);
     const { user, onDone } = renderDialog();
     await bulkDialog();
 
@@ -315,7 +318,7 @@ describe('BulkQuickCostDialog', () => {
     });
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(toastSuccess).toHaveBeenCalledTimes(1);
-    expect(toastSuccess).toHaveBeenCalledWith(tQuick('success', { count: 2 }));
+    expect(toastSuccess).toHaveBeenCalledWith(tQuick('success', { count: 1 }));
   });
 
   it('409, write to all, 422 VAT: the VAT select is marked, and the next submit carries detach without a second question', async () => {
@@ -444,7 +447,7 @@ describe('BulkQuickCostDialog', () => {
     expect(traffic.puts).toEqual([]);
   });
 
-  it('success with changedVariantCount 0 toasts the deduped target count and calls onDone', async () => {
+  it('success with changedVariantCount 0 shows the unchanged message and calls onDone', async () => {
     serve([saved(0)]);
     const { user, onDone } = renderDialog();
     await bulkDialog();
@@ -452,8 +455,23 @@ describe('BulkQuickCostDialog', () => {
     await user.type(amountField(), '150{Enter}');
 
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(toastInfo).toHaveBeenCalledTimes(1);
+    expect(toastInfo).toHaveBeenCalledWith(tQuick('unchanged'));
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('success toasts the server changed count, not the target count', async () => {
+    serve([saved(1)]);
+    const { user, onDone } = renderDialog();
+    // The title still counts the two deduped targets.
+    await bulkDialog(2);
+
+    await user.type(amountField(), '150{Enter}');
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(toastSuccess).toHaveBeenCalledTimes(1);
-    expect(toastSuccess).toHaveBeenCalledWith(tQuick('success', { count: 2 }));
+    expect(toastSuccess).toHaveBeenCalledWith(tQuick('success', { count: 1 }));
+    expect(toastInfo).not.toHaveBeenCalled();
   });
 
   it('a selection cleared by onDone while the dialog is still closing keeps its count and previews no empty list', async () => {

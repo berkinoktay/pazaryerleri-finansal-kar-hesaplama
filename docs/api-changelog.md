@@ -72,6 +72,10 @@ section "Versioning" for details.
   shared raw material profile, and `meta.targetVariantCount`, all target variants (every variant of
   the product for a `PRODUCT` target). One profile id and equal counts mean every target is on that
   one profile. Links to archived profiles are not counted. `profileIds` is unchanged.
+- **Changed-variant count on cost-profile attachment writes**
+  (`POST .../cost-profile-attachments/attach`, `.../detach`, `.../replace`). Each answers
+  `changedVariantCount`: the listed variants whose cost links actually changed, 0 when the write
+  changed nothing. `attached` and `detached` still count link rows. Additive.
 
 ### Removed
 
@@ -132,6 +136,16 @@ section "Versioning" for details.
   replace already required. A request that spans two stores used to remove the links that matched; it now
   answers 422 `COST_PROFILE_VARIANT_ORG_MISMATCH` and changes nothing. Breaking for a client that
   sent such a request; the web client only ever detaches within one store.
+- **Detaching an archived cost profile is allowed**
+  (`POST /v1/organizations/{orgId}/cost-profile-attachments/detach`). A detach whose `profileIds`
+  held an archived profile used to answer 409 `COST_PROFILE_ARCHIVED_CANNOT_ATTACH` and remove
+  nothing. It now removes the links and answers 200 like any detach, with the removal history row
+  and the profit recompute. An archived profile prices no order, so no order's profit changes. The
+  route no longer declares a 409. Attach and replace still refuse an archived profile with 409. A
+  later restore no longer brings back links detached this way. The archive route's description
+  says so too (description only).
+- **Replace `variantsAffected` counts the variants that changed** (`.../replace`). It was the
+  number of listed variants; it now equals `changedVariantCount`. Shape unchanged.
 - **The Trendyol order webhook receiver parses its body as JSON whatever the content type**
   (`POST /v1/webhooks/orders/{storeId}`). The request body is now marked `required`. A delivery
   with no `Content-Type` header, or with a content type that is not JSON (e.g. `text/plain`), is

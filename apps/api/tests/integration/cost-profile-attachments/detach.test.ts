@@ -76,7 +76,7 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/detach', () => 
     expect(res.status).toBe(401);
   });
 
-  it('removes links and returns { detached } count', async () => {
+  it('removes links and returns { detached, changedVariantCount }', async () => {
     const user = await createAuthenticatedTestUser();
     const org = await createOrganization();
     await createMembership(org.id, user.id);
@@ -93,8 +93,44 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/detach', () => 
     });
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { detached: number };
-    expect(body.detached).toBe(1);
+    const body: unknown = await res.json();
+    expect(body).toEqual({ detached: 1, changedVariantCount: 1 });
+
+    const remaining = await prisma.productVariantCostProfile.findMany({
+      where: { productVariantId: variant.id },
+    });
+    expect(remaining).toHaveLength(0);
+  });
+
+  it('detaches a link to an archived profile and returns 200 { detached: 1, changedVariantCount: 1 }', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+
+    const archived = await prisma.costProfile.create({
+      data: {
+        organizationId: org.id,
+        storeId: store.id,
+        name: 'Archived',
+        type: 'COGS',
+        amountGross: new Decimal('10.00'),
+        vatRate: 0,
+        archivedAt: new Date(),
+      },
+    });
+    const variant = await seedVariant(org.id, store.id);
+    await seedLink(archived.id, variant.id, org.id);
+
+    const res = await app.request(`/v1/organizations/${org.id}/cost-profile-attachments/detach`, {
+      method: 'POST',
+      headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileIds: [archived.id], variantIds: [variant.id] }),
+    });
+
+    expect(res.status).toBe(200);
+    const body: unknown = await res.json();
+    expect(body).toEqual({ detached: 1, changedVariantCount: 1 });
 
     const remaining = await prisma.productVariantCostProfile.findMany({
       where: { productVariantId: variant.id },
@@ -119,8 +155,8 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/detach', () => 
     });
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { detached: number };
-    expect(body.detached).toBe(0);
+    const body: unknown = await res.json();
+    expect(body).toEqual({ detached: 0, changedVariantCount: 0 });
   });
 
   it('returns 422 COST_PROFILE_VARIANT_ORG_MISMATCH for a cross-org variant', async () => {
