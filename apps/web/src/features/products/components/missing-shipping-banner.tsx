@@ -1,5 +1,6 @@
 'use client';
 
+import { CAPABILITIES } from '@pazarsync/utils';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
@@ -7,6 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Link } from '@/i18n/navigation';
 import { SHIPPING_SETTINGS_HREF } from '@/lib/shipping-settings-links';
+import { useCan } from '@/providers/current-scope';
 
 export interface MissingShippingCounts {
   total: number;
@@ -18,6 +20,11 @@ export interface MissingShippingCounts {
 
 export interface MissingShippingBannerProps {
   counts: MissingShippingCounts;
+  /**
+   * STORES_CONFIGURE: the links to the shipping settings. Any other role keeps the title,
+   * description and reasons without a link to a screen it could not change.
+   */
+  canOpenShippingSettings: boolean;
 }
 
 /**
@@ -36,6 +43,10 @@ export interface MissingShippingBannerProps {
  *     misses a tier, the banner links to the shipping settings where the
  *     table is entered.
  *
+ * Both links show only with `canOpenShippingSettings` (the shipping settings'
+ * write buttons need STORES_CONFIGURE). The banner stays presentational:
+ * `ProductsMissingShippingBanner` below reads the capability and passes it in.
+ *
  * Hidden when the page has nothing to report, so it never taunts the seller
  * with an empty-state widget.
  *
@@ -43,6 +54,7 @@ export interface MissingShippingBannerProps {
  */
 export function MissingShippingBanner({
   counts,
+  canOpenShippingSettings,
 }: MissingShippingBannerProps): React.ReactElement | null {
   const t = useTranslations('shipping.products.banner');
 
@@ -54,9 +66,11 @@ export function MissingShippingBanner({
             <AlertTitle>{t('storeSetup.title')}</AlertTitle>
             <AlertDescription>{t('storeSetup.description')}</AlertDescription>
           </div>
-          <Button asChild size="sm" variant="outline">
-            <Link href={SHIPPING_SETTINGS_HREF}>{t('storeSetup.cta')}</Link>
-          </Button>
+          {canOpenShippingSettings ? (
+            <Button asChild size="sm" variant="outline">
+              <Link href={SHIPPING_SETTINGS_HREF}>{t('storeSetup.cta')}</Link>
+            </Button>
+          ) : null}
         </div>
       </Alert>
     );
@@ -86,12 +100,29 @@ export function MissingShippingBanner({
           <AlertTitle>{t('title', { count: variantCount })}</AlertTitle>
           <AlertDescription>{breakdown}</AlertDescription>
         </div>
-        {counts.ownTariffMissing > 0 ? (
+        {canOpenShippingSettings && counts.ownTariffMissing > 0 ? (
           <Button asChild size="sm" variant="outline">
             <Link href={SHIPPING_SETTINGS_HREF}>{t('ownTariffCta')}</Link>
           </Button>
         ) : null}
       </div>
     </Alert>
+  );
+}
+
+/**
+ * The products page's missing-shipping banner: reads STORES_CONFIGURE from the
+ * current scope, so only a role that can change the shipping settings gets the
+ * links to them (the precedent of ProfitBlockerActionLink).
+ */
+export function ProductsMissingShippingBanner({
+  counts,
+}: {
+  counts: MissingShippingCounts;
+}): React.ReactElement | null {
+  const canOpenShippingSettings = useCan(CAPABILITIES.STORES_CONFIGURE);
+
+  return (
+    <MissingShippingBanner counts={counts} canOpenShippingSettings={canOpenShippingSettings} />
   );
 }

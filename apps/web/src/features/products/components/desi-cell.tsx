@@ -4,6 +4,7 @@ import { PlusSignIcon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
+import { EM_DASH } from '@/lib/format-percent';
 import { formatTrDecimal } from '@/lib/parse-tr-decimal';
 import { cn } from '@/lib/utils';
 
@@ -106,5 +107,48 @@ export function DesiCell({ variant, className, ...props }: DesiCellProps): React
         </span>
       ) : null}
     </button>
+  );
+}
+
+/**
+ * The desi of a variant for a member who cannot write (decision K3): plain text, no button,
+ * like the cost cell's read-only face.
+ *   - Missing desi (the backend's `isDimensionalWeightMissing`): one muted "no desi" line.
+ *   - An empty desi the backend does not flag (a digital variant needs none): a dash.
+ *   - A desi: the number in Turkish format, tinted with the trailing dot when overridden.
+ *     A stored 0 is a value and renders "0".
+ *
+ * No `aria-label`: the override label says "you set this", which is wrong for a viewer.
+ */
+export function ReadOnlyDesi({ variant }: { variant: VariantSummary }): React.ReactElement {
+  const t = useTranslations('products.desiCell');
+
+  if (variant.isDimensionalWeightMissing) {
+    return (
+      <span className="text-muted-foreground text-xs whitespace-nowrap">
+        {t('missingReadOnly')}
+      </span>
+    );
+  }
+  if (variant.dimensionalWeight === null) {
+    return <span className="text-muted-foreground">{EM_DASH}</span>;
+  }
+
+  const overridden = variant.isDimensionalWeightOverridden;
+
+  return (
+    <span
+      className={cn(
+        'gap-2xs inline-flex items-center text-sm tabular-nums',
+        overridden ? 'text-primary font-medium' : 'text-foreground',
+      )}
+    >
+      {formatTrDecimal(variant.dimensionalWeight)}
+      {overridden ? (
+        <span aria-hidden className="text-primary text-2xs">
+          ●
+        </span>
+      ) : null}
+    </span>
   );
 }

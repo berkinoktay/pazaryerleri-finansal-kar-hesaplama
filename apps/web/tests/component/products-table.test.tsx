@@ -899,4 +899,59 @@ describe('ProductsTable viewer', () => {
       screen.getByRole('checkbox', { name: trMessages.products.a11y.selectAll }),
     ).toBeInTheDocument();
   });
+
+  it('a viewer gets desi as text and no desi button', async () => {
+    const desiCell = trMessages.products.desiCell;
+    const rowOf = (text: string): HTMLElement => {
+      const row = screen.getByText(text).closest('tr');
+      if (row === null) throw new Error(`No table row renders ${text}`);
+      return row;
+    };
+    const known = makeProduct({
+      id: 'p-k',
+      title: 'Known Desi',
+      variantCount: 1,
+      variants: [
+        makeVariant({
+          id: 'v-k',
+          stockCode: 'STK-K',
+          dimensionalWeight: '1.50',
+          syncedDimensionalWeight: '1.50',
+        }),
+      ],
+    });
+    const missing = makeProduct({
+      id: 'p-m',
+      title: 'Missing Desi',
+      variantCount: 1,
+      variants: [makeVariant({ id: 'v-m', stockCode: 'STK-M', ...MISSING_DESI_FIELDS })],
+    });
+    const allMissing = makeProduct({
+      id: 'p-am',
+      title: 'All Missing Desi',
+      variantCount: 2,
+      variants: [
+        makeVariant({ id: 'v-am1', size: 'S', stockCode: 'STK-AM1', ...MISSING_DESI_FIELDS }),
+        makeVariant({ id: 'v-am2', size: 'M', stockCode: 'STK-AM2', ...MISSING_DESI_FIELDS }),
+      ],
+    });
+    const { user } = render(
+      <TestScope role="VIEWER">
+        <ProductsTable {...baseProps} data={[known, missing, allMissing]} />
+      </TestScope>,
+    );
+
+    expect(screen.queryAllByRole('button', { name: desiCell.addDesi })).toHaveLength(0);
+    expect(rowOf('STK-K')).toHaveTextContent('1,5');
+    expect(within(rowOf('STK-K')).queryByRole('button', { name: '1,5' })).toBeNull();
+    expect(rowOf('STK-M')).toHaveTextContent(desiCell.missingReadOnly);
+    expect(rowOf('All Missing Desi')).toHaveTextContent(desiCell.missingReadOnly);
+
+    // The expanded variant sub-rows render their desi through their own call site.
+    await user.click(screen.getByRole('button', { name: trMessages.products.a11y.expandRow }));
+
+    expect(rowOf('STK-AM1')).toHaveTextContent(desiCell.missingReadOnly);
+    expect(rowOf('STK-AM2')).toHaveTextContent(desiCell.missingReadOnly);
+    expect(screen.queryAllByRole('button', { name: desiCell.addDesi })).toHaveLength(0);
+  });
 });

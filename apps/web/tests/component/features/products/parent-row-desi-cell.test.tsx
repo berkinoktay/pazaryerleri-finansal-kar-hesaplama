@@ -9,6 +9,7 @@ import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 import type { ListProductsResponse } from '@/features/products/api/list-products.api';
 import { ParentRowDesiCell } from '@/features/products/components/parent-row-desi-cell';
 import { productKeys } from '@/features/products/query-keys';
+import { EM_DASH } from '@/lib/format-percent';
 
 import trMessages from '../../../../messages/tr.json';
 import { http, HttpResponse, server } from '../../../helpers/msw';
@@ -48,6 +49,15 @@ const PRODUCT = makeProductWithVariants({
 });
 const VARIANT_IDS = PRODUCT.variants.map((variant) => variant.id);
 
+// Two variants with a known desi and one that misses it.
+const PARTLY_KNOWN_PRODUCT = makeProductWithVariants({
+  variants: [
+    makeVariantSummary({ id: 'v-1', dimensionalWeight: '1.50' }),
+    makeVariantSummary({ id: 'v-2', dimensionalWeight: '3' }),
+    makeVariantSummary({ id: 'v-3', ...MISSING_DESI_FIELDS }),
+  ],
+});
+
 function captureBulkPatches(options: { delayMs?: number } = {}): unknown[] {
   const bodies: unknown[] = [];
   server.use(
@@ -62,7 +72,7 @@ function captureBulkPatches(options: { delayMs?: number } = {}): unknown[] {
 }
 
 function renderCell() {
-  return render(<ParentRowDesiCell orgId={ORG_ID} storeId={STORE_ID} product={PRODUCT} />);
+  return render(<ParentRowDesiCell orgId={ORG_ID} storeId={STORE_ID} product={PRODUCT} canWrite />);
 }
 
 const LIST_KEY = productKeys.list(ORG_ID, STORE_ID, {
@@ -82,7 +92,7 @@ function CachedParentRow(): React.ReactElement | null {
   const { data } = useQuery({ queryKey: LIST_KEY, queryFn: () => LIST, staleTime: Infinity });
   const product = data?.data[0];
   if (product === undefined) return null;
-  return <ParentRowDesiCell orgId={ORG_ID} storeId={STORE_ID} product={product} />;
+  return <ParentRowDesiCell orgId={ORG_ID} storeId={STORE_ID} product={product} canWrite />;
 }
 
 describe('ParentRowDesiCell', () => {
@@ -132,13 +142,8 @@ describe('ParentRowDesiCell', () => {
       <ParentRowDesiCell
         orgId={ORG_ID}
         storeId={STORE_ID}
-        product={makeProductWithVariants({
-          variants: [
-            makeVariantSummary({ id: 'v-1', dimensionalWeight: '1.50' }),
-            makeVariantSummary({ id: 'v-2', dimensionalWeight: '3' }),
-            makeVariantSummary({ id: 'v-3', ...MISSING_DESI_FIELDS }),
-          ],
-        })}
+        product={PARTLY_KNOWN_PRODUCT}
+        canWrite
       />,
     );
     expect(screen.getByText('1,5 – 3')).toBeInTheDocument();
@@ -191,7 +196,7 @@ describe('ParentRowDesiCell', () => {
     });
     const queryClient = createTestQueryClient();
     const { user } = render(
-      <ParentRowDesiCell orgId={ORG_ID} storeId={STORE_ID} product={product} />,
+      <ParentRowDesiCell orgId={ORG_ID} storeId={STORE_ID} product={product} canWrite />,
       { queryClient },
     );
     await user.click(screen.getByRole('button', { name: desiCell.addDesi }));
@@ -222,5 +227,59 @@ describe('ParentRowDesiCell', () => {
 
     await user.click(screen.getByRole('button', { name: bulkDesi.cancel }));
     await waitFor(() => expect(cta).toHaveFocus());
+  });
+});
+
+// Decision K3: a member who cannot write sees the desi as text, with no button.
+describe('ParentRowDesiCell viewer', () => {
+  it('a viewer sees the known range as text and no button', () => {
+    // An invariant, not gate coverage: a writer sees the same range text with no button too.
+    // The two tests below fail without the viewer gate.
+    render(
+      <ParentRowDesiCell
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        product={PARTLY_KNOWN_PRODUCT}
+        canWrite={false}
+      />,
+    );
+    expect(screen.getByText('1,5 – 3')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('a viewer sees "no desi" when every variant misses desi and sends nothing', () => {
+    const bodies = captureBulkPatches();
+    render(
+      <ParentRowDesiCell orgId={ORG_ID} storeId={STORE_ID} product={PRODUCT} canWrite={false} />,
+    );
+
+    expect(screen.getByText(desiCell.missingReadOnly)).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(bodies).toHaveLength(0);
+  });
+
+  it('a viewer sees a dash when no variant has a desi and none is flagged', () => {
+    // Digital variants need no desi, so the backend flags none of them missing.
+    const product = makeProductWithVariants({
+      variants: [
+        makeVariantSummary({
+          id: 'v-d1',
+          ...MISSING_DESI_FIELDS,
+          isDimensionalWeightMissing: false,
+        }),
+        makeVariantSummary({
+          id: 'v-d2',
+          ...MISSING_DESI_FIELDS,
+          isDimensionalWeightMissing: false,
+        }),
+      ],
+    });
+    render(
+      <ParentRowDesiCell orgId={ORG_ID} storeId={STORE_ID} product={product} canWrite={false} />,
+    );
+
+    expect(screen.getByText(EM_DASH)).toBeInTheDocument();
+    expect(screen.queryByText(desiCell.missingReadOnly)).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });

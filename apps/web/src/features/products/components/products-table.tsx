@@ -43,7 +43,7 @@ import {
   type CostEntryCellProps,
 } from '@/features/costs/components/cost-entry-cell';
 import { DeliveryBadge } from './delivery-badge';
-import { DesiCell } from './desi-cell';
+import { DesiCell, ReadOnlyDesi } from './desi-cell';
 import { DesiCellPopover } from './desi-cell-popover';
 import { ParentRowCostCell } from './parent-row-cost-cell';
 import { ParentRowDesiCell } from './parent-row-desi-cell';
@@ -58,6 +58,32 @@ import { VariantStatusBadge } from './variant-status-badge';
 // header and with the plain-text values (multi-variant desi ranges) in the
 // same right-aligned column; the hover fill still covers the padding.
 const INTERACTIVE_NUMERIC_CELL_CLASS = '-mr-xs inline-flex';
+
+/**
+ * The desi of one variant: the editable cell and its popover for a member who
+ * can write, plain text for a viewer (decision K3). The text is not pulled
+ * right by INTERACTIVE_NUMERIC_CELL_CLASS: it has no button padding to offset.
+ */
+function VariantDesi({
+  orgId,
+  storeId,
+  variant,
+  canWrite,
+}: {
+  orgId: string;
+  storeId: string;
+  variant: VariantSummary;
+  canWrite: boolean;
+}): React.ReactElement {
+  if (!canWrite) {
+    return <ReadOnlyDesi variant={variant} />;
+  }
+  return (
+    <DesiCellPopover orgId={orgId} storeId={storeId} variant={variant}>
+      <DesiCell variant={variant} className={INTERACTIVE_NUMERIC_CELL_CLASS} />
+    </DesiCellPopover>
+  );
+}
 
 function projectRows(products: ProductWithVariants[]): ProductRow[] {
   return products.map((p) => ({ kind: 'parent', product: p }));
@@ -495,27 +521,34 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
               const v = p.variants[0];
               if (v === undefined) return <span className="text-muted-foreground">—</span>;
               return (
-                <DesiCellPopover orgId={props.orgId} storeId={props.storeId} variant={v}>
-                  <DesiCell variant={v} className={INTERACTIVE_NUMERIC_CELL_CLASS} />
-                </DesiCellPopover>
+                <VariantDesi
+                  orgId={props.orgId}
+                  storeId={props.storeId}
+                  variant={v}
+                  canWrite={canWrite}
+                />
               );
             }
             // The known range, or "+ Desi gir" for all variants when none has
-            // a desi (like the cost column's parent-row "Maliyet ekle").
+            // a desi (like the cost column's parent-row "Maliyet ekle"). A
+            // viewer gets the range, the "no desi" line or a dash as text.
             return (
               <ParentRowDesiCell
                 orgId={props.orgId}
                 storeId={props.storeId}
                 product={p}
+                canWrite={canWrite}
                 ctaClassName={INTERACTIVE_NUMERIC_CELL_CLASS}
               />
             );
           }
-          const v = row.original.variant;
           return (
-            <DesiCellPopover orgId={props.orgId} storeId={props.storeId} variant={v}>
-              <DesiCell variant={v} className={INTERACTIVE_NUMERIC_CELL_CLASS} />
-            </DesiCellPopover>
+            <VariantDesi
+              orgId={props.orgId}
+              storeId={props.storeId}
+              variant={row.original.variant}
+              canWrite={canWrite}
+            />
           );
         },
       },
