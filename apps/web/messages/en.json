@@ -3156,6 +3156,7 @@
     },
     "desiCell": {
       "addDesi": "Enter desi",
+      "missingReadOnly": "No desi",
       "overrideAria": "You set this dimensional weight manually.",
       "parentRange": "{min} – {max}",
       "popover": {
