@@ -4,6 +4,8 @@ import { COST_AMOUNT_GROSS_MAX, COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/ut
 
 import { parseTrMoney } from '@/components/patterns/money-input';
 
+import type { QuickAmount } from '../types/cost-profile.types';
+
 import { AMOUNT_MAX_FRACTION_DIGITS, VAT_RATE_OPTIONS } from './cost-amount-constants';
 
 /**
@@ -106,6 +108,21 @@ export function readAmountDraft(raw: string): AmountDraft {
  */
 export function sameAmount(a: string, b: string): boolean {
   return new Decimal(a).eq(b);
+}
+
+/**
+ * Whether a quick-cost write of `amountGross` (and `vatRate`, when sent) leaves `saved` as it
+ * is. False without a saved quick amount. An omitted rate keeps the saved one: the server's
+ * default for a variant with an own profile is that profile's rate.
+ */
+export function quickAmountUnchanged(
+  saved: Pick<QuickAmount, 'amountGross' | 'vatRate'> | null,
+  amountGross: string,
+  vatRate?: number,
+): boolean {
+  if (saved === null) return false;
+  if (vatRate !== undefined && vatRate !== saved.vatRate) return false;
+  return sameAmount(amountGross, saved.amountGross);
 }
 
 /**

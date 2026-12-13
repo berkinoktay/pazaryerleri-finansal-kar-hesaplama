@@ -1,4 +1,4 @@
-import { sameAmount } from '@/features/costs/lib/quick-amount-draft';
+import { quickAmountUnchanged, sameAmount } from '@/features/costs/lib/quick-amount-draft';
 
 import type { ProductWithVariants, VariantSummary } from '../api/list-products.api';
 
@@ -53,4 +53,16 @@ export function planParentQuickWrite(
     first !== undefined && quickAmounts.some((amount) => !sameAmount(amount, first));
   const differingCount = quickAmounts.filter((amount) => !sameAmount(amount, amountGross)).length;
   return { needsConfirm, differingCount, seedAmountGross: parentQuickSeedAmount(variants) };
+}
+
+/** True when every listed variant already holds `amountGross` (and `vatRate`, when sent). */
+export function parentQuickWriteUnchanged(
+  variants: readonly VariantSummary[],
+  amountGross: string,
+  vatRate?: number,
+): boolean {
+  return (
+    variants.length > 0 &&
+    variants.every((v) => quickAmountUnchanged(v.quickAmount, amountGross, vatRate))
+  );
 }

@@ -16,10 +16,10 @@ import {
 } from '@/components/ui/select';
 import type { QuickCostEntry } from '@/features/costs/hooks/use-quick-cost-entry';
 import {
+  quickAmountUnchanged,
   quickVatRateLabel,
   quickVatRateOptions,
   readAmountDraft,
-  sameAmount,
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
@@ -135,9 +135,7 @@ export function QuickPurchaseForm({
     if (
       !startEmpty &&
       carriedDetachIds === null &&
-      quickAmount !== null &&
-      vatRate === quickAmount.vatRate &&
-      sameAmount(amount.amountGross, quickAmount.amountGross)
+      quickAmountUnchanged(quickAmount, amount.amountGross, vatRate)
     ) {
       setAmountTouched(false);
       setVatTouched(false);

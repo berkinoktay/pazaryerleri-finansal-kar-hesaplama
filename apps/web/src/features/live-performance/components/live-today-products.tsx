@@ -102,7 +102,13 @@ interface CostActionProps {
  * show the same control.
  */
 function CostAction(props: CostActionProps): React.ReactElement {
-  return <CostEntryCell {...props} missingTone="alert" />;
+  return (
+    <CostEntryCell
+      {...props}
+      rowQueryKey={liveKeys.todayProducts(props.orgId, props.storeId)}
+      missingTone="alert"
+    />
+  );
 }
 
 interface MissingDesiActionProps {

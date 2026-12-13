@@ -19,7 +19,7 @@ import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { hold } from '../../../helpers/hold';
-import { render, screen, waitFor, within } from '../../../helpers/render';
+import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 import { spyOnScrollIntoView } from '../../../helpers/scroll-into-view';
 
@@ -69,6 +69,8 @@ const VARIANT_URL = `${API}/variants/${VARIANT_ID}/cost-profiles`;
 const ALL_PROFILES_URL = `${API}/cost-profiles`;
 const PROFILE_URL = `${API}/cost-profiles/profile-uuid-001`;
 const VARIANT_TARGET = { kind: 'VARIANTS', variantIds: [VARIANT_ID] };
+// The host list query that carries the row's quick amount.
+const ROW_QUERY_KEY = ['cost-entry-cell-test', 'rows'] as const;
 
 const PURCHASE_PROFILE = makeCostProfile({
   id: 'profile-uuid-001',
@@ -88,6 +90,7 @@ const QUICK_ONLY: CostEntryCellProps = {
   currentCostTry: '150.00',
   profileCount: 1,
   quickAmount: { amountGross: '150.00', vatRate: 20 },
+  rowQueryKey: ROW_QUERY_KEY,
   canWrite: true,
   productLabel: PRODUCT_LABEL,
 };
@@ -386,7 +389,7 @@ describe('CostEntryCell direct entry', () => {
     const traffic = serve({ puts: [saved(0)] });
     const { user } = renderCell();
 
-    await typeInCell(user, '150{Enter}');
+    await typeInCell(user, '175{Enter}');
 
     await waitFor(() => expect(traffic.puts).toHaveLength(1));
     await waitFor(() => expect(queryCellInput()).toBeNull());
@@ -562,18 +565,63 @@ describe('CostEntryCell direct entry', () => {
     },
   );
 
-  it('sends an amount equal to the shown one', async () => {
-    const traffic = serve();
+  it.each(['150', '150,00', '150.00'])(
+    'retyping the saved amount as %j sends nothing and leaves the field',
+    async (text) => {
+      const traffic = serve();
+      const { user } = renderCell();
+
+      await typeInCell(user, `${text}{Enter}`);
+
+      await waitFor(() => expect(queryCellInput()).toBeNull());
+      expect(amountButton()).toHaveFocus();
+      expect(traffic.puts).toHaveLength(0);
+    },
+  );
+
+  it('a field reopened before the row refetched still sends the old amount', async () => {
+    const traffic = serve({ puts: [saved(1), saved(1)] });
     const { user } = renderCell();
 
+    await typeInCell(user, '175{Enter}');
+    await waitFor(() => expect(amountButton()).toHaveAttribute('aria-busy', 'true'));
+
+    // The row still shows the quick amount the save replaced: retyping it may undo that save.
     await typeInCell(user, '150{Enter}');
 
-    await waitFor(() => expect(traffic.puts).toHaveLength(1));
-    expect(traffic.puts[0]).toEqual({
+    await waitFor(() => expect(traffic.puts).toHaveLength(2));
+    expect(traffic.puts[1]).toEqual({
       target: VARIANT_TARGET,
       amountGross: '150.00',
       detachPurchaseProfiles: false,
     });
+  });
+
+  it('while the host list refetches the shown amount retyped is sent; once it settled, nothing', async () => {
+    const traffic = serve({ puts: [saved(0)] });
+    const queryClient = createTestQueryClient();
+    // A list refetch that a write elsewhere on the page started (the parent row, another row,
+    // the bulk dialog): the row may still show an amount that write changed.
+    const listFetch = hold();
+    void queryClient.prefetchQuery({
+      queryKey: [...ROW_QUERY_KEY, { page: 1 }],
+      queryFn: async () => {
+        await listFetch.promise;
+        return null;
+      },
+    });
+    const { user } = render(cellTree(), { queryClient });
+
+    await typeInCell(user, '150{Enter}');
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    await waitFor(() => expect(queryCellInput()).toBeNull());
+
+    listFetch.release();
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ROW_QUERY_KEY })).toBe(0));
+    await typeInCell(user, '150{Enter}');
+
+    await waitFor(() => expect(queryCellInput()).toBeNull());
+    expect(traffic.puts).toHaveLength(1);
   });
 
   it('a 503 keeps the field with the draft', async () => {
@@ -890,6 +938,60 @@ describe('CostEntryCell popover and dialogs', () => {
     );
 
     expect(amountButton()).not.toHaveAttribute('aria-busy');
+  });
+
+  it('after "only this product" changed the amount, the old amount retyped is sent', async () => {
+    const traffic = serve({ puts: [CONFLICT, saved(1), saved(1)] });
+    const { user } = renderCell();
+
+    await typeInCell(user, '175{Enter}');
+    const dialog = await screen.findByRole('dialog', {
+      name: tConflict('single.title', { count: 1 }),
+    });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('onlyThis') }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(queryCellInput()).toBeNull());
+    expect(traffic.puts).toHaveLength(2);
+
+    // The row still shows 150.00 until the list refetches: retyping it may undo the save.
+    await typeInCell(user, '150{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(3));
+    expect(traffic.puts[2]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '150.00',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('after a popover save changed the amount, the old amount retyped in the row is sent', async () => {
+    const traffic = serve({
+      puts: [saved(1), saved(1)],
+      variant: makeVariantCostProfilesResponse({
+        quickAmount: { amountGross: '150.00', vatRate: 20 },
+        currentCostTry: '150.00',
+        defaultQuickVatRate: 20,
+      }),
+    });
+    const { user } = renderCell();
+
+    await user.click(detailsButton());
+    const popoverInput = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    await user.clear(popoverInput);
+    await user.type(popoverInput, '175{Enter}');
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: PRODUCT_LABEL })).toBeNull());
+
+    // The row still shows 150.00 until the list refetches: retyping it may undo the save.
+    await typeInCell(user, '150{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(2));
+    expect(traffic.puts[1]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '150.00',
+      detachPurchaseProfiles: false,
+    });
   });
 
   it('after "only this product" saves on a missing row the focus is on the add-cost button', async () => {

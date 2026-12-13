@@ -4,6 +4,7 @@ import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
 import {
   EACH_OWN_VAT,
+  quickAmountUnchanged,
   quickCostTargetIds,
   quickVatRateLabel,
   quickVatRateOptions,
@@ -116,6 +117,25 @@ describe('sameAmount', () => {
   it('compares two amount strings as decimals', () => {
     expect(sameAmount('150', '150.00')).toBe(true);
     expect(sameAmount('150.00', '150.01')).toBe(false);
+  });
+});
+
+describe('quickAmountUnchanged', () => {
+  const saved = { amountGross: '150.00', vatRate: 20 };
+
+  it('is false without a saved quick amount', () => {
+    expect(quickAmountUnchanged(null, '150.00')).toBe(false);
+  });
+
+  it('compares the amount by value', () => {
+    expect(quickAmountUnchanged(saved, '150')).toBe(true);
+    expect(quickAmountUnchanged(saved, '150.01')).toBe(false);
+  });
+
+  it('keeps the saved rate when no rate is sent, and compares a sent rate', () => {
+    expect(quickAmountUnchanged(saved, '150.00')).toBe(true);
+    expect(quickAmountUnchanged(saved, '150.00', 20)).toBe(true);
+    expect(quickAmountUnchanged(saved, '150.00', 10)).toBe(false);
   });
 });
 

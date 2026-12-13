@@ -4,6 +4,7 @@ import type { VariantSummary } from '@/features/products/api/list-products.api';
 import {
   parentQuickCostVariantIds,
   parentQuickSeedAmount,
+  parentQuickWriteUnchanged,
   planParentQuickWrite,
 } from '@/features/products/lib/parent-quick-cost';
 
@@ -57,6 +58,38 @@ describe('planParentQuickWrite', () => {
   it('"100" and "100.00" are one value', () => {
     const plan = planParentQuickWrite(variantsWith(['100', '100.00']), '100.00');
     expect(plan).toEqual({ needsConfirm: false, differingCount: 0, seedAmountGross: '100' });
+  });
+});
+
+describe('parentQuickWriteUnchanged', () => {
+  it('is true when every listed variant holds the amount', () => {
+    expect(parentQuickWriteUnchanged(variantsWith(['150.00', '150.00']), TYPED_AMOUNT)).toBe(true);
+  });
+
+  it('is false when one variant has no quick amount', () => {
+    expect(parentQuickWriteUnchanged(variantsWith(['150.00', null]), TYPED_AMOUNT)).toBe(false);
+  });
+
+  it('is false when one variant holds a different amount', () => {
+    expect(parentQuickWriteUnchanged(variantsWith(['150.00', '120.00']), TYPED_AMOUNT)).toBe(false);
+  });
+
+  it('is false for a row that lists no variant', () => {
+    expect(parentQuickWriteUnchanged([], TYPED_AMOUNT)).toBe(false);
+  });
+
+  it('compares by value: "100" and "100.00" are one amount', () => {
+    expect(parentQuickWriteUnchanged(variantsWith(['100', '100.00']), '100.00')).toBe(true);
+  });
+
+  it('compares a sent rate with every variant rate', () => {
+    const variants = variantsWith(['150.00', '150.00']);
+    expect(parentQuickWriteUnchanged(variants, TYPED_AMOUNT, 20)).toBe(true);
+    const mixedRates = [
+      ...variants.slice(0, 1),
+      makeVariantSummary({ id: 'v-3', quickAmount: { amountGross: '150.00', vatRate: 10 } }),
+    ];
+    expect(parentQuickWriteUnchanged(mixedRates, TYPED_AMOUNT, 20)).toBe(false);
   });
 });
 

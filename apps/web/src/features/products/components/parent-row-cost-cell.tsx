@@ -1,6 +1,7 @@
 'use client';
 
 import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
+import { useQueryClient } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import { MoreHorizontalIcon, PlusSignIcon, Tick02Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
@@ -64,8 +65,10 @@ import type { ProductWithVariants, VariantSummary } from '../api/list-products.a
 import {
   parentQuickCostVariantIds,
   parentQuickSeedAmount,
+  parentQuickWriteUnchanged,
   planParentQuickWrite,
 } from '../lib/parent-quick-cost';
+import { productKeys } from '../query-keys';
 
 // ─── Aggregate helpers ─────────────────────────────────────────────────────
 
@@ -249,6 +252,7 @@ function WritableParentCost({
   const t = useTranslations('products.costCell');
   const tParent = useTranslations('products.parentCostCell');
   const tErrors = useTranslations('costs.quickCost.errors');
+  const queryClient = useQueryClient();
   const errorId = React.useId();
   const popoverTitleId = React.useId();
 
@@ -272,6 +276,9 @@ function WritableParentCost({
   const [purchaseDraft, setPurchaseDraft] = React.useState<ParentPurchaseDraft | null>(null);
   // The variants a save started from; the cell is busy while the row still lists them.
   const [awaitingFrom, setAwaitingFrom] = React.useState<readonly VariantSummary[] | null>(null);
+  // The variants a write from this cell changed; while the row still lists them, the
+  // unchanged-amount skip is off. Unlike awaitingFrom, a new edit session keeps it.
+  const [staleVariants, setStaleVariants] = React.useState<readonly VariantSummary[] | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const editRef = React.useRef<HTMLSpanElement | null>(null);
   // Written only in handlers: the next mounted amount button takes the focus.
@@ -297,6 +304,11 @@ function WritableParentCost({
   if (awaitingFrom !== null && awaitingFrom !== variants) {
     setAwaitingFrom(null);
   }
+  if (staleVariants !== null && staleVariants !== variants) {
+    setStaleVariants(null);
+  }
+  // No save from this cell is still waiting for the list to refetch (see rowMatchesServer).
+  const rowFresh = staleVariants === null;
   const isAwaiting = awaitingFrom !== null && awaitingFrom === variants;
 
   const aggregate = React.useMemo(() => computeCostAggregate(variants), [variants]);
@@ -335,6 +347,7 @@ function WritableParentCost({
         const result = await entry.submit(input, options);
         if (result.status === 'SAVED' && result.changedVariantCount > 0) {
           setAwaitingFrom(fromVariants);
+          setStaleVariants(fromVariants);
         }
         return result;
       } finally {
@@ -354,7 +367,10 @@ function WritableParentCost({
       const result = await entry.resolveWithOnlyTheseProducts();
       if (result.status === 'SAVED') {
         // Like every other save, the cell stays busy until the row's variants change.
-        if (result.changedVariantCount > 0) setAwaitingFrom(fromVariants);
+        if (result.changedVariantCount > 0) {
+          setAwaitingFrom(fromVariants);
+          setStaleVariants(fromVariants);
+        }
         if (editing) leaveEditingToAmount();
       }
       return result;
@@ -392,6 +408,17 @@ function WritableParentCost({
   }
 
   /**
+   * Whether the listed quick amounts are what the server holds: no save from this cell waits
+   * for the list, and the products list is not refetching (any quick-cost write on the page,
+   * such as a variant sub-row or the bulk dialog, refetches it). Read in handlers only.
+   */
+  function rowMatchesServer(): boolean {
+    return (
+      rowFresh && queryClient.isFetching({ queryKey: productKeys.lists(orgId, storeId) }) === 0
+    );
+  }
+
+  /**
    * The conflict dialog closed; it has no trigger of its own, so Radix would leave the focus on
    * the body. After Cancel or Escape the cell is still editing and the field takes the focus
    * back. After a resolution, or for a conflict raised from the popover, the amount button
@@ -422,6 +449,12 @@ function WritableParentCost({
       setError({ kind: 'TOO_MANY_VARIANTS' });
       return;
     }
+    // Every listed variant already holds the typed amount: nothing is sent. Not while the row
+    // may still list quick amounts a save has changed (the list has not refetched).
+    if (parentQuickWriteUnchanged(variants, draft.amountGross) && rowMatchesServer()) {
+      leaveEditingToAmount();
+      return;
+    }
     setError(null);
     // No VAT rate: every variant keeps its own default.
     const input: QuickCostSubmitInput = { amountGross: draft.amountGross };
@@ -442,7 +475,10 @@ function WritableParentCost({
       case 'SAVED': {
         // Read before any state change, while the field is still mounted.
         const takeFocus = focusStayedInCell();
-        if (result.changedVariantCount > 0) setAwaitingFrom(fromVariants);
+        if (result.changedVariantCount > 0) {
+          setAwaitingFrom(fromVariants);
+          setStaleVariants(fromVariants);
+        }
         if (takeFocus) leaveEditingToAmount();
         else leaveEditing();
         return;
@@ -695,6 +731,7 @@ function WritableParentCost({
               targetCount={ids.length}
               overLimit={overLimit}
               seedAmountGross={seedAmountGross}
+              rowMatchesServer={rowMatchesServer}
               draft={purchaseDraft}
               onConflict={() => handlePopoverOpenChange(false)}
             />
@@ -824,6 +861,12 @@ interface ParentPurchaseFormProps {
   overLimit: boolean;
   /** The common quick amount of the listed variants; seeds the field when no draft is carried. */
   seedAmountGross: string | null;
+  /**
+   * Whether the listed quick amounts are what the server holds; called at submit time. False
+   * while a save waits for the list to refetch: an amount equal to the listed one is then
+   * sent anyway.
+   */
+  rowMatchesServer: () => boolean;
   /** Seed of this opening only; read once when the form mounts. */
   draft: ParentPurchaseDraft | null;
   /** The save answered with a purchase-profile conflict: the owner closes the popover. */
@@ -835,7 +878,8 @@ interface ParentPurchaseFormProps {
  * variant, and a VAT choice whose first option keeps each variant's own rate.
  *
  * The amount is read from the field's own text (`readAmountDraft`). Enter submits; blur
- * never commits; nothing is sent while neither the amount nor the rate was touched. Over
+ * never commits; nothing is sent while neither the amount nor the rate was touched, or when
+ * every listed variant already holds the amount (and the rate, when one is picked). Over
  * different quick amounts the save asks the differ-confirm first, unless this opening
  * carries the amount the seller already confirmed in the row. A carried "write to all"
  * answer is sent with the first save only.
@@ -852,6 +896,7 @@ function ParentPurchaseForm({
   targetCount,
   overLimit,
   seedAmountGross,
+  rowMatchesServer,
   draft,
   onConflict,
 }: ParentPurchaseFormProps): React.ReactElement {
@@ -907,6 +952,18 @@ function ParentPurchaseForm({
     if (!amount.ok || !vat.ok) return;
     if (overLimit) {
       setTooManyVariants(true);
+      return;
+    }
+    // Every listed variant already holds the amount (and the picked rate): nothing is sent, as
+    // in the row. Not while a save waits for the list, nor with a carried "write to all"
+    // answer to send.
+    if (
+      carriedDetachIds === null &&
+      parentQuickWriteUnchanged(variants, amount.amountGross, vat.vatRate) &&
+      rowMatchesServer()
+    ) {
+      setAmountTouched(false);
+      setVatTouched(false);
       return;
     }
     setServerError(null);

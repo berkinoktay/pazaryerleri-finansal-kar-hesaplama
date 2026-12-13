@@ -1,5 +1,6 @@
 'use client';
 
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import { Alert02Icon, MoreHorizontalIcon, PlusSignIcon, Tick02Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
@@ -19,7 +20,7 @@ import {
   type QuickCostEntry,
   type QuickCostSubmitInput,
 } from '@/features/costs/hooks/use-quick-cost-entry';
-import { readAmountDraft } from '@/features/costs/lib/quick-amount-draft';
+import { quickAmountUnchanged, readAmountDraft } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
@@ -37,6 +38,12 @@ export interface CostEntryCellProps {
   /** Backend count of active cost links; a quick amount is one hidden own profile among them. */
   profileCount: number;
   quickAmount: QuickAmount | null;
+  /**
+   * The host list query that carries this row's quick amount. While it fetches, a write
+   * elsewhere on the page (the parent row, another row, the bulk dialog) may already have
+   * changed what the row still shows, so an amount equal to it is sent anyway.
+   */
+  rowQueryKey: QueryKey;
   canWrite: boolean;
   /** Product name or barcode: popover title and aria labels. */
   productLabel: string;
@@ -95,6 +102,7 @@ function amountFaceOf(isMissing: boolean, missingTone: 'quiet' | 'alert'): Amoun
  *   ("12.50"), three digits after a dot stay a thousands group ("1.250"), and a sign, a
  *   misplaced dot or an amount above the column ceiling is refused inline, never reinterpreted.
  * - The save sends no VAT rate, so the server applies the variant's default rate.
+ * - An amount equal to the saved quick amount sends nothing.
  * - After a save the cell keeps showing what the backend last said, marked busy, until the
  *   row's quick amount changes: it never echoes the typed amount as the cost.
  * - A conflict keeps the typed amount: Cancel returns to the field; only a resolution ends the
@@ -208,6 +216,7 @@ function WritableCostEntry({
   currentCostTry,
   profileCount,
   quickAmount,
+  rowQueryKey,
   productLabel,
   missingTone = 'quiet',
   onChanged,
@@ -215,6 +224,7 @@ function WritableCostEntry({
   const t = useTranslations('products.costCell');
   const tErrors = useTranslations('costs.quickCost.errors');
   const tClearConfirm = useTranslations('costs.quickClearConfirm');
+  const queryClient = useQueryClient();
   const errorId = React.useId();
   const entry = useQuickCostEntry({
     orgId,
@@ -234,6 +244,9 @@ function WritableCostEntry({
   const [purchaseDraft, setPurchaseDraft] = React.useState<QuickPurchaseDraft | null>(null);
   // The quick amount key a save started from; the cell is busy while the row still carries it.
   const [awaitingFromKey, setAwaitingFromKey] = React.useState<string | null>(null);
+  // The quick amount key a write from this cell changed; while the row still carries it, the
+  // unchanged-amount skip is off. Unlike awaitingFromKey, a new edit session keeps it.
+  const [staleKey, setStaleKey] = React.useState<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const editRef = React.useRef<HTMLSpanElement | null>(null);
   // Written only in handlers: the next mounted amount button takes the focus.
@@ -251,6 +264,11 @@ function WritableCostEntry({
   if (awaitingFromKey !== null && awaitingFromKey !== currentKey) {
     setAwaitingFromKey(null);
   }
+  if (staleKey !== null && staleKey !== currentKey) {
+    setStaleKey(null);
+  }
+  // No save from this cell is still waiting for the list to refetch (see rowMatchesServer).
+  const rowFresh = staleKey === null;
   const isAwaiting = awaitingFromKey !== null && awaitingFromKey === currentKey;
   const face = amountFaceOf(isMissing, missingTone);
 
@@ -275,8 +293,12 @@ function WritableCostEntry({
   const viewEntry: QuickCostEntry = {
     ...entry,
     submit: async (input, options) => {
+      // The key of the render that saved, as in commit().
+      const fromKey = currentKey;
       try {
-        return await entry.submit(input, options);
+        const result = await entry.submit(input, options);
+        if (result.status === 'SAVED' && result.changedVariantCount > 0) setStaleKey(fromKey);
+        return result;
       } finally {
         setPurchaseDraft(null);
       }
@@ -294,7 +316,10 @@ function WritableCostEntry({
       const result = await entry.resolveWithOnlyTheseProducts();
       if (result.status === 'SAVED') {
         // Like every other save, the cell stays busy until the row's quick amount changes.
-        if (result.changedVariantCount > 0) setAwaitingFromKey(fromKey);
+        if (result.changedVariantCount > 0) {
+          setAwaitingFromKey(fromKey);
+          setStaleKey(fromKey);
+        }
         if (editing) leaveEditingToAmount();
       }
       return result;
@@ -335,6 +360,15 @@ function WritableCostEntry({
   }
 
   /**
+   * Whether the row's quick amount is what the server holds: no save from this cell waits for
+   * the list, and the host list is not refetching (any quick-cost write on the page refetches
+   * it). Read in handlers only, never during render.
+   */
+  function rowMatchesServer(): boolean {
+    return rowFresh && queryClient.isFetching({ queryKey: rowQueryKey }) === 0;
+  }
+
+  /**
    * The conflict dialog closed; it has no trigger of its own, so Radix would leave the focus on
    * the body. After Cancel or Escape the cell is still editing and the field takes the focus
    * back. After a resolution, or for a conflict raised from the popover, the amount button
@@ -372,6 +406,13 @@ function WritableCostEntry({
       setError({ kind: 'AMOUNT_INVALID' });
       return;
     }
+    // The saved quick amount retyped ('150' or '150,00' for 150.00) changes nothing: nothing is
+    // sent, as in the popover. Not while the row may still show an amount a save has changed
+    // (the list has not refetched yet): the typed amount may undo that save.
+    if (quickAmountUnchanged(quickAmount, draft.amountGross) && rowMatchesServer()) {
+      leaveEditingToAmount();
+      return;
+    }
     setError(null);
     // The key of the render that saved: the list may already have refetched by the time
     // the write answers, and then the cell must not turn busy.
@@ -382,7 +423,10 @@ function WritableCostEntry({
       case 'SAVED': {
         // Read before any state change, while the field is still mounted.
         const takeFocus = focusStayedInCell();
-        if (result.changedVariantCount > 0) setAwaitingFromKey(fromKey);
+        if (result.changedVariantCount > 0) {
+          setAwaitingFromKey(fromKey);
+          setStaleKey(fromKey);
+        }
         if (takeFocus) leaveEditingToAmount();
         else leaveEditing();
         return;
