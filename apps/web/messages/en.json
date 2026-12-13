@@ -178,7 +178,8 @@
       "copied": "{label} copied"
     },
     "networkStatus": {
-      "offline": "No internet connection. Your changes may not be saved."
+      "offline": "No internet connection. Your changes may not be saved.",
+      "sendDisabled": "You are offline. You can send once the connection is back."
     },
     "filterChips": {
       "appliedFilters": "Applied filters",
@@ -3178,6 +3179,7 @@
     "parentCostCell": {
       "allSame": "all same",
       "variantCount": "{count} variants",
+      "missingChip": "{count, plural, one {# variant missing} other {# variants missing}}",
       "popoverTitle": "Variant costs",
       "coverage": "{with} / {total} variants have a cost. The profile you pick is added to every listed variant.",
       "applyToAllSearch": "Search profiles…",

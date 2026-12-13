@@ -178,7 +178,8 @@
       "copied": "{label} kopyalandı"
     },
     "networkStatus": {
-      "offline": "İnternet bağlantın yok. Değişikliklerin kaydedilmeyebilir."
+      "offline": "İnternet bağlantın yok. Değişikliklerin kaydedilmeyebilir.",
+      "sendDisabled": "Bağlantın yok. Bağlantı geri gelince gönderebilirsin."
     },
     "filterChips": {
       "appliedFilters": "Uygulanan filtreler",
@@ -3178,6 +3179,7 @@
     "parentCostCell": {
       "allSame": "tümü aynı",
       "variantCount": "{count} varyant",
+      "missingChip": "{count} varyant eksik",
       "popoverTitle": "Varyant maliyetleri",
       "coverage": "{with} / {total} varyantın maliyeti girilmiş. Seçtiğin profil listelenen tüm varyantlara eklenir.",
       "applyToAllSearch": "Listelenen varyantlara eklemek için profil seç…",
