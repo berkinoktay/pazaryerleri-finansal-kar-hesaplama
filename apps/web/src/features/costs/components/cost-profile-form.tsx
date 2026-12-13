@@ -1,10 +1,11 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
+import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 import Decimal from 'decimal.js';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
-import { useForm, useFormContext, useWatch } from 'react-hook-form';
+import { useForm, useFormContext, useFormState, useWatch } from 'react-hook-form';
 
 import { MoneyInput, formatTrMoney } from '@/components/patterns/money-input';
 import { TodayImpactNote } from '@/components/patterns/today-impact-note';
@@ -29,6 +30,10 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 
 import { VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
+import {
+  isCostProfileValidationError,
+  readCostProfileFieldIssues,
+} from '../lib/cost-profile-field-error';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { readAmountDraft } from '../lib/quick-amount-draft';
 import { CostProfileType } from '../types/cost-profile.types';
@@ -36,21 +41,24 @@ import type { CostProfile } from '../types/cost-profile.types';
 import {
   AMOUNT_INVALID_ERROR_CODE,
   AMOUNT_TOO_LARGE_ERROR_CODE,
+  INVALID_FIELD_ERROR_CODE,
+  NOTE_TOO_LONG_ERROR_CODE,
   costProfileFormSchema,
   type CostProfileFormValues,
 } from '../validation/cost-profile.schema';
 
 import { CostProfileTypeBadge } from './cost-profile-type-badge';
 
-// Validation codes the schema sets as `message` — the same keys exist under
-// `costs.form.validation.*` in next-intl. Anything not in this set is a
-// genuine zod-internal message (e.g. "Invalid enum value") and should pass
-// through untranslated.
+// Validation codes the schema (or a server field issue) sets as `message`, each
+// an argument-free key under `costs.form.validation.*` in next-intl. Anything
+// not in this set is a genuine zod-internal message (e.g. "Invalid enum value")
+// and should pass through untranslated.
 const VALIDATION_CODES = [
   'nameRequired',
   'nameTooLong',
   'amountRequired',
   'amountNegative',
+  INVALID_FIELD_ERROR_CODE,
 ] as const;
 
 type ValidationCode = (typeof VALIDATION_CODES)[number];
@@ -59,14 +67,32 @@ function knownValidationCode(value: string | undefined): ValidationCode | undefi
   return VALIDATION_CODES.find((code) => code === value);
 }
 
+// The form-level server error, read back as `errors.root.server`: a `422 VALIDATION_ERROR`
+// with no issue on a field the form shows (e.g. one on the store). RHF clears it on the
+// next submit.
+const SERVER_ERROR = 'root.server';
+
+/** What a submit handler may do with the form it was called from. */
+export interface CostProfileFormSubmitHelpers {
+  /**
+   * Shows a save's `422 VALIDATION_ERROR` in the form, since the global error toast leaves
+   * that code to it: each issue on a field the form shows goes under that field, and the
+   * first one is focused. When no issue is on such a field (one on the store, or none at
+   * all), the form shows a form-level message instead. True for a `VALIDATION_ERROR`; false
+   * for any other error, which the global error pipeline handles.
+   */
+  showServerFieldErrors: (error: unknown) => boolean;
+}
+
 interface CostProfileFormProps {
   /** When editing an existing profile, supply it for pre-filling. */
   initialValues?: Partial<CostProfileFormValues>;
   /**
    * Receives the valid values; `amountGross` is the amount as a dot decimal with exactly two
-   * fraction digits ('1.250,5' typed is '1250.50').
+   * fraction digits ('1.250,5' typed is '1250.50'). `helpers` shows the save's server
+   * field errors in the form, from the mutation's own error callback.
    */
-  onSubmit: (values: CostProfileFormValues) => void;
+  onSubmit: (values: CostProfileFormValues, helpers: CostProfileFormSubmitHelpers) => void;
   onCancel: () => void;
   isSubmitting?: boolean;
   /** Rendered above the button row, e.g. the today's-orders note of an edit. */
@@ -107,10 +133,13 @@ export function CostProfileForm({
   // Translate the schema's error code (costs.form.validation.<code>) for the
   // canonical FormMessage; unknown codes pass through (zod-internal messages).
   // An invalid amount shows the in-place cost editor's message, a too-large one
-  // the quick cost entry's.
+  // the quick cost entry's; a too-long note names the limit.
   const renderValidation = (code: string): string => {
     if (code === AMOUNT_INVALID_ERROR_CODE) return tAmountEditor('amountInvalid');
     if (code === AMOUNT_TOO_LARGE_ERROR_CODE) return tQuickCostErrors('AMOUNT_TOO_LARGE');
+    if (code === NOTE_TOO_LONG_ERROR_CODE) {
+      return tValidation('noteTooLong', { max: COST_PROFILE_NOTE_MAX_LENGTH });
+    }
     const known = knownValidationCode(code);
     return known !== undefined ? tValidation(known) : code;
   };
@@ -132,13 +161,34 @@ export function CostProfileForm({
     },
   });
 
+  // A save the API refused as invalid: each issue under its field, the first one
+  // focused, or the form-level message when no issue is on a field of this form.
+  // Called from the submit handler's mutation callback, never from an effect, so a
+  // reopened form never shows an earlier save's errors.
+  const showServerFieldErrors = (error: unknown): boolean => {
+    if (!isCostProfileValidationError(error)) return false;
+    const issues = readCostProfileFieldIssues(error);
+    if (issues.length === 0) {
+      form.setError(SERVER_ERROR, { type: 'server' });
+      return true;
+    }
+    issues.forEach((issue, index) => {
+      form.setError(
+        issue.field,
+        { type: 'server', message: issue.message },
+        { shouldFocus: index === 0 },
+      );
+    });
+    return true;
+  };
+
   // The amount field holds the typed text, which the schema has already read and
   // accepted; reading it again gives the amount to send, a dot decimal with exactly
   // two digits ('30' -> '30.00', '12.5' -> '12.50'). The check only narrows the type.
   const submitValid = (values: CostProfileFormValues): void => {
     const amount = readAmountDraft(values.amountGross);
     if (!amount.ok) return;
-    onSubmit({ ...values, amountGross: amount.amountGross });
+    onSubmit({ ...values, amountGross: amount.amountGross }, { showServerFieldErrors });
   };
 
   return (
@@ -254,6 +304,9 @@ export function CostProfileForm({
               <FormLabel>{t('fields.note')}</FormLabel>
               <FormControl>
                 <Textarea
+                  ref={field.ref}
+                  name={field.name}
+                  onBlur={field.onBlur}
                   placeholder={t('fields.notePlaceholder')}
                   rows={3}
                   value={field.value ?? ''}
@@ -264,6 +317,8 @@ export function CostProfileForm({
             </FormItem>
           )}
         />
+
+        <CostProfileFormServerError />
 
         {footerNote}
 
@@ -278,6 +333,22 @@ export function CostProfileForm({
         </div>
       </form>
     </Form>
+  );
+}
+
+/**
+ * The form-level message of a save the API refused as invalid with no issue on a field
+ * the form shows. Without it that save would fail silently, since the global error toast
+ * leaves `VALIDATION_ERROR` to the form. Reads the enclosing form's state.
+ */
+function CostProfileFormServerError(): React.ReactElement | null {
+  const tErrors = useTranslations('common.errors');
+  const { errors } = useFormState<CostProfileFormValues>();
+  if (errors.root?.server === undefined) return null;
+  return (
+    <p role="alert" aria-atomic="true" className="text-2xs text-destructive font-medium">
+      {tErrors('VALIDATION_ERROR')}
+    </p>
   );
 }
 

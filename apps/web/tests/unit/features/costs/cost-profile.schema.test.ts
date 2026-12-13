@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import {
   costProfileFormSchema,
@@ -46,5 +48,21 @@ describe('costProfileFormSchema vatRate', () => {
   it('accepts a standard rate and refuses any other', () => {
     expect(costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate: 18 }).success).toBe(true);
     expect(costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate: 9 }).success).toBe(false);
+  });
+});
+
+describe('costProfileFormSchema note', () => {
+  it('refuses a note longer than the shared limit and accepts one at the limit', () => {
+    const tooLong = costProfileFormSchema.safeParse({
+      ...VALID_VALUES,
+      note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH + 1),
+    });
+    expect(tooLong.error?.issues.map((issue) => issue.message)).toEqual(['noteTooLong']);
+
+    const atLimit = costProfileFormSchema.safeParse({
+      ...VALID_VALUES,
+      note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH),
+    });
+    expect(atLimit.success).toBe(true);
   });
 });

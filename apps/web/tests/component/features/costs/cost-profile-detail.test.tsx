@@ -28,6 +28,7 @@ import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impa
 
 import { FORMATS } from '../../../../src/i18n/formats';
 import trMessages from '../../../../messages/tr.json';
+import { validationApiError } from '../../../helpers/api-error';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { render, screen, waitFor, within, createTestQueryClient } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
@@ -72,6 +73,12 @@ const tEditConfirm = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'costs.editConfirm',
+});
+// The form shows the quick cost entry's message for an amount above the stored ceiling.
+const tQuickCostErrors = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickCost.errors',
 });
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -619,6 +626,39 @@ describe('CostProfileDetail', () => {
 
     await user.click(within(dialog).getByRole('button', { name: tEditConfirm('confirm') }));
     await waitFor(() => expect(bodies).toHaveLength(1));
+  });
+
+  it('shows an amount the API refused under the amount and keeps the typed text', async () => {
+    setupDefaultHandlers();
+    // The note's preview while the amount is being retyped.
+    serveImpact(ZERO_IMPACT);
+    let patchCalls = 0;
+    const problem = validationApiError([
+      { field: 'amountGross', code: 'AMOUNT_TOO_LARGE' },
+    ]).problem;
+    server.use(
+      http.patch(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+        () => {
+          patchCalls += 1;
+          return HttpResponse.json(problem, {
+            status: 422,
+            headers: { 'content-type': 'application/problem+json' },
+          });
+        },
+      ),
+    );
+    // The saved '25.50' in another notation is not a priced change, so the save goes
+    // straight to the PATCH.
+    await submitNewAmount('25,50');
+    const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
+
+    const message = await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'));
+    expect(amountInput).toHaveAttribute('aria-invalid', 'true');
+    expect(amountInput.getAttribute('aria-describedby')?.split(' ')).toContain(message.id);
+    expect(amountInput).toHaveFocus();
+    expect(amountInput).toHaveValue('25,50');
+    expect(patchCalls).toBe(1);
   });
 
   describe('focus after a confirm closes', () => {

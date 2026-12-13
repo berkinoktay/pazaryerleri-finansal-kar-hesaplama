@@ -28,6 +28,7 @@ import {
   CostProfileEditImpactNote,
   CostProfileForm,
   profileToFormValues,
+  type CostProfileFormSubmitHelpers,
 } from './cost-profile-form';
 
 interface CostProfileCreateDialogProps {
@@ -70,7 +71,9 @@ interface CostProfileCreateDialogProps {
  * - Edit: opened from the table row actions "Düzenle"
  *
  * On success, closes itself and calls `onSuccess(profile)` if provided.
- * No custom onError — the global QueryProvider error pipeline handles toasting.
+ * No custom toast: the global QueryProvider error pipeline toasts a failed save.
+ * A save the API refused field by field (a 422, which the pipeline does not toast)
+ * shows each message under its field and keeps the dialog open.
  *
  * Edit mode shows, while the amount, VAT or type differs from the saved
  * profile, how many of today's orders the save recalculates. An
@@ -159,12 +162,17 @@ export function CostProfileCreateDialog({
     onCloseAutoFocus(event);
   }
 
-  function handleSubmit(values: CostProfileFormValues) {
+  function handleSubmit(values: CostProfileFormValues, helpers: CostProfileFormSubmitHelpers) {
     // The form uses `note: string | null` to distinguish "cleared" from
     // "untouched"; the API omits the field entirely for null.
     const apiBody = {
       ...values,
       note: values.note !== null ? values.note : undefined,
+    };
+    // A field the API refused shows its message under that field; the dialog stays open
+    // with the typed values.
+    const showFieldErrors = (error: unknown): void => {
+      helpers.showServerFieldErrors(error);
     };
 
     if (isEditing && editProfile !== null && editProfile !== undefined) {
@@ -180,6 +188,7 @@ export function CostProfileCreateDialog({
             onOpenChange(false);
             onSuccess?.(updated);
           },
+          onError: showFieldErrors,
         },
       );
     } else {
@@ -190,6 +199,7 @@ export function CostProfileCreateDialog({
             onOpenChange(false);
             onSuccess?.(created);
           },
+          onError: showFieldErrors,
         },
       );
     }

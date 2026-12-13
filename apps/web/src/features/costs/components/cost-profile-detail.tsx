@@ -32,6 +32,7 @@ import {
   CostProfileEditImpactNote,
   CostProfileForm,
   profileToFormValues,
+  type CostProfileFormSubmitHelpers,
 } from './cost-profile-form';
 import { CostProfileHistoryList } from './cost-profile-history-list';
 import { CostProfileAttachedVariants } from './cost-profile-attached-variants';
@@ -147,7 +148,7 @@ export function CostProfileDetail({
     }
   }
 
-  function handleFormSubmit(values: CostProfileFormValues) {
+  function handleFormSubmit(values: CostProfileFormValues, helpers: CostProfileFormSubmitHelpers) {
     if (profile === undefined || editGateBusy || archiveGateBusy) return;
     const body: UpdateCostProfileInput = {
       name: values.name,
@@ -161,7 +162,16 @@ export function CostProfileDetail({
       void savePricedEdit(body);
       return;
     }
-    update.mutate({ orgId, profileId, body });
+    // A field the API refused shows its message under that field; the form keeps the
+    // typed values.
+    update.mutate(
+      { orgId, profileId, body },
+      {
+        onError: (error) => {
+          helpers.showServerFieldErrors(error);
+        },
+      },
+    );
   }
 
   // The header's archive or restore button. Both are one Button in one slot, so the label

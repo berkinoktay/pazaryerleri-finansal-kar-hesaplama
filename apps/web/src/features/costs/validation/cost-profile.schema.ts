@@ -11,6 +11,7 @@
 import { z } from 'zod';
 
 import { CostProfileType } from '@pazarsync/db/enums';
+import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import { VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
 import { readAmountDraft, type AmountRefusal } from '../lib/quick-amount-draft';
@@ -29,6 +30,18 @@ export const AMOUNT_INVALID_ERROR_CODE = 'amountInvalid';
  * same refusal (`costs.quickCost.errors.AMOUNT_TOO_LARGE`).
  */
 export const AMOUNT_TOO_LARGE_ERROR_CODE = 'amountTooLarge';
+
+/**
+ * Message code for a note longer than the shared note limit
+ * (`costs.form.validation.noteTooLong`, which names the limit).
+ */
+export const NOTE_TOO_LONG_ERROR_CODE = 'noteTooLong';
+
+/**
+ * Message code for a field the API refused with a code the form has no message of its
+ * own for (`costs.form.validation.invalidField`).
+ */
+export const INVALID_FIELD_ERROR_CODE = 'invalidField';
 
 /** The message code of each reason the amount reader refuses a text. */
 const AMOUNT_REFUSAL_CODES = {
@@ -59,7 +72,10 @@ export const costProfileFormSchema = z.object({
     .number()
     .int()
     .refine((v) => VAT_RATE_OPTIONS.some((rate) => rate === v)),
-  note: z.string().max(2000).nullable(),
+  note: z
+    .string()
+    .max(COST_PROFILE_NOTE_MAX_LENGTH, { message: NOTE_TOO_LONG_ERROR_CODE })
+    .nullable(),
 });
 
 export type CostProfileFormValues = z.infer<typeof costProfileFormSchema>;

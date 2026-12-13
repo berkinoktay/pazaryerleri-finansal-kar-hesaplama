@@ -2,11 +2,14 @@ import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+
 import { CostProfileCreateDialog } from '@/features/costs/components/cost-profile-create-dialog';
 import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
 import trMessages from '../../../../messages/tr.json';
+import { validationApiError } from '../../../helpers/api-error';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -185,6 +188,28 @@ async function typeAmount(user: ReturnType<typeof render>['user'], amount: strin
   const input = screen.getByLabelText(tForm('fields.amountGross'));
   await user.clear(input);
   await user.type(input, amount);
+}
+
+// Answers every PATCH with a 422 refusing the amount as too large; counts the requests.
+function serveAmountTooLargePatch(): () => number {
+  let calls = 0;
+  const problem = validationApiError([{ field: 'amountGross', code: 'AMOUNT_TOO_LARGE' }]).problem;
+  server.use(
+    http.patch(PROFILE_URL, () => {
+      calls += 1;
+      return HttpResponse.json(problem, {
+        status: 422,
+        headers: { 'content-type': 'application/problem+json' },
+      });
+    }),
+  );
+  return () => calls;
+}
+
+/** The field shows the message under itself: marked invalid and described by it. */
+function expectMessageUnder(input: HTMLElement, message: HTMLElement): void {
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  expect(input.getAttribute('aria-describedby')?.split(' ')).toContain(message.id);
 }
 
 describe('CostProfileCreateDialog in edit mode', () => {
@@ -505,6 +530,52 @@ describe('CostProfileCreateDialog in edit mode', () => {
         expect(input).toHaveValue(saved);
         expect(screen.queryByText(note)).toBeNull();
       }
+    });
+  });
+
+  describe('the note limit and the fields the API refuses', () => {
+    it('refuses a note longer than the limit and sends nothing; a note at the limit is sent', async () => {
+      const { bodies } = servePatch();
+      const { user } = renderEditDialog();
+      const noteInput = screen.getByLabelText(tForm('fields.note'));
+
+      await user.click(noteInput);
+      await user.paste('x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH + 1));
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      const message = await screen.findByText(
+        tForm('validation.noteTooLong', { max: COST_PROFILE_NOTE_MAX_LENGTH }),
+      );
+      expectMessageUnder(noteInput, message);
+      await waitFor(() => expect(noteInput).toHaveFocus());
+      expect(bodies).toHaveLength(0);
+
+      await user.clear(noteInput);
+      await user.paste('x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH));
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH) });
+    });
+
+    it('shows an amount the API refused under the amount and keeps the dialog open with the typed text', async () => {
+      // The note's preview while the amount is being retyped.
+      serveImpact(ZERO_IMPACT);
+      const patchCalls = serveAmountTooLargePatch();
+      const { user, onOpenChange } = renderEditDialog();
+      const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
+
+      // The saved amount in another notation is not a priced change, so the save goes
+      // straight to the PATCH.
+      await typeAmount(user, '10,00');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      const message = await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'));
+      expectMessageUnder(amountInput, message);
+      expect(amountInput).toHaveFocus();
+      expect(amountInput).toHaveValue('10,00');
+      expect(patchCalls()).toBe(1);
+      expect(onOpenChange).not.toHaveBeenCalled();
     });
   });
 
