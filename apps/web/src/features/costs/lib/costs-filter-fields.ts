@@ -15,8 +15,10 @@ export interface CostsAdvancedParams {
   showArchived: boolean;
 }
 
+const COST_PROFILE_TYPE_SET: ReadonlySet<string> = new Set(Object.values(CostProfileType));
+
 function isCostProfileType(value: string): value is CostProfileType {
-  return (Object.values(CostProfileType) as readonly string[]).includes(value);
+  return COST_PROFILE_TYPE_SET.has(value);
 }
 
 /** Filter state → FilterRow[] (row ids are the field keys — one per dimension). */

@@ -52,7 +52,7 @@ export function isPurchaseProfile(profile: Pick<CostProfile, 'type'>): boolean {
 
 // ─── List filter shape ─────────────────────────────────────────────────
 export interface ListCostProfileFilters {
-  type?: string;
+  type?: CostProfileType;
   archived?: 'true' | 'false';
   q?: string;
   cursor?: string;

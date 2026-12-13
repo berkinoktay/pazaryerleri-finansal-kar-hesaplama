@@ -127,7 +127,7 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
           filters: {
             ...(q.length > 0 ? { q } : {}),
             ...(showArchived ? { archived: 'true' as const } : {}),
-            ...(typeFilter.length > 0 ? { type: typeFilter } : {}),
+            ...(typeFilter !== '' ? { type: typeFilter } : {}),
           },
         }
       : null,

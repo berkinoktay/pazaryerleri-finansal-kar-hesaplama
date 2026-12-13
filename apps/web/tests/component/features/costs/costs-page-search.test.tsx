@@ -68,6 +68,18 @@ function serveListRecordingSearches(): string[] {
   return searches;
 }
 
+// Serves the one-profile list and records the `type` of every list request (null when absent).
+function serveListRecordingTypes(): (string | null)[] {
+  const types: (string | null)[] = [];
+  server.use(
+    http.get(LIST_URL, ({ request }) => {
+      types.push(new URL(request.url).searchParams.get('type'));
+      return HttpResponse.json({ data: [PROFILE], meta: { nextCursor: null, hasMore: false } });
+    }),
+  );
+  return types;
+}
+
 async function renderPage(initialSearchParams = ''): Promise<{
   searchBox: HTMLElement;
   user: ReturnType<typeof render>['user'];
@@ -121,5 +133,23 @@ describe('CostsPageClient search', () => {
     expect(searches.length).toBeGreaterThan(0);
     expect(searches.every((q) => q === 'pack')).toBe(true);
     expect(searchBox).toHaveValue('pack');
+  });
+});
+
+describe('CostsPageClient type filter', () => {
+  it('sends the type filter from the URL to the list endpoint', async () => {
+    const types = serveListRecordingTypes();
+    await renderPage('?type=COGS');
+
+    expect(types.length).toBeGreaterThan(0);
+    expect(types.every((type) => type === 'COGS')).toBe(true);
+  });
+
+  it('sends no type for an unknown type in the URL', async () => {
+    const types = serveListRecordingTypes();
+    await renderPage('?type=Shipping');
+
+    expect(types.length).toBeGreaterThan(0);
+    expect(types.every((type) => type === null)).toBe(true);
   });
 });

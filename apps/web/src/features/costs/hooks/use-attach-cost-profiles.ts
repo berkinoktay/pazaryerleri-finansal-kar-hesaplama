@@ -82,7 +82,7 @@ export function useAttachCostProfiles(options?: {
         const key = costsKeys.variantAttachments(variantId);
         await queryClient.cancelQueries({ queryKey: key });
         const prev = queryClient.getQueryData<ListVariantCostProfilesResponse>(key);
-        snapshots.push([key, prev] as SnapshotEntry);
+        snapshots.push([key, prev]);
         queryClient.setQueryData<ListVariantCostProfilesResponse>(key, (old) => {
           // Only an existing entry is patched: the web never invents an entry whose
           // total (currentCostTry) it does not know.

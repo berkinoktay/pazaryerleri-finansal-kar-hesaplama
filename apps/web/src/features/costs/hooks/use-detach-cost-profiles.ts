@@ -53,7 +53,7 @@ export function useDetachCostProfiles(options?: {
         const key = costsKeys.variantAttachments(variantId);
         await queryClient.cancelQueries({ queryKey: key });
         const prev = queryClient.getQueryData<ListVariantCostProfilesResponse>(key);
-        snapshots.push([key, prev] as SnapshotEntry);
+        snapshots.push([key, prev]);
         queryClient.setQueryData<ListVariantCostProfilesResponse>(key, (old) => {
           if (old === undefined) return old;
           // Detach removes shared links only; the variant's quick amount stays.
