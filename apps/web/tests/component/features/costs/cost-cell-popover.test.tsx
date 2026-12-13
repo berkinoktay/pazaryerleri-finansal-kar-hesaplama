@@ -332,9 +332,9 @@ describe('CostCellPopover', () => {
 
     await user.click(footerButton);
 
-    // Create dialog should open (title from costs.createDialog.title)
+    // Create dialog should open, titled for a new product cost profile
     expect(
-      await screen.findByRole('dialog', { name: trMessages.costs.createDialog.title }),
+      await screen.findByRole('dialog', { name: trMessages.costs.createDialog.purchaseTitle }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: tPopover('newPurchaseProfile') })).toBeNull();
   });
@@ -1972,6 +1972,82 @@ describe('CostCellPopover quick purchase form', () => {
     });
   });
 
+  it('the saved quick amount retyped in any notation sends nothing; another amount sends', async () => {
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+
+    await user.clear(input);
+    await user.type(input, '150{Enter}');
+    await user.clear(input);
+    await user.type(input, '150,00{Enter}');
+    expect(traffic.puts).toHaveLength(0);
+
+    await user.clear(input);
+    await user.type(input, '175{Enter}');
+
+    // The only request is the new amount's.
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '175.00',
+      vatRate: 20,
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('after a purchase cost profile attach, the old quick amount typed again is sent', async () => {
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: QUICK_150,
+            currentCostTry: '150.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+        {
+          // A read that still carries the quick amount the attach removed.
+          body: makeVariantCostProfilesResponse({
+            data: [COGS_PROFILE],
+            quickAmount: QUICK_150,
+            currentCostTry: '175.00',
+            defaultQuickVatRate: 20,
+          }),
+        },
+      ],
+      profiles: [COGS_PROFILE],
+    });
+    const { user } = renderPopover();
+    await openPopover(user);
+
+    await user.click(await screen.findByRole('option', { name: /COGS Profil/ }));
+    await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+    // The stale read has landed: the form holds its quick amount, the field starts empty.
+    await expectTotal('175.00');
+    expect(screen.getByRole('button', { name: tPopover('clearQuick') })).toBeInTheDocument();
+    expect(purchaseInput()).toHaveValue('');
+
+    await user.type(purchaseInput(), '150{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '150.00',
+      vatRate: 20,
+      detachPurchaseProfiles: false,
+    });
+  });
+
   it('a field error from the server shows inline and the popover stays open', async () => {
     const traffic = serveQuick({
       variant: [{ body: makeVariantCostProfilesResponse({ defaultQuickVatRate: 20 }) }],
@@ -2520,11 +2596,11 @@ describe('CostCellPopover quick purchase form', () => {
   );
 
   it.each([
-    ['newPurchaseProfile', CostProfileType.COGS],
-    ['newExtraProfile', CostProfileType.OTHER],
+    ['newPurchaseProfile', CostProfileType.COGS, trMessages.costs.createDialog.purchaseTitle],
+    ['newExtraProfile', CostProfileType.OTHER, trMessages.costs.createDialog.extraTitle],
   ] as const)(
     'the %s footer creates a profile of its type without a type select',
-    async (footerKey, type) => {
+    async (footerKey, type, title) => {
       const created: unknown[] = [];
       serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
       server.use(
@@ -2540,9 +2616,7 @@ describe('CostCellPopover quick purchase form', () => {
 
       await user.click(screen.getByRole('button', { name: tPopover(footerKey) }));
 
-      const dialog = await screen.findByRole('dialog', {
-        name: trMessages.costs.createDialog.title,
-      });
+      const dialog = await screen.findByRole('dialog', { name: title });
       expect(within(dialog).queryByText(tCostForm('fields.type'))).toBeNull();
       await user.type(within(dialog).getByLabelText(tCostForm('fields.name')), 'Kutu');
       await user.type(within(dialog).getByLabelText(tCostForm('fields.amountGross')), '30,00');
@@ -2560,7 +2634,7 @@ describe('CostCellPopover quick purchase form', () => {
     async function openCreateDialog(user: User): Promise<HTMLElement> {
       await openPopover(user);
       await user.click(screen.getByRole('button', { name: tPopover('newExtraProfile') }));
-      return screen.findByRole('dialog', { name: trMessages.costs.createDialog.title });
+      return screen.findByRole('dialog', { name: trMessages.costs.createDialog.extraTitle });
     }
 
     function serveCreate(status: 201 | 409): void {

@@ -19,6 +19,7 @@ import {
   quickVatRateLabel,
   quickVatRateOptions,
   readAmountDraft,
+  sameAmount,
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
@@ -74,7 +75,8 @@ function vatSelectValue(rate: number | null): string {
  * by one or two digits is the decimal ("12.50"), three digits after a dot stay a
  * thousands group ("1.250"), and a sign, a misplaced dot or an amount above the
  * column ceiling is refused with an inline message, never reinterpreted. Enter submits; blur never commits.
- * When neither the amount nor the rate was touched, Save sends nothing.
+ * When neither the amount nor the rate was touched, Save sends nothing, and an amount and
+ * rate equal to the saved quick amount send nothing either.
  *
  * The seed is read once per mount, so the owner mounts the form once per
  * opening, and once more (with `startEmpty`) after the picker attaches a
@@ -127,6 +129,20 @@ export function QuickPurchaseForm({
     setAmountInvalid(!amount.ok);
     setVatInvalid(vatRate === undefined);
     if (!amount.ok || vatRate === undefined) return;
+    // The saved quick amount and rate retyped ('150' or '150,00' for 150.00) change
+    // nothing: nothing is sent. Not after a purchase profile attach, whose cached quick
+    // amount may be stale, nor with a carried "only this product" answer to send.
+    if (
+      !startEmpty &&
+      carriedDetachIds === null &&
+      quickAmount !== null &&
+      vatRate === quickAmount.vatRate &&
+      sameAmount(amount.amountGross, quickAmount.amountGross)
+    ) {
+      setAmountTouched(false);
+      setVatTouched(false);
+      return;
+    }
 
     setServerError(null);
     const detachedProfileIds = carriedDetachIds;

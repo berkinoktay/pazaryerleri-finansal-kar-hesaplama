@@ -36,7 +36,7 @@ import {
 } from '../lib/cost-profile-field-error';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { readAmountDraft } from '../lib/quick-amount-draft';
-import { CostProfileType } from '../types/cost-profile.types';
+import { CostProfileType, isPurchaseProfile } from '../types/cost-profile.types';
 import type { CostProfile } from '../types/cost-profile.types';
 import {
   AMOUNT_INVALID_ERROR_CODE,
@@ -103,6 +103,13 @@ interface CostProfileFormProps {
    */
   lockedType?: CostProfileType;
   /**
+   * The saved type of the profile being edited (edit only). A profile keeps its role: a
+   * product cost profile cannot become another type and an extra expense cannot become a
+   * product cost, so the select disables the types of the other role and says why. The API
+   * refuses such a change as well.
+   */
+  savedType?: CostProfileType;
+  /**
    * The submit button: a confirm the save opened (a priced edit of a shared profile) hands
    * the focus back to it when it closes.
    */
@@ -122,6 +129,7 @@ export function CostProfileForm({
   isSubmitting = false,
   footerNote,
   lockedType,
+  savedType,
   submitRef,
 }: CostProfileFormProps): React.ReactElement {
   const t = useTranslations('costs.form');
@@ -209,7 +217,8 @@ export function CostProfileForm({
           )}
         />
 
-        {/* Type (fixed by the caller when locked) */}
+        {/* Type (fixed by the caller when locked). An edit keeps the saved role: the
+            types of the other role are disabled and the help text says why. */}
         {lockedType === undefined ? (
           <FormField
             control={form.control}
@@ -225,7 +234,14 @@ export function CostProfileForm({
                   </FormControl>
                   <SelectContent>
                     {Object.values(CostProfileType).map((type) => (
-                      <SelectItem key={type} value={type}>
+                      <SelectItem
+                        key={type}
+                        value={type}
+                        disabled={
+                          savedType !== undefined &&
+                          isPurchaseProfile({ type }) !== isPurchaseProfile({ type: savedType })
+                        }
+                      >
                         <span className="gap-sm flex items-center">
                           <CostProfileTypeBadge type={type} iconOnly />
                           {tTypes(type)}
@@ -234,6 +250,13 @@ export function CostProfileForm({
                     ))}
                   </SelectContent>
                 </Select>
+                {savedType !== undefined ? (
+                  <FormDescription>
+                    {isPurchaseProfile({ type: savedType })
+                      ? t('fields.typeLockedPurchase')
+                      : t('fields.typeLockedExtra')}
+                  </FormDescription>
+                ) : null}
                 <FormMessage render={renderValidation} />
               </FormItem>
             )}

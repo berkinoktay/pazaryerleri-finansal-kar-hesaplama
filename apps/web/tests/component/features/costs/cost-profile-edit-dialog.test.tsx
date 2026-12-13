@@ -9,7 +9,7 @@ import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
 import trMessages from '../../../../messages/tr.json';
-import { validationApiError } from '../../../helpers/api-error';
+import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -27,6 +27,7 @@ const tCreate = createTranslator({
 });
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tTypes = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.types' });
 // The amount form reuses the in-place editor's message for an amount with more
 // than two fraction digits.
 const tPopover = createTranslator({
@@ -210,6 +211,34 @@ function serveAmountTooLargePatch(): () => number {
 function expectMessageUnder(input: HTMLElement, message: HTMLElement): void {
   expect(input).toHaveAttribute('aria-invalid', 'true');
   expect(input.getAttribute('aria-describedby')?.split(' ')).toContain(message.id);
+}
+
+// Answers every PATCH with a problem of the given status and code; counts the requests.
+function serveRefusedPatch(status: number, code: string): () => number {
+  let calls = 0;
+  const problem = problemApiError(status, code).problem;
+  server.use(
+    http.patch(PROFILE_URL, () => {
+      calls += 1;
+      return HttpResponse.json(problem, {
+        status,
+        headers: { 'content-type': 'application/problem+json' },
+      });
+    }),
+  );
+  return () => calls;
+}
+
+// Types a new amount, saves, and confirms the priced edit of the shared profile.
+async function confirmPricedEdit(
+  user: ReturnType<typeof render>['user'],
+  amount: string,
+): Promise<HTMLElement> {
+  await typeAmount(user, amount);
+  await user.click(screen.getByRole('button', { name: tForm('submit') }));
+  const confirm = await screen.findByRole('alertdialog');
+  await user.click(within(confirm).getByRole('button', { name: tEditConfirm('confirm') }));
+  return confirm;
 }
 
 describe('CostProfileCreateDialog in edit mode', () => {
@@ -574,6 +603,81 @@ describe('CostProfileCreateDialog in edit mode', () => {
       expectMessageUnder(amountInput, message);
       expect(amountInput).toHaveFocus();
       expect(amountInput).toHaveValue('10,00');
+      expect(patchCalls()).toBe(1);
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the profile keeps its role', () => {
+    it('an extra expense cannot become COGS: that option is disabled and the help says why', async () => {
+      const { user } = renderEditDialog();
+
+      expect(screen.getByText(tForm('fields.typeLockedExtra'))).toBeInTheDocument();
+      expect(screen.queryByText(tForm('fields.typeLockedPurchase'))).toBeNull();
+
+      await user.click(screen.getByRole('combobox', { name: tForm('fields.type') }));
+      const listbox = await screen.findByRole('listbox');
+
+      expect(within(listbox).getByRole('option', { name: tTypes('COGS') })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+      for (const type of ['PACKAGING', 'SHIPPING'] as const) {
+        expect(within(listbox).getByRole('option', { name: tTypes(type) })).not.toHaveAttribute(
+          'aria-disabled',
+        );
+      }
+    });
+  });
+
+  describe('a priced edit the API refuses', () => {
+    it('a refusal a retry cannot change closes the confirm; the dialog stays open with the typed amount', async () => {
+      serveImpact(SHARED_IMPACT);
+      const patchCalls = serveRefusedPatch(409, 'COST_PROFILE_ROLE_IMMUTABLE');
+      const { user, onOpenChange } = renderEditDialog();
+
+      await confirmPricedEdit(user, '30,00');
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(screen.getByRole('dialog', { name: PROFILE.name })).toBeInTheDocument();
+      expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('30,00');
+      expect(patchCalls()).toBe(1);
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it('a server failure keeps the confirm open for a retry; a retry the API refuses closes it', async () => {
+      serveImpact(SHARED_IMPACT);
+      const failedCalls = serveRefusedPatch(500, 'INTERNAL_ERROR');
+      const { user, onOpenChange } = renderEditDialog();
+
+      const confirm = await confirmPricedEdit(user, '30,00');
+
+      await waitFor(() => expect(failedCalls()).toBe(1));
+      const confirmButton = within(confirm).getByRole('button', { name: tEditConfirm('confirm') });
+      await waitFor(() => expect(confirmButton).toBeEnabled());
+      expect(screen.getByRole('alertdialog')).toBe(confirm);
+
+      const refusedCalls = serveRefusedPatch(409, 'COST_PROFILE_ROLE_IMMUTABLE');
+      await user.click(confirmButton);
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(refusedCalls()).toBe(1);
+      expect(failedCalls()).toBe(1);
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it('a field the API refused shows under that field once the confirm closes', async () => {
+      serveImpact(SHARED_IMPACT);
+      const patchCalls = serveAmountTooLargePatch();
+      const { user, onOpenChange } = renderEditDialog();
+      const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
+
+      await confirmPricedEdit(user, '30,00');
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      const message = await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'));
+      expectMessageUnder(amountInput, message);
+      expect(amountInput).toHaveValue('30,00');
       expect(patchCalls()).toBe(1);
       expect(onOpenChange).not.toHaveBeenCalled();
     });

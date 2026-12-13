@@ -57,6 +57,23 @@ describe('CostCellCreateBridge', () => {
     expect(screen.getByText('Yeni maliyet profili')).toBeInTheDocument();
   });
 
+  it('with the extra expense type preset, the dialog is titled for a new extra expense', () => {
+    render(
+      <CostCellCreateBridge
+        orgId={ORG_ID}
+        variantId={VARIANT_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+        presetType={CostProfileType.OTHER}
+      />,
+    );
+
+    expect(
+      screen.getByRole('dialog', { name: trMessages.costs.createDialog.extraTitle }),
+    ).toBeInTheDocument();
+  });
+
   it('does not render dialog content when open=false', () => {
     render(
       <CostCellCreateBridge

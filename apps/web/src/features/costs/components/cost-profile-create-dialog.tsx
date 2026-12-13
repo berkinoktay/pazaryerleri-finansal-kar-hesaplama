@@ -14,13 +14,15 @@ import {
 import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
-import type {
-  CostProfile,
-  CostProfileType,
-  UpdateCostProfileInput,
+import {
+  isPurchaseProfile,
+  type CostProfile,
+  type CostProfileType,
+  type UpdateCostProfileInput,
 } from '../types/cost-profile.types';
 import { useCreateCostProfile } from '../hooks/use-create-cost-profile';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
+import { isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 
@@ -30,6 +32,29 @@ import {
   profileToFormValues,
   type CostProfileFormSubmitHelpers,
 } from './cost-profile-form';
+
+/** The create dialog's title and description keys (under `costs`), one pair per origin. */
+const CREATE_DIALOG_COPY = {
+  // The Costs page: any type.
+  any: { title: 'createDialog.title', description: 'createDialog.description' },
+  // A cost popover's purchase section: a product cost profile.
+  purchase: {
+    title: 'createDialog.purchaseTitle',
+    description: 'createDialog.purchaseDescription',
+  },
+  // A cost popover's extra expenses section.
+  extra: { title: 'createDialog.extraTitle', description: 'createDialog.extraDescription' },
+} as const;
+
+type CreateDialogCopy = (typeof CREATE_DIALOG_COPY)[keyof typeof CREATE_DIALOG_COPY];
+
+/** The create dialog's copy for the type it was opened with, if any. */
+function createDialogCopy(presetType: CostProfileType | undefined): CreateDialogCopy {
+  if (presetType === undefined) return CREATE_DIALOG_COPY.any;
+  return isPurchaseProfile({ type: presetType })
+    ? CREATE_DIALOG_COPY.purchase
+    : CREATE_DIALOG_COPY.extra;
+}
 
 interface CostProfileCreateDialogProps {
   orgId: string;
@@ -118,28 +143,42 @@ export function CostProfileCreateDialog({
   }
 
   // A priced change asks first when another product uses the profile. Once
-  // the dialog is up the save runs from its confirm, and a rejection there
-  // keeps the dialog open.
-  async function savePricedEdit(profile: CostProfile, body: UpdateCostProfileInput) {
+  // the dialog is up the save runs from its confirm. A refusal that a retry cannot
+  // change (a 4xx other than 429) closes the confirm, shows any field message in the
+  // form and keeps this dialog open with the typed values; any other failure keeps the
+  // confirm open for a retry.
+  async function savePricedEdit(
+    profile: CostProfile,
+    body: UpdateCostProfileInput,
+    helpers: CostProfileFormSubmitHelpers,
+  ) {
     editSavedRef.current = false;
     try {
       await editGate.run({
         change: { kind: 'COST_PROFILE_EDIT', profileId: profile.id },
         policy: 'WHEN_SHARED',
         action: async () => {
-          const updated = await updateMutation.mutateAsync({
-            orgId,
-            profileId: profile.id,
-            body,
-          });
+          let updated: CostProfile;
+          try {
+            updated = await updateMutation.mutateAsync({
+              orgId,
+              profileId: profile.id,
+              body,
+            });
+          } catch (error) {
+            if (!isFinalCostWriteRefusal(error)) throw error;
+            helpers.showServerFieldErrors(error);
+            return;
+          }
           editSavedRef.current = true;
           onOpenChange(false);
           onSuccess?.(updated);
         },
       });
     } catch {
-      // A save run at once failed: the global MutationCache onError has
-      // already toasted it; the form stays open with the typed values.
+      // A save run at once failed in a way a retry may change: the global
+      // MutationCache onError has already toasted it; the form stays open with
+      // the typed values.
     }
   }
 
@@ -178,7 +217,7 @@ export function CostProfileCreateDialog({
     if (isEditing && editProfile !== null && editProfile !== undefined) {
       if (editGateBusy) return;
       if (pricedFieldsChanged(editProfile, values)) {
-        void savePricedEdit(editProfile, apiBody);
+        void savePricedEdit(editProfile, apiBody, helpers);
         return;
       }
       updateMutation.mutate(
@@ -205,14 +244,17 @@ export function CostProfileCreateDialog({
     }
   }
 
+  // A new profile's title and description follow where the dialog was opened from.
+  const createCopy = createDialogCopy(presetType);
+
   return (
     <>
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="max-w-modal" onCloseAutoFocus={onCloseAutoFocus}>
           <DialogHeader>
-            <DialogTitle>{isEditing ? editProfile?.name : t('createDialog.title')}</DialogTitle>
+            <DialogTitle>{isEditing ? editProfile?.name : t(createCopy.title)}</DialogTitle>
             <DialogDescription>
-              {isEditing ? t('form.fields.note') : t('createDialog.description')}
+              {isEditing ? t('form.fields.note') : t(createCopy.description)}
             </DialogDescription>
           </DialogHeader>
 
@@ -225,6 +267,9 @@ export function CostProfileCreateDialog({
             isSubmitting={isSubmitting}
             submitRef={submitRef}
             {...(!isEditing && presetType !== undefined ? { lockedType: presetType } : {})}
+            {...(editProfile !== null && editProfile !== undefined
+              ? { savedType: editProfile.type }
+              : {})}
             footerNote={
               editProfile !== null && editProfile !== undefined ? (
                 <CostProfileEditImpactNote orgId={orgId} profile={editProfile} />

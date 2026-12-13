@@ -10,10 +10,15 @@ import trMessages from '../../../../messages/tr.json';
 import { validationApiError } from '../../../helpers/api-error';
 import { makeCostProfile } from '../../../helpers/cost-fixtures';
 import { HttpResponse, http, server } from '../../../helpers/msw';
-import { render, screen, waitFor } from '../../../helpers/render';
+import { render, screen, waitFor, within } from '../../../helpers/render';
 
 // Copy comes from the catalog so the tests stay ASCII.
 const tForm = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.form' });
+const tCreate = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.createDialog',
+});
 const tQuickCostErrors = createTranslator({
   locale: 'tr',
   messages: trMessages,
@@ -63,6 +68,50 @@ describe('CostProfileCreateDialog', () => {
     // The legacy costs page keeps its six-type select.
     expect(screen.getByText(tForm('fields.type'))).toBeInTheDocument();
   });
+
+  it('a new profile can take any type: no option is disabled and no role help shows', async () => {
+    const { user } = render(
+      <CostProfileCreateDialog
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+      />,
+    );
+
+    expect(screen.queryByText(tForm('fields.typeLockedPurchase'))).toBeNull();
+    expect(screen.queryByText(tForm('fields.typeLockedExtra'))).toBeNull();
+
+    await user.click(screen.getByRole('combobox', { name: tForm('fields.type') }));
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+
+    expect(options).toHaveLength(Object.values(CostProfileType).length);
+    for (const option of options) {
+      expect(option).not.toHaveAttribute('aria-disabled');
+    }
+  });
+
+  it.each([
+    ['the Costs page', undefined, 'title', 'description'],
+    ['a purchase section', CostProfileType.COGS, 'purchaseTitle', 'purchaseDescription'],
+    ['an extra expenses section', CostProfileType.OTHER, 'extraTitle', 'extraDescription'],
+  ] as const)(
+    'opened from %s, the dialog is titled and described for that origin',
+    (_origin, presetType, titleKey, descriptionKey) => {
+      render(
+        <CostProfileCreateDialog
+          orgId={ORG_ID}
+          storeId={STORE_ID}
+          open={true}
+          onOpenChange={() => {}}
+          {...(presetType === undefined ? {} : { presetType })}
+        />,
+      );
+
+      const dialog = screen.getByRole('dialog', { name: tCreate(titleKey) });
+      expect(within(dialog).getByText(tCreate(descriptionKey))).toBeInTheDocument();
+    },
+  );
 
   it('with a preset type the select is hidden and the profile is created with that type', async () => {
     const bodies: unknown[] = [];

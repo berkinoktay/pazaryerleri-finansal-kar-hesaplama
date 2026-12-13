@@ -28,7 +28,7 @@ import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impa
 
 import { FORMATS } from '../../../../src/i18n/formats';
 import trMessages from '../../../../messages/tr.json';
-import { validationApiError } from '../../../helpers/api-error';
+import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { render, screen, waitFor, within, createTestQueryClient } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
@@ -69,6 +69,7 @@ const tDetail = createTranslator({ locale: 'tr', messages: trMessages, namespace
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
 const tForm = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.form' });
+const tTypes = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.types' });
 const tEditConfirm = createTranslator({
   locale: 'tr',
   messages: trMessages,
@@ -240,6 +241,25 @@ function servePatch(): { bodies: unknown[] } {
     ),
   );
   return { bodies };
+}
+
+// Answers every PATCH with a problem of the given status and code; counts the requests.
+function serveRefusedPatch(status: number, code: string): () => number {
+  let calls = 0;
+  const problem = problemApiError(status, code).problem;
+  server.use(
+    http.patch(
+      `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+      () => {
+        calls += 1;
+        return HttpResponse.json(problem, {
+          status,
+          headers: { 'content-type': 'application/problem+json' },
+        });
+      },
+    ),
+  );
+  return () => calls;
 }
 
 // Renders the page, waits for the form and submits a new amount.
@@ -659,6 +679,103 @@ describe('CostProfileDetail', () => {
     expect(amountInput).toHaveFocus();
     expect(amountInput).toHaveValue('25,50');
     expect(patchCalls).toBe(1);
+  });
+
+  it('a COGS profile cannot become another type: every other option is disabled and the help says why', async () => {
+    setupDefaultHandlers();
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+
+    const typeSelect = await screen.findByRole('combobox', { name: tForm('fields.type') });
+    expect(screen.getByText(tForm('fields.typeLockedPurchase'))).toBeInTheDocument();
+    expect(screen.queryByText(tForm('fields.typeLockedExtra'))).toBeNull();
+
+    await user.click(typeSelect);
+    const listbox = await screen.findByRole('listbox');
+
+    expect(within(listbox).getByRole('option', { name: tTypes('COGS') })).not.toHaveAttribute(
+      'aria-disabled',
+    );
+    for (const type of ['PACKAGING', 'SHIPPING', 'SOFTWARE', 'MARKETING', 'OTHER'] as const) {
+      expect(within(listbox).getByRole('option', { name: tTypes(type) })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+    }
+  });
+
+  describe('a priced edit the API refuses', () => {
+    async function confirmNewAmount(amount: string): Promise<{
+      user: ReturnType<typeof renderWithIntl>['user'];
+      confirm: HTMLElement;
+    }> {
+      const { user } = await submitNewAmount(amount);
+      const confirm = await screen.findByRole('alertdialog');
+      await user.click(within(confirm).getByRole('button', { name: tEditConfirm('confirm') }));
+      return { user, confirm };
+    }
+
+    it('a refusal a retry cannot change closes the confirm; the form keeps the typed amount', async () => {
+      setupDefaultHandlers();
+      serveImpact(SHARED_IMPACT);
+      const patchCalls = serveRefusedPatch(409, 'COST_PROFILE_ROLE_IMMUTABLE');
+
+      await confirmNewAmount('30,00');
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('30,00');
+      expect(patchCalls()).toBe(1);
+    });
+
+    it('a server failure keeps the confirm open for a retry; a retry the API refuses closes it', async () => {
+      setupDefaultHandlers();
+      serveImpact(SHARED_IMPACT);
+      const failedCalls = serveRefusedPatch(500, 'INTERNAL_ERROR');
+
+      const { user, confirm } = await confirmNewAmount('30,00');
+
+      await waitFor(() => expect(failedCalls()).toBe(1));
+      const confirmButton = within(confirm).getByRole('button', { name: tEditConfirm('confirm') });
+      await waitFor(() => expect(confirmButton).toBeEnabled());
+      expect(screen.getByRole('alertdialog')).toBe(confirm);
+
+      const refusedCalls = serveRefusedPatch(409, 'COST_PROFILE_ROLE_IMMUTABLE');
+      await user.click(confirmButton);
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(refusedCalls()).toBe(1);
+      expect(failedCalls()).toBe(1);
+    });
+
+    it('a field the API refused shows under that field once the confirm closes', async () => {
+      setupDefaultHandlers();
+      serveImpact(SHARED_IMPACT);
+      let patchCalls = 0;
+      const problem = validationApiError([
+        { field: 'amountGross', code: 'AMOUNT_TOO_LARGE' },
+      ]).problem;
+      server.use(
+        http.patch(
+          `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+          () => {
+            patchCalls += 1;
+            return HttpResponse.json(problem, {
+              status: 422,
+              headers: { 'content-type': 'application/problem+json' },
+            });
+          },
+        ),
+      );
+
+      await confirmNewAmount('30,00');
+      const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      const message = await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'));
+      expect(amountInput).toHaveAttribute('aria-invalid', 'true');
+      expect(amountInput.getAttribute('aria-describedby')?.split(' ')).toContain(message.id);
+      expect(amountInput).toHaveValue('30,00');
+      expect(patchCalls).toBe(1);
+    });
   });
 
   describe('focus after a confirm closes', () => {
