@@ -141,20 +141,23 @@ function servePatch(): { bodies: unknown[] } {
   return { bodies };
 }
 
-function renderEditDialog(): ReturnType<typeof render> & {
+function renderEditDialog(profile: CostProfile = PROFILE): ReturnType<typeof render> & {
   onOpenChange: ReturnType<typeof vi.fn>;
+  onSuccess: ReturnType<typeof vi.fn>;
 } {
   const onOpenChange = vi.fn();
+  const onSuccess = vi.fn();
   const result = render(
     <CostProfileCreateDialog
       orgId={ORG_ID}
       storeId={STORE_ID}
       open
       onOpenChange={onOpenChange}
-      editProfile={PROFILE}
+      onSuccess={onSuccess}
+      editProfile={profile}
     />,
   );
-  return { ...result, onOpenChange };
+  return { ...result, onOpenChange, onSuccess };
 }
 
 /**
@@ -411,6 +414,45 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(previewCalls()).toBe(0);
   });
 
+  it('an unchanged save (the amount in another notation, the name padded) sends no PATCH and closes', async () => {
+    const previewCalls = serveImpact(SHARED_IMPACT);
+    const { bodies } = servePatch();
+    const { user, onOpenChange, onSuccess } = renderEditDialog();
+
+    const nameInput = screen.getByLabelText(tForm('fields.name'));
+    await user.clear(nameInput);
+    await user.type(nameInput, ` ${PROFILE.name} `);
+    // Focusing the amount selects it, so the paste replaces the seeded '10,00' at once.
+    const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
+    await user.click(amountInput);
+    await user.paste('10');
+    expect(amountInput).toHaveValue('10');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    // The caller still hears of the save, with the profile it passed in.
+    expect(onSuccess).toHaveBeenCalledWith(PROFILE);
+    expect(bodies).toHaveLength(0);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    // Neither a note nor the gate asked for a preview.
+    expect(previewCalls()).toBe(0);
+  });
+
+  it('clearing a saved note sends a null note, which clears it', async () => {
+    const { bodies } = servePatch();
+    const { user, onOpenChange } = renderEditDialog({ ...PROFILE, note: 'Fabric and sewing' });
+
+    const noteInput = screen.getByLabelText(tForm('fields.note'));
+    expect(noteInput).toHaveValue('Fabric and sewing');
+    await user.clear(noteInput);
+    await user.type(noteInput, '  ');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ name: PROFILE.name, note: null });
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
   it('cancel sends no PATCH', async () => {
     serveImpact(SHARED_IMPACT);
     const { bodies } = servePatch();
@@ -613,7 +655,11 @@ describe('CostProfileCreateDialog in edit mode', () => {
       const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
 
       // The saved '10.00' in another notation than the seeded '10,00' is not a priced
-      // change, so the save goes straight to the PATCH; the field keeps that typed text.
+      // change, so the save of the renamed profile goes straight to the PATCH; the field
+      // keeps that typed text.
+      const nameInput = screen.getByLabelText(tForm('fields.name'));
+      await user.clear(nameInput);
+      await user.type(nameInput, 'Renamed cost');
       await typeAmount(user, '10');
       await user.click(screen.getByRole('button', { name: tForm('submit') }));
 

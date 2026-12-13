@@ -22,6 +22,7 @@ import { useCan } from '@/providers/current-scope';
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 import { isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
+import { editedNote, profileFieldsChanged } from '../lib/profile-fields-changed';
 import { useCostProfile } from '../hooks/use-cost-profile';
 import { useCostProfileVersions } from '../hooks/use-cost-profile-versions';
 import { useCostProfileAttachedVariants } from '../hooks/use-cost-profile-attached-variants';
@@ -162,12 +163,15 @@ export function CostProfileDetail({
 
   function handleFormSubmit(values: CostProfileFormValues, helpers: CostProfileFormSubmitHelpers) {
     if (profile === undefined || editGateBusy || archiveGateBusy) return;
+    // An unchanged save is not an edit: nothing is sent.
+    if (!profileFieldsChanged(profile, values)) return;
     const body: UpdateCostProfileInput = {
       name: values.name,
       type: values.type,
       amountGross: values.amountGross,
       vatRate: values.vatRate,
-      note: values.note ?? undefined,
+      // A cleared note is sent as null, which clears the saved one.
+      note: editedNote(values.note),
     };
     // Compared with the saved profile, not the form's initial values.
     if (pricedFieldsChanged(profile, values)) {

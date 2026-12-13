@@ -40,7 +40,8 @@ const updateCostProfileRoute = createRoute({
     'diff of changed fields. Uses SELECT FOR UPDATE to serialize concurrent PATCHes. ' +
     'A type change that crosses the COGS role boundary (COGS to another type, or another ' +
     'type to COGS) is refused with 409 COST_PROFILE_ROLE_IMMUTABLE; changes among the ' +
-    'non-COGS types are allowed.',
+    'non-COGS types are allowed. A null note clears the saved note. A patch that changes no ' +
+    'field returns the profile unchanged: it writes no version and recomputes nothing.',
   security: [{ bearerAuth: [] }],
   request: {
     params: profileParams,

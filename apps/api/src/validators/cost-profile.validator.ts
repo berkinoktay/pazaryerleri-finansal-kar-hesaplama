@@ -51,6 +51,10 @@ const VAT_RATE_OPENAPI = {
   example: 18,
 } as const;
 
+// The note field, trimmed and capped. The create payload takes it optional; the update
+// payload also takes null, which clears a saved note.
+const noteSchema = z.string().trim().max(COST_PROFILE_NOTE_MAX_LENGTH, 'NOTE_TOO_LONG');
+
 // ─── Base object (shared between create and update) ──────────────────────────
 // Split the base object so create and update share the same field shapes. No
 // field of the base object carries a default (see vatRateSchema).
@@ -67,7 +71,7 @@ const costProfileBaseObject = z.object({
     example: '25.50',
   }),
   vatRate: vatRateSchema.openapi(VAT_RATE_OPENAPI),
-  note: z.string().trim().max(COST_PROFILE_NOTE_MAX_LENGTH, 'NOTE_TOO_LONG').optional().openapi({
+  note: noteSchema.optional().openapi({
     description: 'Optional free-text note for the profile.',
     example: 'Kumaş + dikiş maliyeti',
   }),
@@ -97,10 +101,18 @@ export type CreateCostProfileInput = z.infer<typeof createCostProfileSchema>;
 
 /**
  * PATCH payload — all fields optional, none defaulted. Only the provided fields
- * are changed; an omitted field stays undefined and keeps its stored value.
+ * are changed; an omitted field stays undefined and keeps its stored value. A null
+ * note clears the saved note.
  */
 export const updateCostProfileSchema = costProfileBaseObject
   .partial()
+  .extend({
+    note: noteSchema.nullable().optional().openapi({
+      description:
+        'Free-text note for the profile. null clears the saved note; an omitted note keeps it.',
+      example: null,
+    }),
+  })
   .openapi('UpdateCostProfileInput');
 
 export type UpdateCostProfileInput = z.infer<typeof updateCostProfileSchema>;

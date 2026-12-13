@@ -332,6 +332,49 @@ describe('cost-profile service', () => {
       expect(await requestReason(finalOrder.id)).toBeUndefined();
     });
 
+    it('an unchanged patch appends no version and queues no recompute', async () => {
+      const user = await createUserProfile();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+
+      const profile = await createCostProfile(
+        org.id,
+        { ...BASE_INPUT, storeId: store.id },
+        user.id,
+      );
+
+      const product = await createProduct(org.id, store.id);
+      const variant = await createProductVariant(org.id, store.id, product.id);
+      await prisma.productVariantCostProfile.create({
+        data: { organizationId: org.id, profileId: profile.id, productVariantId: variant.id },
+      });
+      const order = await createOrder(org.id, store.id);
+      await createOrderItem(order.id, org.id, { productVariantId: variant.id });
+
+      const versionCount = (): Promise<number> =>
+        prisma.costProfileVersion.count({ where: { profileId: profile.id } });
+      const queued = async (): Promise<ProfitRecomputeReason | undefined> =>
+        (await prisma.profitRecomputeRequest.findUnique({ where: { orderId: order.id } }))?.reason;
+
+      // The saved values, the amount in another notation and no note.
+      const unchanged = await updateCostProfile(
+        org.id,
+        profile.id,
+        { name: 'Hammadde COGS', type: 'COGS', amountGross: '25.5', vatRate: 18, note: null },
+        user.id,
+      );
+
+      expect(unchanged.updatedAt).toEqual(profile.updatedAt);
+      expect(await versionCount()).toBe(1);
+      expect(await queued()).toBeUndefined();
+
+      // A real change appends the version and queues the recompute.
+      await updateCostProfile(org.id, profile.id, { amountGross: '26.00' }, user.id);
+      expect(await versionCount()).toBe(2);
+      expect(await queued()).toBe(ProfitRecomputeReason.COST_CHANGED);
+    });
+
     // Owner rule (Berkin 2026-11-23): every PATCH appends a version, a name-only one
     // included, so today's order re-pins to it; the amount is unchanged, so are the
     // profit numbers. A final order keeps the version it pinned.

@@ -24,6 +24,7 @@ import { useCreateCostProfile } from '../hooks/use-create-cost-profile';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
 import { isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
+import { editedNote, profileFieldsChanged } from '../lib/profile-fields-changed';
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 
 import {
@@ -104,7 +105,7 @@ interface CostProfileCreateDialogProps {
  * profile, how many of today's orders the save recalculates. An
  * amount, VAT or type change of a profile that another product also uses asks
  * first (the impact dialog opens over this one, which stays open on cancel); a
- * name-only or note-only save never asks.
+ * name-only or note-only save never asks; an unchanged save sends nothing.
  */
 export function CostProfileCreateDialog({
   orgId,
@@ -202,12 +203,6 @@ export function CostProfileCreateDialog({
   }
 
   function handleSubmit(values: CostProfileFormValues, helpers: CostProfileFormSubmitHelpers) {
-    // The form uses `note: string | null` to distinguish "cleared" from
-    // "untouched"; the API omits the field entirely for null.
-    const apiBody = {
-      ...values,
-      note: values.note !== null ? values.note : undefined,
-    };
     // A field the API refused shows its message under that field; the dialog stays open
     // with the typed values.
     const showFieldErrors = (error: unknown): void => {
@@ -216,12 +211,20 @@ export function CostProfileCreateDialog({
 
     if (isEditing && editProfile !== null && editProfile !== undefined) {
       if (editGateBusy) return;
+      // An unchanged save is not an edit: nothing is sent and the dialog closes as saved.
+      if (!profileFieldsChanged(editProfile, values)) {
+        onOpenChange(false);
+        onSuccess?.(editProfile);
+        return;
+      }
+      // A cleared note is sent as null, which clears the saved one.
+      const editBody: UpdateCostProfileInput = { ...values, note: editedNote(values.note) };
       if (pricedFieldsChanged(editProfile, values)) {
-        void savePricedEdit(editProfile, apiBody, helpers);
+        void savePricedEdit(editProfile, editBody, helpers);
         return;
       }
       updateMutation.mutate(
-        { orgId, profileId: editProfile.id, body: apiBody },
+        { orgId, profileId: editProfile.id, body: editBody },
         {
           onSuccess: (updated) => {
             onOpenChange(false);
@@ -231,8 +234,10 @@ export function CostProfileCreateDialog({
         },
       );
     } else {
+      // A new profile without a note leaves the field out.
+      const createBody = { ...values, note: values.note ?? undefined, storeId };
       createMutation.mutate(
-        { orgId, body: { ...apiBody, storeId } },
+        { orgId, body: createBody },
         {
           onSuccess: (created) => {
             onOpenChange(false);
