@@ -1,4 +1,5 @@
 import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
+import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { type JsonBodyType } from 'msw';
 import { createTranslator } from 'next-intl';
 import * as React from 'react';
@@ -13,13 +14,15 @@ import {
   ParentRowCostCell,
   type ParentRowCostCellProps,
 } from '@/features/products/components/parent-row-cost-cell';
+import { productKeys } from '@/features/products/query-keys';
 
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { makeCostProfile } from '../../../helpers/cost-fixtures';
+import { hold } from '../../../helpers/hold';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
-import { render, screen, waitFor, within } from '../../../helpers/render';
+import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 import { spyOnScrollIntoView } from '../../../helpers/scroll-into-view';
 
 // Turkish copy comes from the catalog so the tests stay ASCII.
@@ -346,7 +349,8 @@ describe('ParentRowCostCell direct entry', () => {
     const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
 
     await user.click(amountButton());
-    expect(amountField()).toHaveValue('100');
+    // The shared amount is seeded with two decimals.
+    expect(amountField()).toHaveValue('100,00');
     await user.keyboard('175{Enter}');
 
     await waitFor(() => expect(traffic.puts).toHaveLength(1));
@@ -417,11 +421,227 @@ describe('ParentRowCostCell direct entry', () => {
     const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
 
     await user.click(amountButton());
-    await user.keyboard('100{Enter}');
+    await user.keyboard('175{Enter}');
 
     await waitFor(() => expect(traffic.puts).toHaveLength(1));
     await waitFor(() => expect(queryAmountField()).toBeNull());
     expect(amountButton()).not.toHaveAttribute('aria-busy');
+  });
+
+  it('equal quick amounts retyped send nothing', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(amountButton());
+    await user.keyboard('100{Enter}');
+
+    await waitFor(() => expect(queryAmountField()).toBeNull());
+    expect(amountButton()).toHaveFocus();
+    expect(traffic.puts).toHaveLength(0);
+  });
+
+  it('a listed variant without a quick amount still sends', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), MISSING));
+
+    await user.click(amountButton());
+    await user.keyboard('100{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '100.00',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('a field reopened before the row refetched still sends the old amount', async () => {
+    const traffic = serve([saved(2), saved(2)]);
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(amountButton());
+    await user.keyboard('175{Enter}');
+    await waitFor(() => expect(amountButton()).toHaveAttribute('aria-busy', 'true'));
+
+    // The row still lists the quick amounts the save replaced: retyping them may undo that save.
+    await user.click(amountButton());
+    await user.keyboard('100{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(2));
+    expect(traffic.puts[1]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '100.00',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it("the popover sends nothing for the listed amount under each own rate or the variants' rate", async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(detailsButton());
+    const field = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    await user.clear(field);
+    await user.type(field, '100');
+    expect(vatSelect()).toHaveTextContent(tParent('vatEachOwn'));
+    await user.click(popoverSave());
+    expect(traffic.puts).toHaveLength(0);
+
+    // The rate every listed variant already holds changes nothing either.
+    await pickVatRate(user, '20');
+    await user.click(popoverSave());
+    expect(traffic.puts).toHaveLength(0);
+
+    await pickVatRate(user, '10');
+    await user.click(popoverSave());
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    // Exactly one write: the two saves before it sent nothing.
+    expect(traffic.puts).toEqual([
+      {
+        target: LISTED_TARGET,
+        amountGross: '100.00',
+        vatRate: 10,
+        detachPurchaseProfiles: false,
+      },
+    ]);
+  });
+
+  it('clicking back into the popover field selects the listed amount, so typing replaces it', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('90.00'), quick('90.00')));
+
+    await user.click(detailsButton());
+    const field = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveValue('90,00');
+    // The focus moves on to the VAT select, and a click brings it back to the field.
+    await user.tab();
+    expect(vatSelect()).toHaveFocus();
+    await user.click(field);
+    expect(field).toHaveProperty('selectionStart', 0);
+    expect(field).toHaveProperty('selectionEnd', '90,00'.length);
+    await user.keyboard('95');
+    await user.click(popoverSave());
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '95.00',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('after a popover save changed the amounts, the old amount retyped in the row is sent', async () => {
+    const traffic = serve([saved(2), saved(2)]);
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(detailsButton());
+    const field = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    await user.clear(field);
+    await user.type(field, '175');
+    await user.click(popoverSave());
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(queryAmountField()).toBeNull());
+
+    // The row still lists 100.00 until the list refetches: retyping it may undo the save.
+    await user.click(amountButton());
+    await user.keyboard('100{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(2));
+    expect(traffic.puts[1]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '100.00',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('after a row save changed the amounts, the popover sends the old amount retyped', async () => {
+    const traffic = serve([saved(2), saved(2)]);
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(amountButton());
+    await user.keyboard('175{Enter}');
+    await waitFor(() => expect(amountButton()).toHaveAttribute('aria-busy', 'true'));
+
+    await user.click(detailsButton());
+    const field = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    await user.clear(field);
+    await user.type(field, '100');
+    expect(vatSelect()).toHaveTextContent(tParent('vatEachOwn'));
+    await user.click(popoverSave());
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(2));
+    expect(traffic.puts[1]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '100.00',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('after "write to all" changed the amounts, the old amount retyped is sent', async () => {
+    const traffic = serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+      saved(2),
+      saved(2),
+    ]);
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(amountButton());
+    await user.keyboard('175{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('writeToAll') }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(queryAmountField()).toBeNull());
+    expect(traffic.puts).toHaveLength(2);
+
+    await user.click(amountButton());
+    await user.keyboard('100{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(3));
+    expect(traffic.puts[2]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '100.00',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('while the products list refetches, the listed amount retyped is sent from the row and the popover', async () => {
+    const traffic = serve([saved(0)]);
+    const queryClient = createTestQueryClient();
+    // A list refetch that a write elsewhere on the page started (a variant sub-row, the bulk
+    // dialog): the row may still list amounts that write changed.
+    const listFetch = hold();
+    void queryClient.prefetchQuery({
+      queryKey: [...productKeys.lists(ORG_ID, STORE_ID), { page: 1 }],
+      queryFn: async () => {
+        await listFetch.promise;
+        return null;
+      },
+    });
+    const { user } = render(cellTree(makeProduct(quick('100.00'), quick('100.00'))), {
+      queryClient,
+    });
+
+    await user.click(amountButton());
+    await user.keyboard('100{Enter}');
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    await waitFor(() => expect(queryAmountField()).toBeNull());
+
+    await user.click(detailsButton());
+    const field = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    await user.clear(field);
+    await user.type(field, '100');
+    await user.click(popoverSave());
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(2));
+    expect(traffic.puts[1]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '100.00',
+      detachPurchaseProfiles: false,
+    });
+    listFetch.release();
   });
 
   it('blur keeps a changed draft; "-150" + Enter is refused and sends nothing', async () => {
@@ -437,6 +657,20 @@ describe('ParentRowCostCell direct entry', () => {
     await user.type(amountField(), '-150{Enter}');
     expect(amountField()).toHaveAttribute('aria-invalid', 'true');
     expect(amountField()).toHaveAccessibleDescription(tPopover('amountInvalid'));
+    expect(traffic.puts).toHaveLength(0);
+  });
+
+  it('a 13-digit barcode + Enter is refused with the too-large message and sends nothing', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(amountButton());
+    await user.clear(amountField());
+    await user.type(amountField(), '8690000000017{Enter}');
+
+    expect(amountField()).toHaveAttribute('aria-invalid', 'true');
+    expect(amountField()).toHaveAccessibleDescription(tQuickErrors('AMOUNT_TOO_LARGE'));
+    expect(screen.getByRole('alert')).toHaveTextContent(tQuickErrors('AMOUNT_TOO_LARGE'));
     expect(traffic.puts).toHaveLength(0);
   });
 
@@ -628,6 +862,113 @@ describe('ParentRowCostCell conflict and VAT', () => {
     expect(within(dialog).queryByRole('button', { name: tConflict('updateProfile') })).toBeNull();
   });
 
+  it('Cancel in the conflict dialog keeps the typed amount and focuses the field', async () => {
+    const traffic = serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+    ]);
+    const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+    await user.click(amountButton());
+    await user.keyboard('150{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(amountField()).toHaveFocus());
+    expect(amountField()).toHaveValue('150');
+    expect(traffic.puts).toHaveLength(1);
+  });
+
+  it.each<{
+    path: string;
+    dismiss: (user: ReturnType<typeof render>['user'], dialog: HTMLElement) => Promise<void>;
+  }>([
+    { path: 'Escape', dismiss: (user) => user.keyboard('{Escape}') },
+    {
+      path: 'the close button',
+      dismiss: (user, dialog) =>
+        user.click(within(dialog).getByRole('button', { name: tCommon('close') })),
+    },
+    {
+      path: 'a click outside',
+      // The modal sets pointer-events: none on the page, so this click skips user-event's
+      // pointer-events check. Radix reads the pointerdown on the body as an outside click.
+      dismiss: () =>
+        userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never }).click(document.body),
+    },
+  ])(
+    '$path closes the conflict dialog and keeps the typed amount like Cancel',
+    async ({ dismiss }) => {
+      const traffic = serve([
+        conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+      ]);
+      const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+      await user.click(amountButton());
+      await user.keyboard('150{Enter}');
+      const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+      await dismiss(user, dialog);
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(amountField()).toHaveFocus());
+      expect(amountField()).toHaveValue('150');
+      expect(traffic.puts).toHaveLength(1);
+    },
+  );
+
+  it('write to all leaves edit mode with the focus on the amount button', async () => {
+    const traffic = serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+      saved(2),
+    ]);
+    const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+    await user.click(amountButton());
+    await user.keyboard('150{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('writeToAll') }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(queryAmountField()).toBeNull());
+    await waitFor(() => expect(amountButton()).toHaveFocus());
+    // Like every other save, the cell is busy until the row's variants change.
+    expect(amountButton()).toHaveAttribute('aria-busy', 'true');
+    expect(traffic.puts).toHaveLength(2);
+  });
+
+  it('"write to all" on a conflict the popover raised keeps the field left open with its amount', async () => {
+    const traffic = serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+      saved(2),
+    ]);
+    const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+    // The field stays open with an unsaved amount while the popover opens and saves.
+    await user.click(amountButton());
+    await user.keyboard('200');
+    await user.click(detailsButton());
+    const popover = await screen.findByRole('dialog', { name: tParent('popoverTitle') });
+    const popoverField = within(popover).getByRole('textbox', {
+      name: tCostCell('purchaseInput'),
+    });
+    await user.click(popoverField);
+    await user.keyboard('175');
+    await user.click(popoverSave());
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('writeToAll') }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(traffic.puts).toHaveLength(2);
+    expect(traffic.puts[1]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '175.00',
+      detachPurchaseProfiles: true,
+    });
+    // The popover's write never touches the field: it stays open with the seller's amount.
+    expect(amountField()).toHaveValue('200');
+    await waitFor(() => expect(amountField()).toHaveFocus());
+  });
+
   it('422 VAT opens the popover with the amount and the VAT select marked; a picked rate is sent', async () => {
     const traffic = serve([VAT_REQUIRED, saved(2)]);
     const { user } = renderCell(makeProduct(MISSING, MISSING));
@@ -635,8 +976,9 @@ describe('ParentRowCostCell conflict and VAT', () => {
     await user.click(addCostButton());
     await user.keyboard('80,5{Enter}');
 
+    // The typed amount is re-seeded in the popover with two decimals.
     expect(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
-      '80,5',
+      '80,50',
     );
     expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
     expect(vatSelect()).toHaveAccessibleDescription(tQuickErrors('QUICK_COST_VAT_RATE_REQUIRED'));
@@ -681,7 +1023,7 @@ describe('ParentRowCostCell conflict and VAT', () => {
     await user.click(within(dialog).getByRole('button', { name: tConflict('writeToAll') }));
 
     expect(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
-      '80,5',
+      '80,50',
     );
     expect(screen.queryByRole('dialog', { name: tConflict('product.title') })).toBeNull();
     expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
@@ -822,6 +1164,22 @@ describe('ParentRowCostCell conflict and VAT', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(tPopover('amountInvalid'));
     expect(amountField()).toHaveAccessibleDescription(tPopover('amountInvalid'));
+    expect(traffic.puts).toHaveLength(0);
+  });
+
+  it('a 13-digit barcode in the popover is refused with the too-large message and sends nothing', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(detailsButton());
+    const field = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    await user.clear(field);
+    await user.type(field, '8690000000017');
+    await user.click(popoverSave());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(tQuickErrors('AMOUNT_TOO_LARGE'));
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(field).toHaveAccessibleDescription(tQuickErrors('AMOUNT_TOO_LARGE'));
     expect(traffic.puts).toHaveLength(0);
   });
 });

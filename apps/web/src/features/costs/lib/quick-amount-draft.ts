@@ -4,6 +4,8 @@ import { COST_AMOUNT_GROSS_MAX, COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/ut
 
 import { parseTrMoney } from '@/components/patterns/money-input';
 
+import type { QuickAmount } from '../types/cost-profile.types';
+
 import { AMOUNT_MAX_FRACTION_DIGITS, VAT_RATE_OPTIONS } from './cost-amount-constants';
 
 /**
@@ -17,6 +19,29 @@ export type AmountRefusal = 'empty' | 'invalid' | 'negative' | 'tooLarge';
 
 /** What a quick amount field holds: the amount to send, or why it is refused. */
 export type AmountDraft = { ok: true; amountGross: string } | { ok: false; reason: AmountRefusal };
+
+/** The inline message of each refusal in a quick amount field: only a too-large amount has its own. */
+const QUICK_AMOUNT_REFUSAL_MESSAGE = {
+  empty: 'invalid',
+  invalid: 'invalid',
+  negative: 'invalid',
+  tooLarge: 'tooLarge',
+} as const satisfies Record<AmountRefusal, 'invalid' | 'tooLarge'>;
+
+/**
+ * A too-large amount (a pasted barcode, say) shows `costs.quickCost.errors.AMOUNT_TOO_LARGE`, the
+ * text of the server's refusal and of the profile form; every other refusal shows
+ * `products.costCell.popover.amountInvalid`.
+ */
+export function quickAmountRefusalMessage(
+  reason: AmountRefusal,
+  tPopover: (key: 'amountInvalid') => string,
+  tQuickCostErrors: (key: 'AMOUNT_TOO_LARGE') => string,
+): string {
+  return QUICK_AMOUNT_REFUSAL_MESSAGE[reason] === 'tooLarge'
+    ? tQuickCostErrors('AMOUNT_TOO_LARGE')
+    : tPopover('amountInvalid');
+}
 
 function refused(reason: AmountRefusal): AmountDraft {
   return { ok: false, reason };
@@ -106,6 +131,26 @@ export function readAmountDraft(raw: string): AmountDraft {
  */
 export function sameAmount(a: string, b: string): boolean {
   return new Decimal(a).eq(b);
+}
+
+/**
+ * Whether a quick-cost write of `amountGross` (and `vatRate`, when sent) leaves `saved` as it
+ * is. False without a saved quick amount. An omitted rate keeps the saved one: the server's
+ * default for a variant with an own profile is that profile's rate.
+ *
+ * Only the quick amount is compared, never the other attached profiles. A variant with a quick
+ * amount has no shared purchase (COGS) profile: attaching one deletes the quick amount, and the
+ * database refuses the pair (guard_cost_link_purchase_source). So a skipped write never hides
+ * the purchase-profile conflict, and extra expenses next to the quick amount do not matter.
+ */
+export function quickAmountUnchanged(
+  saved: Pick<QuickAmount, 'amountGross' | 'vatRate'> | null,
+  amountGross: string,
+  vatRate?: number,
+): boolean {
+  if (saved === null) return false;
+  if (vatRate !== undefined && vatRate !== saved.vatRate) return false;
+  return sameAmount(amountGross, saved.amountGross);
 }
 
 /**

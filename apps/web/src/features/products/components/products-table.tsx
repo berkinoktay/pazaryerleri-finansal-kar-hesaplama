@@ -36,6 +36,7 @@ import {
   type ProductListSortExtended,
   type ProductOverrideMissing,
 } from '../lib/products-filter-parsers';
+import { productKeys } from '../query-keys';
 
 import { ColorAttribute } from './color-attribute';
 import {
@@ -570,6 +571,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
                     orgId={props.orgId}
                     storeId={props.storeId}
                     {...variantCostFacts(v)}
+                    rowQueryKey={productKeys.lists(props.orgId, props.storeId)}
                     productLabel={p.title}
                     canWrite={canWrite}
                   />
@@ -602,6 +604,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
                 orgId={props.orgId}
                 storeId={props.storeId}
                 {...variantCostFacts(v)}
+                rowQueryKey={productKeys.lists(props.orgId, props.storeId)}
                 productLabel={variantLabel}
                 canWrite={canWrite}
               />

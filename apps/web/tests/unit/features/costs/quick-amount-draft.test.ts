@@ -1,9 +1,13 @@
+import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 
 import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
+import { formatTrMoneyFixed } from '@/components/patterns/money-input';
 import {
   EACH_OWN_VAT,
+  quickAmountRefusalMessage,
+  quickAmountUnchanged,
   quickCostTargetIds,
   quickVatRateLabel,
   quickVatRateOptions,
@@ -110,12 +114,61 @@ describe('readAmountDraft', () => {
       amountGross: first.amountGross,
     });
   });
+
+  it.each(['0.00', '90.00', '12.50'])(
+    'reads a two-decimal seed of %j back to the same amount',
+    (amountGross) => {
+      expect(readAmountDraft(formatTrMoneyFixed(new Decimal(amountGross)))).toEqual({
+        ok: true,
+        amountGross,
+      });
+    },
+  );
+});
+
+describe('quickAmountRefusalMessage', () => {
+  const tPopover = (key: 'amountInvalid'): string => `products.costCell.popover.${key}`;
+  const tQuickCostErrors = (key: 'AMOUNT_TOO_LARGE'): string => `costs.quickCost.errors.${key}`;
+
+  it.each(['empty', 'invalid', 'negative'] as const)(
+    'shows the invalid-amount message for a %s refusal',
+    (reason) => {
+      expect(quickAmountRefusalMessage(reason, tPopover, tQuickCostErrors)).toBe(
+        'products.costCell.popover.amountInvalid',
+      );
+    },
+  );
+
+  it('shows the too-large message for a too-large refusal', () => {
+    expect(quickAmountRefusalMessage('tooLarge', tPopover, tQuickCostErrors)).toBe(
+      'costs.quickCost.errors.AMOUNT_TOO_LARGE',
+    );
+  });
 });
 
 describe('sameAmount', () => {
   it('compares two amount strings as decimals', () => {
     expect(sameAmount('150', '150.00')).toBe(true);
     expect(sameAmount('150.00', '150.01')).toBe(false);
+  });
+});
+
+describe('quickAmountUnchanged', () => {
+  const saved = { amountGross: '150.00', vatRate: 20 };
+
+  it('is false without a saved quick amount', () => {
+    expect(quickAmountUnchanged(null, '150.00')).toBe(false);
+  });
+
+  it('compares the amount by value', () => {
+    expect(quickAmountUnchanged(saved, '150')).toBe(true);
+    expect(quickAmountUnchanged(saved, '150.01')).toBe(false);
+  });
+
+  it('keeps the saved rate when no rate is sent, and compares a sent rate', () => {
+    expect(quickAmountUnchanged(saved, '150.00')).toBe(true);
+    expect(quickAmountUnchanged(saved, '150.00', 20)).toBe(true);
+    expect(quickAmountUnchanged(saved, '150.00', 10)).toBe(false);
   });
 });
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
+import { useQueryClient } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import { MoreHorizontalIcon, PlusSignIcon, Tick02Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
@@ -51,10 +52,12 @@ import {
   EACH_OWN_VAT,
   quickCostTargetIds,
   quickVatRateLabel,
+  quickAmountRefusalMessage,
   quickVatRateOptions,
   readAmountDraft,
   readVatChoice,
   sameAmount,
+  type AmountRefusal,
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import { isFocusLost, returnFocusOnClose } from '@/lib/is-focus-lost';
@@ -64,8 +67,10 @@ import type { ProductWithVariants, VariantSummary } from '../api/list-products.a
 import {
   parentQuickCostVariantIds,
   parentQuickSeedAmount,
+  parentQuickWriteUnchanged,
   planParentQuickWrite,
 } from '../lib/parent-quick-cost';
+import { productKeys } from '../query-keys';
 
 // ─── Aggregate helpers ─────────────────────────────────────────────────────
 
@@ -214,7 +219,7 @@ function ReadOnlyParentCost({
  * write accepts (refused before sending), or a field issue the server named.
  */
 type EntryError =
-  | { kind: 'AMOUNT_INVALID' }
+  | { kind: 'AMOUNT_REFUSED'; reason: AmountRefusal }
   | { kind: 'TOO_MANY_VARIANTS' }
   | { kind: 'SERVER'; code: QuickCostFieldCode };
 
@@ -247,8 +252,10 @@ function WritableParentCost({
   product,
 }: ParentRowCostCellProps): React.ReactElement {
   const t = useTranslations('products.costCell');
+  const tPopover = useTranslations('products.costCell.popover');
   const tParent = useTranslations('products.parentCostCell');
   const tErrors = useTranslations('costs.quickCost.errors');
+  const queryClient = useQueryClient();
   const errorId = React.useId();
   const popoverTitleId = React.useId();
 
@@ -272,6 +279,9 @@ function WritableParentCost({
   const [purchaseDraft, setPurchaseDraft] = React.useState<ParentPurchaseDraft | null>(null);
   // The variants a save started from; the cell is busy while the row still lists them.
   const [awaitingFrom, setAwaitingFrom] = React.useState<readonly VariantSummary[] | null>(null);
+  // The variants a write from this cell changed; while the row still lists them, the
+  // unchanged-amount skip is off. Unlike awaitingFrom, a new edit session keeps it.
+  const [staleVariants, setStaleVariants] = React.useState<readonly VariantSummary[] | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const editRef = React.useRef<HTMLSpanElement | null>(null);
   // Written only in handlers: the next mounted amount button takes the focus.
@@ -280,6 +290,10 @@ function WritableParentCost({
   const amountButtonNodeRef = React.useRef<HTMLButtonElement | null>(null);
   // Written only in the differ-confirm's handlers: the field takes the focus back.
   const focusFieldRef = React.useRef(false);
+  // Whether the open conflict came from the in-cell field (true) or from the popover (false).
+  // Written when a save answers with a conflict, read when the conflict resolves: only a
+  // conflict from the field ends the field's edit. Read in handlers only.
+  const conflictFromFieldRef = React.useRef(false);
   // The picker's search box: a retry takes the focus there, since the retry button leaves the
   // DOM with the error row and the non-modal popover would drop the focus on the body.
   const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -297,6 +311,11 @@ function WritableParentCost({
   if (awaitingFrom !== null && awaitingFrom !== variants) {
     setAwaitingFrom(null);
   }
+  if (staleVariants !== null && staleVariants !== variants) {
+    setStaleVariants(null);
+  }
+  // No save from this cell is still waiting for the list to refetch (see rowMatchesServer).
+  const rowFresh = staleVariants === null;
   const isAwaiting = awaitingFrom !== null && awaitingFrom === variants;
 
   const aggregate = React.useMemo(() => computeCostAggregate(variants), [variants]);
@@ -335,11 +354,41 @@ function WritableParentCost({
         const result = await entry.submit(input, options);
         if (result.status === 'SAVED' && result.changedVariantCount > 0) {
           setAwaitingFrom(fromVariants);
+          setStaleVariants(fromVariants);
         }
+        if (result.status === 'CONFLICT') conflictFromFieldRef.current = false;
         return result;
       } finally {
         setPurchaseDraft(null);
       }
+    },
+  };
+
+  // The conflict dialog resolves through this entry: a resolution of a conflict from the field
+  // ends the cell's edit, with the focus on the amount button. Cancel and Escape only drop the
+  // conflict, so the field keeps the typed amount. A conflict raised from the popover leaves the
+  // cell as it is, also a field left open with an unsaved amount while the popover saved.
+  const conflictEntry: QuickCostEntry = {
+    ...entry,
+    resolveWithOnlyTheseProducts: async () => {
+      // The variants of the render that resolved, as in send().
+      const fromVariants = variants;
+      const result = await entry.resolveWithOnlyTheseProducts();
+      if (result.status === 'SAVED') {
+        // Like every other save, the cell stays busy until the row's variants change.
+        if (result.changedVariantCount > 0) {
+          setAwaitingFrom(fromVariants);
+          setStaleVariants(fromVariants);
+        }
+        if (editing && conflictFromFieldRef.current) leaveEditingToAmount();
+      }
+      return result;
+    },
+    resolveWithProfileUpdate: async () => {
+      const updated = await entry.resolveWithProfileUpdate();
+      // No busy mark: the profile update is not a quick amount write.
+      if (updated && editing && conflictFromFieldRef.current) leaveEditingToAmount();
+      return updated;
     },
   };
 
@@ -368,9 +417,22 @@ function WritableParentCost({
   }
 
   /**
-   * The conflict dialog closed. The field it opened from is gone, so the amount button
-   * takes the focus; a focus that already moved on (the popover a VAT answer opened)
-   * stays where it went.
+   * Whether the listed quick amounts are what the server holds: no save from this cell waits
+   * for the list, and the products list is not refetching (any quick-cost write on the page,
+   * such as a variant sub-row or the bulk dialog, refetches it). Read in handlers only.
+   */
+  function rowMatchesServer(): boolean {
+    return (
+      rowFresh && queryClient.isFetching({ queryKey: productKeys.lists(orgId, storeId) }) === 0
+    );
+  }
+
+  /**
+   * The conflict dialog closed; it has no trigger of its own, so Radix would leave the focus on
+   * the body. After Cancel or Escape the cell is still editing and the field takes the focus
+   * back, as it does after any close of a conflict the popover raised next to an open field.
+   * After a resolution, or for a conflict raised from the popover, the amount button takes it.
+   * A focus that already moved on (the popover a VAT answer opened) stays where it went.
    */
   function handleConflictCloseAutoFocus(event: Event): void {
     returnFocusOnClose(event, amountButtonNodeRef.current, inputRef.current);
@@ -389,11 +451,19 @@ function WritableParentCost({
     }
     const draft = readAmountDraft(inputRef.current?.value ?? '');
     if (!draft.ok) {
-      setError({ kind: 'AMOUNT_INVALID' });
+      setError({ kind: 'AMOUNT_REFUSED', reason: draft.reason });
       return;
     }
     if (overLimit) {
       setError({ kind: 'TOO_MANY_VARIANTS' });
+      return;
+    }
+    // Every listed variant already holds the typed amount: nothing is sent. Not while the row
+    // may still list quick amounts a save has changed (the list has not refetched). Other
+    // attached profiles do not matter: a quick amount is the variant's only purchase source
+    // (quickAmountUnchanged), so the skip never hides a purchase-profile conflict.
+    if (parentQuickWriteUnchanged(variants, draft.amountGross) && rowMatchesServer()) {
+      leaveEditingToAmount();
       return;
     }
     setError(null);
@@ -416,14 +486,19 @@ function WritableParentCost({
       case 'SAVED': {
         // Read before any state change, while the field is still mounted.
         const takeFocus = focusStayedInCell();
-        if (result.changedVariantCount > 0) setAwaitingFrom(fromVariants);
+        if (result.changedVariantCount > 0) {
+          setAwaitingFrom(fromVariants);
+          setStaleVariants(fromVariants);
+        }
         if (takeFocus) leaveEditingToAmount();
         else leaveEditing();
         return;
       }
       case 'CONFLICT':
-        // The conflict dialog is open and takes the focus; it hands it back on close.
-        leaveEditing();
+        // The conflict dialog opens over the field and takes the focus. The field keeps the
+        // typed amount: Cancel or Escape hand the focus back to it (handleConflictCloseAutoFocus);
+        // a resolution ends the edit (conflictEntry).
+        conflictFromFieldRef.current = true;
         return;
       case 'VAT_REQUIRED':
         leaveEditing();
@@ -491,6 +566,10 @@ function WritableParentCost({
     input: QuickCostSubmitInput,
     detachedProfileIds: string[],
   ): void {
+    // A field-raised conflict moves the typed amount into the popover's form, so the cell's
+    // field (same accessible name) must not stay mounted next to it. A popover-raised one
+    // leaves the field and its unsaved text alone, as every other popover save does.
+    if (conflictFromFieldRef.current) leaveEditing();
     openPopoverWithDraft({ amountGross: input.amountGross, vatRequired: true, detachedProfileIds });
   }
 
@@ -517,8 +596,8 @@ function WritableParentCost({
 
   function errorMessage(value: EntryError): string {
     switch (value.kind) {
-      case 'AMOUNT_INVALID':
-        return t('popover.amountInvalid');
+      case 'AMOUNT_REFUSED':
+        return quickAmountRefusalMessage(value.reason, tPopover, tErrors);
       case 'TOO_MANY_VARIANTS':
         return tParent('tooManyVariants', {
           count: ids.length,
@@ -559,6 +638,7 @@ function WritableParentCost({
               aria-label={t('purchaseInput')}
               placeholder={t('purchaseInput')}
               defaultValue={seedAmountGross === null ? null : new Decimal(seedAmountGross)}
+              fixedFraction
               onChange={() => {
                 setDirty(true);
                 setError(null);
@@ -665,6 +745,7 @@ function WritableParentCost({
               targetCount={ids.length}
               overLimit={overLimit}
               seedAmountGross={seedAmountGross}
+              rowMatchesServer={rowMatchesServer}
               draft={purchaseDraft}
               onConflict={() => handlePopoverOpenChange(false)}
             />
@@ -730,7 +811,7 @@ function WritableParentCost({
         <QuickCostConflictDialog
           orgId={orgId}
           storeId={storeId}
-          entry={entry}
+          entry={conflictEntry}
           mode="PRODUCT"
           {...(originVariantId === undefined ? {} : { originVariantId })}
           onVatRequired={handleConflictVatRequired}
@@ -794,6 +875,12 @@ interface ParentPurchaseFormProps {
   overLimit: boolean;
   /** The common quick amount of the listed variants; seeds the field when no draft is carried. */
   seedAmountGross: string | null;
+  /**
+   * Whether the listed quick amounts are what the server holds; called at submit time. False
+   * while a save waits for the list to refetch: an amount equal to the listed one is then
+   * sent anyway.
+   */
+  rowMatchesServer: () => boolean;
   /** Seed of this opening only; read once when the form mounts. */
   draft: ParentPurchaseDraft | null;
   /** The save answered with a purchase-profile conflict: the owner closes the popover. */
@@ -805,7 +892,8 @@ interface ParentPurchaseFormProps {
  * variant, and a VAT choice whose first option keeps each variant's own rate.
  *
  * The amount is read from the field's own text (`readAmountDraft`). Enter submits; blur
- * never commits; nothing is sent while neither the amount nor the rate was touched. Over
+ * never commits; nothing is sent while neither the amount nor the rate was touched, or when
+ * every listed variant already holds the amount (and the rate, when one is picked). Over
  * different quick amounts the save asks the differ-confirm first, unless this opening
  * carries the amount the seller already confirmed in the row. A carried "write to all"
  * answer is sent with the first save only.
@@ -822,6 +910,7 @@ function ParentPurchaseForm({
   targetCount,
   overLimit,
   seedAmountGross,
+  rowMatchesServer,
   draft,
   onConflict,
 }: ParentPurchaseFormProps): React.ReactElement {
@@ -841,7 +930,7 @@ function ParentPurchaseForm({
   );
   const [amountTouched, setAmountTouched] = React.useState(false);
   const [vatTouched, setVatTouched] = React.useState(false);
-  const [amountInvalid, setAmountInvalid] = React.useState(false);
+  const [amountRefusal, setAmountRefusal] = React.useState<AmountRefusal | null>(null);
   const [vatInvalid, setVatInvalid] = React.useState(() => draft?.vatRequired === true);
   // Never set back: only a closed popover (a new form) offers the choice again.
   const [eachOwnOffered, setEachOwnOffered] = React.useState(() => draft?.vatRequired !== true);
@@ -872,11 +961,23 @@ function ParentPurchaseForm({
     if (!amountTouched && !vatTouched) return;
     const amount = readAmountDraft(inputRef.current?.value ?? '');
     const vat = readVatChoice(vatValue, vatOptions);
-    setAmountInvalid(!amount.ok);
+    setAmountRefusal(amount.ok ? null : amount.reason);
     setVatInvalid(!vat.ok);
     if (!amount.ok || !vat.ok) return;
     if (overLimit) {
       setTooManyVariants(true);
+      return;
+    }
+    // Every listed variant already holds the amount (and the picked rate): nothing is sent, as
+    // in the row. Not while a save waits for the list, nor with a carried "write to all"
+    // answer to send.
+    if (
+      carriedDetachIds === null &&
+      parentQuickWriteUnchanged(variants, amount.amountGross, vat.vatRate) &&
+      rowMatchesServer()
+    ) {
+      setAmountTouched(false);
+      setVatTouched(false);
       return;
     }
     setServerError(null);
@@ -954,19 +1055,22 @@ function ParentPurchaseForm({
         <div className="gap-xs grid grid-cols-2">
           <MoneyInput
             ref={inputRef}
+            // The seed is selected, so typing replaces it instead of appending to it.
+            onFocus={(event) => event.currentTarget.select()}
             aria-label={t('purchaseInput')}
             placeholder={t('purchaseInput')}
             defaultValue={seedAmount === null ? null : new Decimal(seedAmount)}
+            fixedFraction
             onChange={() => {
               setAmountTouched(true);
-              setAmountInvalid(false);
+              setAmountRefusal(null);
               setTooManyVariants(false);
               setServerError(null);
             }}
             readOnly={entry.isBusy}
             autoComplete="off"
-            invalid={amountInvalid}
-            aria-describedby={amountInvalid ? amountErrorId : undefined}
+            invalid={amountRefusal !== null}
+            aria-describedby={amountRefusal !== null ? amountErrorId : undefined}
             className="min-w-0 pointer-coarse:h-11"
           />
           <Select
@@ -1002,9 +1106,9 @@ function ParentPurchaseForm({
           </Select>
         </div>
 
-        {amountInvalid ? (
+        {amountRefusal !== null ? (
           <p id={amountErrorId} role="alert" className="text-destructive text-xs">
-            {t('popover.amountInvalid')}
+            {quickAmountRefusalMessage(amountRefusal, tPopover, tErrors)}
           </p>
         ) : null}
         {vatInvalid ? (

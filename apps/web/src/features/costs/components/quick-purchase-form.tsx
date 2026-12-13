@@ -16,10 +16,12 @@ import {
 } from '@/components/ui/select';
 import type { QuickCostEntry } from '@/features/costs/hooks/use-quick-cost-entry';
 import {
+  quickAmountRefusalMessage,
+  quickAmountUnchanged,
   quickVatRateLabel,
   quickVatRateOptions,
   readAmountDraft,
-  sameAmount,
+  type AmountRefusal,
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
@@ -74,7 +76,8 @@ function vatSelectValue(rate: number | null): string {
  * amount is read from the field's own text (`readAmountDraft`): a dot followed
  * by one or two digits is the decimal ("12.50"), three digits after a dot stay a
  * thousands group ("1.250"), and a sign, a misplaced dot or an amount above the
- * column ceiling is refused with an inline message, never reinterpreted. Enter submits; blur never commits.
+ * column ceiling is refused with an inline message (a too-large amount has its
+ * own), never reinterpreted. Enter submits; blur never commits.
  * When neither the amount nor the rate was touched, Save sends nothing, and an amount and
  * rate equal to the saved quick amount send nothing either.
  *
@@ -113,7 +116,7 @@ export function QuickPurchaseForm({
   });
   const [amountTouched, setAmountTouched] = React.useState(false);
   const [vatTouched, setVatTouched] = React.useState(false);
-  const [amountInvalid, setAmountInvalid] = React.useState(false);
+  const [amountRefusal, setAmountRefusal] = React.useState<AmountRefusal | null>(null);
   const [vatInvalid, setVatInvalid] = React.useState(() => draft?.vatRequired === true);
   const [serverError, setServerError] = React.useState<QuickCostFieldCode | null>(null);
   const [carriedDetachIds, setCarriedDetachIds] = React.useState<string[] | null>(
@@ -126,18 +129,20 @@ export function QuickPurchaseForm({
     if (!amountTouched && !vatTouched) return;
     const amount = readAmountDraft(inputRef.current?.value ?? '');
     const vatRate = vatOptions.find((rate) => String(rate) === vatValue);
-    setAmountInvalid(!amount.ok);
+    setAmountRefusal(amount.ok ? null : amount.reason);
     setVatInvalid(vatRate === undefined);
     if (!amount.ok || vatRate === undefined) return;
     // The saved quick amount and rate retyped ('150' or '150,00' for 150.00) change
     // nothing: nothing is sent. Not after a purchase profile attach, whose cached quick
     // amount may be stale, nor with a carried "only this product" answer to send.
+    // `quickAmount` comes from the variant's own cost-profiles read, which every quick
+    // write updates at once and invalidates, and which the popover waits on before it
+    // seeds this form; so the products-list stale-row guard of the parent popover does
+    // not apply here.
     if (
       !startEmpty &&
       carriedDetachIds === null &&
-      quickAmount !== null &&
-      vatRate === quickAmount.vatRate &&
-      sameAmount(amount.amountGross, quickAmount.amountGross)
+      quickAmountUnchanged(quickAmount, amount.amountGross, vatRate)
     ) {
       setAmountTouched(false);
       setVatTouched(false);
@@ -186,18 +191,21 @@ export function QuickPurchaseForm({
       <div className="gap-xs grid grid-cols-2">
         <MoneyInput
           ref={inputRef}
+          // The seed is selected, so typing replaces it instead of appending to it.
+          onFocus={(event) => event.currentTarget.select()}
           aria-label={tCostCell('purchaseInput')}
           placeholder={tCostCell('purchaseInput')}
           defaultValue={seedAmount === null ? null : new Decimal(seedAmount)}
+          fixedFraction
           onChange={() => {
             setAmountTouched(true);
-            setAmountInvalid(false);
+            setAmountRefusal(null);
             setServerError(null);
           }}
           readOnly={entry.isBusy}
           autoComplete="off"
-          invalid={amountInvalid}
-          aria-describedby={amountInvalid ? amountErrorId : undefined}
+          invalid={amountRefusal !== null}
+          aria-describedby={amountRefusal !== null ? amountErrorId : undefined}
           className="min-w-0 pointer-coarse:h-11"
         />
         <Select
@@ -229,9 +237,9 @@ export function QuickPurchaseForm({
         </Select>
       </div>
 
-      {amountInvalid ? (
+      {amountRefusal !== null ? (
         <p id={amountErrorId} role="alert" className="text-destructive text-xs">
-          {t('amountInvalid')}
+          {quickAmountRefusalMessage(amountRefusal, t, tErrors)}
         </p>
       ) : null}
       {vatInvalid ? (

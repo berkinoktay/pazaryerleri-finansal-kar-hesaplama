@@ -2,7 +2,7 @@ import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 
 import { formatTrMoney, parseTrMoney } from '@/components/patterns/money-input';
-import { formatTrDecimal, parseTrDecimal } from '@/lib/parse-tr-decimal';
+import { formatTrDecimal, formatTrDecimalFixed, parseTrDecimal } from '@/lib/parse-tr-decimal';
 
 const GROUPING = { grouping: true } as const;
 const NO_GROUPING = { grouping: false } as const;
@@ -188,5 +188,32 @@ describe('formatTrDecimal', () => {
       const formatted = formatTrDecimal(original);
       expect(parseTrDecimal(formatted, NO_GROUPING)?.eq(new Decimal(original))).toBe(true);
     }
+  });
+});
+
+describe('formatTrDecimalFixed', () => {
+  it.each([
+    ['90', '90,00'],
+    ['90.00', '90,00'],
+    ['12.5', '12,50'],
+  ])('keeps two fraction digits: %s as %s', (input, expected) => {
+    expect(formatTrDecimalFixed(input, 2)).toBe(expected);
+  });
+
+  it.each(['0', '-0', '-0.001'])('never prints a negative zero: %s as 0,00', (input) => {
+    expect(formatTrDecimalFixed(input, 2)).toBe('0,00');
+  });
+
+  it('rounds half up to the requested fraction digits', () => {
+    expect(formatTrDecimalFixed('1.235', 2)).toBe('1,24');
+  });
+
+  it('accepts a Decimal', () => {
+    expect(formatTrDecimalFixed(new Decimal('2.5'), 2)).toBe('2,50');
+  });
+
+  it('never prints thousands grouping or an exponent', () => {
+    expect(formatTrDecimalFixed('12345678901234567890', 2)).toBe('12345678901234567890,00');
+    expect(formatTrDecimalFixed('1e-7', 2)).toBe('0,00');
   });
 });

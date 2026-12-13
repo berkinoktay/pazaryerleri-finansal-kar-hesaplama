@@ -47,7 +47,12 @@ import {
 } from '@/features/costs/hooks/use-quick-cost-entry';
 import { useUpdateCostProfile } from '@/features/costs/hooks/use-update-cost-profile';
 import { useVariantCostProfiles } from '@/features/costs/hooks/use-variant-cost-profiles';
-import { readAmountDraft, sameAmount } from '@/features/costs/lib/quick-amount-draft';
+import {
+  quickAmountRefusalMessage,
+  readAmountDraft,
+  sameAmount,
+  type AmountRefusal,
+} from '@/features/costs/lib/quick-amount-draft';
 import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import { CostProfileType, isPurchaseProfile } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
@@ -1098,8 +1103,9 @@ interface AttachedProfileAmountEditorProps {
  * column so it fits a 375 px panel. The amount is read from the field's own
  * text (`readAmountDraft`), so a dot followed by one or two digits is the
  * decimal ("12.50" is saved as 12.50, never as 1250) while "1.250" stays a
- * thousands group; an empty or refused amount shows an inline message, and an
- * unchanged amount leaves edit mode without a request. Blur never commits.
+ * thousands group; an empty or refused amount shows an inline message (a
+ * too-large amount has its own), and an unchanged amount leaves edit mode
+ * without a request. Blur never commits.
  */
 function AttachedProfileAmountEditor({
   orgId,
@@ -1111,10 +1117,11 @@ function AttachedProfileAmountEditor({
   onCancel,
 }: AttachedProfileAmountEditorProps): React.ReactElement {
   const t = useTranslations('products.costCell.popover');
+  const tErrors = useTranslations('costs.quickCost.errors');
   const inputId = React.useId();
   const errorId = React.useId();
   const inputRef = React.useRef<HTMLInputElement | null>(null);
-  const [invalid, setInvalid] = React.useState(false);
+  const [amountRefusal, setAmountRefusal] = React.useState<AmountRefusal | null>(null);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1123,10 +1130,8 @@ function AttachedProfileAmountEditor({
     // typing reads the seeded amount, a dot before one or two digits is the decimal,
     // and a sign or a misplaced dot is refused.
     const draft = readAmountDraft(inputRef.current?.value ?? '');
-    if (!draft.ok) {
-      setInvalid(true);
-      return;
-    }
+    setAmountRefusal(draft.ok ? null : draft.reason);
+    if (!draft.ok) return;
     if (sameAmount(draft.amountGross, profile.amountGross)) {
       onCancel();
       return;
@@ -1148,15 +1153,18 @@ function AttachedProfileAmountEditor({
           ref={inputRef}
           id={inputId}
           defaultValue={new Decimal(profile.amountGross)}
-          onChange={() => setInvalid(false)}
+          fixedFraction
+          onChange={() => setAmountRefusal(null)}
           autoFocus
+          // The seed is selected, so typing replaces it instead of appending to it.
+          onFocus={(event) => event.currentTarget.select()}
           autoComplete="off"
-          invalid={invalid}
-          aria-describedby={invalid ? errorId : undefined}
+          invalid={amountRefusal !== null}
+          aria-describedby={amountRefusal !== null ? errorId : undefined}
         />
-        {invalid ? (
-          <p id={errorId} className="text-destructive text-xs">
-            {t('amountInvalid')}
+        {amountRefusal !== null ? (
+          <p id={errorId} role="alert" className="text-destructive text-xs">
+            {quickAmountRefusalMessage(amountRefusal, t, tErrors)}
           </p>
         ) : null}
         <TodayImpactNote

@@ -315,11 +315,27 @@ describe('CostProfileCreateDialog in edit mode', () => {
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 
-  it('pre-fills the saved amount in Turkish notation', () => {
+  it('pre-fills the saved amount with two decimals', () => {
     renderEditDialog();
 
-    // The saved '10.00' is shown the way the seller types it.
-    expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('10');
+    // The saved '10.00' is shown in Turkish notation with both decimals kept.
+    expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('10,00');
+  });
+
+  it('focusing the amount selects the saved amount, so typing replaces it', async () => {
+    serveImpact(SIZES_ONLY_IMPACT);
+    const { bodies } = servePatch();
+    const { user } = renderEditDialog();
+    const input = screen.getByLabelText(tForm('fields.amountGross'));
+
+    await user.click(input);
+    expect(input).toHaveProperty('selectionStart', 0);
+    expect(input).toHaveProperty('selectionEnd', '10,00'.length);
+    await user.keyboard('95');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '95.00' });
   });
 
   it('sends a Turkish grouped amount in dot notation', async () => {
@@ -594,15 +610,15 @@ describe('CostProfileCreateDialog in edit mode', () => {
       const { user, onOpenChange } = renderEditDialog();
       const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
 
-      // The saved amount in another notation is not a priced change, so the save goes
-      // straight to the PATCH.
-      await typeAmount(user, '10,00');
+      // The saved '10.00' in another notation than the seeded '10,00' is not a priced
+      // change, so the save goes straight to the PATCH; the field keeps that typed text.
+      await typeAmount(user, '10');
       await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
       const message = await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'));
       expectMessageUnder(amountInput, message);
       expect(amountInput).toHaveFocus();
-      expect(amountInput).toHaveValue('10,00');
+      expect(amountInput).toHaveValue('10');
       expect(patchCalls()).toBe(1);
       expect(onOpenChange).not.toHaveBeenCalled();
     });

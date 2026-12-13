@@ -1,5 +1,6 @@
 'use client';
 
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import { Alert02Icon, MoreHorizontalIcon, PlusSignIcon, Tick02Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
@@ -19,7 +20,12 @@ import {
   type QuickCostEntry,
   type QuickCostSubmitInput,
 } from '@/features/costs/hooks/use-quick-cost-entry';
-import { readAmountDraft } from '@/features/costs/lib/quick-amount-draft';
+import {
+  quickAmountRefusalMessage,
+  quickAmountUnchanged,
+  readAmountDraft,
+  type AmountRefusal,
+} from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
@@ -37,6 +43,12 @@ export interface CostEntryCellProps {
   /** Backend count of active cost links; a quick amount is one hidden own profile among them. */
   profileCount: number;
   quickAmount: QuickAmount | null;
+  /**
+   * The host list query that carries this row's quick amount. While it fetches, a write
+   * elsewhere on the page (the parent row, another row, the bulk dialog) may already have
+   * changed what the row still shows, so an amount equal to it is sent anyway.
+   */
+  rowQueryKey: QueryKey;
   canWrite: boolean;
   /** Product name or barcode: popover title and aria labels. */
   productLabel: string;
@@ -62,7 +74,9 @@ const AMOUNT_BUTTON_CLASS: Record<AmountFace, string> = {
 };
 
 /** Why the in-cell field refuses the draft: the text itself, or a field issue the server named. */
-type EntryError = { kind: 'AMOUNT_INVALID' } | { kind: 'SERVER'; code: QuickCostFieldCode };
+type EntryError =
+  | { kind: 'AMOUNT_REFUSED'; reason: AmountRefusal }
+  | { kind: 'SERVER'; code: QuickCostFieldCode };
 
 /**
  * One field compared with its own earlier value (same source, same format), so a string
@@ -93,10 +107,14 @@ function amountFaceOf(isMissing: boolean, missingTone: 'quiet' | 'alert'): Amoun
  *   changed draft (iOS "Done" blurs, which is why the confirm button exists).
  * - The text is read with `readAmountDraft`: a dot followed by one or two digits is the decimal
  *   ("12.50"), three digits after a dot stay a thousands group ("1.250"), and a sign, a
- *   misplaced dot or an amount above the column ceiling is refused inline, never reinterpreted.
+ *   misplaced dot or an amount above the column ceiling is refused inline, never reinterpreted
+ *   (an amount above the ceiling, such as a pasted barcode, says it is too large).
  * - The save sends no VAT rate, so the server applies the variant's default rate.
+ * - An amount equal to the saved quick amount sends nothing.
  * - After a save the cell keeps showing what the backend last said, marked busy, until the
  *   row's quick amount changes: it never echoes the typed amount as the cost.
+ * - A conflict keeps the typed amount: Cancel returns to the field; only a resolution ends the
+ *   edit.
  *
  * The row owns one quick-cost controller. Its conflict dialog is mounted only while a conflict
  * is open, and the clear confirmation renders nothing until the clear asks.
@@ -206,13 +224,16 @@ function WritableCostEntry({
   currentCostTry,
   profileCount,
   quickAmount,
+  rowQueryKey,
   productLabel,
   missingTone = 'quiet',
   onChanged,
 }: CostEntryCellProps): React.ReactElement {
   const t = useTranslations('products.costCell');
+  const tPopover = useTranslations('products.costCell.popover');
   const tErrors = useTranslations('costs.quickCost.errors');
   const tClearConfirm = useTranslations('costs.quickClearConfirm');
+  const queryClient = useQueryClient();
   const errorId = React.useId();
   const entry = useQuickCostEntry({
     orgId,
@@ -232,6 +253,9 @@ function WritableCostEntry({
   const [purchaseDraft, setPurchaseDraft] = React.useState<QuickPurchaseDraft | null>(null);
   // The quick amount key a save started from; the cell is busy while the row still carries it.
   const [awaitingFromKey, setAwaitingFromKey] = React.useState<string | null>(null);
+  // The quick amount key a write from this cell changed; while the row still carries it, the
+  // unchanged-amount skip is off. Unlike awaitingFromKey, a new edit session keeps it.
+  const [staleKey, setStaleKey] = React.useState<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const editRef = React.useRef<HTMLSpanElement | null>(null);
   // Written only in handlers: the next mounted amount button takes the focus.
@@ -240,6 +264,10 @@ function WritableCostEntry({
   const amountButtonNodeRef = React.useRef<HTMLButtonElement | null>(null);
   // The popover's trigger (the details button); read in handlers only.
   const popoverTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  // Whether the open conflict came from the in-cell field (true) or from the popover (false).
+  // Written when a save answers with a conflict, read when the conflict resolves: only a
+  // conflict from the field ends the field's edit. Read in handlers only.
+  const conflictFromFieldRef = React.useRef(false);
 
   const currentKey = quickAmountKey(quickAmount);
   // The first change of the row's key after a save is that save's answer and ends the busy
@@ -249,6 +277,11 @@ function WritableCostEntry({
   if (awaitingFromKey !== null && awaitingFromKey !== currentKey) {
     setAwaitingFromKey(null);
   }
+  if (staleKey !== null && staleKey !== currentKey) {
+    setStaleKey(null);
+  }
+  // No save from this cell is still waiting for the list to refetch (see rowMatchesServer).
+  const rowFresh = staleKey === null;
   const isAwaiting = awaitingFromKey !== null && awaitingFromKey === currentKey;
   const face = amountFaceOf(isMissing, missingTone);
 
@@ -273,11 +306,44 @@ function WritableCostEntry({
   const viewEntry: QuickCostEntry = {
     ...entry,
     submit: async (input, options) => {
+      // The key of the render that saved, as in commit().
+      const fromKey = currentKey;
       try {
-        return await entry.submit(input, options);
+        const result = await entry.submit(input, options);
+        if (result.status === 'SAVED' && result.changedVariantCount > 0) setStaleKey(fromKey);
+        if (result.status === 'CONFLICT') conflictFromFieldRef.current = false;
+        return result;
       } finally {
         setPurchaseDraft(null);
       }
+    },
+  };
+
+  // The conflict dialog resolves through this entry: a resolution of a conflict from the field
+  // ends the cell's edit, with the focus on the amount button. Cancel and Escape only drop the
+  // conflict, so the field keeps the typed amount. A conflict raised from the popover leaves the
+  // cell as it is, also a field left open with an unsaved amount while the popover saved.
+  const conflictEntry: QuickCostEntry = {
+    ...entry,
+    resolveWithOnlyTheseProducts: async () => {
+      // The key of the render that resolved, as in commit().
+      const fromKey = currentKey;
+      const result = await entry.resolveWithOnlyTheseProducts();
+      if (result.status === 'SAVED') {
+        // Like every other save, the cell stays busy until the row's quick amount changes.
+        if (result.changedVariantCount > 0) {
+          setAwaitingFromKey(fromKey);
+          setStaleKey(fromKey);
+        }
+        if (editing && conflictFromFieldRef.current) leaveEditingToAmount();
+      }
+      return result;
+    },
+    resolveWithProfileUpdate: async () => {
+      const updated = await entry.resolveWithProfileUpdate();
+      // No busy mark: the quick amount stays null after a profile update, so it would never clear.
+      if (updated && editing && conflictFromFieldRef.current) leaveEditingToAmount();
+      return updated;
     },
   };
 
@@ -309,14 +375,25 @@ function WritableCostEntry({
   }
 
   /**
-   * The conflict dialog closed. The field it opened from is gone (the cell left edit mode at
-   * the conflict), so Radix would return the focus to a removed node and it would fall to the
-   * body: the amount button takes it instead. A focus that already moved on (the popover a
-   * VAT answer opened) stays where it went; taking it would dismiss that popover.
+   * Whether the row's quick amount is what the server holds: no save from this cell waits for
+   * the list, and the host list is not refetching (any quick-cost write on the page refetches
+   * it). Read in handlers only, never during render.
+   */
+  function rowMatchesServer(): boolean {
+    return rowFresh && queryClient.isFetching({ queryKey: rowQueryKey }) === 0;
+  }
+
+  /**
+   * The conflict dialog closed; it has no trigger of its own, so Radix would leave the focus on
+   * the body. After Cancel or Escape the cell is still editing and the field takes the focus
+   * back, as it does after any close of a conflict the popover raised next to an open field.
+   * After a resolution, or for a conflict raised from the popover, the amount button takes it.
+   * A focus that already moved on (the popover a VAT answer opened) stays where it
+   * went; taking it would dismiss that popover.
    */
   function handleConflictCloseAutoFocus(event: Event): void {
-    // In edit mode the amount button is not mounted (a popover save from a dirty cell): the
-    // field takes the focus back.
+    // In edit mode the amount button is not mounted (Cancel or Escape, or any close of a
+    // conflict a popover save raised next to a dirty field): the field takes the focus back.
     returnFocusOnClose(event, amountButtonNodeRef.current, inputRef.current);
   }
 
@@ -342,7 +419,16 @@ function WritableCostEntry({
     }
     const draft = readAmountDraft(inputRef.current?.value ?? '');
     if (!draft.ok) {
-      setError({ kind: 'AMOUNT_INVALID' });
+      setError({ kind: 'AMOUNT_REFUSED', reason: draft.reason });
+      return;
+    }
+    // The saved quick amount retyped ('150' or '150,00' for 150.00) changes nothing: nothing is
+    // sent, as in the popover. Not while the row may still show an amount a save has changed
+    // (the list has not refetched yet): the typed amount may undo that save. Other attached
+    // profiles do not matter: a quick amount is the variant's only purchase source
+    // (quickAmountUnchanged), so the skip never hides a purchase-profile conflict.
+    if (quickAmountUnchanged(quickAmount, draft.amountGross) && rowMatchesServer()) {
+      leaveEditingToAmount();
       return;
     }
     setError(null);
@@ -355,15 +441,19 @@ function WritableCostEntry({
       case 'SAVED': {
         // Read before any state change, while the field is still mounted.
         const takeFocus = focusStayedInCell();
-        if (result.changedVariantCount > 0) setAwaitingFromKey(fromKey);
+        if (result.changedVariantCount > 0) {
+          setAwaitingFromKey(fromKey);
+          setStaleKey(fromKey);
+        }
         if (takeFocus) leaveEditingToAmount();
         else leaveEditing();
         return;
       }
       case 'CONFLICT':
-        // The conflict dialog is open and takes the focus; it hands it back to the amount
-        // button when it closes (handleConflictCloseAutoFocus).
-        leaveEditing();
+        // The conflict dialog opens over the field and takes the focus. The field keeps the
+        // typed amount: Cancel or Escape hand the focus back to it (handleConflictCloseAutoFocus);
+        // a resolution ends the edit (conflictEntry).
+        conflictFromFieldRef.current = true;
         return;
       case 'VAT_REQUIRED':
         leaveEditing();
@@ -417,13 +507,17 @@ function WritableCostEntry({
     input: QuickCostSubmitInput,
     detachedProfileIds: string[],
   ): void {
+    // A field-raised conflict moves the typed amount into the popover's form, so the cell's
+    // field (same accessible name) must not stay mounted next to it. A popover-raised one
+    // leaves the field and its unsaved text alone, as every other popover save does.
+    if (conflictFromFieldRef.current) leaveEditing();
     openPopoverWithDraft({ amountGross: input.amountGross, vatRequired: true, detachedProfileIds });
   }
 
   function errorMessage(value: EntryError): string {
     switch (value.kind) {
-      case 'AMOUNT_INVALID':
-        return t('popover.amountInvalid');
+      case 'AMOUNT_REFUSED':
+        return quickAmountRefusalMessage(value.reason, tPopover, tErrors);
       case 'SERVER':
         return tErrors(value.code);
       default: {
@@ -447,6 +541,7 @@ function WritableCostEntry({
               aria-label={t('purchaseInput')}
               placeholder={t('purchaseInput')}
               defaultValue={quickAmount === null ? null : new Decimal(quickAmount.amountGross)}
+              fixedFraction
               onChange={() => {
                 setDirty(true);
                 setError(null);
@@ -527,7 +622,7 @@ function WritableCostEntry({
         <QuickCostConflictDialog
           orgId={orgId}
           storeId={storeId}
-          entry={entry}
+          entry={conflictEntry}
           mode="SINGLE"
           originVariantId={variantId}
           onVatRequired={handleConflictVatRequired}

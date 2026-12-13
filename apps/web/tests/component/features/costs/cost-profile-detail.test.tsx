@@ -591,8 +591,8 @@ describe('CostProfileDetail', () => {
     const { bodies } = servePatch();
     const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
 
-    // The saved '25.50' is shown the way the seller types it.
-    expect(await screen.findByLabelText(tForm('fields.amountGross'))).toHaveValue('25,5');
+    // The saved '25.50' is shown in Turkish notation with both decimals kept.
+    expect(await screen.findByLabelText(tForm('fields.amountGross'))).toHaveValue('25,50');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
@@ -689,16 +689,16 @@ describe('CostProfileDetail', () => {
         },
       ),
     );
-    // The saved '25.50' in another notation is not a priced change, so the save goes
-    // straight to the PATCH.
-    await submitNewAmount('25,50');
+    // The saved '25.50' in another notation than the seeded '25,50' is not a priced
+    // change, so the save goes straight to the PATCH; the field keeps that typed text.
+    await submitNewAmount('25,5');
     const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
 
     const message = await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'));
     expect(amountInput).toHaveAttribute('aria-invalid', 'true');
     expect(amountInput.getAttribute('aria-describedby')?.split(' ')).toContain(message.id);
     expect(amountInput).toHaveFocus();
-    expect(amountInput).toHaveValue('25,50');
+    expect(amountInput).toHaveValue('25,5');
     expect(patchCalls).toBe(1);
   });
 

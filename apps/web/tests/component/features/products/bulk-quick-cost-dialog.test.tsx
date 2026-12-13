@@ -447,6 +447,19 @@ describe('BulkQuickCostDialog', () => {
     expect(traffic.puts).toEqual([]);
   });
 
+  it('a 13-digit barcode shows the too-large message and sends nothing', async () => {
+    const traffic = serve();
+    const { user } = renderDialog();
+    await bulkDialog();
+
+    await user.type(amountField(), '8690000000017{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(tQuickErrors('AMOUNT_TOO_LARGE'));
+    expect(amountField()).toHaveAttribute('aria-invalid', 'true');
+    expect(amountField()).toHaveAccessibleDescription(tQuickErrors('AMOUNT_TOO_LARGE'));
+    expect(traffic.puts).toEqual([]);
+  });
+
   it('success with changedVariantCount 0 shows the unchanged message and calls onDone', async () => {
     serve([saved(0)]);
     const { user, onDone } = renderDialog();

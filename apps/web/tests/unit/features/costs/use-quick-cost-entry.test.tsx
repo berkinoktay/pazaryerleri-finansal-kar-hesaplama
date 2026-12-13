@@ -474,10 +474,12 @@ describe('useQuickCostEntry conflict', () => {
     const { result, onChanged } = renderEntry();
     await submit(result, { amountGross: AMOUNT, vatRate: VAT_RATE });
 
+    let updated: boolean | undefined;
     await act(async () => {
-      await result.current.resolveWithProfileUpdate();
+      updated = await result.current.resolveWithProfileUpdate();
     });
 
+    expect(updated).toBe(true);
     expect(patchBodies).toEqual([{ amountGross: AMOUNT }]);
     expect(result.current.conflictState).toBeNull();
     expect(onChanged).toHaveBeenCalledTimes(1);
@@ -493,11 +495,33 @@ describe('useQuickCostEntry conflict', () => {
     const { result, onChanged } = renderEntry();
     await submit(result);
 
+    let updated: boolean | undefined;
     await act(async () => {
-      await result.current.resolveWithProfileUpdate();
+      updated = await result.current.resolveWithProfileUpdate();
     });
 
+    expect(updated).toBe(false);
     expect(result.current.conflictState).not.toBeNull();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('resolveWithProfileUpdate returns false and sends nothing without a conflict', async () => {
+    const patchBodies: unknown[] = [];
+    server.use(
+      http.patch(PROFILE_URL, async ({ request }) => {
+        patchBodies.push(await request.json());
+        return HttpResponse.json(makeCostProfile({ id: PROFILE_ID, organizationId: ORG_ID }));
+      }),
+    );
+    const { result, onChanged } = renderEntry();
+
+    let updated: boolean | undefined;
+    await act(async () => {
+      updated = await result.current.resolveWithProfileUpdate();
+    });
+
+    expect(updated).toBe(false);
+    expect(patchBodies).toHaveLength(0);
     expect(onChanged).not.toHaveBeenCalled();
   });
 

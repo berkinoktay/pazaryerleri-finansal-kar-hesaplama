@@ -78,3 +78,18 @@ export function formatTrDecimal(
   const plain = decimal.toDecimalPlaces(maxFractionDigits, Decimal.ROUND_HALF_UP).toFixed();
   return plain.replace('.', ',');
 }
+
+/**
+ * Format a decimal (a Decimal or an API dot string such as "90.00") as a tr-TR editing string
+ * with exactly `fractionDigits` fraction digits: comma separator, zeros kept, no grouping, no
+ * exponent, half-up rounding, never "-0,00". "90" -> "90,00", "12.5" -> "12,50", "1.235" -> "1,24".
+ */
+export function formatTrDecimalFixed(value: string | Decimal, fractionDigits: number): string {
+  const decimal = typeof value === 'string' ? new Decimal(value) : value;
+  // Rounding first, then toFixed: a rounded negative zero prints "0.00", where
+  // toFixed(n, rounding) alone would print "-0.00".
+  return decimal
+    .toDecimalPlaces(fractionDigits, Decimal.ROUND_HALF_UP)
+    .toFixed(fractionDigits)
+    .replace('.', ',');
+}
