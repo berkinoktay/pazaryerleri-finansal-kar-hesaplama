@@ -1148,6 +1148,7 @@ function AttachedProfileAmountEditor({
           ref={inputRef}
           id={inputId}
           defaultValue={new Decimal(profile.amountGross)}
+          fixedFraction
           onChange={() => setInvalid(false)}
           autoFocus
           autoComplete="off"

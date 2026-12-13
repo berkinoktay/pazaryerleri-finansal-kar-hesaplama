@@ -187,6 +187,7 @@ export function QuickPurchaseForm({
           aria-label={tCostCell('purchaseInput')}
           placeholder={tCostCell('purchaseInput')}
           defaultValue={seedAmount === null ? null : new Decimal(seedAmount)}
+          fixedFraction
           onChange={() => {
             setAmountTouched(true);
             setAmountInvalid(false);

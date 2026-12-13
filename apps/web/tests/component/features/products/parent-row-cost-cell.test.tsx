@@ -349,7 +349,8 @@ describe('ParentRowCostCell direct entry', () => {
     const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
 
     await user.click(amountButton());
-    expect(amountField()).toHaveValue('100');
+    // The shared amount is seeded with two decimals.
+    expect(amountField()).toHaveValue('100,00');
     await user.keyboard('175{Enter}');
 
     await waitFor(() => expect(traffic.puts).toHaveLength(1));
@@ -903,8 +904,9 @@ describe('ParentRowCostCell conflict and VAT', () => {
     await user.click(addCostButton());
     await user.keyboard('80,5{Enter}');
 
+    // The typed amount is re-seeded in the popover with two decimals.
     expect(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
-      '80,5',
+      '80,50',
     );
     expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
     expect(vatSelect()).toHaveAccessibleDescription(tQuickErrors('QUICK_COST_VAT_RATE_REQUIRED'));
@@ -949,7 +951,7 @@ describe('ParentRowCostCell conflict and VAT', () => {
     await user.click(within(dialog).getByRole('button', { name: tConflict('writeToAll') }));
 
     expect(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
-      '80,5',
+      '80,50',
     );
     expect(screen.queryByRole('dialog', { name: tConflict('product.title') })).toBeNull();
     expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');

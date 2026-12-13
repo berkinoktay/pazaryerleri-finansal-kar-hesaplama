@@ -1,7 +1,9 @@
+import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 
 import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
+import { formatTrMoneyFixed } from '@/components/patterns/money-input';
 import {
   EACH_OWN_VAT,
   quickAmountUnchanged,
@@ -111,6 +113,16 @@ describe('readAmountDraft', () => {
       amountGross: first.amountGross,
     });
   });
+
+  it.each(['0.00', '90.00', '12.50'])(
+    'reads a two-decimal seed of %j back to the same amount',
+    (amountGross) => {
+      expect(readAmountDraft(formatTrMoneyFixed(new Decimal(amountGross)))).toEqual({
+        ok: true,
+        amountGross,
+      });
+    },
+  );
 });
 
 describe('sameAmount', () => {

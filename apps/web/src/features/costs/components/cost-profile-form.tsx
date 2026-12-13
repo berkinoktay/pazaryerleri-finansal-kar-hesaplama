@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl';
 import * as React from 'react';
 import { useForm, useFormContext, useFormState, useWatch } from 'react-hook-form';
 
-import { MoneyInput, formatTrMoney } from '@/components/patterns/money-input';
+import { MoneyInput, formatTrMoneyFixed } from '@/components/patterns/money-input';
 import { TodayImpactNote } from '@/components/patterns/today-impact-note';
 import { Button } from '@/components/ui/button';
 import {
@@ -154,9 +154,9 @@ export function CostProfileForm({
 
   const initialAmountGross = initialValues?.amountGross ?? '';
   // The field holds the amount input's text, so a saved amount is seeded the way the
-  // input shows it ('10.00' is '10').
+  // input shows it ('10.00' is '10,00').
   const initialAmountText =
-    initialAmountGross === '' ? '' : formatTrMoney(new Decimal(initialAmountGross));
+    initialAmountGross === '' ? '' : formatTrMoneyFixed(new Decimal(initialAmountGross));
 
   const form = useForm<CostProfileFormValues>({
     resolver: zodResolver(costProfileFormSchema),
@@ -277,13 +277,15 @@ export function CostProfileForm({
               <FormLabel>{t('fields.amountGross')}</FormLabel>
               {/* The field keeps the text the seller typed ('1.250,50', '12.50'); the
                   schema reads it and the submit sends the amount it reads. MoneyInput
-                  reads its initial value once. */}
+                  reads its initial value once and shows it with two decimals ('10.00'
+                  is '10,00'), the same text the form value is seeded with. */}
               <FormControl>
                 <MoneyInput
                   ref={field.ref}
                   name={field.name}
                   onBlur={field.onBlur}
                   defaultValue={initialAmountGross === '' ? null : new Decimal(initialAmountGross)}
+                  fixedFraction
                   onChange={(_next, text) => field.onChange(text)}
                   autoComplete="off"
                   invalid={fieldState.invalid}

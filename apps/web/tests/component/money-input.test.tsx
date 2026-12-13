@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import { type ReactElement, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { MoneyInput, formatTrMoney, parseTrMoney } from '@/components/patterns/money-input';
@@ -150,5 +151,43 @@ describe('<MoneyInput>', () => {
     expect(input.value).toBe('999,5');
     const lastCall = onChange.mock.calls[onChange.mock.calls.length - 1]?.[0] as Decimal | null;
     expect(lastCall?.toString()).toBe('999.5');
+  });
+});
+
+describe('<MoneyInput fixedFraction>', () => {
+  it('seeds a whole amount with two decimals', () => {
+    render(<MoneyInput defaultValue={new Decimal('90')} fixedFraction />);
+
+    expect(screen.getByRole('textbox')).toHaveValue('90,00');
+  });
+
+  it('drops the trailing zeros of the seed without the prop', () => {
+    render(<MoneyInput defaultValue={new Decimal('90')} />);
+
+    expect(screen.getByRole('textbox')).toHaveValue('90');
+  });
+
+  it('never reformats typed text, also when the parent holds the typed value', async () => {
+    function ControlledField(): ReactElement {
+      const [value, setValue] = useState<Decimal | null>(new Decimal('90'));
+      return <MoneyInput value={value} onChange={(next) => setValue(next)} fixedFraction />;
+    }
+    const { user } = render(<ControlledField />);
+    const input = screen.getByRole('textbox');
+    expect(input).toHaveValue('90,00');
+
+    await user.clear(input);
+    await user.type(input, '12,5');
+
+    expect(input).toHaveValue('12,5');
+  });
+
+  it('shows a new controlled value with two decimals', () => {
+    const { rerender } = render(<MoneyInput value={new Decimal('90')} fixedFraction />);
+    expect(screen.getByRole('textbox')).toHaveValue('90,00');
+
+    rerender(<MoneyInput value={new Decimal('12.5')} fixedFraction />);
+
+    expect(screen.getByRole('textbox')).toHaveValue('12,50');
   });
 });

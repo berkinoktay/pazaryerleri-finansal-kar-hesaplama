@@ -4,7 +4,7 @@ import Decimal from 'decimal.js';
 import * as React from 'react';
 
 import { Input, type InputProps } from '@/components/ui/input';
-import { formatTrDecimal, parseTrDecimal } from '@/lib/parse-tr-decimal';
+import { formatTrDecimal, formatTrDecimalFixed, parseTrDecimal } from '@/lib/parse-tr-decimal';
 import { cn } from '@/lib/utils';
 
 /**
@@ -51,6 +51,20 @@ export function formatTrMoney(value: Decimal, scale = 2): string {
   return formatTrDecimal(value, scale);
 }
 
+/**
+ * Format a Decimal as a tr-TR editing string with exactly `scale` fraction digits, the way the
+ * Currency display shows an amount: "90" -> "90,00", "12.5" -> "12,50". No thousand separators.
+ * Delegates to the shared `formatTrDecimalFixed`.
+ */
+export function formatTrMoneyFixed(value: Decimal, scale = 2): string {
+  return formatTrDecimalFixed(value, scale);
+}
+
+/** The text a seeded or parent-reset value shows: trailing zeros dropped, or kept to `scale`. */
+function formatMoneyText(value: Decimal, scale: number, fixedFraction: boolean): string {
+  return fixedFraction ? formatTrMoneyFixed(value, scale) : formatTrMoney(value, scale);
+}
+
 export interface MoneyInputProps extends Omit<
   InputProps,
   'value' | 'defaultValue' | 'onChange' | 'type' | 'leading' | 'leadingIcon' | 'inputMode' | 'max'
@@ -66,6 +80,11 @@ export interface MoneyInputProps extends Omit<
   onChange?: (next: Decimal | null, text: string) => void;
   /** Max decimal places to display (default 2 for currency; 0 for whole TRY). */
   scale?: number;
+  /**
+   * The seeded or parent-reset text keeps exactly `scale` fraction digits ('90' -> '90,00'), as
+   * the Currency display shows it. Typed text is never reformatted. Off by default.
+   */
+  fixedFraction?: boolean;
   /** When true, negative input is auto-flipped to positive on emit. */
   nonNegative?: boolean;
   /**
@@ -84,6 +103,7 @@ export const MoneyInput = React.forwardRef<HTMLInputElement, MoneyInputProps>(fu
     defaultValue,
     onChange,
     scale = 2,
+    fixedFraction = false,
     nonNegative = false,
     max,
     symbol = '₺',
@@ -93,7 +113,9 @@ export const MoneyInput = React.forwardRef<HTMLInputElement, MoneyInputProps>(fu
 ) {
   const [displayString, setDisplayString] = React.useState<string>(() => {
     const initial = defaultValue ?? value ?? null;
-    return initial !== null && initial !== undefined ? formatTrMoney(initial, scale) : '';
+    return initial !== null && initial !== undefined
+      ? formatMoneyText(initial, scale, fixedFraction)
+      : '';
   });
 
   // Controlled-mode sync: only overwrite the display when the parent's
@@ -108,9 +130,9 @@ export const MoneyInput = React.forwardRef<HTMLInputElement, MoneyInputProps>(fu
       (value === null && parsed === null) ||
       (value !== null && parsed !== null && parsed.eq(value));
     if (!matches) {
-      setDisplayString(value !== null ? formatTrMoney(value, scale) : '');
+      setDisplayString(value !== null ? formatMoneyText(value, scale, fixedFraction) : '');
     }
-  }, [value, scale, displayString]);
+  }, [value, scale, fixedFraction, displayString]);
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
     // Numeric-only: strip anything that isn't a digit, a tr-TR separator, or a

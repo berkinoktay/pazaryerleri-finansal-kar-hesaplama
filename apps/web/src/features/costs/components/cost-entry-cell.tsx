@@ -521,6 +521,7 @@ function WritableCostEntry({
               aria-label={t('purchaseInput')}
               placeholder={t('purchaseInput')}
               defaultValue={quickAmount === null ? null : new Decimal(quickAmount.amountGross)}
+              fixedFraction
               onChange={() => {
                 setDirty(true);
                 setError(null);

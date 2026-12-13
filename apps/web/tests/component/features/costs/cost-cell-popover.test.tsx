@@ -977,6 +977,8 @@ describe('CostCellPopover', () => {
     const { bodies } = serveProfilesCountingPatches();
     const { bodies: previewBodies } = serveImpactKeepingBodies(ZERO_IMPACT);
     const { user, input } = await openAmountEditor();
+    // The saved '25.00' is seeded with both decimals kept.
+    expect(input).toHaveValue('25,00');
     // The note's own preview has landed.
     await screen.findByText(tImpact('note', { count: 0 }));
 
@@ -1662,7 +1664,8 @@ describe('CostCellPopover quick purchase form', () => {
 
     const input = await openPopover(user);
 
-    expect(input).toHaveValue('150');
+    // The saved amount is seeded with two decimals.
+    expect(input).toHaveValue('150,00');
     expect(vatSelect()).toHaveTextContent(tVatRates('20'));
     expect(screen.getByRole('button', { name: tPopover('clearQuick') })).toBeInTheDocument();
     // It reads as costed: the backend total, not a dash for "no cost".
@@ -2163,12 +2166,13 @@ describe('CostCellPopover quick purchase form', () => {
     });
     await user.click(within(dialog).getByRole('button', { name: tConflict('onlyThis') }));
 
-    // The popover reopens with the typed amount and the VAT select marked.
+    // The popover reopens with the typed amount (re-seeded with two decimals) and the VAT
+    // select marked.
     const reopened = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
     expect(
       screen.queryByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
     ).toBeNull();
-    expect(reopened).toHaveValue('80,5');
+    expect(reopened).toHaveValue('80,50');
     expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText(tPopover('vatRequired'))).toBeInTheDocument();
 
@@ -2264,7 +2268,7 @@ describe('CostCellPopover quick purchase form', () => {
 
     const input = await openPopover(user);
 
-    expect(input).toHaveValue('80,5');
+    expect(input).toHaveValue('80,50');
     expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
     expect(vatSelect()).toHaveTextContent(tPopover('vatLabel'));
     expect(screen.getByText(tPopover('vatRequired'))).toBeInTheDocument();
@@ -2363,7 +2367,7 @@ describe('CostCellPopover quick purchase form', () => {
     });
     const { user } = renderPopover();
     const input = await openPopover(user);
-    expect(input).toHaveValue('150');
+    expect(input).toHaveValue('150,00');
 
     try {
       await user.click(await screen.findByRole('option', { name: /COGS Profil/ }));
@@ -2405,7 +2409,7 @@ describe('CostCellPopover quick purchase form', () => {
       }),
     );
     const { user } = renderPopover();
-    expect(await openPopover(user)).toHaveValue('150');
+    expect(await openPopover(user)).toHaveValue('150,00');
 
     try {
       await user.click(await screen.findByRole('option', { name: /COGS Profil/ }));
@@ -2416,7 +2420,7 @@ describe('CostCellPopover quick purchase form', () => {
     }
 
     // The hook put the quick amount back in the cache: the form shows it again.
-    await waitFor(() => expect(purchaseInput()).toHaveValue('150'));
+    await waitFor(() => expect(purchaseInput()).toHaveValue('150,00'));
     expect(screen.getByRole('button', { name: tPopover('clearQuick') })).toBeInTheDocument();
   });
 
@@ -2463,7 +2467,7 @@ describe('CostCellPopover quick purchase form', () => {
       attach.release();
     }
 
-    await waitFor(() => expect(purchaseInput()).toHaveValue('150'));
+    await waitFor(() => expect(purchaseInput()).toHaveValue('150,00'));
   });
 
   it('a reopening over a stale cache waits for the fresh read before seeding the form', async () => {
@@ -2492,7 +2496,7 @@ describe('CostCellPopover quick purchase form', () => {
     // Keeps the first read cached across the close (stale, so the reopening refetches).
     queryClient.setQueryDefaults(costsKeys.variantAttachments(VARIANT_ID), { gcTime: Infinity });
     const { user } = renderPopover({}, queryClient);
-    expect(await openPopover(user)).toHaveValue('150');
+    expect(await openPopover(user)).toHaveValue('150,00');
     await user.keyboard('{Escape}');
     await waitFor(() =>
       expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull(),
@@ -2509,7 +2513,7 @@ describe('CostCellPopover quick purchase form', () => {
     }
 
     expect(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
-      '120',
+      '120,00',
     );
   });
 

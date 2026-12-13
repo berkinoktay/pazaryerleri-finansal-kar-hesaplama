@@ -625,6 +625,7 @@ function WritableParentCost({
               aria-label={t('purchaseInput')}
               placeholder={t('purchaseInput')}
               defaultValue={seedAmountGross === null ? null : new Decimal(seedAmountGross)}
+              fixedFraction
               onChange={() => {
                 setDirty(true);
                 setError(null);
@@ -1044,6 +1045,7 @@ function ParentPurchaseForm({
             aria-label={t('purchaseInput')}
             placeholder={t('purchaseInput')}
             defaultValue={seedAmount === null ? null : new Decimal(seedAmount)}
+            fixedFraction
             onChange={() => {
               setAmountTouched(true);
               setAmountInvalid(false);

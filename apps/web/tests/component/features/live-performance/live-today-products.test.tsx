@@ -800,9 +800,10 @@ describe('LiveTodayProducts', () => {
 
       const topRow = await findRow('8690000000001');
       await user.click(within(topRow).getByRole('button', { name: editName('v-top') }));
-      // Seeded with the quick amount and selected, so the typed amount replaces it.
+      // Seeded with the quick amount (two decimals) and selected, so the typed amount
+      // replaces it.
       expect(within(topRow).getByRole('textbox', { name: tCostCell('purchaseInput') })).toHaveValue(
-        '42',
+        '42,00',
       );
       await user.keyboard('45{Enter}');
 

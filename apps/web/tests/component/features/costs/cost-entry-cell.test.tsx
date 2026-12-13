@@ -316,7 +316,8 @@ describe('CostEntryCell direct entry', () => {
     const { user } = renderCell();
 
     await user.click(amountButton());
-    expect(cellInput()).toHaveValue('150');
+    // The saved amount is seeded with two decimals.
+    expect(cellInput()).toHaveValue('150,00');
 
     // No clear and no click into the field: the seed is selected on entry, so the
     // typed amount replaces it instead of being appended to it.
@@ -452,7 +453,7 @@ describe('CostEntryCell direct entry', () => {
 
     // The next opening starts from the seed again.
     await user.click(amountButton());
-    expect(cellInput()).toHaveValue('150');
+    expect(cellInput()).toHaveValue('150,00');
   });
 
   it('blur keeps a changed draft and sends nothing; an untouched draft leaves edit mode', async () => {
@@ -738,7 +739,8 @@ describe('CostEntryCell popover and dialogs', () => {
     const popoverInput = await screen.findByRole('textbox', {
       name: tCostCell('purchaseInput'),
     });
-    expect(popoverInput).toHaveValue('80,5');
+    // The typed amount is re-seeded in the popover with two decimals.
+    expect(popoverInput).toHaveValue('80,50');
     expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText(tPopover('vatRequired'))).toBeInTheDocument();
   });
@@ -760,7 +762,7 @@ describe('CostEntryCell popover and dialogs', () => {
     expect(
       screen.queryByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
     ).toBeNull();
-    expect(popoverInput).toHaveValue('80,5');
+    expect(popoverInput).toHaveValue('80,50');
     expect(vatSelect()).toHaveAttribute('aria-invalid', 'true');
 
     await user.click(vatSelect());
