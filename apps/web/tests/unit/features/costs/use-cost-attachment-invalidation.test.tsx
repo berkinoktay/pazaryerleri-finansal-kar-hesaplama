@@ -317,3 +317,62 @@ describe('optimistic writers patch existing entries only, never the server facts
     });
   });
 });
+
+// A write the server refuses puts back what each variant's attachment cache held
+// before the optimistic patch. No observer is mounted, so the settle-time
+// invalidation does not refetch over the restored value.
+describe('a failed attachment write restores the variant cache', () => {
+  it('a failed attach restores the seeded entry', async () => {
+    server.use(
+      http.post(`${ATTACHMENTS_URL}/attach`, () =>
+        HttpResponse.json(INTERNAL_PROBLEM, { status: 500 }),
+      ),
+    );
+    const seed = seededEntry();
+    const client = makeSeededClient(seed);
+    const { result } = renderHook(() => useAttachCostProfiles(), {
+      wrapper: makeWrapper(client),
+    });
+
+    result.current.mutate({ ...ARGS, optimisticProfiles: [makeProfile(CostProfileType.COGS)] });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    expect(readCache(client)).toEqual(seed);
+  });
+
+  it('a failed detach restores the seeded entry', async () => {
+    server.use(
+      http.post(`${ATTACHMENTS_URL}/detach`, () =>
+        HttpResponse.json(INTERNAL_PROBLEM, { status: 500 }),
+      ),
+    );
+    const seed = seededEntry([makeProfile(CostProfileType.PACKAGING)]);
+    const client = makeSeededClient(seed);
+    const { result } = renderHook(() => useDetachCostProfiles(), {
+      wrapper: makeWrapper(client),
+    });
+
+    result.current.mutate(ARGS);
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    expect(readCache(client)).toEqual(seed);
+  });
+
+  it('a failed replace restores the seeded entry', async () => {
+    server.use(
+      http.post(`${ATTACHMENTS_URL}/replace`, () =>
+        HttpResponse.json(INTERNAL_PROBLEM, { status: 500 }),
+      ),
+    );
+    const seed = seededEntry([makeProfile(CostProfileType.PACKAGING)]);
+    const client = makeSeededClient(seed);
+    const { result } = renderHook(() => useReplaceCostProfiles(), {
+      wrapper: makeWrapper(client),
+    });
+
+    result.current.mutate({ ...ARGS, optimisticProfiles: [makeProfile(CostProfileType.COGS)] });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    expect(readCache(client)).toEqual(seed);
+  });
+});

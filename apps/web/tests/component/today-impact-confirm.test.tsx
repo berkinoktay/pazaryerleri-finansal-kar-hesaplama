@@ -12,6 +12,7 @@ import { todayImpactKeys } from '@/lib/today-order-impact/today-order-impact-key
 import {
   type TodayImpactAction,
   type TodayImpactPolicy,
+  type TodayImpactRunResult,
   useTodayImpactGate,
 } from '@/lib/today-order-impact/use-today-impact-gate';
 
@@ -97,8 +98,9 @@ interface GateHarnessProps {
   change: TodayOrderImpactChange;
   policy: TodayImpactPolicy;
   action: TodayImpactAction;
-  onRun?: (running: Promise<void>) => void;
+  onRun?: (running: Promise<TodayImpactRunResult>) => void;
   onCloseAutoFocus?: (event: Event) => void;
+  children?: React.ReactNode;
 }
 
 function GateHarness({
@@ -107,6 +109,7 @@ function GateHarness({
   action,
   onRun,
   onCloseAutoFocus,
+  children,
 }: GateHarnessProps): React.ReactElement {
   const gate = useTodayImpactGate({ orgId: ORG, storeId: STORE });
   return (
@@ -125,7 +128,9 @@ function GateHarness({
         title={DIALOG_TITLE}
         confirmLabel={CONFIRM_LABEL}
         onCloseAutoFocus={onCloseAutoFocus}
-      />
+      >
+        {children}
+      </TodayImpactConfirm>
     </>
   );
 }
@@ -176,6 +181,23 @@ describe('<TodayImpactConfirm>', () => {
     expect(within(dialog).getByText('Product 2')).toBeInTheDocument();
     expect(within(dialog).getByText(tImpact('pastDaysUnchanged'))).toBeInTheDocument();
     expect(action).not.toHaveBeenCalled();
+  });
+
+  it('renders its children under the preview', async () => {
+    serveImpact(impact({ changedOrderCount: 4, uncalculableOrderCount: 2 }));
+    const childLine = 'Refused line';
+    const { user } = render(
+      <GateHarness change={DETACH_CHANGE} policy="WHEN_UNCALCULABLE" action={vi.fn()}>
+        <p>{childLine}</p>
+      </GateHarness>,
+    );
+
+    await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+    const dialog = await screen.findByRole('alertdialog');
+
+    const preview = await within(dialog).findByText(tImpact('changedOrders', { count: 4 }));
+    const child = within(dialog).getByText(childLine);
+    expect(preview.compareDocumentPosition(child) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('shows the cost warning when orders become not calculable', async () => {
@@ -258,7 +280,7 @@ describe('<TodayImpactConfirm>', () => {
       }),
     );
     const action = vi.fn<() => void>();
-    let running: Promise<void> = Promise.resolve();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
     const { user } = render(
       <GateHarness
         change={ARCHIVE_CHANGE}
@@ -288,6 +310,8 @@ describe('<TodayImpactConfirm>', () => {
       await running;
     });
 
+    // Cancelled while its dialog still showed the loading state: the run was dropped.
+    await expect(running).resolves.toBe('DROPPED');
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(action).not.toHaveBeenCalled();
   });

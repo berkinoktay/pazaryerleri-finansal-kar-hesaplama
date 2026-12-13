@@ -32,6 +32,8 @@ const DIFF_FIELDS = ['name', 'type', 'amountGross', 'vatRate', 'note', 'archived
 
 type DiffField = (typeof DIFF_FIELDS)[number];
 
+const DIFF_FIELD_SET: ReadonlySet<string> = new Set(DIFF_FIELDS);
+
 // Maps each diff field to its message key under the `costs.detail.history`
 // namespace, so every rendered label flows through next-intl.
 const FIELD_LABEL_KEY = {
@@ -44,11 +46,11 @@ const FIELD_LABEL_KEY = {
 } as const satisfies Record<DiffField, string>;
 
 function isDiffField(key: string): key is DiffField {
-  return (DIFF_FIELDS as readonly string[]).includes(key);
+  return DIFF_FIELD_SET.has(key);
 }
 
 function formatValue(version: CostProfileVersion, field: DiffField): string {
-  const raw = version[field as keyof CostProfileVersion];
+  const raw = version[field];
   if (raw === null || raw === undefined) return '—';
   if (typeof raw === 'boolean') return raw ? 'true' : 'false';
   return String(raw);
@@ -208,7 +210,7 @@ function VersionRow({ version, previousVersion, isLast }: VersionRowProps): Reac
         {isInitialCreate ? (
           <div className="gap-2xs mt-xs flex flex-col">
             {DIFF_FIELDS.filter((f) => f !== 'archivedAt').map((field) => {
-              const v = version[field as keyof CostProfileVersion];
+              const v = version[field];
               if (v === null || v === undefined) return null;
               return (
                 <InitialFieldRow

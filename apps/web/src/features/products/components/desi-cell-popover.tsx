@@ -11,7 +11,10 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { formatTrDecimal, parseTrDecimal } from '@/lib/parse-tr-decimal';
-import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
+import {
+  type TodayImpactRunResult,
+  useTodayImpactGate,
+} from '@/lib/today-order-impact/use-today-impact-gate';
 import { cn } from '@/lib/utils';
 
 import type { VariantSummary } from '../api/list-products.api';
@@ -111,8 +114,6 @@ export function DesiCellPopover({
   const mutation = useUpdateVariantDimensionalWeight({ onSaved });
   const clearGate = useTodayImpactGate({ orgId, storeId });
   const busy = mutation.isPending || clearGate.isChecking || clearGate.pending !== null;
-  // Id of the latest clear; bumped when a clear still being checked is dropped.
-  const clearIdRef = React.useRef(0);
   // The popover's trigger: the clear confirmation closes with the popover already shut.
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
 
@@ -130,7 +131,6 @@ export function DesiCellPopover({
     // is already closed, so this never drops a dialog the seller is reading.
     if (!next && clearGate.isChecking && clearGate.pending === null) {
       clearGate.cancel();
-      clearIdRef.current += 1;
     }
     setOpen(next);
   }
@@ -172,30 +172,22 @@ export function DesiCellPopover({
   // would be left without a desi.
   async function requestClear(): Promise<void> {
     if (busy) return;
-    clearIdRef.current += 1;
-    const clearId = clearIdRef.current;
-    // Set when the gate clears at once (nothing to ask). Still false once `run`
-    // resolves means the gate opened its dialog instead.
-    let clearedAtOnce = false;
+    let result: TodayImpactRunResult;
     try {
-      await clearGate.run({
+      result = await clearGate.run({
         change: { kind: 'DESI_CLEAR', variantIds: [variant.id] },
         policy: 'WHEN_UNCALCULABLE',
-        action: () => {
-          clearedAtOnce = true;
-          return clearOverride();
-        },
+        action: clearOverride,
       });
     } catch {
       // A clear run at once failed: already toasted globally, and the inline
       // code (if any) is shown under the input.
       return;
     }
-    // Dropped while checking (the popover closed): no dialog opened and nothing
-    // was cleared, so a popover reopened meanwhile is left open.
-    if (clearIdRef.current !== clearId) return;
-    // The impact dialog replaces the popover.
-    if (!clearedAtOnce) setOpen(false);
+    // The impact dialog replaces the popover. A clear dropped while checking (the
+    // popover closed) opened no dialog and cleared nothing, so a popover reopened
+    // meanwhile is left open.
+    if (result === 'ASKED') setOpen(false);
   }
 
   function handleSave(e: React.FormEvent<HTMLFormElement>) {

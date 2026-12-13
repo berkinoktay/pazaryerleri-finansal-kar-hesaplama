@@ -1,5 +1,6 @@
 'use client';
 
+import * as React from 'react';
 import {
   parseAsInteger,
   parseAsString,
@@ -60,18 +61,23 @@ export function useCommissionRatesFilters(): {
 } {
   const [filters, setRaw] = useQueryStates(commissionRatesFiltersParsers, { history: 'push' });
 
-  const setFilters = async (next: FiltersUpdater): Promise<URLSearchParams> => {
-    const touchesNonPaginationFilter =
-      'ruleKind' in next ||
-      'productScope' in next ||
-      'q' in next ||
-      'sort' in next ||
-      'perPage' in next;
-    return setRaw({
-      ...next,
-      ...(touchesNonPaginationFilter && next.page === undefined ? { page: 1 } : {}),
-    });
-  };
+  // Stable while the nuqs setter is, so a caller that depends on it (the search debounce)
+  // is not restarted by an unrelated re-render.
+  const setFilters = React.useCallback(
+    async (next: FiltersUpdater): Promise<URLSearchParams> => {
+      const touchesNonPaginationFilter =
+        'ruleKind' in next ||
+        'productScope' in next ||
+        'q' in next ||
+        'sort' in next ||
+        'perPage' in next;
+      return setRaw({
+        ...next,
+        ...(touchesNonPaginationFilter && next.page === undefined ? { page: 1 } : {}),
+      });
+    },
+    [setRaw],
+  );
 
   return { filters, setFilters };
 }

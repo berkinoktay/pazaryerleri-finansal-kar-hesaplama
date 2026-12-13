@@ -1,4 +1,5 @@
 import { createTranslator } from 'next-intl';
+import type { OnUrlUpdateFunction } from 'nuqs/adapters/testing';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -68,20 +69,46 @@ function serveListRecordingSearches(): string[] {
   return searches;
 }
 
-async function renderPage(initialSearchParams = ''): Promise<{
+// Serves the one-profile list and records the `type` of every list request (null when absent).
+function serveListRecordingTypes(): (string | null)[] {
+  const types: (string | null)[] = [];
+  server.use(
+    http.get(LIST_URL, ({ request }) => {
+      types.push(new URL(request.url).searchParams.get('type'));
+      return HttpResponse.json({ data: [PROFILE], meta: { nextCursor: null, hasMore: false } });
+    }),
+  );
+  return types;
+}
+
+interface RenderedPage {
   searchBox: HTMLElement;
   user: ReturnType<typeof render>['user'];
-}> {
-  const { user } = render(
-    <NuqsTestHarness initialSearchParams={initialSearchParams}>
+  /** Replaces the URL without the page writing it, the way Back or Forward does. */
+  navigate: (searchParams: string) => void;
+  /** The `q` of every URL write the page made (null when the write cleared it). */
+  searchWrites: (string | null)[];
+}
+
+async function renderPage(initialSearchParams = ''): Promise<RenderedPage> {
+  const searchWrites: (string | null)[] = [];
+  const onUrlUpdate: OnUrlUpdateFunction = ({ searchParams }) => {
+    searchWrites.push(searchParams.get('q'));
+  };
+  // The adapter copies a changed `initialSearchParams` into its URL, so each navigation
+  // must pass a string that differs from the previous one.
+  const tree = (searchParams: string): React.ReactElement => (
+    <NuqsTestHarness initialSearchParams={searchParams} onUrlUpdate={onUrlUpdate}>
       <TestScope>
         <CostsPageClient orgId={ORG_ID} storeId={STORE_ID} />
       </TestScope>
-    </NuqsTestHarness>,
+    </NuqsTestHarness>
   );
+  const { user, rerender } = render(tree(initialSearchParams));
   await screen.findByText(PROFILE.name);
   const searchBox = screen.getByPlaceholderText(tCosts('table.filters.searchPlaceholder'));
-  return { searchBox, user };
+  const navigate = (searchParams: string): void => rerender(tree(searchParams));
+  return { searchBox, user, navigate, searchWrites };
 }
 
 function waitPastDebounce(): Promise<void> {
@@ -121,5 +148,51 @@ describe('CostsPageClient search', () => {
     expect(searches.length).toBeGreaterThan(0);
     expect(searches.every((q) => q === 'pack')).toBe(true);
     expect(searchBox).toHaveValue('pack');
+  });
+
+  it('shows the URL search in the box after a Back navigation', async () => {
+    serveListRecordingSearches();
+    const { searchBox, navigate, searchWrites } = await renderPage('?q=pack');
+    expect(searchBox).toHaveValue('pack');
+
+    navigate('');
+
+    await waitFor(() => expect(searchBox).toHaveValue(''));
+    await waitPastDebounce();
+    expect(searchBox).toHaveValue('');
+    // The page does not undo the Back by writing the old search again.
+    expect(searchWrites).not.toContain('pack');
+  });
+
+  it('drops a search still being typed when the URL changes underneath it', async () => {
+    serveListRecordingSearches();
+    const { searchBox, user, navigate, searchWrites } = await renderPage('?q=pack');
+
+    await user.clear(searchBox);
+    await user.type(searchBox, 'box');
+    navigate('?q=other');
+
+    await waitFor(() => expect(searchBox).toHaveValue('other'));
+    await waitPastDebounce();
+    expect(searchBox).toHaveValue('other');
+    expect(searchWrites).not.toContain('box');
+  });
+});
+
+describe('CostsPageClient type filter', () => {
+  it('sends the type filter from the URL to the list endpoint', async () => {
+    const types = serveListRecordingTypes();
+    await renderPage('?type=COGS');
+
+    expect(types.length).toBeGreaterThan(0);
+    expect(types.every((type) => type === 'COGS')).toBe(true);
+  });
+
+  it('sends no type for an unknown type in the URL', async () => {
+    const types = serveListRecordingTypes();
+    await renderPage('?type=Shipping');
+
+    expect(types.length).toBeGreaterThan(0);
+    expect(types.every((type) => type === null)).toBe(true);
   });
 });

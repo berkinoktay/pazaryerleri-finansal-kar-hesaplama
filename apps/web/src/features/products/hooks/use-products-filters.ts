@@ -4,7 +4,6 @@ import { useQueryStates, type Values } from 'nuqs';
 
 import { productsFiltersParsers, type ProductsFilters } from '../lib/products-filter-parsers';
 
-type FiltersValues = Values<typeof productsFiltersParsers>;
 type FiltersUpdater = Partial<Values<typeof productsFiltersParsers>>;
 
 /**
@@ -48,5 +47,5 @@ export function useProductsFilters(): {
   const replacePage = (page: number): Promise<URLSearchParams> =>
     setRaw({ page }, { history: 'replace' });
 
-  return { filters: filters as FiltersValues, setFilters, resetPagination, replacePage };
+  return { filters, setFilters, resetPagination, replacePage };
 }

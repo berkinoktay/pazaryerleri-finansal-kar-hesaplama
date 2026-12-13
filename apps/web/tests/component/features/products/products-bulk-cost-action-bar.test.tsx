@@ -24,15 +24,16 @@ import { act, render, screen, waitFor, within } from '../../../helpers/render';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
-// The profile list is served over MSW (see PROFILES_URL); the mutations stay mocked.
+// The profile list is served over MSW (see PROFILES_URL); the mutations stay mocked. Opening
+// a dialog resets all three (it clears the line of an earlier refused write).
 vi.mock('@/features/costs/hooks/use-attach-cost-profiles', () => ({
-  useAttachCostProfiles: () => ({ mutate: vi.fn(), isPending: false }),
+  useAttachCostProfiles: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
 }));
 vi.mock('@/features/costs/hooks/use-detach-cost-profiles', () => ({
-  useDetachCostProfiles: () => ({ mutate: vi.fn(), isPending: false }),
+  useDetachCostProfiles: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
 }));
 vi.mock('@/features/costs/hooks/use-replace-cost-profiles', () => ({
-  useReplaceCostProfiles: () => ({ mutate: vi.fn(), isPending: false }),
+  useReplaceCostProfiles: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
 }));
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────

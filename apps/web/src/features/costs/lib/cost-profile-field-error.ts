@@ -1,4 +1,4 @@
-import { ApiError } from '@/lib/api-error';
+import type { ApiError } from '@/lib/api-error';
 
 import {
   AMOUNT_INVALID_ERROR_CODE,
@@ -8,7 +8,7 @@ import {
   type CostProfileFormValues,
 } from '../validation/cost-profile.schema';
 
-const VALIDATION_ERROR = 'VALIDATION_ERROR';
+import { isCostWriteValidationRefusal } from './cost-write-refusal';
 
 /** A field of the cost profile form a server field issue can be shown under. */
 export type CostProfileFormField = keyof CostProfileFormValues;
@@ -42,7 +42,7 @@ const FORM_MESSAGE_BY_WIRE_CODE: ReadonlyMap<string, string> = new Map([
  * code to the form, so the form must show it, even when no issue is on a field it shows.
  */
 export function isCostProfileValidationError(error: unknown): error is ApiError {
-  return error instanceof ApiError && error.code === VALIDATION_ERROR;
+  return isCostWriteValidationRefusal(error);
 }
 
 /** A server field issue to show under a field of the cost profile form. */

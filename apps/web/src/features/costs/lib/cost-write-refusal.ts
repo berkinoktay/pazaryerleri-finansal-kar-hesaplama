@@ -6,6 +6,8 @@ const CLIENT_ERROR_MIN_STATUS = 400;
 const SERVER_ERROR_MIN_STATUS = 500;
 /** Too many requests: the same request may go through once the limit resets. */
 const RATE_LIMITED_STATUS = 429;
+/** The code of a request the API refused as invalid (a 422 with field issues). */
+const VALIDATION_ERROR = 'VALIDATION_ERROR';
 
 /**
  * True when the API refused a cost write in a way that sending the same request again cannot
@@ -21,4 +23,12 @@ export function isFinalCostWriteRefusal(error: unknown): boolean {
     error.status < SERVER_ERROR_MIN_STATUS &&
     error.status !== RATE_LIMITED_STATUS
   );
+}
+
+/**
+ * True for a cost write's `422 VALIDATION_ERROR`. The global error toast silences that code,
+ * so the surface that sent the write must show it.
+ */
+export function isCostWriteValidationRefusal(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.code === VALIDATION_ERROR;
 }

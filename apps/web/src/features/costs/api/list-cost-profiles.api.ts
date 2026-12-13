@@ -18,17 +18,7 @@ export async function listCostProfiles(
       path: { orgId },
       query: {
         storeId,
-        ...(filters?.type !== undefined
-          ? {
-              type: filters.type as
-                | 'COGS'
-                | 'PACKAGING'
-                | 'SHIPPING'
-                | 'SOFTWARE'
-                | 'MARKETING'
-                | 'OTHER',
-            }
-          : {}),
+        ...(filters?.type !== undefined ? { type: filters.type } : {}),
         ...(filters?.archived !== undefined ? { archived: filters.archived } : {}),
         ...(filters?.q !== undefined && filters.q.length > 0 ? { q: filters.q } : {}),
         ...(filters?.cursor !== undefined ? { cursor: filters.cursor } : {}),

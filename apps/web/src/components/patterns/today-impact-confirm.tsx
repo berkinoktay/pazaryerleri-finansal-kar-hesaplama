@@ -40,6 +40,11 @@ export interface TodayImpactConfirmProps {
   tone?: 'destructive' | 'default';
   /** Passed to ConfirmDialog: where the focus goes when the dialog closes. */
   onCloseAutoFocus?: (event: Event) => void;
+  /**
+   * Rendered under the preview, e.g. the line of an action the API refused (a rejected
+   * confirm keeps the dialog open).
+   */
+  children?: React.ReactNode;
 }
 
 type UncalculableMessageKey = 'uncalculableCost' | 'uncalculableDesi';
@@ -61,6 +66,7 @@ export function TodayImpactConfirm({
   confirmLabel,
   tone = 'destructive',
   onCloseAutoFocus,
+  children,
 }: TodayImpactConfirmProps): React.ReactElement {
   const { pending } = gate;
   return (
@@ -78,6 +84,7 @@ export function TodayImpactConfirm({
       onCloseAutoFocus={onCloseAutoFocus}
     >
       {pending !== null ? <TodayImpactBody pending={pending} /> : null}
+      {children}
     </ConfirmDialog>
   );
 }

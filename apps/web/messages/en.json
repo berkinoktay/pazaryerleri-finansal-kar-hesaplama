@@ -3233,6 +3233,7 @@
         "replaceUnchanged": "Nothing changed: the selected variants already had exactly this cost."
       },
       "tooMany": "The selection holds {count} variants; at most {max} can be changed at once. Narrow the selection.",
+      "writeRefused": "This change was refused as invalid and nothing was saved. Refresh the page and try again.",
       "quick": {
         "action": "Write purchase cost",
         "title": "Write a purchase cost to {count} variants",

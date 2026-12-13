@@ -8,9 +8,10 @@ import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ProductsBulkCostActionBar } from '@/features/products/components/products-bulk-cost-action-bar';
 import type { ProductRow } from '@/features/products/components/products-bulk-cost-action-bar.types';
+import type { ApiError } from '@/lib/api-error';
 
 import trMessages from '../../../../messages/tr.json';
-import { problemApiError } from '../../../helpers/api-error';
+import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { hold } from '../../../helpers/hold';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
@@ -1053,5 +1054,266 @@ describe('ProductsBulkCostActionBar focus after a picker, a confirm or a write',
     expect(opener).not.toHaveFocus();
     expect(selectAll()).not.toHaveFocus();
     expect(onClear).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProductsBulkCostActionBar shows a write the API refused as invalid', () => {
+  // The global error toast silences VALIDATION_ERROR, so the bar shows such a refusal itself.
+  // The line is queried by text: the picker's profile load error is an alert too.
+  beforeEach(() => {
+    toastSuccess.mockClear();
+    toastInfo.mockClear();
+  });
+
+  // The 422 the API sends for a field it refused.
+  const INVALID_ERROR = validationApiError([
+    { field: 'variantIds', code: 'INVALID_FIELD', meta: { zodCode: 'too_big' } },
+  ]);
+
+  /** Answers every write POSTed to `url` with `error`'s status and body; returns how many arrived. */
+  function refuseWith(url: string, error: ApiError): () => number {
+    let calls = 0;
+    server.use(
+      http.post(url, () => {
+        calls += 1;
+        return HttpResponse.json(error.problem, { status: error.status });
+      }),
+    );
+    return () => calls;
+  }
+
+  /** Refuses every write POSTed to `url` as invalid; returns how many arrived. */
+  function refuseAsInvalid(url: string): () => number {
+    return refuseWith(url, INVALID_ERROR);
+  }
+
+  type Picker = 'attach' | 'detach' | 'replace';
+
+  const PICKER = {
+    attach: { title: 'attachDialog.title', placeholder: 'attachDialog.placeholder' },
+    detach: { title: 'detachDialog.title', placeholder: 'detachDialog.placeholder' },
+    replace: { title: 'replaceDialog.title', placeholder: 'replaceDialog.placeholder' },
+  } as const;
+
+  const refusedLine = (): string => tBulk('writeRefused');
+
+  // Picks the profile in the open picker of `picker`.
+  async function pickInOpenPicker(
+    user: ReturnType<typeof render>['user'],
+    picker: Picker,
+  ): Promise<void> {
+    await user.click(
+      await screen.findByRole('button', { name: new RegExp(tBulk(PICKER[picker].placeholder)) }),
+    );
+    await user.click(await screen.findByText(PROFILE.name));
+  }
+
+  // Opens the picker of `picker` and picks the profile.
+  async function openAndPick(
+    user: ReturnType<typeof render>['user'],
+    picker: Picker,
+  ): Promise<void> {
+    await user.click(screen.getByRole('button', { name: tBulk(picker) }));
+    await pickInOpenPicker(user, picker);
+  }
+
+  it.each(['attach', 'detach'] as const)(
+    '%s refused as invalid keeps the picker open and says so',
+    async (action) => {
+      serveProfiles();
+      // Removing the cost leaves every order calculable, so the detach runs at once.
+      if (action === 'detach') serveImpact(ZERO_IMPACT);
+      const calls = refuseAsInvalid(action === 'attach' ? ATTACH_URL : DETACH_URL);
+      const { user, onClearSelection } = renderBar();
+
+      await openAndPick(user, action);
+
+      await waitFor(() => expect(calls()).toBe(1));
+      const dialog = screen.getByRole('dialog', { name: tBulk(PICKER[action].title) });
+      expect(await within(dialog).findByText(refusedLine())).toBeInTheDocument();
+      expect(onClearSelection).not.toHaveBeenCalled();
+      expect(toastSuccess).not.toHaveBeenCalled();
+      expect(toastInfo).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a detach refused from the impact confirm keeps the confirm open and says so', async () => {
+    serveProfiles();
+    serveImpact(BARE_IMPACT);
+    const calls = refuseAsInvalid(DETACH_URL);
+    const { user, onClearSelection } = renderBar();
+    await openAndPick(user, 'detach');
+    const confirm = await screen.findByRole('alertdialog');
+
+    await user.click(within(confirm).getByRole('button', { name: tDetach('confirm') }));
+
+    await waitFor(() => expect(calls()).toBe(1));
+    expect(await within(confirm).findByText(refusedLine())).toBeInTheDocument();
+    expect(screen.getByRole('alertdialog')).toBe(confirm);
+    // The picker closed when the confirm opened: the line shows once.
+    expect(screen.getAllByText(refusedLine())).toHaveLength(1);
+    expect(onClearSelection).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('a replace refused as invalid keeps the confirm open and says so', async () => {
+    serveProfiles();
+    const calls = refuseAsInvalid(REPLACE_URL);
+    const { user, onClearSelection } = renderBar();
+    await openAndPick(user, 'replace');
+    const confirm = await screen.findByRole('alertdialog');
+    expect(within(confirm).queryByText(refusedLine())).toBeNull();
+
+    await user.click(
+      within(confirm).getByRole('button', { name: tBulk('replaceConfirm.confirm') }),
+    );
+
+    await waitFor(() => expect(calls()).toBe(1));
+    expect(await within(confirm).findByText(refusedLine())).toBeInTheDocument();
+    expect(screen.getByRole('alertdialog')).toBe(confirm);
+    expect(onClearSelection).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  // Any other refusal has a code of its own, which the global error toast shows: no line.
+  it.each([
+    { picker: 'attach', status: 409, code: 'COST_PROFILE_ARCHIVED_CANNOT_ATTACH' },
+    { picker: 'attach', status: 422, code: 'COST_PROFILE_VARIANT_ORG_MISMATCH' },
+    { picker: 'attach', status: 500, code: 'INTERNAL_ERROR' },
+    { picker: 'detach', status: 404, code: 'COST_PROFILE_NOT_FOUND' },
+  ] as const)(
+    'a $picker refused as $status $code keeps the picker open without the line',
+    async ({ picker, status, code }) => {
+      serveProfiles();
+      // Removing the cost leaves every order calculable, so the detach runs at once.
+      if (picker === 'detach') serveImpact(ZERO_IMPACT);
+      const calls = refuseWith(
+        picker === 'attach' ? ATTACH_URL : DETACH_URL,
+        problemApiError(status, code),
+      );
+      const { user, onClearSelection } = renderBar();
+
+      await openAndPick(user, picker);
+
+      await waitFor(() => expect(calls()).toBe(1));
+      const dialog = screen.getByRole('dialog', { name: tBulk(PICKER[picker].title) });
+      // The combobox is enabled again in the render that carries the write's error.
+      const trigger = within(dialog).getByRole('button', {
+        name: new RegExp(tBulk(PICKER[picker].placeholder)),
+      });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      expect(within(dialog).queryByText(refusedLine())).toBeNull();
+      expect(onClearSelection).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { picker: 'replace', status: 409, code: 'COST_PROFILE_ARCHIVED_CANNOT_ATTACH' },
+    { picker: 'detach', status: 404, code: 'COST_PROFILE_NOT_FOUND' },
+  ] as const)(
+    'a $picker refused from its confirm as $status $code keeps the confirm open without the line',
+    async ({ picker, status, code }) => {
+      serveProfiles();
+      // Removing the cost leaves four of today's orders without one, so the detach asks first.
+      if (picker === 'detach') serveImpact(BARE_IMPACT);
+      const calls = refuseWith(
+        picker === 'replace' ? REPLACE_URL : DETACH_URL,
+        problemApiError(status, code),
+      );
+      const { user, onClearSelection } = renderBar();
+      await openAndPick(user, picker);
+      const confirm = await screen.findByRole('alertdialog');
+      const confirmButton = within(confirm).getByRole('button', {
+        name: picker === 'replace' ? tBulk('replaceConfirm.confirm') : tDetach('confirm'),
+      });
+
+      await user.click(confirmButton);
+
+      await waitFor(() => expect(calls()).toBe(1));
+      // The confirm is enabled again once the rejected write has settled.
+      await waitFor(() => expect(confirmButton).toBeEnabled());
+      expect(screen.getByRole('alertdialog')).toBe(confirm);
+      expect(within(confirm).queryByText(refusedLine())).toBeNull();
+      expect(onClearSelection).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a new detach pick clears the line while its preview loads', async () => {
+    serveProfiles();
+    // The first preview answers at once; the second waits until the test releases it.
+    const secondPreview = hold();
+    let previews = 0;
+    server.use(
+      http.post(IMPACT_URL, async () => {
+        previews += 1;
+        if (previews > 1) await secondPreview.promise;
+        return HttpResponse.json(ZERO_IMPACT);
+      }),
+    );
+    const calls = refuseAsInvalid(DETACH_URL);
+    const { user } = renderBar();
+    await openAndPick(user, 'detach');
+    const dialog = screen.getByRole('dialog', { name: tBulk('detachDialog.title') });
+    expect(await within(dialog).findByText(refusedLine())).toBeInTheDocument();
+
+    try {
+      await pickInOpenPicker(user, 'detach');
+      await waitFor(() => expect(previews).toBe(2));
+      expect(within(dialog).queryByText(refusedLine())).toBeNull();
+    } finally {
+      secondPreview.release();
+    }
+
+    // The released preview runs the detach, which the API refuses again.
+    await waitFor(() => expect(calls()).toBe(2));
+    expect(await within(dialog).findByText(refusedLine())).toBeInTheDocument();
+  });
+
+  it('the next attach pick clears the line as the write starts', async () => {
+    serveProfiles();
+    // The first attach is refused at once; the second waits until the test releases it.
+    const secondWrite = hold();
+    let calls = 0;
+    server.use(
+      http.post(ATTACH_URL, async () => {
+        calls += 1;
+        if (calls > 1) await secondWrite.promise;
+        return HttpResponse.json(INVALID_ERROR.problem, { status: INVALID_ERROR.status });
+      }),
+    );
+    const { user, queryClient } = renderBar();
+    await openAndPick(user, 'attach');
+    const dialog = screen.getByRole('dialog', { name: tBulk('attachDialog.title') });
+    expect(await within(dialog).findByText(refusedLine())).toBeInTheDocument();
+
+    try {
+      await pickInOpenPicker(user, 'attach');
+      await waitFor(() => expect(calls).toBe(2));
+      expect(within(dialog).queryByText(refusedLine())).toBeNull();
+    } finally {
+      secondWrite.release();
+    }
+
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  });
+
+  it('reopening a picker after a refusal starts without the line', async () => {
+    serveProfiles();
+    const calls = refuseAsInvalid(ATTACH_URL);
+    const { user } = renderBar();
+    await openAndPick(user, 'attach');
+    await waitFor(() => expect(calls()).toBe(1));
+    expect(await screen.findByText(refusedLine())).toBeInTheDocument();
+
+    // One Escape closes the picker: the combobox closed its list on select.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(screen.getByRole('button', { name: tBulk('attach') }));
+
+    const reopened = await screen.findByRole('dialog', { name: tBulk('attachDialog.title') });
+    await within(reopened).findByRole('button', {
+      name: new RegExp(tBulk('attachDialog.placeholder')),
+    });
+    expect(within(reopened).queryByText(refusedLine())).toBeNull();
   });
 });
