@@ -135,6 +135,10 @@ export function QuickPurchaseForm({
     // The saved quick amount and rate retyped ('150' or '150,00' for 150.00) change
     // nothing: nothing is sent. Not after a purchase profile attach, whose cached quick
     // amount may be stale, nor with a carried "only this product" answer to send.
+    // `quickAmount` comes from the variant's own cost-profiles read, which every quick
+    // write updates at once and invalidates, and which the popover waits on before it
+    // seeds this form; so the products-list stale-row guard of the parent popover does
+    // not apply here.
     if (
       !startEmpty &&
       carriedDetachIds === null &&
@@ -187,6 +191,8 @@ export function QuickPurchaseForm({
       <div className="gap-xs grid grid-cols-2">
         <MoneyInput
           ref={inputRef}
+          // The seed is selected, so typing replaces it instead of appending to it.
+          onFocus={(event) => event.currentTarget.select()}
           aria-label={tCostCell('purchaseInput')}
           placeholder={tCostCell('purchaseInput')}
           defaultValue={seedAmount === null ? null : new Decimal(seedAmount)}

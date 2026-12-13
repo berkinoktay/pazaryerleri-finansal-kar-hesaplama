@@ -322,6 +322,22 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('10,00');
   });
 
+  it('focusing the amount selects the saved amount, so typing replaces it', async () => {
+    serveImpact(SIZES_ONLY_IMPACT);
+    const { bodies } = servePatch();
+    const { user } = renderEditDialog();
+    const input = screen.getByLabelText(tForm('fields.amountGross'));
+
+    await user.click(input);
+    expect(input).toHaveProperty('selectionStart', 0);
+    expect(input).toHaveProperty('selectionEnd', '10,00'.length);
+    await user.keyboard('95');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '95.00' });
+  });
+
   it('sends a Turkish grouped amount in dot notation', async () => {
     serveImpact(SIZES_ONLY_IMPACT);
     const { bodies } = servePatch();

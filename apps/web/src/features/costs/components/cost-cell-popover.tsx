@@ -1156,6 +1156,8 @@ function AttachedProfileAmountEditor({
           fixedFraction
           onChange={() => setAmountRefusal(null)}
           autoFocus
+          // The seed is selected, so typing replaces it instead of appending to it.
+          onFocus={(event) => event.currentTarget.select()}
           autoComplete="off"
           invalid={amountRefusal !== null}
           aria-describedby={amountRefusal !== null ? errorId : undefined}

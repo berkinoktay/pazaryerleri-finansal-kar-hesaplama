@@ -264,6 +264,10 @@ function WritableCostEntry({
   const amountButtonNodeRef = React.useRef<HTMLButtonElement | null>(null);
   // The popover's trigger (the details button); read in handlers only.
   const popoverTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  // Whether the open conflict came from the in-cell field (true) or from the popover (false).
+  // Written when a save answers with a conflict, read when the conflict resolves: only a
+  // conflict from the field ends the field's edit. Read in handlers only.
+  const conflictFromFieldRef = React.useRef(false);
 
   const currentKey = quickAmountKey(quickAmount);
   // The first change of the row's key after a save is that save's answer and ends the busy
@@ -307,6 +311,7 @@ function WritableCostEntry({
       try {
         const result = await entry.submit(input, options);
         if (result.status === 'SAVED' && result.changedVariantCount > 0) setStaleKey(fromKey);
+        if (result.status === 'CONFLICT') conflictFromFieldRef.current = false;
         return result;
       } finally {
         setPurchaseDraft(null);
@@ -314,9 +319,10 @@ function WritableCostEntry({
     },
   };
 
-  // The conflict dialog resolves through this entry: a resolution ends the cell's edit, with the
-  // focus on the amount button. Cancel and Escape only drop the conflict, so the field keeps the
-  // typed amount. A conflict raised from the popover (the cell not editing) leaves the cell as it is.
+  // The conflict dialog resolves through this entry: a resolution of a conflict from the field
+  // ends the cell's edit, with the focus on the amount button. Cancel and Escape only drop the
+  // conflict, so the field keeps the typed amount. A conflict raised from the popover leaves the
+  // cell as it is, also a field left open with an unsaved amount while the popover saved.
   const conflictEntry: QuickCostEntry = {
     ...entry,
     resolveWithOnlyTheseProducts: async () => {
@@ -329,14 +335,14 @@ function WritableCostEntry({
           setAwaitingFromKey(fromKey);
           setStaleKey(fromKey);
         }
-        if (editing) leaveEditingToAmount();
+        if (editing && conflictFromFieldRef.current) leaveEditingToAmount();
       }
       return result;
     },
     resolveWithProfileUpdate: async () => {
       const updated = await entry.resolveWithProfileUpdate();
       // No busy mark: the quick amount stays null after a profile update, so it would never clear.
-      if (updated && editing) leaveEditingToAmount();
+      if (updated && editing && conflictFromFieldRef.current) leaveEditingToAmount();
       return updated;
     },
   };
@@ -380,13 +386,14 @@ function WritableCostEntry({
   /**
    * The conflict dialog closed; it has no trigger of its own, so Radix would leave the focus on
    * the body. After Cancel or Escape the cell is still editing and the field takes the focus
-   * back. After a resolution, or for a conflict raised from the popover, the amount button
-   * takes it. A focus that already moved on (the popover a VAT answer opened) stays where it
+   * back, as it does after any close of a conflict the popover raised next to an open field.
+   * After a resolution, or for a conflict raised from the popover, the amount button takes it.
+   * A focus that already moved on (the popover a VAT answer opened) stays where it
    * went; taking it would dismiss that popover.
    */
   function handleConflictCloseAutoFocus(event: Event): void {
-    // In edit mode the amount button is not mounted (Cancel or Escape, or a popover save from
-    // a dirty cell): the field takes the focus back.
+    // In edit mode the amount button is not mounted (Cancel or Escape, or any close of a
+    // conflict a popover save raised next to a dirty field): the field takes the focus back.
     returnFocusOnClose(event, amountButtonNodeRef.current, inputRef.current);
   }
 
@@ -417,7 +424,9 @@ function WritableCostEntry({
     }
     // The saved quick amount retyped ('150' or '150,00' for 150.00) changes nothing: nothing is
     // sent, as in the popover. Not while the row may still show an amount a save has changed
-    // (the list has not refetched yet): the typed amount may undo that save.
+    // (the list has not refetched yet): the typed amount may undo that save. Other attached
+    // profiles do not matter: a quick amount is the variant's only purchase source
+    // (quickAmountUnchanged), so the skip never hides a purchase-profile conflict.
     if (quickAmountUnchanged(quickAmount, draft.amountGross) && rowMatchesServer()) {
       leaveEditingToAmount();
       return;
@@ -444,6 +453,7 @@ function WritableCostEntry({
         // The conflict dialog opens over the field and takes the focus. The field keeps the
         // typed amount: Cancel or Escape hand the focus back to it (handleConflictCloseAutoFocus);
         // a resolution ends the edit (conflictEntry).
+        conflictFromFieldRef.current = true;
         return;
       case 'VAT_REQUIRED':
         leaveEditing();
@@ -497,9 +507,10 @@ function WritableCostEntry({
     input: QuickCostSubmitInput,
     detachedProfileIds: string[],
   ): void {
-    // The typed amount moves into the popover's form, so the cell's field (same accessible
-    // name) must not stay mounted next to it.
-    leaveEditing();
+    // A field-raised conflict moves the typed amount into the popover's form, so the cell's
+    // field (same accessible name) must not stay mounted next to it. A popover-raised one
+    // leaves the field and its unsaved text alone, as every other popover save does.
+    if (conflictFromFieldRef.current) leaveEditing();
     openPopoverWithDraft({ amountGross: input.amountGross, vatRequired: true, detachedProfileIds });
   }
 

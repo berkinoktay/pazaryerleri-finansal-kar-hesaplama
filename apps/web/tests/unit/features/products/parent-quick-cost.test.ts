@@ -82,6 +82,16 @@ describe('parentQuickWriteUnchanged', () => {
     expect(parentQuickWriteUnchanged(variantsWith(['100', '100.00']), '100.00')).toBe(true);
   });
 
+  it('reads only the quick amounts: profiles attached next to them do not count', () => {
+    // A quick amount is the variant's only purchase source (the server never keeps it next to
+    // a shared purchase profile), so the profiles next to it are extra expenses.
+    const variants = variantsWith(['150.00', '150.00']).map((variant) => ({
+      ...variant,
+      profileCount: 3,
+    }));
+    expect(parentQuickWriteUnchanged(variants, TYPED_AMOUNT)).toBe(true);
+  });
+
   it('compares a sent rate with every variant rate', () => {
     const variants = variantsWith(['150.00', '150.00']);
     expect(parentQuickWriteUnchanged(variants, TYPED_AMOUNT, 20)).toBe(true);

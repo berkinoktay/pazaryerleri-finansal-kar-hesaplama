@@ -637,6 +637,19 @@ describe('CostEntryCell direct entry', () => {
     expect(traffic.puts).toHaveLength(1);
   });
 
+  it('a quick amount next to extra expense profiles: the saved amount retyped sends nothing', async () => {
+    // A quick amount is the variant's only purchase source (the server never keeps it next to
+    // a shared purchase profile), so the other attached profiles do not stop the skip.
+    const traffic = serve();
+    const { user } = renderCell({ profileCount: 3 });
+
+    await typeInCell(user, '150{Enter}');
+
+    await waitFor(() => expect(queryCellInput()).toBeNull());
+    expect(amountButton()).toHaveFocus();
+    expect(traffic.puts).toHaveLength(0);
+  });
+
   it('a 503 keeps the field with the draft', async () => {
     const traffic = serve({ puts: [BUSY] });
     const { user } = renderCell();
@@ -1006,6 +1019,38 @@ describe('CostEntryCell popover and dialogs', () => {
       amountGross: '150.00',
       detachPurchaseProfiles: false,
     });
+  });
+
+  it('"only this product" on a conflict the popover raised keeps the field left open with its amount', async () => {
+    const traffic = serve({ puts: [CONFLICT, saved(1)] });
+    const { user } = renderCell(FROM_PROFILE);
+
+    // The field stays open with an unsaved amount while the popover opens and saves.
+    await user.click(amountButton());
+    await user.keyboard('200');
+    await user.click(detailsButton());
+    const popover = await screen.findByRole('dialog', { name: PRODUCT_LABEL });
+    const popoverInput = await within(popover).findByRole('textbox', {
+      name: tCostCell('purchaseInput'),
+    });
+    await user.click(popoverInput);
+    await user.keyboard('175{Enter}');
+    const dialog = await screen.findByRole('dialog', {
+      name: tConflict('single.title', { count: 1 }),
+    });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('onlyThis') }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(traffic.puts).toHaveLength(2);
+    expect(traffic.puts[1]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '175.00',
+      vatRate: 20,
+      detachPurchaseProfiles: true,
+    });
+    // The popover's write never touches the field: it stays open with the seller's amount.
+    expect(cellInput()).toHaveValue('200');
+    await waitFor(() => expect(cellInput()).toHaveFocus());
   });
 
   it('after "only this product" saves on a missing row the focus is on the add-cost button', async () => {

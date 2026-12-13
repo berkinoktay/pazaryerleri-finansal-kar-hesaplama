@@ -507,6 +507,31 @@ describe('ParentRowCostCell direct entry', () => {
     ]);
   });
 
+  it('clicking back into the popover field selects the listed amount, so typing replaces it', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('90.00'), quick('90.00')));
+
+    await user.click(detailsButton());
+    const field = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveValue('90,00');
+    // The focus moves on to the VAT select, and a click brings it back to the field.
+    await user.tab();
+    expect(vatSelect()).toHaveFocus();
+    await user.click(field);
+    expect(field).toHaveProperty('selectionStart', 0);
+    expect(field).toHaveProperty('selectionEnd', '90,00'.length);
+    await user.keyboard('95');
+    await user.click(popoverSave());
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '95.00',
+      detachPurchaseProfiles: false,
+    });
+  });
+
   it('after a popover save changed the amounts, the old amount retyped in the row is sent', async () => {
     const traffic = serve([saved(2), saved(2)]);
     const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
@@ -909,6 +934,39 @@ describe('ParentRowCostCell conflict and VAT', () => {
     // Like every other save, the cell is busy until the row's variants change.
     expect(amountButton()).toHaveAttribute('aria-busy', 'true');
     expect(traffic.puts).toHaveLength(2);
+  });
+
+  it('"write to all" on a conflict the popover raised keeps the field left open with its amount', async () => {
+    const traffic = serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+      saved(2),
+    ]);
+    const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+    // The field stays open with an unsaved amount while the popover opens and saves.
+    await user.click(amountButton());
+    await user.keyboard('200');
+    await user.click(detailsButton());
+    const popover = await screen.findByRole('dialog', { name: tParent('popoverTitle') });
+    const popoverField = within(popover).getByRole('textbox', {
+      name: tCostCell('purchaseInput'),
+    });
+    await user.click(popoverField);
+    await user.keyboard('175');
+    await user.click(popoverSave());
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('writeToAll') }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(traffic.puts).toHaveLength(2);
+    expect(traffic.puts[1]).toEqual({
+      target: LISTED_TARGET,
+      amountGross: '175.00',
+      detachPurchaseProfiles: true,
+    });
+    // The popover's write never touches the field: it stays open with the seller's amount.
+    expect(amountField()).toHaveValue('200');
+    await waitFor(() => expect(amountField()).toHaveFocus());
   });
 
   it('422 VAT opens the popover with the amount and the VAT select marked; a picked rate is sent', async () => {

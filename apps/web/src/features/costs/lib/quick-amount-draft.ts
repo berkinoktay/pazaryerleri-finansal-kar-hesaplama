@@ -137,6 +137,11 @@ export function sameAmount(a: string, b: string): boolean {
  * Whether a quick-cost write of `amountGross` (and `vatRate`, when sent) leaves `saved` as it
  * is. False without a saved quick amount. An omitted rate keeps the saved one: the server's
  * default for a variant with an own profile is that profile's rate.
+ *
+ * Only the quick amount is compared, never the other attached profiles. A variant with a quick
+ * amount has no shared purchase (COGS) profile: attaching one deletes the quick amount, and the
+ * database refuses the pair (guard_cost_link_purchase_source). So a skipped write never hides
+ * the purchase-profile conflict, and extra expenses next to the quick amount do not matter.
  */
 export function quickAmountUnchanged(
   saved: Pick<QuickAmount, 'amountGross' | 'vatRate'> | null,

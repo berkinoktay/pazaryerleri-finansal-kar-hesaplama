@@ -284,6 +284,8 @@ export function CostProfileForm({
                   ref={field.ref}
                   name={field.name}
                   onBlur={field.onBlur}
+                  // The seed is selected, so typing replaces it instead of appending to it.
+                  onFocus={(event) => event.currentTarget.select()}
                   defaultValue={initialAmountGross === '' ? null : new Decimal(initialAmountGross)}
                   fixedFraction
                   onChange={(_next, text) => field.onChange(text)}

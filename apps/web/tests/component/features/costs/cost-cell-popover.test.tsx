@@ -936,6 +936,23 @@ describe('CostCellPopover', () => {
     expect(bodies[0]).toEqual({ amountGross: '12.50' });
   });
 
+  it('the amount editor opens with the saved amount selected, so typing replaces it', async () => {
+    const { bodies } = serveProfilesCountingPatches();
+    serveImpactKeepingBodies(ZERO_IMPACT);
+    const { user, input } = await openAmountEditor();
+    // The note's own preview has landed.
+    await screen.findByText(tImpact('note', { count: 0 }));
+
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('25,00');
+    expect(input).toHaveProperty('selectionStart', 0);
+    expect(input).toHaveProperty('selectionEnd', '25,00'.length);
+    await user.keyboard('95{Enter}');
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({ amountGross: '95.00' });
+  });
+
   it('Escape leaves edit mode without a request', async () => {
     const { bodies } = serveProfilesCountingPatches();
     const { user, input } = await openAmountEditor();
@@ -2022,6 +2039,35 @@ describe('CostCellPopover quick purchase form', () => {
     expect(traffic.puts[0]).toEqual({
       target: VARIANT_TARGET,
       amountGross: '175.00',
+      vatRate: 20,
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it('focusing the field selects the saved amount, so typing replaces it', async () => {
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: { amountGross: '90.00', vatRate: 20 },
+            currentCostTry: '90.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+    expect(input).toHaveValue('90,00');
+
+    await user.click(input);
+    expect(input).toHaveProperty('selectionStart', 0);
+    expect(input).toHaveProperty('selectionEnd', '90,00'.length);
+    await user.keyboard('95{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '95.00',
       vatRate: 20,
       detachPurchaseProfiles: false,
     });
