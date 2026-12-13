@@ -81,7 +81,7 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/attach', () => 
     expect(res.status).toBe(403);
   });
 
-  it('attaches profiles to variants and returns { attached } count', async () => {
+  it('attaches profiles to variants and returns { attached, changedVariantCount }', async () => {
     const user = await createAuthenticatedTestUser();
     const org = await createOrganization();
     await createMembership(org.id, user.id);
@@ -97,8 +97,8 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/attach', () => 
     });
 
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { attached: number };
-    expect(body.attached).toBe(1);
+    const body: unknown = await res.json();
+    expect(body).toMatchObject({ attached: 1, changedVariantCount: 1 });
 
     // Verify the link exists in DB
     const links = await prisma.productVariantCostProfile.findMany({
@@ -108,7 +108,7 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/attach', () => 
     expect(links[0]?.profileId).toBe(profile.id);
   });
 
-  it('is idempotent: re-attaching returns 0', async () => {
+  it('is idempotent: re-attaching returns attached 0 and changedVariantCount 0', async () => {
     const user = await createAuthenticatedTestUser();
     const org = await createOrganization();
     await createMembership(org.id, user.id);
@@ -125,8 +125,8 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/attach', () => 
     const second = await app.request(path, { method: 'POST', headers, body });
 
     expect(second.status).toBe(200);
-    const result = (await second.json()) as { attached: number };
-    expect(result.attached).toBe(0);
+    const result: unknown = await second.json();
+    expect(result).toMatchObject({ attached: 0, changedVariantCount: 0 });
   });
 
   it('returns 409 COST_PROFILE_ARCHIVED_CANNOT_ATTACH for an archived profile', async () => {

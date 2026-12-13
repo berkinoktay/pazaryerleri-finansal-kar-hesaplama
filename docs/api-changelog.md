@@ -72,6 +72,10 @@ section "Versioning" for details.
   shared raw material profile, and `meta.targetVariantCount`, all target variants (every variant of
   the product for a `PRODUCT` target). One profile id and equal counts mean every target is on that
   one profile. Links to archived profiles are not counted. `profileIds` is unchanged.
+- **Changed-variant count on cost-profile attachment writes**
+  (`POST .../cost-profile-attachments/attach`, `.../detach`, `.../replace`). Each answers
+  `changedVariantCount`: the listed variants whose cost links actually changed, 0 when the write
+  changed nothing. `attached` and `detached` still count link rows. Additive.
 
 ### Removed
 
@@ -140,6 +144,8 @@ section "Versioning" for details.
   route no longer declares a 409. Attach and replace still refuse an archived profile with 409. A
   later restore no longer brings back links detached this way. The archive route's description
   says so too (description only).
+- **Replace `variantsAffected` counts the variants that changed** (`.../replace`). It was the
+  number of listed variants; it now equals `changedVariantCount`. Shape unchanged.
 - **The Trendyol order webhook receiver parses its body as JSON whatever the content type**
   (`POST /v1/webhooks/orders/{storeId}`). The request body is now marked `required`. A delivery
   with no `Content-Type` header, or with a content type that is not JSON (e.g. `text/plain`), is

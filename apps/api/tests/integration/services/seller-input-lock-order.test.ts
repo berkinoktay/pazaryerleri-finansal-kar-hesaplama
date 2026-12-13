@@ -244,7 +244,7 @@ describe('seller-input writers never wait on an order_items row lock (D11, G6)',
       const costDetach = detachCostProfiles(org.id, [profile.id], [variant.id], null);
       writers.push(costDetach);
       expect(await settlesWithin(costDetach, WRITER_DEADLINE_MS)).toBe(true);
-      expect(await costDetach).toEqual({ detached: 1 });
+      expect(await costDetach).toEqual({ detached: 1, changedVariantCount: 1 });
       expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
       await clearQueue(org.id, order.id);
 

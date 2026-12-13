@@ -25,10 +25,14 @@ const orgIdParam = z.object({
 
 const replaceResponseSchema = z
   .object({
-    variantsAffected: z
+    variantsAffected: z.number().int().openapi({
+      description: 'Equals changedVariantCount; kept for compatibility.',
+    }),
+    changedVariantCount: z
       .number()
       .int()
-      .openapi({ description: 'Number of variants whose profile set was replaced.' }),
+      .nonnegative()
+      .openapi({ description: 'Listed variants whose cost links differ after the call.' }),
     finalProfilesPerVariant: z
       .number()
       .int()

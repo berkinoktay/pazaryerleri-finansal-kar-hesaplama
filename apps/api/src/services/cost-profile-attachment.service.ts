@@ -192,6 +192,93 @@ async function assertProfilesStillActive(
   }
 }
 
+// ─── Link write helpers ──────────────────────────────────────────────────────
+
+/** The link rows a helper deleted or created, and the distinct variants they belong to. */
+interface LinkWriteResult {
+  count: number;
+  variantIds: string[];
+}
+
+/** One (profile, variant) link an attach or a replace asks for. */
+interface LinkPair {
+  readonly profileId: string;
+  readonly productVariantId: string;
+}
+
+function linkKey(profileId: string, productVariantId: string): string {
+  return `${profileId}:${productVariantId}`;
+}
+
+/**
+ * Deletes the cost links matching `where` within `orgId` and returns the number of rows
+ * deleted and the distinct variants that lost a link. Prisma has no delete that returns
+ * rows, so the links are read first and then deleted by id; both run in the caller's
+ * transaction, under its store cost lock. trg_log_cost_link_removal still writes one
+ * cost_link_removals row per deleted link.
+ */
+async function deleteLinks(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  where: Prisma.ProductVariantCostProfileWhereInput,
+): Promise<LinkWriteResult> {
+  const links = await tx.productVariantCostProfile.findMany({
+    where: { ...where, organizationId: orgId },
+    select: { id: true, productVariantId: true },
+  });
+  if (links.length === 0) return { count: 0, variantIds: [] };
+
+  const deleted = await tx.productVariantCostProfile.deleteMany({
+    where: { id: { in: links.map((link) => link.id) }, organizationId: orgId },
+  });
+  return {
+    count: deleted.count,
+    variantIds: [...new Set(links.map((link) => link.productVariantId))],
+  };
+}
+
+/**
+ * Creates the links among `pairs` that do not exist yet, within `orgId`, and returns the
+ * number of rows created and the distinct variants that got a new link. The existing links
+ * are read first, in the caller's transaction under its store cost lock, so a pair that is
+ * already linked is neither written nor counted, and its row keeps its `attachedAt`.
+ * `skipDuplicates` stays as a backstop.
+ */
+async function insertMissingLinks(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  pairs: readonly LinkPair[],
+  actorId: string,
+): Promise<LinkWriteResult> {
+  const existing = await tx.productVariantCostProfile.findMany({
+    where: {
+      organizationId: orgId,
+      profileId: { in: [...new Set(pairs.map((pair) => pair.profileId))] },
+      productVariantId: { in: [...new Set(pairs.map((pair) => pair.productVariantId))] },
+    },
+    select: { profileId: true, productVariantId: true },
+  });
+  const linked = new Set(existing.map((link) => linkKey(link.profileId, link.productVariantId)));
+  const missing = pairs.filter(
+    (pair) => !linked.has(linkKey(pair.profileId, pair.productVariantId)),
+  );
+  if (missing.length === 0) return { count: 0, variantIds: [] };
+
+  const created = await tx.productVariantCostProfile.createMany({
+    data: missing.map((pair) => ({
+      productVariantId: pair.productVariantId,
+      profileId: pair.profileId,
+      organizationId: orgId,
+      attachedBy: actorId,
+    })),
+    skipDuplicates: true,
+  });
+  return {
+    count: created.count,
+    variantIds: [...new Set(missing.map((pair) => pair.productVariantId))],
+  };
+}
+
 /**
  * Single purchase source (plan D10, spec 5.4): a variant's purchase cost comes either
  * from its quick amount or from COGS profiles, never both. When `profileIds` holds a
@@ -201,28 +288,29 @@ async function assertProfilesStillActive(
  * to an own link. trg_log_cost_link_removal writes one cost_link_removals row per
  * deleted link; the own profile and its versions stay, so a later quick set reuses them.
  * A set without a COGS profile never touches the quick amount.
+ *
+ * Returns the distinct variants whose quick amount link was deleted; empty when the set
+ * holds no COGS profile or no listed variant had a quick amount.
  */
 async function deleteQuickCostLinksForPurchaseSet(
   tx: Prisma.TransactionClient,
   orgId: string,
   profileIds: string[],
   variantIds: string[],
-): Promise<void> {
-  if (profileIds.length === 0) return;
+): Promise<string[]> {
+  if (profileIds.length === 0) return [];
   // A profile's role never crosses the COGS boundary (updateCostProfile refuses it),
   // so this read cannot go stale within the transaction.
   const purchaseProfile = await tx.costProfile.findFirst({
     where: { id: { in: profileIds }, organizationId: orgId, type: CostProfileType.COGS },
     select: { id: true },
   });
-  if (purchaseProfile === null) return;
-  await tx.productVariantCostProfile.deleteMany({
-    where: {
-      productVariantId: { in: variantIds },
-      organizationId: orgId,
-      profile: { organizationId: orgId, scope: CostProfileScope.LISTING_OWN },
-    },
+  if (purchaseProfile === null) return [];
+  const removed = await deleteLinks(tx, orgId, {
+    productVariantId: { in: variantIds },
+    profile: { organizationId: orgId, scope: CostProfileScope.LISTING_OWN },
   });
+  return removed.variantIds;
 }
 
 // ─── Service functions ───────────────────────────────────────────────────────
@@ -237,8 +325,12 @@ async function deleteQuickCostLinksForPurchaseSet(
  * Single purchase source: when the set holds a COGS profile, the variants' quick
  * amount links are deleted first (deleteQuickCostLinksForPurchaseSet).
  *
- * Returns `{ attached }` — the number of new link rows created (skipDuplicates
- * means re-attaching the same pair counts as 0).
+ * Returns `{ attached, changedVariantCount, bufferEntriesPromoted }`. `attached` is the
+ * number of new link rows created (re-attaching a linked pair counts as 0).
+ * `changedVariantCount` is the number of listed variants whose cost links changed: a new
+ * link, or a quick amount link deleted by a COGS set; 0 when nothing changed. Both are
+ * counted inside the write's transaction. The buffer flip and the recompute still run
+ * for every listed variant.
  */
 export async function attachCostProfiles(
   orgId: string,
@@ -246,34 +338,34 @@ export async function attachCostProfiles(
   variantIds: string[],
   actorId: string,
   accessibleStoreIds: string[] | null,
-): Promise<{ attached: number; bufferEntriesPromoted: number }> {
+): Promise<{ attached: number; changedVariantCount: number; bufferEntriesPromoted: number }> {
   await guardProfiles(orgId, profileIds, accessibleStoreIds, 'REFUSE');
   await guardVariants(orgId, variantIds, accessibleStoreIds);
   const storeId = await assertSameStore(orgId, profileIds, variantIds);
 
   // Build Cartesian product of (profileId, variantId) pairs
-  const data = profileIds.flatMap((profileId) =>
-    variantIds.map((productVariantId) => ({
-      productVariantId,
-      profileId,
-      organizationId: orgId,
-      attachedBy: actorId,
-    })),
+  const pairs: LinkPair[] = profileIds.flatMap((profileId) =>
+    variantIds.map((productVariantId) => ({ profileId, productVariantId })),
   );
 
   // One transaction under the store cost lock: re-check the profiles, drop the quick
-  // amount links a COGS set replaces, create the links, flip any now-calculable buffer
-  // entries, then queue a profit recompute for the affected variants' orders
+  // amount links a COGS set replaces, create the missing links, flip any now-calculable
+  // buffer entries, then queue a profit recompute for the affected variants' orders
   // (COST_CHANGED). Every link transaction in this file stamps seller-input history
   // (link attach or removal), so each runs through runStoreCostWrite: the store lock
-  // first, under SELLER_INPUT_TX_OPTIONS.
+  // first, under SELLER_INPUT_TX_OPTIONS. The callback may run twice, so every count is
+  // built inside it.
   return await runStoreCostWrite(storeId, async (tx) => {
     await assertProfilesStillActive(tx, orgId, profileIds);
-    await deleteQuickCostLinksForPurchaseSet(tx, orgId, profileIds, variantIds);
-    const result = await tx.productVariantCostProfile.createMany({
-      data,
-      skipDuplicates: true,
-    });
+    // The quick amount links go before the COGS links are created: the purchase-source
+    // trigger refuses a SHARED COGS link next to an own link.
+    const quickRemoved = await deleteQuickCostLinksForPurchaseSet(
+      tx,
+      orgId,
+      profileIds,
+      variantIds,
+    );
+    const inserted = await insertMissingLinks(tx, orgId, pairs, actorId);
     const bufferEntriesPromoted = await flipBufferForVariants(tx, {
       organizationId: orgId,
       storeId,
@@ -284,7 +376,12 @@ export async function attachCostProfiles(
       variantIds,
       reason: ProfitRecomputeReason.COST_CHANGED,
     });
-    return { attached: result.count, bufferEntriesPromoted };
+    const changed = new Set([...quickRemoved, ...inserted.variantIds]);
+    return {
+      attached: inserted.count,
+      changedVariantCount: changed.size,
+      bufferEntriesPromoted,
+    };
   });
 }
 
@@ -301,14 +398,17 @@ export async function attachCostProfiles(
  * removal changes no profit. The removal history row and the recompute are
  * written as for any detach.
  *
- * Returns `{ detached }` — the number of link rows removed.
+ * Returns `{ detached, changedVariantCount }`: the number of link rows removed and the
+ * number of listed variants that lost at least one link (0 when none of the links
+ * existed), both counted inside the write's transaction. The recompute still runs for
+ * every listed variant.
  */
 export async function detachCostProfiles(
   orgId: string,
   profileIds: string[],
   variantIds: string[],
   accessibleStoreIds: string[] | null,
-): Promise<{ detached: number }> {
+): Promise<{ detached: number; changedVariantCount: number }> {
   await guardProfiles(orgId, profileIds, accessibleStoreIds, 'ALLOW');
   await guardVariants(orgId, variantIds, accessibleStoreIds);
   const storeId = await assertSameStore(orgId, profileIds, variantIds);
@@ -316,13 +416,10 @@ export async function detachCostProfiles(
   // One transaction under the store cost lock: remove the links + queue a profit
   // recompute for the detached variants' orders (COST_CHANGED), so a crash cannot
   // drop one without the other.
-  const result = await runStoreCostWrite(storeId, async (tx) => {
-    const deleted = await tx.productVariantCostProfile.deleteMany({
-      where: {
-        profileId: { in: profileIds },
-        productVariantId: { in: variantIds },
-        organizationId: orgId,
-      },
+  const removed = await runStoreCostWrite(storeId, async (tx) => {
+    const deleted = await deleteLinks(tx, orgId, {
+      profileId: { in: profileIds },
+      productVariantId: { in: variantIds },
     });
     await enqueueProfitRecomputeForVariants(tx, {
       organizationId: orgId,
@@ -332,7 +429,7 @@ export async function detachCostProfiles(
     return deleted;
   });
 
-  return { detached: result.count };
+  return { detached: removed.count, changedVariantCount: removed.variantIds.length };
 }
 
 /**
@@ -353,7 +450,13 @@ export async function detachCostProfiles(
  * Cross-org guard: verifies all profileIds (if any) and variantIds belong to
  * `orgId` before the transaction begins.
  *
- * Returns `{ variantsAffected, finalProfilesPerVariant }`.
+ * Returns `{ variantsAffected, changedVariantCount, finalProfilesPerVariant,
+ * bufferEntriesPromoted }`. `changedVariantCount` is the number of listed variants whose
+ * cost links differ after the call (a shared link deleted or created, a quick amount link
+ * deleted), counted inside the write's transaction; a replace with the set a variant
+ * already has does not count it. Dropping a link to an archived profile counts as a
+ * change. `variantsAffected` equals `changedVariantCount`. The buffer flip and the
+ * recompute still run for every listed variant.
  */
 export async function replaceCostProfilesForVariants(
   orgId: string,
@@ -363,6 +466,7 @@ export async function replaceCostProfilesForVariants(
   accessibleStoreIds: string[] | null,
 ): Promise<{
   variantsAffected: number;
+  changedVariantCount: number;
   finalProfilesPerVariant: number;
   bufferEntriesPromoted: number;
 }> {
@@ -372,7 +476,12 @@ export async function replaceCostProfilesForVariants(
   await guardVariants(orgId, variantIds, accessibleStoreIds);
   const storeId = await assertSameStore(orgId, profileIds, variantIds);
 
-  const bufferEntriesPromoted = await runStoreCostWrite(storeId, async (tx) => {
+  const pairs: LinkPair[] = variantIds.flatMap((productVariantId) =>
+    profileIds.map((profileId) => ({ profileId, productVariantId })),
+  );
+
+  // The callback may run twice (runStoreCostWrite), so every count is built inside it.
+  const { promoted, changedVariantCount } = await runStoreCostWrite(storeId, async (tx) => {
     // Under the store cost lock: refuse a profile archived while the replace waited.
     await assertProfilesStillActive(tx, orgId, profileIds);
 
@@ -380,37 +489,30 @@ export async function replaceCostProfilesForVariants(
     // that stays keeps its row and its attachedAt (the cost rule judges a link by
     // it); an empty set clears every SHARED link of these variants. The quick amount
     // link (to the variant's own profile) is never in this delete.
-    await tx.productVariantCostProfile.deleteMany({
-      where: {
-        productVariantId: { in: variantIds },
-        organizationId: orgId,
-        profile: SHARED_COST_PROFILE_WHERE,
-        ...(profileIds.length > 0 ? { profileId: { notIn: profileIds } } : {}),
-      },
+    const sharedRemoved = await deleteLinks(tx, orgId, {
+      productVariantId: { in: variantIds },
+      profile: SHARED_COST_PROFILE_WHERE,
+      ...(profileIds.length > 0 ? { profileId: { notIn: profileIds } } : {}),
     });
 
     // Single purchase source: a COGS set replaces the quick amount, before its links
     // are created.
-    await deleteQuickCostLinksForPurchaseSet(tx, orgId, profileIds, variantIds);
+    const quickRemoved = await deleteQuickCostLinksForPurchaseSet(
+      tx,
+      orgId,
+      profileIds,
+      variantIds,
+    );
 
-    // Insert the pairs not linked yet (skipDuplicates leaves the kept links as they
-    // are; skipped when clearing all profiles).
-    if (profileIds.length > 0) {
-      const data = variantIds.flatMap((productVariantId) =>
-        profileIds.map((profileId) => ({
-          productVariantId,
-          profileId,
-          organizationId: orgId,
-          attachedBy: actorId,
-        })),
-      );
-      await tx.productVariantCostProfile.createMany({ data, skipDuplicates: true });
-    }
+    // Insert the pairs not linked yet (a kept link stays as it is; skipped when
+    // clearing all profiles).
+    const insertedVariantIds =
+      profileIds.length > 0 ? (await insertMissingLinks(tx, orgId, pairs, actorId)).variantIds : [];
 
     // Re-evaluate buffer calculability after the final link state is set. A
     // clear (empty profileIds) only removes links, so it makes no order calculable
     // → flip is a no-op.
-    const promoted = await flipBufferForVariants(tx, {
+    const promotedEntries = await flipBufferForVariants(tx, {
       organizationId: orgId,
       storeId,
       variantIds,
@@ -420,13 +522,15 @@ export async function replaceCostProfilesForVariants(
       variantIds,
       reason: ProfitRecomputeReason.COST_CHANGED,
     });
-    return promoted;
+    const changed = new Set([...sharedRemoved.variantIds, ...quickRemoved, ...insertedVariantIds]);
+    return { promoted: promotedEntries, changedVariantCount: changed.size };
   });
 
   return {
-    variantsAffected: variantIds.length,
+    variantsAffected: changedVariantCount,
+    changedVariantCount,
     finalProfilesPerVariant: profileIds.length,
-    bufferEntriesPromoted,
+    bufferEntriesPromoted: promoted,
   };
 }
 

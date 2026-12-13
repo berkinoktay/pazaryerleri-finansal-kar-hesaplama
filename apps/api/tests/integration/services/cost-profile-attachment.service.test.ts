@@ -213,6 +213,7 @@ describe('cost-profile-attachment service', () => {
       );
 
       expect(result.attached).toBe(1);
+      expect(result.changedVariantCount).toBe(1);
 
       const links = await prisma.productVariantCostProfile.findMany({
         where: { productVariantId: variant.id },
@@ -239,6 +240,7 @@ describe('cost-profile-attachment service', () => {
         ALL_STORES,
       );
       expect(first.attached).toBe(1);
+      expect(first.changedVariantCount).toBe(1);
 
       // Second attach — same pair, should be a no-op
       const second = await attachCostProfiles(
@@ -249,6 +251,7 @@ describe('cost-profile-attachment service', () => {
         ALL_STORES,
       );
       expect(second.attached).toBe(0);
+      expect(second.changedVariantCount).toBe(0);
 
       // DB must still have exactly one link row
       const links = await prisma.productVariantCostProfile.findMany({
@@ -279,7 +282,38 @@ describe('cost-profile-attachment service', () => {
         ALL_STORES,
       );
 
+      // Link rows and variants are counted apart: 4 new rows on 2 variants.
       expect(result.attached).toBe(4);
+      expect(result.changedVariantCount).toBe(2);
+    });
+
+    it('attach over a partly linked selection counts only the variants that got a link', async () => {
+      const user = await createUserProfile();
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+
+      const profile = await seedProfile(org.id, { storeId: store.id });
+      const linked = await seedVariant(org.id, store.id);
+      const unlinked = await seedVariant(org.id, store.id);
+      await seedLink(org.id, profile.id, linked.id);
+
+      const result = await attachCostProfiles(
+        org.id,
+        [profile.id],
+        [linked.id, unlinked.id],
+        user.id,
+        ALL_STORES,
+      );
+
+      expect(result.attached).toBe(1);
+      expect(result.changedVariantCount).toBe(1);
+      const links = await prisma.productVariantCostProfile.findMany({
+        where: { organizationId: org.id, profileId: profile.id },
+        select: { productVariantId: true },
+      });
+      expect(links.map((link) => link.productVariantId).sort()).toEqual(
+        [linked.id, unlinked.id].sort(),
+      );
     });
 
     it('throws CostProfileArchivedCannotAttachError for an archived profile', async () => {
@@ -339,11 +373,46 @@ describe('cost-profile-attachment service', () => {
 
       const result = await detachCostProfiles(org.id, [profile.id], [variant.id], ALL_STORES);
       expect(result.detached).toBe(1);
+      expect(result.changedVariantCount).toBe(1);
 
       const links = await prisma.productVariantCostProfile.findMany({
         where: { productVariantId: variant.id },
       });
       expect(links).toHaveLength(0);
+    });
+
+    it('detach of a link that does not exist answers detached 0 and changedVariantCount 0', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+
+      const profile = await seedProfile(org.id, { storeId: store.id });
+      const variant = await seedVariant(org.id, store.id);
+
+      const result = await detachCostProfiles(org.id, [profile.id], [variant.id], ALL_STORES);
+
+      expect(result).toEqual({ detached: 0, changedVariantCount: 0 });
+    });
+
+    it('detach of two profiles from one variant counts the variant once', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+
+      const [first, second] = await Promise.all([
+        seedProfile(org.id, { storeId: store.id }),
+        seedProfile(org.id, { storeId: store.id }),
+      ]);
+      const variant = await seedVariant(org.id, store.id);
+      await seedLink(org.id, first!.id, variant.id);
+      await seedLink(org.id, second!.id, variant.id);
+
+      const result = await detachCostProfiles(
+        org.id,
+        [first!.id, second!.id],
+        [variant.id],
+        ALL_STORES,
+      );
+
+      expect(result).toEqual({ detached: 2, changedVariantCount: 1 });
     });
 
     it('throws CostProfileNotFoundError when detaching a cross-org profile', async () => {
@@ -480,6 +549,7 @@ describe('cost-profile-attachment service', () => {
       );
 
       expect(result.variantsAffected).toBe(1);
+      expect(result.changedVariantCount).toBe(1);
       expect(result.finalProfilesPerVariant).toBe(1);
 
       const links = await prisma.productVariantCostProfile.findMany({
@@ -508,6 +578,7 @@ describe('cost-profile-attachment service', () => {
       );
 
       expect(result.variantsAffected).toBe(1);
+      expect(result.changedVariantCount).toBe(1);
       expect(result.finalProfilesPerVariant).toBe(0);
 
       const links = await prisma.productVariantCostProfile.findMany({
@@ -552,6 +623,110 @@ describe('cost-profile-attachment service', () => {
       });
       const profileIds = links.map((l) => l.profileId).sort();
       expect(profileIds).toEqual([profileB!.id, profileC!.id].sort());
+    });
+
+    it('replace with the set a variant already has answers 0', async () => {
+      const user = await createUserProfile();
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+
+      const profile = await seedProfile(org.id, { storeId: store.id });
+      const variant = await seedVariant(org.id, store.id);
+      const link = await seedLink(org.id, profile.id, variant.id);
+
+      const result = await replaceCostProfilesForVariants(
+        org.id,
+        [variant.id],
+        [profile.id],
+        user.id,
+        ALL_STORES,
+      );
+
+      expect(result.variantsAffected).toBe(0);
+      expect(result.changedVariantCount).toBe(0);
+      expect(result.finalProfilesPerVariant).toBe(1);
+      // The kept link is the same row: nothing was deleted and written again.
+      const links = await prisma.productVariantCostProfile.findMany({
+        where: { productVariantId: variant.id },
+      });
+      expect(links.map((row) => row.id)).toEqual([link.id]);
+    });
+
+    it('replace counts only the variants whose links differ', async () => {
+      const user = await createUserProfile();
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+
+      const [target, other] = await Promise.all([
+        seedProfile(org.id, { storeId: store.id }),
+        seedProfile(org.id, { storeId: store.id }),
+      ]);
+      const [alreadyOnSet, onOtherProfile, bare] = await Promise.all([
+        seedVariant(org.id, store.id),
+        seedVariant(org.id, store.id),
+        seedVariant(org.id, store.id),
+      ]);
+      await seedLink(org.id, target!.id, alreadyOnSet!.id);
+      // This variant loses one link and gains another: it still counts once.
+      await seedLink(org.id, other!.id, onOtherProfile!.id);
+
+      const result = await replaceCostProfilesForVariants(
+        org.id,
+        [alreadyOnSet!.id, onOtherProfile!.id, bare!.id],
+        [target!.id],
+        user.id,
+        ALL_STORES,
+      );
+
+      expect(result.variantsAffected).toBe(2);
+      expect(result.changedVariantCount).toBe(2);
+    });
+
+    it('replace with an empty set on a variant without shared links answers 0', async () => {
+      const user = await createUserProfile();
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+
+      const variant = await seedVariant(org.id, store.id);
+
+      const result = await replaceCostProfilesForVariants(
+        org.id,
+        [variant.id],
+        [],
+        user.id,
+        ALL_STORES,
+      );
+
+      expect(result.variantsAffected).toBe(0);
+      expect(result.changedVariantCount).toBe(0);
+      expect(result.finalProfilesPerVariant).toBe(0);
+    });
+
+    it('replace that only drops a link to an archived profile counts the variant', async () => {
+      const user = await createUserProfile();
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+
+      const active = await seedProfile(org.id, { storeId: store.id });
+      const archived = await seedProfile(org.id, { storeId: store.id, archived: true });
+      const variant = await seedVariant(org.id, store.id);
+      await seedLink(org.id, active.id, variant.id);
+      await seedLink(org.id, archived.id, variant.id);
+
+      const result = await replaceCostProfilesForVariants(
+        org.id,
+        [variant.id],
+        [active.id],
+        user.id,
+        ALL_STORES,
+      );
+
+      expect(result.variantsAffected).toBe(1);
+      expect(result.changedVariantCount).toBe(1);
+      const links = await prisma.productVariantCostProfile.findMany({
+        where: { productVariantId: variant.id },
+      });
+      expect(links.map((link) => link.profileId)).toEqual([active.id]);
     });
 
     it('throws CostProfileArchivedCannotAttachError when replacing with an archived profile', async () => {
@@ -658,6 +833,7 @@ describe('cost-profile-attachment service', () => {
       );
 
       expect(result.attached).toBe(1);
+      expect(result.changedVariantCount).toBe(1);
       expect(await linkedProfileIds(fixture)).toEqual([cogs.id]);
       const removals = await removalsOf(fixture);
       expect(removals).toHaveLength(1);
@@ -700,6 +876,7 @@ describe('cost-profile-attachment service', () => {
       );
 
       expect(result.attached).toBe(1);
+      expect(result.changedVariantCount).toBe(1);
       expect(await linkedProfileIds(fixture)).toEqual([fixture.ownProfileId, packaging.id].sort());
       expect(await removalsOf(fixture)).toHaveLength(0);
     });
@@ -743,7 +920,7 @@ describe('cost-profile-attachment service', () => {
         ALL_STORES,
       );
 
-      await replaceCostProfilesForVariants(
+      const result = await replaceCostProfilesForVariants(
         fixture.orgId,
         [fixture.variantId],
         [packaging.id],
@@ -751,9 +928,35 @@ describe('cost-profile-attachment service', () => {
         ALL_STORES,
       );
 
+      expect(result.changedVariantCount).toBe(1);
       expect(await linkedProfileIds(fixture)).toEqual([fixture.ownProfileId, packaging.id].sort());
       const removals = await removalsOf(fixture);
       expect(removals.map((removal) => removal.profileId)).toEqual([shipping.id]);
+    });
+
+    it('a PACKAGING-only replace on a variant already on it keeps the quick amount and answers 0', async () => {
+      const fixture = await seedQuickCostedVariant();
+      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
+      await attachCostProfiles(
+        fixture.orgId,
+        [packaging.id],
+        [fixture.variantId],
+        fixture.userId,
+        ALL_STORES,
+      );
+
+      const result = await replaceCostProfilesForVariants(
+        fixture.orgId,
+        [fixture.variantId],
+        [packaging.id],
+        fixture.userId,
+        ALL_STORES,
+      );
+
+      expect(result.variantsAffected).toBe(0);
+      expect(result.changedVariantCount).toBe(0);
+      expect(await linkedProfileIds(fixture)).toEqual([fixture.ownProfileId, packaging.id].sort());
+      expect(await removalsOf(fixture)).toHaveLength(0);
     });
 
     it('replace with a COGS set deletes the quick amount link and keeps the own profile', async () => {
@@ -769,7 +972,7 @@ describe('cost-profile-attachment service', () => {
       );
       const before = await ownProfileState(fixture);
 
-      await replaceCostProfilesForVariants(
+      const result = await replaceCostProfilesForVariants(
         fixture.orgId,
         [fixture.variantId],
         [cogs.id],
@@ -777,6 +980,8 @@ describe('cost-profile-attachment service', () => {
         ALL_STORES,
       );
 
+      // One variant: its packaging link and its quick amount went, its COGS link came.
+      expect(result.changedVariantCount).toBe(1);
       expect(await linkedProfileIds(fixture)).toEqual([cogs.id]);
       const removals = await removalsOf(fixture);
       expect(removals.map((removal) => removal.profileId).sort()).toEqual(
@@ -1047,7 +1252,11 @@ describe('cost-profile-attachment service', () => {
         await outcome;
       }
 
-      expect(await outcome).toEqual({ attached: 1, bufferEntriesPromoted: 0 });
+      expect(await outcome).toEqual({
+        attached: 1,
+        changedVariantCount: 1,
+        bufferEntriesPromoted: 0,
+      });
       const links = await prisma.productVariantCostProfile.findMany({
         where: { productVariantId: variant.id, organizationId: org.id },
       });

@@ -24,7 +24,14 @@ const orgIdParam = z.object({
 });
 
 const detachResponseSchema = z
-  .object({ detached: z.number().int().openapi({ description: 'Number of link rows removed.' }) })
+  .object({
+    detached: z.number().int().openapi({ description: 'Number of link rows removed.' }),
+    changedVariantCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .openapi({ description: 'Listed variants that lost at least one link.' }),
+  })
   .openapi('DetachResponse');
 
 const detachRoute = createRoute({
@@ -34,7 +41,8 @@ const detachRoute = createRoute({
   summary: 'Detach cost profiles from product variants',
   description:
     'Removes all links between the provided profileIds and variantIds. ' +
-    'Non-existent links are silently ignored. Returns the count of removed rows. ' +
+    'Non-existent links are silently ignored. Returns the count of removed rows and the ' +
+    'count of listed variants that lost at least one link (0 when no link existed). ' +
     'All profileIds and variantIds must belong to the organization and to one store. ' +
     'Archived profiles can be detached; attach and replace still refuse them.',
   security: [{ bearerAuth: [] }],
