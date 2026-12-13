@@ -18,8 +18,15 @@ import { readDefaultQuickVatRates } from './quick-cost.service';
 // ─── Cross-org guard helpers ─────────────────────────────────────────────────
 
 /**
+ * What `guardProfiles` does with an archived profile: attach and replace REFUSE
+ * it (409), detach ALLOWs it (an archived profile's links can still be removed).
+ */
+type ArchivedProfilePolicy = 'REFUSE' | 'ALLOW';
+
+/**
  * Verify all profileIds belong to `orgId`, are in a store the caller may access,
- * and are not archived.
+ * and, under the REFUSE policy (attach and replace), are not archived. Detach
+ * passes ALLOW: an archived profile can be detached.
  *
  * `accessibleStoreIds` is `null` for OWNER/ADMIN (every store, no narrowing) or
  * the caller's granted store-id list for MEMBER/VIEWER. When non-null, a profile
@@ -31,9 +38,14 @@ import { readDefaultQuickVatRates } from './quick-cost.service';
  * filtered out the same way: attach, detach and replace address SHARED profiles only.
  *
  * Throws:
- *  - `CostProfileArchivedCannotAttachError` for the first archived profile found.
+ *  - `CostProfileArchivedCannotAttachError` for the first archived profile found,
+ *    under the REFUSE policy only (attach and replace). It is checked before the
+ *    missing-profile check, so a set mixing an archived and a missing profile
+ *    answers 409.
  *  - `CostProfileNotFoundError` for the first missing, cross-org, own or
- *    ungranted-store profile.
+ *    ungranted-store profile, under either policy. Rows are filtered by org,
+ *    SHARED scope and accessible stores before the archive check, so an archived
+ *    profile the caller cannot see stays a 404 even under ALLOW.
  *
  * The backend uses the postgres service role which bypasses RLS, so this
  * check is the service-layer enforcement (SECURITY.md §3).
@@ -42,6 +54,7 @@ async function guardProfiles(
   orgId: string,
   profileIds: string[],
   accessibleStoreIds: string[] | null,
+  archivedPolicy: ArchivedProfilePolicy,
 ): Promise<void> {
   const rows = await prisma.costProfile.findMany({
     where: {
@@ -53,10 +66,21 @@ async function guardProfiles(
     select: { id: true, archivedAt: true },
   });
 
-  // First check for archived profiles among those we found
-  const archived = rows.find((r) => r.archivedAt !== null);
-  if (archived !== undefined) {
-    throw new CostProfileArchivedCannotAttachError(archived.id);
+  // First check for archived profiles among those we found (attach and replace only)
+  switch (archivedPolicy) {
+    case 'REFUSE': {
+      const archived = rows.find((r) => r.archivedAt !== null);
+      if (archived !== undefined) {
+        throw new CostProfileArchivedCannotAttachError(archived.id);
+      }
+      break;
+    }
+    case 'ALLOW':
+      break;
+    default: {
+      const _exhaustive: never = archivedPolicy;
+      throw new Error(`Unhandled archived profile policy: ${String(_exhaustive)}`);
+    }
   }
 
   // Missing = nonexistent, cross-org, OR in an ungranted store (filtered above).
@@ -223,7 +247,7 @@ export async function attachCostProfiles(
   actorId: string,
   accessibleStoreIds: string[] | null,
 ): Promise<{ attached: number; bufferEntriesPromoted: number }> {
-  await guardProfiles(orgId, profileIds, accessibleStoreIds);
+  await guardProfiles(orgId, profileIds, accessibleStoreIds, 'REFUSE');
   await guardVariants(orgId, variantIds, accessibleStoreIds);
   const storeId = await assertSameStore(orgId, profileIds, variantIds);
 
@@ -273,6 +297,10 @@ export async function attachCostProfiles(
  * attach, every profile and variant must share one store (422 otherwise): that
  * store's cost lock is the one the detach takes.
  *
+ * Archived profiles may be detached. An archived profile prices no order, so the
+ * removal changes no profit. The removal history row and the recompute are
+ * written as for any detach.
+ *
  * Returns `{ detached }` — the number of link rows removed.
  */
 export async function detachCostProfiles(
@@ -281,7 +309,7 @@ export async function detachCostProfiles(
   variantIds: string[],
   accessibleStoreIds: string[] | null,
 ): Promise<{ detached: number }> {
-  await guardProfiles(orgId, profileIds, accessibleStoreIds);
+  await guardProfiles(orgId, profileIds, accessibleStoreIds, 'ALLOW');
   await guardVariants(orgId, variantIds, accessibleStoreIds);
   const storeId = await assertSameStore(orgId, profileIds, variantIds);
 
@@ -339,7 +367,7 @@ export async function replaceCostProfilesForVariants(
   bufferEntriesPromoted: number;
 }> {
   if (profileIds.length > 0) {
-    await guardProfiles(orgId, profileIds, accessibleStoreIds);
+    await guardProfiles(orgId, profileIds, accessibleStoreIds, 'REFUSE');
   }
   await guardVariants(orgId, variantIds, accessibleStoreIds);
   const storeId = await assertSameStore(orgId, profileIds, variantIds);

@@ -35,7 +35,8 @@ const detachRoute = createRoute({
   description:
     'Removes all links between the provided profileIds and variantIds. ' +
     'Non-existent links are silently ignored. Returns the count of removed rows. ' +
-    'All profileIds and variantIds must belong to the organization and to one store.',
+    'All profileIds and variantIds must belong to the organization and to one store. ' +
+    'Archived profiles can be detached; attach and replace still refuse them.',
   security: [{ bearerAuth: [] }],
   request: {
     params: orgIdParam,
@@ -61,10 +62,6 @@ const detachRoute = createRoute({
     404: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },
       description: 'One or more cost profiles not found',
-    },
-    409: {
-      content: { 'application/json': { schema: ProblemDetailsSchema } },
-      description: 'One or more cost profiles are archived',
     },
     422: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },

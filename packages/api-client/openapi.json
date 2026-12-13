@@ -15883,7 +15883,7 @@
           "CostProfiles"
         ],
         "summary": "Archive a cost profile",
-        "description": "Sets archivedAt to the current timestamp. Archived profiles cannot be attached to new variants (PR 3). Existing attachments are not removed. Appends a version row with changedFields: ['archivedAt'].",
+        "description": "Sets archivedAt to the current timestamp. Archived profiles cannot be attached to new variants (PR 3). Existing attachments are not removed and can still be detached. Appends a version row with changedFields: ['archivedAt'].",
         "security": [
           {
             "bearerAuth": []
@@ -16618,7 +16618,7 @@
           "CostProfileAttachments"
         ],
         "summary": "Detach cost profiles from product variants",
-        "description": "Removes all links between the provided profileIds and variantIds. Non-existent links are silently ignored. Returns the count of removed rows. All profileIds and variantIds must belong to the organization and to one store.",
+        "description": "Removes all links between the provided profileIds and variantIds. Non-existent links are silently ignored. Returns the count of removed rows. All profileIds and variantIds must belong to the organization and to one store. Archived profiles can be detached; attach and replace still refuse them.",
         "security": [
           {
             "bearerAuth": []
@@ -16704,16 +16704,6 @@
           },
           "404": {
             "description": "One or more cost profiles not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "One or more cost profiles are archived",
             "content": {
               "application/json": {
                 "schema": {

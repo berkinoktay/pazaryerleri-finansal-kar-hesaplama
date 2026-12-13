@@ -34,8 +34,8 @@ const archiveCostProfileRoute = createRoute({
   summary: 'Archive a cost profile',
   description:
     'Sets archivedAt to the current timestamp. Archived profiles cannot be attached to new ' +
-    'variants (PR 3). Existing attachments are not removed. Appends a version row with ' +
-    "changedFields: ['archivedAt'].",
+    'variants (PR 3). Existing attachments are not removed and can still be detached. ' +
+    "Appends a version row with changedFields: ['archivedAt'].",
   security: [{ bearerAuth: [] }],
   request: { params: profileParams },
   responses: {

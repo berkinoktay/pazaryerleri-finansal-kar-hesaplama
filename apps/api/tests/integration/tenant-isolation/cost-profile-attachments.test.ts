@@ -167,6 +167,46 @@ describe('Tenant isolation — cost-profile attachment routes', () => {
     expect(err.code).toBe('COST_PROFILE_NOT_FOUND');
   });
 
+  // Detach accepts an archived profile of the caller's own org, but an Org B
+  // archived profile is still invisible to Org A → 404, and the Org B link stays.
+
+  it('Case 3 (archived): Org A cannot detach an Org B archived profile link → 404 COST_PROFILE_NOT_FOUND', async () => {
+    const { userA, orgA, storeA } = await setupOrgAUser();
+    const { orgB, storeB } = await setupOrgB();
+
+    const archivedB = await prisma.costProfile.create({
+      data: {
+        organizationId: orgB.id,
+        storeId: storeB.id,
+        name: `Profile-${randomUUID().slice(0, 8)}`,
+        type: 'COGS',
+        amountGross: new Decimal('25.50'),
+        vatRate: 18,
+        archivedAt: new Date(),
+      },
+    });
+    const variantB = await seedVariant(orgB.id, storeB.id);
+    await prisma.productVariantCostProfile.create({
+      data: { profileId: archivedB.id, productVariantId: variantB.id, organizationId: orgB.id },
+    });
+
+    const variantA = await seedVariant(orgA.id, storeA.id);
+    const res = await app.request(`/v1/organizations/${orgA.id}/cost-profile-attachments/detach`, {
+      method: 'POST',
+      headers: { Authorization: bearer(userA.accessToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileIds: [archivedB.id], variantIds: [variantA.id] }),
+    });
+
+    expect(res.status).toBe(404);
+    const err: unknown = await res.json();
+    expect(err).toMatchObject({ code: 'COST_PROFILE_NOT_FOUND' });
+
+    const linksB = await prisma.productVariantCostProfile.findMany({
+      where: { productVariantId: variantB.id },
+    });
+    expect(linksB).toHaveLength(1);
+  });
+
   // --- Cross-store detach within one org ---
   // A detach takes the cost lock of one store, so its profiles and variants must
   // share one store, like attach. Expected: 422 and no link removed.

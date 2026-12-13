@@ -102,6 +102,42 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/detach', () => 
     expect(remaining).toHaveLength(0);
   });
 
+  it('detaches a link to an archived profile and returns 200 { detached: 1 }', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+
+    const archived = await prisma.costProfile.create({
+      data: {
+        organizationId: org.id,
+        storeId: store.id,
+        name: 'Archived',
+        type: 'COGS',
+        amountGross: new Decimal('10.00'),
+        vatRate: 0,
+        archivedAt: new Date(),
+      },
+    });
+    const variant = await seedVariant(org.id, store.id);
+    await seedLink(archived.id, variant.id, org.id);
+
+    const res = await app.request(`/v1/organizations/${org.id}/cost-profile-attachments/detach`, {
+      method: 'POST',
+      headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileIds: [archived.id], variantIds: [variant.id] }),
+    });
+
+    expect(res.status).toBe(200);
+    const body: unknown = await res.json();
+    expect(body).toEqual({ detached: 1 });
+
+    const remaining = await prisma.productVariantCostProfile.findMany({
+      where: { productVariantId: variant.id },
+    });
+    expect(remaining).toHaveLength(0);
+  });
+
   it('returns 0 when the link does not exist (idempotent)', async () => {
     const user = await createAuthenticatedTestUser();
     const org = await createOrganization();
