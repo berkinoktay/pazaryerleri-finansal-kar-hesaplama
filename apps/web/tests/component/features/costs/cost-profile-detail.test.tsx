@@ -15,32 +15,44 @@ vi.mock('@/i18n/navigation', () => ({
     </a>
   ),
 }));
+// CostProfileDetail reads `useCan`, so its renders mount `TestScope` (the real
+// `CurrentScopeProvider`), which imports the router (mocked above) and two server actions.
+vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
+vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
+
+import { formatCurrency } from '@pazarsync/utils';
 
 import { CostProfileDetail } from '@/features/costs/components/cost-profile-detail';
+import { EM_DASH } from '@/lib/format-percent';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
 import { FORMATS } from '../../../../src/i18n/formats';
 import trMessages from '../../../../messages/tr.json';
+import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { render, screen, waitFor, within, createTestQueryClient } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
-function Wrapper({ children }: { children: React.ReactNode }) {
-  return (
-    <QueryClientProvider client={createTestQueryClient()}>
-      <NextIntlClientProvider
-        locale="tr"
-        messages={trMessages}
-        formats={FORMATS}
-        timeZone="Europe/Istanbul"
-      >
-        {children}
-      </NextIntlClientProvider>
-    </QueryClientProvider>
-  );
+type Role = NonNullable<TestScopeProps['role']>;
+
+function makeWrapper(role: Role = 'OWNER') {
+  return function Wrapper({ children }: { children: React.ReactNode }): React.ReactElement {
+    return (
+      <QueryClientProvider client={createTestQueryClient()}>
+        <NextIntlClientProvider
+          locale="tr"
+          messages={trMessages}
+          formats={FORMATS}
+          timeZone="Europe/Istanbul"
+        >
+          <TestScope role={role}>{children}</TestScope>
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+  };
 }
 
-function renderWithIntl(ui: React.ReactElement) {
-  return render(ui, { wrapper: Wrapper });
+function renderWithIntl(ui: React.ReactElement, role: Role = 'OWNER') {
+  return render(ui, { wrapper: makeWrapper(role) });
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -315,6 +327,61 @@ describe('CostProfileDetail', () => {
     );
     renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
     expect(await screen.findByRole('button', { name: 'Geri yükle' })).toBeInTheDocument();
+  });
+
+  describe('a viewer sees no write control', () => {
+    it('a viewer sees the profile as text, without a form', async () => {
+      setupDefaultHandlers();
+      renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />, 'VIEWER');
+      await screen.findByRole('heading', { name: MOCK_PROFILE.name });
+
+      const panel = screen.getByRole('tabpanel');
+      expect(within(panel).queryByRole('textbox')).toBeNull();
+      expect(within(panel).queryByRole('combobox')).toBeNull();
+      expect(within(panel).queryByRole('button')).toBeNull();
+      expect(screen.queryByRole('button', { name: tForm('submit') })).toBeNull();
+      expect(screen.queryByRole('button', { name: tForm('cancel') })).toBeNull();
+
+      expect(within(panel).getByText(tForm('fields.amountGross'))).toBeInTheDocument();
+      expect(within(panel).getByText(MOCK_PROFILE.name)).toBeInTheDocument();
+      expect(within(panel).getByText(formatCurrency('25.50'))).toBeInTheDocument();
+      expect(within(panel).getByText('%18')).toBeInTheDocument();
+      // The profile has no note.
+      expect(within(panel).getByText(EM_DASH)).toBeInTheDocument();
+    });
+
+    it('a viewer gets no archive button on an active profile', async () => {
+      setupDefaultHandlers();
+      renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />, 'VIEWER');
+      await screen.findByRole('heading', { name: MOCK_PROFILE.name });
+
+      expect(screen.queryByRole('button', { name: tDetail('actions.archive') })).toBeNull();
+      // The back link stays.
+      expect(screen.getByRole('link', { name: tDetail('header.backToList') })).toBeInTheDocument();
+    });
+
+    it('a viewer gets no restore button on an archived profile', async () => {
+      setupDefaultHandlers();
+      server.use(
+        http.get(
+          `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+          () => HttpResponse.json({ ...MOCK_PROFILE, archivedAt: '2026-05-01T12:00:00Z' }),
+        ),
+      );
+      renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />, 'VIEWER');
+      await screen.findByRole('heading', { name: MOCK_PROFILE.name });
+
+      expect(screen.getByText(tDetail('header.archivedBadge'))).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: tDetail('actions.restore') })).toBeNull();
+    });
+
+    it('a member still gets the form and the archive button', async () => {
+      setupDefaultHandlers();
+      renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />, 'MEMBER');
+
+      expect(await screen.findByRole('button', { name: tForm('submit') })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: tDetail('actions.archive') })).toBeInTheDocument();
+    });
   });
 
   it('calls the update API when the edit form is saved', async () => {

@@ -16,10 +16,15 @@ vi.mock('@/i18n/navigation', () => ({
     </a>
   ),
 }));
+// CostsPageClient reads `useCan`, so its renders mount `TestScope` (the real
+// `CurrentScopeProvider`), which imports the router (mocked above) and two server actions.
+vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
+vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
 
 import { CostsPageClient } from '@/features/costs/components/costs-page-client';
 
 import trMessages from '../../../../messages/tr.json';
+import { TestScope } from '../../../helpers/current-scope';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { NuqsTestHarness } from '../../../helpers/nuqs';
 import { render, screen, waitFor } from '../../../helpers/render';
@@ -69,7 +74,9 @@ async function renderPage(initialSearchParams = ''): Promise<{
 }> {
   const { user } = render(
     <NuqsTestHarness initialSearchParams={initialSearchParams}>
-      <CostsPageClient orgId={ORG_ID} storeId={STORE_ID} />
+      <TestScope>
+        <CostsPageClient orgId={ORG_ID} storeId={STORE_ID} />
+      </TestScope>
     </NuqsTestHarness>,
   );
   await screen.findByText(PROFILE.name);

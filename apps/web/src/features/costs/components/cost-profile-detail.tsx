@@ -1,5 +1,6 @@
 'use client';
 
+import { CAPABILITIES } from '@pazarsync/utils';
 import { ArrowLeft01Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
@@ -16,6 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Link } from '@/i18n/navigation';
 import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
+import { useCan } from '@/providers/current-scope';
 
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
@@ -33,6 +35,7 @@ import {
 } from './cost-profile-form';
 import { CostProfileHistoryList } from './cost-profile-history-list';
 import { CostProfileAttachedVariants } from './cost-profile-attached-variants';
+import { CostProfileReadOnlyFields } from './cost-profile-read-only-fields';
 
 import type { UpdateCostProfileInput } from '../types/cost-profile.types';
 
@@ -72,6 +75,9 @@ export function CostProfileDetail({
   const tDetail = useTranslations('costs.detail');
   const tEditConfirm = useTranslations('costs.editConfirm');
   const tCommon = useTranslations('common');
+  // DATA_WRITE: the archive or restore button, the editable form and each detach button. A
+  // viewer sees no write control. UX only: the server refuses each of these writes on its own.
+  const canWrite = useCan(CAPABILITIES.DATA_WRITE);
 
   // ─── State ─────────────────────────────────────────────────────────────
   const [activeTab, setActiveTab] = React.useState<TabValue>(TAB_DETAIL);
@@ -215,30 +221,31 @@ export function CostProfileDetail({
     </div>
   ) : null;
 
-  const headerActions = profile ? (
-    isArchived ? (
-      <Button
-        ref={headerActionRef}
-        variant="outline"
-        size="sm"
-        onClick={handleRestore}
-        disabled={restore.isPending}
-      >
-        {tDetail('actions.restore')}
-      </Button>
-    ) : (
-      <Button
-        ref={headerActionRef}
-        variant="outline"
-        size="sm"
-        onClick={handleArchiveClick}
-        disabled={archive.isPending || archiveGateBusy || editGateBusy}
-        className="text-warning hover:text-warning hover:border-warning/40"
-      >
-        {tDetail('actions.archive')}
-      </Button>
-    )
-  ) : null;
+  const headerActions =
+    profile && canWrite ? (
+      isArchived ? (
+        <Button
+          ref={headerActionRef}
+          variant="outline"
+          size="sm"
+          onClick={handleRestore}
+          disabled={restore.isPending}
+        >
+          {tDetail('actions.restore')}
+        </Button>
+      ) : (
+        <Button
+          ref={headerActionRef}
+          variant="outline"
+          size="sm"
+          onClick={handleArchiveClick}
+          disabled={archive.isPending || archiveGateBusy || editGateBusy}
+          className="text-warning hover:text-warning hover:border-warning/40"
+        >
+          {tDetail('actions.archive')}
+        </Button>
+      )
+    ) : null;
 
   return (
     <div className="gap-lg flex flex-col">
@@ -299,16 +306,22 @@ export function CostProfileDetail({
                 </div>
               ) : (
                 <div className="max-w-form">
-                  <CostProfileForm
-                    initialValues={profileToFormValues(profile)}
-                    onSubmit={handleFormSubmit}
-                    onCancel={() => {
-                      // Reset to last saved — parent re-fetches after successful update
-                    }}
-                    isSubmitting={update.isPending || editGateBusy || archiveGateBusy}
-                    footerNote={<CostProfileEditImpactNote orgId={orgId} profile={profile} />}
-                    submitRef={submitRef}
-                  />
+                  {/* A viewer sees no write control: the profile reads as text, not as a
+                      form (the impact note belongs to an edit, so it goes with the form). */}
+                  {canWrite ? (
+                    <CostProfileForm
+                      initialValues={profileToFormValues(profile)}
+                      onSubmit={handleFormSubmit}
+                      onCancel={() => {
+                        // Reset to last saved — parent re-fetches after successful update
+                      }}
+                      isSubmitting={update.isPending || editGateBusy || archiveGateBusy}
+                      footerNote={<CostProfileEditImpactNote orgId={orgId} profile={profile} />}
+                      submitRef={submitRef}
+                    />
+                  ) : (
+                    <CostProfileReadOnlyFields profile={profile} />
+                  )}
                 </div>
               )}
             </CardContent>
@@ -346,6 +359,7 @@ export function CostProfileDetail({
                 profileId={profileId}
                 variants={variants}
                 isLoading={variantsLoading}
+                canWrite={canWrite}
                 emptyFocusTargetRef={variantsTabRef}
               />
             </CardContent>

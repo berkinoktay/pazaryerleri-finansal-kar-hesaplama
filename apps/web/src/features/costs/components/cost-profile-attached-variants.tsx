@@ -47,6 +47,8 @@ export interface CostProfileAttachedVariantsProps {
   profileId: string;
   variants: AttachedVariant[];
   isLoading: boolean;
+  /** DATA_WRITE: each row's detach button. A viewer sees no write control. UX only. */
+  canWrite: boolean;
   /**
    * Takes the focus when the last variant is detached: the list gives way to the empty
    * state, so no row is left to hand it to.
@@ -116,7 +118,8 @@ function DetachButton({
  * Each row reads horizontally: thumbnail · product title + identifiers · detach.
  * The image + text area is a `<Link>` to the products page filtered by
  * `productId` so the seller can jump to the product context with one click.
- * The detach action sits outside the link to keep both behaviors independent.
+ * The detach action sits outside the link to keep both behaviors independent; a reader without
+ * `canWrite` gets the link only.
  * A detach that would leave today's orders without any cost asks first.
  *
  * A detach that goes through hands the focus to the next row's detach button (the previous
@@ -132,6 +135,7 @@ export function CostProfileAttachedVariants({
   profileId,
   variants,
   isLoading,
+  canWrite,
   emptyFocusTargetRef,
 }: CostProfileAttachedVariantsProps): React.ReactElement {
   const t = useTranslations('costs.detail.attachedVariants');
@@ -257,16 +261,18 @@ export function CostProfileAttachedVariants({
               <ArrowRight02Icon className="text-muted-foreground/40 size-icon-sm group-hover:text-foreground/60 shrink-0 transition-colors" />
             </Link>
 
-            <DetachButton
-              label={t('detachLabel', { stockCode: variant.stockCode })}
-              disabled={detachBusy}
-              onClick={(event) => void handleDetach(variant, event.currentTarget)}
-              focusRequested={focusDetachOf === variant.linkId}
-              onFocusHandled={clearFocusDetach}
-              canTakeFocus={canTakeFocus}
-            >
-              {t('detach')}
-            </DetachButton>
+            {canWrite ? (
+              <DetachButton
+                label={t('detachLabel', { stockCode: variant.stockCode })}
+                disabled={detachBusy}
+                onClick={(event) => void handleDetach(variant, event.currentTarget)}
+                focusRequested={focusDetachOf === variant.linkId}
+                onFocusHandled={clearFocusDetach}
+                canTakeFocus={canTakeFocus}
+              >
+                {t('detach')}
+              </DetachButton>
+            ) : null}
           </li>
         ))}
       </ul>
