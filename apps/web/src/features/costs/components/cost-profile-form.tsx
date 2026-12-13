@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl';
 import * as React from 'react';
 import { useForm, useFormContext, useWatch } from 'react-hook-form';
 
-import { MoneyInput } from '@/components/patterns/money-input';
+import { MoneyInput, formatTrMoney } from '@/components/patterns/money-input';
 import { TodayImpactNote } from '@/components/patterns/today-impact-note';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,12 +28,14 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 
-import { AMOUNT_MAX_FRACTION_DIGITS, VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
+import { VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
+import { readAmountDraft } from '../lib/quick-amount-draft';
 import { CostProfileType } from '../types/cost-profile.types';
 import type { CostProfile } from '../types/cost-profile.types';
 import {
   AMOUNT_INVALID_ERROR_CODE,
+  AMOUNT_TOO_LARGE_ERROR_CODE,
   costProfileFormSchema,
   type CostProfileFormValues,
 } from '../validation/cost-profile.schema';
@@ -44,23 +46,26 @@ import { CostProfileTypeBadge } from './cost-profile-type-badge';
 // `costs.form.validation.*` in next-intl. Anything not in this set is a
 // genuine zod-internal message (e.g. "Invalid enum value") and should pass
 // through untranslated.
-const VALIDATION_CODES = new Set([
+const VALIDATION_CODES = [
   'nameRequired',
   'nameTooLong',
   'amountRequired',
   'amountNegative',
-] as const);
+] as const;
 
-type ValidationCode = 'nameRequired' | 'nameTooLong' | 'amountRequired' | 'amountNegative';
+type ValidationCode = (typeof VALIDATION_CODES)[number];
 
 function knownValidationCode(value: string | undefined): ValidationCode | undefined {
-  if (value === undefined) return undefined;
-  return VALIDATION_CODES.has(value as ValidationCode) ? (value as ValidationCode) : undefined;
+  return VALIDATION_CODES.find((code) => code === value);
 }
 
 interface CostProfileFormProps {
   /** When editing an existing profile, supply it for pre-filling. */
   initialValues?: Partial<CostProfileFormValues>;
+  /**
+   * Receives the valid values; `amountGross` is the amount as a dot decimal with exactly two
+   * fraction digits ('1.250,5' typed is '1250.50').
+   */
   onSubmit: (values: CostProfileFormValues) => void;
   onCancel: () => void;
   isSubmitting?: boolean;
@@ -97,40 +102,43 @@ export function CostProfileForm({
   const tTypes = useTranslations('costs.types');
   const tValidation = useTranslations('costs.form.validation');
   const tAmountEditor = useTranslations('products.costCell.popover');
+  const tQuickCostErrors = useTranslations('costs.quickCost.errors');
 
   // Translate the schema's error code (costs.form.validation.<code>) for the
   // canonical FormMessage; unknown codes pass through (zod-internal messages).
-  // An invalid amount shows the in-place cost editor's message.
+  // An invalid amount shows the in-place cost editor's message, a too-large one
+  // the quick cost entry's.
   const renderValidation = (code: string): string => {
     if (code === AMOUNT_INVALID_ERROR_CODE) return tAmountEditor('amountInvalid');
+    if (code === AMOUNT_TOO_LARGE_ERROR_CODE) return tQuickCostErrors('AMOUNT_TOO_LARGE');
     const known = knownValidationCode(code);
     return known !== undefined ? tValidation(known) : code;
   };
 
   const initialAmountGross = initialValues?.amountGross ?? '';
-  // The amount input itself: when what was typed does not parse, the field
-  // keeps that text, so the schema reports an invalid amount, not a missing one.
-  const amountInputRef = React.useRef<HTMLInputElement | null>(null);
+  // The field holds the amount input's text, so a saved amount is seeded the way the
+  // input shows it ('10.00' is '10').
+  const initialAmountText =
+    initialAmountGross === '' ? '' : formatTrMoney(new Decimal(initialAmountGross));
 
   const form = useForm<CostProfileFormValues>({
     resolver: zodResolver(costProfileFormSchema),
     defaultValues: {
       name: initialValues?.name ?? '',
       type: lockedType ?? initialValues?.type ?? CostProfileType.COGS,
-      amountGross: initialAmountGross,
+      amountGross: initialAmountText,
       vatRate: initialValues?.vatRate ?? 18,
       note: initialValues?.note ?? null,
     },
   });
 
-  // The amount field holds every typed fraction digit, so the schema can refuse
-  // a third one instead of rounding it away. Once valid it goes out as a dot
-  // decimal with exactly two digits (a format conversion: '30' -> '30.00').
+  // The amount field holds the typed text, which the schema has already read and
+  // accepted; reading it again gives the amount to send, a dot decimal with exactly
+  // two digits ('30' -> '30.00', '12.5' -> '12.50'). The check only narrows the type.
   const submitValid = (values: CostProfileFormValues): void => {
-    onSubmit({
-      ...values,
-      amountGross: new Decimal(values.amountGross).toFixed(AMOUNT_MAX_FRACTION_DIGITS),
-    });
+    const amount = readAmountDraft(values.amountGross);
+    if (!amount.ok) return;
+    onSubmit({ ...values, amountGross: amount.amountGross });
   };
 
   return (
@@ -191,22 +199,16 @@ export function CostProfileForm({
               {/* GROSS konvansiyon (2026-06-16): maliyet KDV-dahil girilir. Etiket
                   + yardım metni satıcıyı tedarikçi faturasındaki KDV-dahil tutara yönlendirir. */}
               <FormLabel>{t('fields.amountGross')}</FormLabel>
-              {/* Turkish notation ('1.250,50'); the field keeps the dot decimal
-                  the API takes. MoneyInput reads its initial value once. */}
+              {/* The field keeps the text the seller typed ('1.250,50', '12.50'); the
+                  schema reads it and the submit sends the amount it reads. MoneyInput
+                  reads its initial value once. */}
               <FormControl>
                 <MoneyInput
-                  ref={(element) => {
-                    amountInputRef.current = element;
-                    field.ref(element);
-                  }}
+                  ref={field.ref}
                   name={field.name}
                   onBlur={field.onBlur}
                   defaultValue={initialAmountGross === '' ? null : new Decimal(initialAmountGross)}
-                  onChange={(next) =>
-                    field.onChange(
-                      next !== null ? next.toFixed() : (amountInputRef.current?.value.trim() ?? ''),
-                    )
-                  }
+                  onChange={(_next, text) => field.onChange(text)}
                   autoComplete="off"
                   invalid={fieldState.invalid}
                 />

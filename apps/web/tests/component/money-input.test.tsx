@@ -75,7 +75,40 @@ describe('<MoneyInput>', () => {
     );
     const input = container.querySelector('input') as HTMLInputElement;
     await user.clear(input);
-    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(onChange).toHaveBeenLastCalledWith(null, '');
+  });
+
+  it('passes the field text after each keystroke with the parsed value', async () => {
+    const onChange = vi.fn<(next: Decimal | null, text: string) => void>();
+    const { user } = render(<MoneyInput onChange={onChange} />);
+
+    // The text is what the field shows, whatever the shared parser makes of it.
+    await user.type(screen.getByRole('textbox'), '12.50');
+
+    expect(onChange.mock.lastCall?.[1]).toBe('12.50');
+  });
+
+  it('passes the field text without the stripped characters', async () => {
+    const onChange = vi.fn<(next: Decimal | null, text: string) => void>();
+    const { user } = render(<MoneyInput onChange={onChange} />);
+
+    await user.type(screen.getByRole('textbox'), '12a');
+
+    expect(onChange.mock.lastCall?.[1]).toBe('12');
+  });
+
+  it('emits nothing new for a keystroke refused by max', async () => {
+    const onChange = vi.fn<(next: Decimal | null, text: string) => void>();
+    const { user } = render(<MoneyInput max={new Decimal('999.99')} onChange={onChange} />);
+    const input = screen.getByRole('textbox');
+
+    await user.type(input, '999');
+    const callsBefore = onChange.mock.calls.length;
+    await user.type(input, '9');
+
+    expect(onChange).toHaveBeenCalledTimes(callsBefore);
+    expect(onChange.mock.lastCall?.[0]?.toString()).toBe('999');
+    expect(onChange.mock.lastCall?.[1]).toBe('999');
   });
 
   it('flips negative input to positive on emit when nonNegative is true', async () => {

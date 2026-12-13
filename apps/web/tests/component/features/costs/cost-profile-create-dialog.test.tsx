@@ -64,4 +64,32 @@ describe('CostProfileCreateDialog', () => {
       storeId: STORE_ID,
     });
   });
+
+  it('reads a dot followed by two digits as the decimal separator', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(PROFILES_URL, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json(makeCostProfile({ type: CostProfileType.OTHER }), {
+          status: 201,
+        });
+      }),
+    );
+    const { user } = render(
+      <CostProfileCreateDialog
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+        presetType={CostProfileType.OTHER}
+      />,
+    );
+
+    await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
+    await user.type(screen.getByLabelText(tForm('fields.amountGross')), '12.50');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ type: CostProfileType.OTHER, amountGross: '12.50' });
+  });
 });

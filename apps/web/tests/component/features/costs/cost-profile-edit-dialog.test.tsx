@@ -31,6 +31,12 @@ const tPopover = createTranslator({
   messages: trMessages,
   namespace: 'products.costCell.popover',
 });
+// ...and the quick cost entry's message for an amount above the stored ceiling.
+const tQuickCostErrors = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickCost.errors',
+});
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
 const STORE_ID = '00000000-0000-0000-0000-0000000000a1';
@@ -429,6 +435,77 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(screen.queryByText(tImpact('note', { count: 3 }))).toBeNull();
     expect(previewCalls()).toBe(0);
+  });
+
+  describe('reads the amount the seller typed', () => {
+    it('a dot followed by two digits is the decimal separator', async () => {
+      serveImpact(SIZES_ONLY_IMPACT);
+      const { bodies } = servePatch();
+      const { user } = renderEditDialog();
+
+      await typeAmount(user, '12.50');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ amountGross: '12.50' });
+    });
+
+    it('a dot followed by one digit is the decimal, three digits stay a thousands group', async () => {
+      serveImpact(SIZES_ONLY_IMPACT);
+      const { bodies } = servePatch();
+      const { user } = renderEditDialog();
+
+      await typeAmount(user, '12.5');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ amountGross: '12.50' });
+
+      // The dialog stays open in this harness, so the same form saves again.
+      await typeAmount(user, '1.250');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      await waitFor(() => expect(bodies).toHaveLength(2));
+      expect(bodies[1]).toMatchObject({ amountGross: '1250.00' });
+    });
+
+    it('refuses a too-large or a negative amount with its own message and sends nothing', async () => {
+      serveImpact(SIZES_ONLY_IMPACT);
+      const { bodies } = servePatch();
+      const { user, onOpenChange } = renderEditDialog();
+
+      // Above the ceiling of the stored amount.
+      await typeAmount(user, '10000000000');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      expect(await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'))).toBeInTheDocument();
+
+      await typeAmount(user, '-5');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      expect(await screen.findByText(tForm('validation.amountNegative'))).toBeInTheDocument();
+      expect(screen.queryByText(tQuickCostErrors('AMOUNT_TOO_LARGE'))).not.toBeInTheDocument();
+
+      expect(bodies).toHaveLength(0);
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it('the saved amount retyped in any notation shows no note; another amount shows it', async () => {
+      serveImpact({ ...ZERO_IMPACT, changedOrderCount: 4, linkedProductCount: 1 });
+      const { user } = renderEditDialog();
+      const note = tImpact('note', { count: 4 });
+      const input = screen.getByLabelText(tForm('fields.amountGross'));
+
+      // The saved '10.00' in each notation the form reads. Each round first shows the
+      // note for another amount; clearing still counts as a change, so the note stays
+      // mounted with its loaded preview. The saved amount then arrives in one paste
+      // (no intermediate text): a wrong reading would leave the note visible at once.
+      for (const saved of ['10,00', '10', '10.00']) {
+        await typeAmount(user, '12.50');
+        expect(await screen.findByText(note)).toBeInTheDocument();
+        await user.clear(input);
+        expect(screen.getByText(note)).toBeInTheDocument();
+        await user.paste(saved);
+        expect(input).toHaveValue(saved);
+        expect(screen.queryByText(note)).toBeNull();
+      }
+    });
   });
 
   describe('focus after the priced-edit confirm closes', () => {

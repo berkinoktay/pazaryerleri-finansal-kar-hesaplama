@@ -564,6 +564,16 @@ describe('CostProfileDetail', () => {
     expect(bodies[0]).toMatchObject({ amountGross: '1250.50' });
   });
 
+  it('reads a dot followed by two digits as the decimal separator', async () => {
+    setupDefaultHandlers();
+    serveImpact({ ...ZERO_IMPACT, changedOrderCount: 2, linkedProductCount: 1 });
+    const { bodies } = servePatch();
+    await submitNewAmount('12.50');
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '12.50' });
+  });
+
   it('a name-only change saves without the preview gate', async () => {
     setupDefaultHandlers();
     const previewCalls = serveImpact(SHARED_IMPACT);

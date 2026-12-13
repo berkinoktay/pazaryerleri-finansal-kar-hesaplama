@@ -8,12 +8,12 @@
  * feedback_no_string_literal_enum_duplicates.
  */
 
-import Decimal from 'decimal.js';
 import { z } from 'zod';
 
 import { CostProfileType } from '@pazarsync/db/enums';
 
-import { AMOUNT_MAX_FRACTION_DIGITS, VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
+import { VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
+import { readAmountDraft, type AmountRefusal } from '../lib/quick-amount-draft';
 
 /**
  * Message code for an amount that is not a valid amount: unparsable text
@@ -23,13 +23,20 @@ import { AMOUNT_MAX_FRACTION_DIGITS, VAT_RATE_OPTIONS } from '../lib/cost-amount
  */
 export const AMOUNT_INVALID_ERROR_CODE = 'amountInvalid';
 
-function parseAmount(value: string): Decimal | null {
-  try {
-    return new Decimal(value);
-  } catch {
-    return null;
-  }
-}
+/**
+ * Message code for an amount above the ceiling of the amount columns. It is not a
+ * `costs.form.validation.*` key: the form shows the quick cost entry's message for the
+ * same refusal (`costs.quickCost.errors.AMOUNT_TOO_LARGE`).
+ */
+export const AMOUNT_TOO_LARGE_ERROR_CODE = 'amountTooLarge';
+
+/** The message code of each reason the amount reader refuses a text. */
+const AMOUNT_REFUSAL_CODES = {
+  empty: 'amountRequired',
+  invalid: AMOUNT_INVALID_ERROR_CODE,
+  negative: 'amountNegative',
+  tooLarge: AMOUNT_TOO_LARGE_ERROR_CODE,
+} as const satisfies Record<AmountRefusal, string>;
 
 export const costProfileFormSchema = z.object({
   name: z.string().min(1, { message: 'nameRequired' }).max(100, { message: 'nameTooLong' }),
@@ -41,27 +48,13 @@ export const costProfileFormSchema = z.object({
     CostProfileType.MARKETING,
     CostProfileType.OTHER,
   ]),
-  amountGross: z
-    .string()
-    .min(1, { message: 'amountRequired' })
-    // Text that is not an amount (the field holds what was typed when it does
-    // not parse) and a third fraction digit are refused, never rounded: the
-    // seller sees the amount that is saved.
-    .refine(
-      (v) => {
-        const amount = parseAmount(v);
-        return amount !== null && amount.decimalPlaces() <= AMOUNT_MAX_FRACTION_DIGITS;
-      },
-      { message: AMOUNT_INVALID_ERROR_CODE },
-    )
-    .refine(
-      (v) => {
-        const amount = parseAmount(v);
-        // Not an amount: reported by the refine above.
-        return amount === null || amount.gte(0);
-      },
-      { message: 'amountNegative' },
-    ),
+  // The field holds the text the seller typed. It is read the way every cost amount field
+  // reads it, and a refused text gets exactly one message naming why: never rounded or
+  // corrected, so the seller sees the amount that is saved.
+  amountGross: z.string().superRefine((text, ctx) => {
+    const draft = readAmountDraft(text);
+    if (!draft.ok) ctx.addIssue({ code: 'custom', message: AMOUNT_REFUSAL_CODES[draft.reason] });
+  }),
   vatRate: z
     .number()
     .int()
