@@ -40,27 +40,6 @@ const MOCK_ORGS: Organization[] = [
   },
 ];
 
-const MOCK_QUICK_ACCESS = [
-  {
-    key: 'pendingOrders' as const,
-    href: '/orders?status=pending',
-    count: 5,
-    tone: 'warning' as const,
-  },
-  {
-    key: 'noCostProducts' as const,
-    href: '/products?filter=no-cost',
-    count: 12,
-    tone: 'warning' as const,
-  },
-  {
-    key: 'returnReviews' as const,
-    href: '/orders?status=returned',
-    count: 3,
-    tone: 'warning' as const,
-  },
-];
-
 const MOCK_STORES: Store[] = [
   {
     id: 'store-ty-main',
@@ -122,7 +101,7 @@ export default function LayoutDemoPage(): React.ReactElement {
           }
         />
 
-        <QuickAccessPanel items={MOCK_QUICK_ACCESS} />
+        <QuickAccessPanel />
 
         <StatGroup>
           <StatCard

@@ -41,14 +41,9 @@ import { UserMenu } from '@/features/auth/components/user-menu';
 import { Link, usePathname } from '@/i18n/navigation';
 import { cn } from '@/lib/utils';
 
-// MOCK ENTRIES — same fixture pattern as before. The desktop footer bell and
-// the mobile header bell should converge on a `useNotifications()` hook when
-// the /v1/notifications endpoint ships. For now the mock keeps both visible.
-// TODO: replace MOCK with useNotifications() when the feed endpoint lands.
-const MOCK_NOTIFICATIONS: NotificationEntry[] = [
-  { id: '1', icon: 'success', title: 'Sipariş senkronizasyonu tamam', timestamp: '3 dk' },
-  { id: '2', icon: 'warning', title: '2 iade incelemeyi bekliyor', timestamp: '15 dk' },
-];
+// No notification feed yet: both bells stay empty until the /v1/notifications endpoint ships
+// and a useNotifications() hook replaces this.
+const NO_NOTIFICATIONS: NotificationEntry[] = [];
 
 /**
  * Active-state + sizing overrides for a LEAF primary nav row (a destination
@@ -197,7 +192,7 @@ export function AppShell({
             <Wordmark withText={false} />
           </div>
           <div className="gap-xs flex items-center">
-            <NotificationBell entries={MOCK_NOTIFICATIONS} unreadCount={2} />
+            <NotificationBell entries={NO_NOTIFICATIONS} unreadCount={0} />
             <UserMenu placement="header" />
           </div>
         </header>
@@ -372,11 +367,7 @@ function AppSidebar({
           */}
           <SidebarMenu>
             <SidebarMenuItem>
-              <NotificationBell
-                entries={MOCK_NOTIFICATIONS}
-                unreadCount={MOCK_NOTIFICATIONS.length}
-                variant="sidebar"
-              />
+              <NotificationBell entries={NO_NOTIFICATIONS} unreadCount={0} variant="sidebar" />
             </SidebarMenuItem>
             <SidebarMenuItem>
               <HelpMenu items={HELP_MENU_ITEMS} />

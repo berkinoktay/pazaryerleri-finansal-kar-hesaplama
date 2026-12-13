@@ -4,12 +4,8 @@ import { getTranslations } from 'next-intl/server';
 import { redirect } from 'next/navigation';
 
 import { EmptyState } from '@/components/patterns/empty-state';
-import { NotificationBell } from '@/components/patterns/notification-bell';
 import { PageHeader } from '@/components/patterns/page-header';
-import {
-  QuickAccessPanel,
-  type QuickAccessItem,
-} from '@/features/dashboard/components/quick-access-panel';
+import { QuickAccessPanel } from '@/features/dashboard/components/quick-access-panel';
 import { DashboardSyncControl } from '@/features/sync/components/dashboard-sync-control';
 import type { Organization } from '@/features/organization/api/organizations.api';
 import { routing } from '@/i18n/routing';
@@ -26,29 +22,6 @@ export async function generateMetadata({
   const t = await getTranslations({ locale: effectiveLocale, namespace: 'dashboardPage' });
   return { title: t('title') };
 }
-
-// MOCK ENTRIES — replaced by useNotifications() when the feed endpoint ships.
-// Inline TR is acceptable for mock fixtures; production strings come from
-// the backend payload which is already localised.
-const MOCK_NOTIFICATIONS = [
-  {
-    id: '1',
-    icon: 'success' as const,
-    title: 'Sipariş senkronizasyonu tamam',
-    timestamp: '3 dk',
-  },
-  { id: '2', icon: 'warning' as const, title: '2 iade incelemeyi bekliyor', timestamp: '15 dk' },
-];
-
-// MOCK COUNTS — replaced by real "needs action" queries when the
-// dashboard summary endpoint ships. Hoisted to module scope so the
-// array reference is stable across renders (otherwise React Query /
-// React Compiler treat it as a new prop on every pass).
-const QUICK_ACCESS_ITEMS: QuickAccessItem[] = [
-  { key: 'pendingOrders', href: '/orders?status=pending', count: 5, tone: 'warning' },
-  { key: 'noCostProducts', href: '/products?filter=no-cost', count: 12, tone: 'warning' },
-  { key: 'returnReviews', href: '/orders?status=returned', count: 3, tone: 'warning' },
-];
 
 export default async function DashboardPage({
   params,
@@ -81,17 +54,8 @@ export default async function DashboardPage({
 
   return (
     <>
-      <PageHeader
-        title={t('title')}
-        intent={activeOrg?.name}
-        actions={
-          <>
-            <DashboardSyncControl />
-            <NotificationBell entries={MOCK_NOTIFICATIONS} unreadCount={2} />
-          </>
-        }
-      />
-      <QuickAccessPanel items={QUICK_ACCESS_ITEMS} />
+      <PageHeader title={t('title')} intent={activeOrg?.name} actions={<DashboardSyncControl />} />
+      <QuickAccessPanel />
       <EmptyState title={t('empty.title')} description={t('empty.description')} />
     </>
   );
