@@ -8,7 +8,7 @@ export type TariffItemReason = 'NO_PRODUCT' | 'NO_COST' | 'NO_SHIPPING';
 
 /**
  * Returns a mapper from the backend not-calculable `reason` to a human sentence
- * (e.g. "Maliyet yok — bu ürüne bir maliyet profili ekleyin."). Shared by the
+ * (e.g. the `commissionTariffsPage.reason.NO_COST` sentence). Shared by the
  * band table, the mobile cards, and the breakdown modal so the seller always
  * learns WHY a product's profit is missing, not just that it is. Concrete keys
  * per branch — next-intl's typed `t` cannot take a union argument.

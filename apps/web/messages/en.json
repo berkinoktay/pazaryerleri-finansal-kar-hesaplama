@@ -898,7 +898,7 @@
     },
     "reason": {
       "NO_PRODUCT": "No product match — this barcode isn't in your catalog.",
-      "NO_COST": "No cost — add a cost profile for this product.",
+      "NO_COST": "No cost — enter a cost for this product.",
       "NO_SHIPPING": "No shipping estimate — carrier or desi setup is missing."
     },
     "reasonShort": {
@@ -1115,7 +1115,7 @@
     },
     "reason": {
       "NO_PRODUCT": "No product match — this barcode is not in your catalog.",
-      "NO_COST": "No cost — add a cost profile for this product.",
+      "NO_COST": "No cost — enter a cost for this product.",
       "NO_SHIPPING": "No shipping estimate — carrier or desi setting is missing."
     },
     "reasonShort": {
@@ -1316,7 +1316,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Product not matched — this barcode is not in your catalog.",
-      "NO_COST": "No cost — add a cost profile for this product.",
+      "NO_COST": "No cost — enter a cost for this product.",
       "NO_SHIPPING": "No shipping estimate — carrier or desi setting is missing.",
       "NO_COMMISSION": "Commission rate unresolved — no commission tariff band or category rate found for this product."
     },
@@ -1534,7 +1534,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Product not matched — this barcode is not in your product catalog.",
-      "NO_COST": "No cost — add a cost profile for this product.",
+      "NO_COST": "No cost — enter a cost for this product.",
       "NO_SHIPPING": "No shipping estimate — the carrier or desi setting is missing."
     },
     "reasonShort": {
@@ -1704,7 +1704,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Product not matched — this barcode is not in your product catalog.",
-      "NO_COST": "No cost — add a cost profile for this product.",
+      "NO_COST": "No cost — enter a cost for this product.",
       "NO_SHIPPING": "No shipping estimate — the carrier or desi setting is missing.",
       "NO_COMMISSION": "No commission — no commission rate could be resolved for this product."
     },
@@ -3640,7 +3640,7 @@
         },
         "noMatches": {
           "title": "No products match",
-          "description": "The search or sort narrowed the results. Reset to view all products.",
+          "description": "The search or sort narrowed the results. Products missing a cost or desi are not listed here. Reset to view all products.",
           "action": "Reset"
         }
       }
