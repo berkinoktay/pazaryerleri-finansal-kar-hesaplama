@@ -10,6 +10,7 @@ import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impa
 
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
+import { pickFormVatRate } from '../../../helpers/cost-profile-form';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -499,6 +500,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(screen.getByText(tCreate('title'))).toBeInTheDocument();
     await user.type(screen.getByLabelText(tForm('fields.name')), 'New cost');
     await typeAmount(user, '30,00');
+    await pickFormVatRate(user, '20');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(createCalls).toBe(1));

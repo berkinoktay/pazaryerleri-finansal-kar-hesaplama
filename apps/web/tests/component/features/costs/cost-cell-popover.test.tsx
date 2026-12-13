@@ -21,6 +21,7 @@ import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impa
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
+import { pickFormVatRate } from '../../../helpers/cost-profile-form';
 import { hold } from '../../../helpers/hold';
 import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
@@ -1979,6 +1980,44 @@ describe('CostCellPopover quick purchase form', () => {
     });
   });
 
+  it('a stored former 18% rate is shown as its own option, next to the current rates, and saved', async () => {
+    const traffic = serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            quickAmount: { amountGross: '150.00', vatRate: 18 },
+            currentCostTry: '150.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+    const eighteenLabel = tPopover('vatOption', { rate: 18 });
+    expect(vatSelect()).toHaveTextContent(eighteenLabel);
+
+    await user.click(vatSelect());
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual([
+      tVatRates('0'),
+      tVatRates('1'),
+      tVatRates('10'),
+      eighteenLabel,
+      tVatRates('20'),
+    ]);
+    await user.click(screen.getByRole('option', { name: eighteenLabel }));
+    await user.clear(input);
+    await user.type(input, '175{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: VARIANT_TARGET,
+      amountGross: '175.00',
+      vatRate: 18,
+      detachPurchaseProfiles: false,
+    });
+  });
+
   it('changing only the VAT rate resends the amount; touching nothing sends nothing', async () => {
     const traffic = serveQuick({
       variant: [
@@ -2704,10 +2743,11 @@ describe('CostCellPopover quick purchase form', () => {
       expect(within(dialog).queryByText(tCostForm('fields.type'))).toBeNull();
       await user.type(within(dialog).getByLabelText(tCostForm('fields.name')), 'Kutu');
       await user.type(within(dialog).getByLabelText(tCostForm('fields.amountGross')), '30,00');
+      await pickFormVatRate(user, '20');
       await user.click(within(dialog).getByRole('button', { name: tCostForm('submit') }));
 
       await waitFor(() => expect(created).toHaveLength(1));
-      expect(created[0]).toMatchObject({ type, name: 'Kutu', amountGross: '30.00' });
+      expect(created[0]).toMatchObject({ type, name: 'Kutu', amountGross: '30.00', vatRate: 20 });
     },
   );
 
@@ -2734,6 +2774,7 @@ describe('CostCellPopover quick purchase form', () => {
     async function submitCreate(user: User, dialog: HTMLElement): Promise<void> {
       await user.type(within(dialog).getByLabelText(tCostForm('fields.name')), 'Kutu');
       await user.type(within(dialog).getByLabelText(tCostForm('fields.amountGross')), '30,00');
+      await pickFormVatRate(user, '20');
       await user.click(within(dialog).getByRole('button', { name: tCostForm('submit') }));
     }
 

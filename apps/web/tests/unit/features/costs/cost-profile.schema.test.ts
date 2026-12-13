@@ -5,10 +5,10 @@ import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import {
   costProfileFormSchema,
-  type CostProfileFormValues,
+  type CostProfileFormInput,
 } from '@/features/costs/validation/cost-profile.schema';
 
-const VALID_VALUES: CostProfileFormValues = {
+const VALID_VALUES: CostProfileFormInput = {
   name: 'Packaging cost',
   type: CostProfileType.PACKAGING,
   amountGross: '10',
@@ -45,9 +45,22 @@ describe('costProfileFormSchema amountGross', () => {
 });
 
 describe('costProfileFormSchema vatRate', () => {
-  it('accepts a standard rate and refuses any other', () => {
-    expect(costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate: 18 }).success).toBe(true);
-    expect(costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate: 9 }).success).toBe(false);
+  it('refuses a rate not yet picked with exactly the vatRateRequired code on the vatRate path', () => {
+    const result = costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate: null });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual(['vatRateRequired']);
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([['vatRate']]);
+  });
+
+  // The current rates, and the former 8 and 18 a stored profile may still carry.
+  it.each([0, 1, 10, 20, 8, 18])('accepts the whole rate %i and keeps it', (vatRate) => {
+    const result = costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate });
+    expect(result.success).toBe(true);
+    expect(result.data?.vatRate).toBe(vatRate);
+  });
+
+  it.each([1.5, -1, 101])('refuses the rate %s the API would refuse', (vatRate) => {
+    expect(costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate }).success).toBe(false);
   });
 });
 

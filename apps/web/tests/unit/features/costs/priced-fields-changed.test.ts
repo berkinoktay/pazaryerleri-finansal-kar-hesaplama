@@ -56,6 +56,10 @@ describe('pricedFieldsChanged', () => {
     expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, amountGross: '4.500' })).toBe(true);
   });
 
+  it('a VAT rate not yet picked counts as a change', () => {
+    expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, vatRate: null })).toBe(true);
+  });
+
   it('text the form field cannot read is a change', () => {
     expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, amountGross: '' })).toBe(true);
     expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, amountGross: 'abc' })).toBe(true);

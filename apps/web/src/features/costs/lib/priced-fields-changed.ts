@@ -1,5 +1,5 @@
 import type { CostProfile } from '../types/cost-profile.types';
-import type { CostProfileFormValues } from '../validation/cost-profile.schema';
+import type { CostProfileFormInput } from '../validation/cost-profile.schema';
 
 import { readAmountDraft, sameAmount } from './quick-amount-draft';
 
@@ -12,8 +12,9 @@ import { readAmountDraft, sameAmount } from './quick-amount-draft';
  *
  * The amount is read like the form field: '45', '45,00' and '45.00' are the
  * same. Unreadable text counts as a change: the confirm asks rather than skips.
+ * A VAT rate not yet picked differs from any saved rate, so it counts too.
  */
-export function pricedFieldsChanged(profile: CostProfile, values: CostProfileFormValues): boolean {
+export function pricedFieldsChanged(profile: CostProfile, values: CostProfileFormInput): boolean {
   if (values.type !== profile.type) return true;
   if (values.vatRate !== profile.vatRate) return true;
   const amount = readAmountDraft(values.amountGross);

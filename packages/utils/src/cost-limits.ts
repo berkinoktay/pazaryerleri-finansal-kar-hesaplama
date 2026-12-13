@@ -12,7 +12,11 @@
  * COST_PROFILE_NOTE_MAX_LENGTH is the most characters a cost profile's note holds: the
  * API refuses a longer note (NOTE_TOO_LONG) and the profile form refuses it before it
  * sends anything.
+ *
+ * COST_VAT_RATE_MAX is the highest VAT rate (percent) a cost may carry; the API refuses
+ * more (VAT_RATE_TOO_LARGE).
  */
 export const COST_AMOUNT_GROSS_MAX = '9999999999.99';
 export const COST_WRITE_MAX_VARIANT_IDS = 500;
 export const COST_PROFILE_NOTE_MAX_LENGTH = 500;
+export const COST_VAT_RATE_MAX = 100;

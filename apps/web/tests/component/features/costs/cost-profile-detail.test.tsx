@@ -30,6 +30,7 @@ import { FORMATS } from '../../../../src/i18n/formats';
 import enMessages from '../../../../messages/en.json';
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
+import { pickFormVatRate } from '../../../helpers/cost-profile-form';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { render, screen, waitFor, within, createTestQueryClient } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
@@ -81,6 +82,17 @@ const tQuickCostErrors = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'costs.quickCost.errors',
+});
+const tVatRates = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.vatRates',
+});
+// A stored rate outside the current rates is labelled with the cost editor's VAT option copy.
+const tPopover = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell.popover',
 });
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -634,10 +646,49 @@ describe('CostProfileDetail', () => {
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toMatchObject({ name: 'Renamed cost' });
+    // The untouched stored 18% rate goes back unchanged.
+    expect(bodies[0]).toMatchObject({ name: 'Renamed cost', vatRate: 18 });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     // Neither a note nor the gate asked for a preview.
     expect(previewCalls()).toBe(0);
+  });
+
+  it('an 18% profile shows its rate and offers it next to the current rates', async () => {
+    setupDefaultHandlers();
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+
+    const vatSelect = await screen.findByRole('combobox', { name: tForm('fields.vatRate') });
+    expect(vatSelect).toHaveTextContent(tPopover('vatOption', { rate: 18 }));
+
+    await user.click(vatSelect);
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual([
+      tVatRates('0'),
+      tVatRates('1'),
+      tVatRates('10'),
+      tPopover('vatOption', { rate: 18 }),
+      tVatRates('20'),
+    ]);
+  });
+
+  it('choosing 20% on an 18% profile is a priced change', async () => {
+    setupDefaultHandlers();
+    const previewCalls = serveImpact({
+      ...ZERO_IMPACT,
+      changedOrderCount: 2,
+      linkedProductCount: 1,
+    });
+    const { bodies } = servePatch();
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+
+    await screen.findByRole('combobox', { name: tForm('fields.vatRate') });
+    await pickFormVatRate(user, '20');
+    expect(await screen.findByText(tImpact('note', { count: 2 }))).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ vatRate: 20 });
+    expect(previewCalls()).toBeGreaterThan(0);
   });
 
   it('cancel sends no PATCH', async () => {

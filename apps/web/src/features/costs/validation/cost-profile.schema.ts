@@ -11,9 +11,8 @@
 import { z } from 'zod';
 
 import { CostProfileType } from '@pazarsync/db/enums';
-import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import { COST_PROFILE_NOTE_MAX_LENGTH, COST_VAT_RATE_MAX } from '@pazarsync/utils';
 
-import { VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
 import { readAmountDraft, type AmountRefusal } from '../lib/quick-amount-draft';
 
 /**
@@ -43,6 +42,9 @@ export const NOTE_TOO_LONG_ERROR_CODE = 'noteTooLong';
  */
 export const INVALID_FIELD_ERROR_CODE = 'invalidField';
 
+/** Message code for a profile saved without a VAT rate (`products.costCell.popover.vatRequired`). */
+export const VAT_RATE_REQUIRED_ERROR_CODE = 'vatRateRequired';
+
 /** The message code of each reason the amount reader refuses a text. */
 const AMOUNT_REFUSAL_CODES = {
   empty: 'amountRequired',
@@ -68,10 +70,19 @@ export const costProfileFormSchema = z.object({
     const draft = readAmountDraft(text);
     if (!draft.ok) ctx.addIssue({ code: 'custom', message: AMOUNT_REFUSAL_CODES[draft.reason] });
   }),
+  // The picked rate; null until one is picked (a new profile assumes no rate). Any whole rate the
+  // API accepts is valid: the form offers the current rates, and an edit also offers the stored one.
   vatRate: z
     .number()
     .int()
-    .refine((v) => VAT_RATE_OPTIONS.some((rate) => rate === v)),
+    .min(0)
+    .max(COST_VAT_RATE_MAX)
+    .nullable()
+    .transform((rate, ctx) => {
+      if (rate !== null) return rate;
+      ctx.issues.push({ code: 'custom', message: VAT_RATE_REQUIRED_ERROR_CODE, input: rate });
+      return z.NEVER;
+    }),
   // Measured without the surrounding whitespace, as the API trims before its own limit.
   note: z
     .string()
@@ -81,4 +92,7 @@ export const costProfileFormSchema = z.object({
     .nullable(),
 });
 
-export type CostProfileFormValues = z.infer<typeof costProfileFormSchema>;
+/** What the form's fields hold: the VAT rate may still be unpicked. */
+export type CostProfileFormInput = z.input<typeof costProfileFormSchema>;
+/** What a valid submit produces: the VAT rate picked. */
+export type CostProfileFormValues = z.output<typeof costProfileFormSchema>;

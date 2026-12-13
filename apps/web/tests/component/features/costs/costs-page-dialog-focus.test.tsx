@@ -25,6 +25,7 @@ import { CostsPageClient } from '@/features/costs/components/costs-page-client';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
 import trMessages from '../../../../messages/tr.json';
+import { pickFormVatRate } from '../../../helpers/cost-profile-form';
 import { TestScope } from '../../../helpers/current-scope';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { NuqsTestHarness } from '../../../helpers/nuqs';
@@ -178,6 +179,7 @@ describe('CostsPageClient dialog focus', () => {
       const dialog = await screen.findByRole('dialog', { name: tCosts('createDialog.title') });
       await user.type(within(dialog).getByLabelText(tCosts('form.fields.name')), 'Box');
       await user.type(within(dialog).getByLabelText(tCosts('form.fields.amountGross')), '30,00');
+      await pickFormVatRate(user, '20');
       await user.click(within(dialog).getByRole('button', { name: tCosts('form.submit') }));
 
       await waitFor(() => expect(creates).toHaveLength(1));

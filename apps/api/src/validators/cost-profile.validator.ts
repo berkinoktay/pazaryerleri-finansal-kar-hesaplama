@@ -2,7 +2,11 @@ import { z } from '@hono/zod-openapi';
 import { Decimal } from 'decimal.js';
 
 import { CostProfileType } from '@pazarsync/db/enums';
-import { COST_AMOUNT_GROSS_MAX, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import {
+  COST_AMOUNT_GROSS_MAX,
+  COST_PROFILE_NOTE_MAX_LENGTH,
+  COST_VAT_RATE_MAX,
+} from '@pazarsync/utils';
 
 import { CursorMetaSchema } from '../openapi';
 
@@ -21,7 +25,7 @@ export const vatRateSchema = z
   .number()
   .int('VAT_RATE_MUST_BE_INTEGER')
   .min(0, 'VAT_RATE_TOO_SMALL')
-  .max(100, 'VAT_RATE_TOO_LARGE');
+  .max(COST_VAT_RATE_MAX, 'VAT_RATE_TOO_LARGE');
 
 const AMOUNT_FORMAT = /^\d+(\.\d{1,2})?$/;
 
