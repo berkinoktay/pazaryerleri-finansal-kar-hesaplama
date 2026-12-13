@@ -222,6 +222,31 @@ describe('MarketplaceCampaignCustomPriceCell', () => {
     expect(priceInput(row)).toHaveValue('12.5');
   });
 
+  it('typing ".5" after a joined price keeps the row in the campaign with the new price', async () => {
+    trackEstimates();
+    const onPriceChange =
+      vi.fn<React.ComponentProps<typeof MarketplaceCampaignCustomPriceCell>['onPriceChange']>();
+    const row = makeRow({
+      selection: 'CUSTOM',
+      customPrice: '150.00',
+      customScenario: scenario('150.00', '12.00'),
+    });
+    const { user } = render(
+      <Harness row={row} presentation="UNIT" onPriceChange={onPriceChange} />,
+    );
+    expect(screen.getByRole('button', { name: TABLE.selected })).toBeInTheDocument();
+
+    await user.type(priceInput(row), '.5');
+
+    // "150." is still 150 while the decimals are being typed, so the price never passes
+    // through "no price" and the row never leaves the campaign.
+    expect(onPriceChange).not.toHaveBeenCalledWith(row, null);
+    expect(onPriceChange.mock.lastCall?.[1]).toBe('150.50');
+    // The controlled sync keeps the typed dot instead of rewriting the text.
+    expect(priceInput(row)).toHaveValue('150.5');
+    expect(screen.getByRole('button', { name: TABLE.selected })).toBeInTheDocument();
+  });
+
   it('choosing the price only updates the local buffer — no request goes out', async () => {
     let selectionWrites = 0;
     server.use(

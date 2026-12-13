@@ -187,6 +187,31 @@ describe('<MoneyInput>', () => {
     expect(input).toHaveValue('12.5');
     expect(onValue.mock.lastCall?.[0]?.toString()).toBe('12.5');
   });
+
+  it('reads a malformed grouping "0.125" as no amount, never as 125', async () => {
+    const onValue = vi.fn<(next: Decimal | null) => void>();
+    function ControlledField(): ReactElement {
+      const [value, setValue] = useState<Decimal | null>(null);
+      return (
+        <MoneyInput
+          value={value}
+          onChange={(next) => {
+            onValue(next);
+            setValue(next);
+          }}
+        />
+      );
+    }
+    const { user } = render(<ControlledField />);
+    const input = screen.getByRole('textbox');
+
+    await user.type(input, '0.125');
+
+    expect(input).toHaveValue('0.125');
+    expect(onValue.mock.lastCall?.[0]).toBeNull();
+    const emitted = onValue.mock.calls.map(([next]) => next?.toString() ?? null);
+    expect(emitted).not.toContain('125');
+  });
 });
 
 describe('<MoneyInput fixedFraction>', () => {

@@ -27,6 +27,9 @@ import type { TargetStrategy, TariffFilterState } from '../lib/bulk-actions';
 import { useCampaignAccess } from '../lib/campaign-access-context';
 import { tariffFilterStateFromRows, tariffRowsFromFilterState } from '../lib/tariff-filter-fields';
 
+/** The smart-select target margin, in percent, a freshly mounted toolbar starts with. */
+const DEFAULT_TARGET_MARGIN_PCT = new Decimal(10);
+
 export interface CommissionTariffsToolbarProps {
   searchValue: string;
   onSearchChange: (next: string) => void;
@@ -66,7 +69,7 @@ export function CommissionTariffsToolbar({
   const t = useTranslations('commissionTariffsPage');
   // Read through the shared Turkish amount rule: "12,5" and "12.5" are both 12.5, and an
   // empty field holds null so Apply cannot send a silent 0% target.
-  const [target, setTarget] = React.useState<Decimal | null>(() => new Decimal(10));
+  const [target, setTarget] = React.useState<Decimal | null>(DEFAULT_TARGET_MARGIN_PCT);
   const [strategy, setStrategy] = React.useState<TargetStrategy>('least-drop');
   // Smart select only writes selections, so a member who cannot write does not get it.
   const { canWrite } = useCampaignAccess();

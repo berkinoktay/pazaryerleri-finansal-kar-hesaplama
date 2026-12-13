@@ -76,4 +76,13 @@ describe('<PercentageInput>', () => {
     await unsigned.user.type(screen.getByRole('textbox'), '-12.5');
     expect(onUnsignedChange.mock.lastCall?.[0]?.toString()).toBe('12.5');
   });
+
+  it('reads a dot after the decimal comma ("1,250.50") as no value', async () => {
+    const onChange = vi.fn<(next: Decimal | null) => void>();
+    const { user } = render(<PercentageInput onChange={onChange} />);
+
+    await user.type(screen.getByRole('textbox'), '1,250.50');
+
+    expect(onChange.mock.lastCall?.[0]).toBeNull();
+  });
 });
