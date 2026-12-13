@@ -181,10 +181,10 @@ async function enqueueVariantsRecompute(
 
 /**
  * Enqueue a profit recompute for every non-final order carrying a variant this
- * profile is attached to. Every change (any PATCH, a name-only one included, since
- * each appends a version; archive; restore) re-pins those orders' cost list at their
- * day end, so they must be recomputed. Runs inside the mutation's own transaction. A
- * profile with no attached variants enqueues nothing.
+ * profile is attached to. Every change (any PATCH that changes a field, a name-only
+ * one included, since each appends a version; archive; restore) re-pins those orders'
+ * cost list at their day end, so they must be recomputed. Runs inside the mutation's
+ * own transaction. A profile with no attached variants enqueues nothing.
  */
 async function enqueueProfileVariants(
   tx: Prisma.TransactionClient,
@@ -322,7 +322,8 @@ export async function createCostProfile(
  * store (runStoreCostWrite), and uses SELECT ... FOR UPDATE inside the
  * transaction to prevent (profileId, version) collisions under concurrent
  * PATCH requests (spec §8.4). Computes changedFields diff between the
- * current row and the patch, then appends a new version row.
+ * current row and the patch, then appends a new version row. A patch that
+ * changes no field returns the profile unchanged.
  */
 export async function updateCostProfile(
   orgId: string,
@@ -370,6 +371,20 @@ export async function updateCostProfile(
         throw new CostProfileRoleImmutableError(profileId);
       }
 
+      // A null note is compared as no note, so it is unchanged against a stored null
+      // (and against an empty one).
+      const changedFields = diffFields(locked, {
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.type !== undefined ? { type: patch.type } : {}),
+        ...(patch.amountGross !== undefined ? { amountGross: new Decimal(patch.amountGross) } : {}),
+        ...(patch.vatRate !== undefined ? { vatRate: new Decimal(patch.vatRate) } : {}),
+        ...(patch.note !== undefined ? { note: patch.note } : {}),
+      });
+
+      // A patch that changes nothing (the web sends every field) is not an edit: no row update, no
+      // version, no recompute; the profile answers as it is. Judged on the locked row.
+      if (changedFields.length === 0) return locked;
+
       // Compute next version number atomically inside the tx
       const agg = await tx.costProfileVersion.aggregate({
         where: { profileId },
@@ -377,7 +392,7 @@ export async function updateCostProfile(
       });
       const nextVersion = (agg._max.version ?? 0) + 1;
 
-      // Build update data from non-undefined patch fields.
+      // Build update data from non-undefined patch fields. A null note clears the stored one.
       const updateData: Parameters<typeof tx.costProfile.update>[0]['data'] = {
         updatedBy: actorId,
         ...(patch.name !== undefined ? { name: patch.name } : {}),
@@ -386,14 +401,6 @@ export async function updateCostProfile(
         ...(patch.vatRate !== undefined ? { vatRate: patch.vatRate } : {}),
         ...(patch.note !== undefined ? { note: patch.note } : {}),
       };
-
-      const changedFields = diffFields(locked, {
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.type !== undefined ? { type: patch.type } : {}),
-        ...(patch.amountGross !== undefined ? { amountGross: new Decimal(patch.amountGross) } : {}),
-        ...(patch.vatRate !== undefined ? { vatRate: new Decimal(patch.vatRate) } : {}),
-        ...(patch.note !== undefined ? { note: patch.note } : {}),
-      });
 
       const row = await tx.costProfile.update({
         where: { id: profileId },

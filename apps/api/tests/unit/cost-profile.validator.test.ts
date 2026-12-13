@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import {
   createCostProfileSchema,
@@ -51,6 +51,21 @@ describe('createCostProfileSchema', () => {
     }
   });
 
+  it('accepts a name at the shared limit and refuses one character more with NAME_TOO_LONG', () => {
+    const atLimit = createCostProfileSchema.safeParse({
+      ...base,
+      name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH),
+    });
+    expect(atLimit.success).toBe(true);
+
+    const tooLong = createCostProfileSchema.safeParse({
+      ...base,
+      name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH + 1),
+    });
+    expect(tooLong.success).toBe(false);
+    expect(issueCodes(tooLong, 'name')).toEqual(['NAME_TOO_LONG']);
+  });
+
   it('rejects amountGross with more than 2 decimal places', () => {
     const result = createCostProfileSchema.safeParse({ ...base, amountGross: '25.123' });
     expect(result.success).toBe(false);
@@ -99,6 +114,12 @@ describe('createCostProfileSchema', () => {
     expect(atLimit.success).toBe(true);
   });
 
+  it('refuses a null note: a new profile without a note leaves the field out', () => {
+    const result = createCostProfileSchema.safeParse({ ...base, note: null });
+    expect(result.success).toBe(false);
+    expect(issueCodes(result, 'note')).toHaveLength(1);
+  });
+
   it('applies defaults: vatRate 0', () => {
     const minimal = {
       storeId: STORE_ID,
@@ -132,6 +153,19 @@ describe('updateCostProfileSchema', () => {
     }
   });
 
+  it('accepts a name at the shared limit and refuses one character more with NAME_TOO_LONG', () => {
+    const atLimit = updateCostProfileSchema.safeParse({
+      name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH),
+    });
+    expect(atLimit.success).toBe(true);
+
+    const tooLong = updateCostProfileSchema.safeParse({
+      name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH + 1),
+    });
+    expect(tooLong.success).toBe(false);
+    expect(issueCodes(tooLong, 'name')).toEqual(['NAME_TOO_LONG']);
+  });
+
   it('refuses an amount above the column ceiling with the single issue AMOUNT_TOO_LARGE', () => {
     const result = updateCostProfileSchema.safeParse({ amountGross: AMOUNT_ABOVE_CEILING });
     expect(result.success).toBe(false);
@@ -163,6 +197,14 @@ describe('updateCostProfileSchema', () => {
       note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH),
     });
     expect(atLimit.success).toBe(true);
+  });
+
+  it('accepts a null note, which clears the saved one', () => {
+    const result = updateCostProfileSchema.safeParse({ note: null });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.note).toBeNull();
+    }
   });
 });
 

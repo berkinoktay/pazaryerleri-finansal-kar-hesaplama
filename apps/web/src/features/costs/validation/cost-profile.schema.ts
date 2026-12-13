@@ -11,9 +11,12 @@
 import { z } from 'zod';
 
 import { CostProfileType } from '@pazarsync/db/enums';
-import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import {
+  COST_PROFILE_NAME_MAX_LENGTH,
+  COST_PROFILE_NOTE_MAX_LENGTH,
+  COST_VAT_RATE_MAX,
+} from '@pazarsync/utils';
 
-import { VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
 import { readAmountDraft, type AmountRefusal } from '../lib/quick-amount-draft';
 
 /**
@@ -32,6 +35,12 @@ export const AMOUNT_INVALID_ERROR_CODE = 'amountInvalid';
 export const AMOUNT_TOO_LARGE_ERROR_CODE = 'amountTooLarge';
 
 /**
+ * Message code for a name longer than the shared name limit
+ * (`costs.form.validation.nameTooLong`, which names the limit).
+ */
+export const NAME_TOO_LONG_ERROR_CODE = 'nameTooLong';
+
+/**
  * Message code for a note longer than the shared note limit
  * (`costs.form.validation.noteTooLong`, which names the limit).
  */
@@ -43,6 +52,9 @@ export const NOTE_TOO_LONG_ERROR_CODE = 'noteTooLong';
  */
 export const INVALID_FIELD_ERROR_CODE = 'invalidField';
 
+/** Message code for a profile saved without a VAT rate (`products.costCell.popover.vatRequired`). */
+export const VAT_RATE_REQUIRED_ERROR_CODE = 'vatRateRequired';
+
 /** The message code of each reason the amount reader refuses a text. */
 const AMOUNT_REFUSAL_CODES = {
   empty: 'amountRequired',
@@ -52,7 +64,15 @@ const AMOUNT_REFUSAL_CODES = {
 } as const satisfies Record<AmountRefusal, string>;
 
 export const costProfileFormSchema = z.object({
-  name: z.string().min(1, { message: 'nameRequired' }).max(100, { message: 'nameTooLong' }),
+  // Measured without the surrounding whitespace, as the API trims before its own limits. A
+  // blank name is refused as missing; the two conditions exclude each other, so a name gets
+  // at most one message.
+  name: z
+    .string()
+    .refine((name) => name.trim().length > 0, { message: 'nameRequired' })
+    .refine((name) => name.trim().length <= COST_PROFILE_NAME_MAX_LENGTH, {
+      message: NAME_TOO_LONG_ERROR_CODE,
+    }),
   type: z.enum([
     CostProfileType.COGS,
     CostProfileType.PACKAGING,
@@ -68,10 +88,19 @@ export const costProfileFormSchema = z.object({
     const draft = readAmountDraft(text);
     if (!draft.ok) ctx.addIssue({ code: 'custom', message: AMOUNT_REFUSAL_CODES[draft.reason] });
   }),
+  // The picked rate; null until one is picked (a new profile assumes no rate). Any whole rate the
+  // API accepts is valid: the form offers the current rates, and an edit also offers the stored one.
   vatRate: z
     .number()
     .int()
-    .refine((v) => VAT_RATE_OPTIONS.some((rate) => rate === v)),
+    .min(0)
+    .max(COST_VAT_RATE_MAX)
+    .nullable()
+    .transform((rate, ctx) => {
+      if (rate !== null) return rate;
+      ctx.issues.push({ code: 'custom', message: VAT_RATE_REQUIRED_ERROR_CODE, input: rate });
+      return z.NEVER;
+    }),
   // Measured without the surrounding whitespace, as the API trims before its own limit.
   note: z
     .string()
@@ -81,4 +110,7 @@ export const costProfileFormSchema = z.object({
     .nullable(),
 });
 
-export type CostProfileFormValues = z.infer<typeof costProfileFormSchema>;
+/** What the form's fields hold: the VAT rate may still be unpicked. */
+export type CostProfileFormInput = z.input<typeof costProfileFormSchema>;
+/** What a valid submit produces: the VAT rate picked. */
+export type CostProfileFormValues = z.output<typeof costProfileFormSchema>;

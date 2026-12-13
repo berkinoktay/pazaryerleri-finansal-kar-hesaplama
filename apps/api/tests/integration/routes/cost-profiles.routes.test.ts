@@ -53,7 +53,7 @@ describe('Cost profile routes', () => {
   // store is auto-created here.
   async function seedProfile(
     orgId: string,
-    opts: { storeId?: string; name?: string; vatRate?: number } = {},
+    opts: { storeId?: string; name?: string; vatRate?: number; note?: string } = {},
   ) {
     const storeId = opts.storeId ?? (await createStore(orgId)).id;
     return prisma.costProfile.create({
@@ -64,6 +64,7 @@ describe('Cost profile routes', () => {
         type: 'COGS',
         amountGross: new Decimal('25.50'),
         vatRate: opts.vatRate ?? 18,
+        note: opts.note ?? null,
       },
     });
   }
@@ -365,6 +366,120 @@ describe('Cost profile routes', () => {
       }
       expect(versions[0]?.changedFields).toEqual(['amountGross']);
       expect(versions[1]?.changedFields).toEqual(['name']);
+    });
+
+    it('a PATCH equal to the saved profile answers 200, writes no version, queues no recompute and keeps updatedAt', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const profile = await seedProfile(org.id);
+      // An attached variant with a non-final order: any real change queues its recompute.
+      const product = await createProduct(org.id, profile.storeId);
+      const variant = await createProductVariant(org.id, profile.storeId, product.id);
+      await prisma.productVariantCostProfile.create({
+        data: { organizationId: org.id, profileId: profile.id, productVariantId: variant.id },
+      });
+      const order = await createOrder(org.id, profile.storeId);
+      await createOrderItem(order.id, org.id, { productVariantId: variant.id });
+      const url = `/v1/organizations/${org.id}/cost-profiles/${profile.id}`;
+      const headers = {
+        Authorization: bearer(user.accessToken),
+        'Content-Type': 'application/json',
+      };
+      const versionsBefore = await prisma.costProfileVersion.count({
+        where: { profileId: profile.id },
+      });
+
+      // The body the web sends for an untouched save: every field, the name padded and no note.
+      const res = await app.request(url, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          name: ' Test COGS ',
+          type: 'COGS',
+          amountGross: '25.50',
+          vatRate: 18,
+          note: null,
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        name: 'Test COGS',
+        amountGross: '25.5',
+        vatRate: 18,
+        note: null,
+      });
+      expect(await prisma.costProfileVersion.count({ where: { profileId: profile.id } })).toBe(
+        versionsBefore,
+      );
+      expect(
+        await prisma.profitRecomputeRequest.findUnique({ where: { orderId: order.id } }),
+      ).toBeNull();
+      const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: profile.id } });
+      expect(stored.updatedAt).toEqual(profile.updatedAt);
+      expect(stored.updatedBy).toBe(profile.updatedBy);
+
+      // A real change on the same profile still writes a version and queues the recompute.
+      const changedRes = await app.request(url, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ amountGross: '26.00' }),
+      });
+      expect(changedRes.status).toBe(200);
+      expect(await prisma.costProfileVersion.count({ where: { profileId: profile.id } })).toBe(
+        versionsBefore + 1,
+      );
+      expect(
+        await prisma.profitRecomputeRequest.findUnique({ where: { orderId: order.id } }),
+      ).not.toBeNull();
+    });
+
+    it('a null note clears the saved note and writes one version that records the note', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const profile = await seedProfile(org.id, { note: 'Fabric and sewing' });
+
+      const res = await app.request(`/v1/organizations/${org.id}/cost-profiles/${profile.id}`, {
+        method: 'PATCH',
+        headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: null }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ note: null });
+      const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: profile.id } });
+      expect(stored.note).toBeNull();
+      const versions = await prisma.costProfileVersion.findMany({
+        where: { profileId: profile.id },
+      });
+      expect(versions).toHaveLength(1);
+      expect(versions[0]?.changedFields).toEqual(['note']);
+      expect(versions[0]?.note).toBeNull();
+    });
+
+    it('a null note against a stored empty note is no change: 200 and no new version', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const profile = await seedProfile(org.id, { note: '' });
+      const versionsBefore = await prisma.costProfileVersion.count({
+        where: { profileId: profile.id },
+      });
+
+      const res = await app.request(`/v1/organizations/${org.id}/cost-profiles/${profile.id}`, {
+        method: 'PATCH',
+        headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: null }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(await prisma.costProfileVersion.count({ where: { profileId: profile.id } })).toBe(
+        versionsBefore,
+      );
+      const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: profile.id } });
+      expect(stored.updatedAt).toEqual(profile.updatedAt);
     });
 
     it('an amount above the ceiling is a 422 AMOUNT_TOO_LARGE on amountGross and changes nothing', async () => {

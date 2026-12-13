@@ -2,7 +2,12 @@ import { z } from '@hono/zod-openapi';
 import { Decimal } from 'decimal.js';
 
 import { CostProfileType } from '@pazarsync/db/enums';
-import { COST_AMOUNT_GROSS_MAX, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import {
+  COST_AMOUNT_GROSS_MAX,
+  COST_PROFILE_NAME_MAX_LENGTH,
+  COST_PROFILE_NOTE_MAX_LENGTH,
+  COST_VAT_RATE_MAX,
+} from '@pazarsync/utils';
 
 import { CursorMetaSchema } from '../openapi';
 
@@ -21,7 +26,7 @@ export const vatRateSchema = z
   .number()
   .int('VAT_RATE_MUST_BE_INTEGER')
   .min(0, 'VAT_RATE_TOO_SMALL')
-  .max(100, 'VAT_RATE_TOO_LARGE');
+  .max(COST_VAT_RATE_MAX, 'VAT_RATE_TOO_LARGE');
 
 const AMOUNT_FORMAT = /^\d+(\.\d{1,2})?$/;
 
@@ -47,15 +52,24 @@ const VAT_RATE_OPENAPI = {
   example: 18,
 } as const;
 
+// The note field, trimmed and capped. The create payload takes it optional; the update
+// payload also takes null, which clears a saved note.
+const noteSchema = z.string().trim().max(COST_PROFILE_NOTE_MAX_LENGTH, 'NOTE_TOO_LONG');
+
 // ─── Base object (shared between create and update) ──────────────────────────
 // Split the base object so create and update share the same field shapes. No
 // field of the base object carries a default (see vatRateSchema).
 
 const costProfileBaseObject = z.object({
-  name: z.string().trim().min(1, 'NAME_REQUIRED').max(120, 'NAME_TOO_LONG').openapi({
-    description: 'Profile display name. Unique within the store.',
-    example: 'Hammadde COGS',
-  }),
+  name: z
+    .string()
+    .trim()
+    .min(1, 'NAME_REQUIRED')
+    .max(COST_PROFILE_NAME_MAX_LENGTH, 'NAME_TOO_LONG')
+    .openapi({
+      description: 'Profile display name. Unique within the store.',
+      example: 'Hammadde COGS',
+    }),
   type: CostProfileTypeSchema,
   amountGross: amountGrossSchema.openapi({
     description:
@@ -63,7 +77,7 @@ const costProfileBaseObject = z.object({
     example: '25.50',
   }),
   vatRate: vatRateSchema.openapi(VAT_RATE_OPENAPI),
-  note: z.string().trim().max(COST_PROFILE_NOTE_MAX_LENGTH, 'NOTE_TOO_LONG').optional().openapi({
+  note: noteSchema.optional().openapi({
     description: 'Optional free-text note for the profile.',
     example: 'Kumaş + dikiş maliyeti',
   }),
@@ -93,10 +107,18 @@ export type CreateCostProfileInput = z.infer<typeof createCostProfileSchema>;
 
 /**
  * PATCH payload — all fields optional, none defaulted. Only the provided fields
- * are changed; an omitted field stays undefined and keeps its stored value.
+ * are changed; an omitted field stays undefined and keeps its stored value. A null
+ * note clears the saved note.
  */
 export const updateCostProfileSchema = costProfileBaseObject
   .partial()
+  .extend({
+    note: noteSchema.nullable().optional().openapi({
+      description:
+        'Free-text note for the profile. null clears the saved note; an omitted note keeps it.',
+      example: null,
+    }),
+  })
   .openapi('UpdateCostProfileInput');
 
 export type UpdateCostProfileInput = z.infer<typeof updateCostProfileSchema>;

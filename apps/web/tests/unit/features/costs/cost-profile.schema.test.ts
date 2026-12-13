@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import {
   costProfileFormSchema,
-  type CostProfileFormValues,
+  type CostProfileFormInput,
 } from '@/features/costs/validation/cost-profile.schema';
 
-const VALID_VALUES: CostProfileFormValues = {
+const VALID_VALUES: CostProfileFormInput = {
   name: 'Packaging cost',
   type: CostProfileType.PACKAGING,
   amountGross: '10',
@@ -24,6 +24,35 @@ function amountMessages(amountGross: string): string[] {
     .filter((issue) => issue.path.length === 1 && issue.path[0] === 'amountGross')
     .map((issue) => issue.message);
 }
+
+/** The messages of the issues the schema reports on the name field. */
+function nameMessages(name: string): string[] {
+  const result = costProfileFormSchema.safeParse({ ...VALID_VALUES, name });
+  if (result.success) return [];
+  return result.error.issues
+    .filter((issue) => issue.path.length === 1 && issue.path[0] === 'name')
+    .map((issue) => issue.message);
+}
+
+describe('costProfileFormSchema name', () => {
+  it('accepts a name at the shared limit, which is the 120 the API allows', () => {
+    expect(COST_PROFILE_NAME_MAX_LENGTH).toBe(120);
+    expect(nameMessages('x'.repeat(COST_PROFILE_NAME_MAX_LENGTH))).toEqual([]);
+  });
+
+  it('refuses a name one character over the limit with exactly the nameTooLong code', () => {
+    expect(nameMessages('x'.repeat(COST_PROFILE_NAME_MAX_LENGTH + 1))).toEqual(['nameTooLong']);
+  });
+
+  it('measures the name without its surrounding whitespace, as the API does', () => {
+    expect(nameMessages(`  ${'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH)}\n`)).toEqual([]);
+  });
+
+  it('refuses a name of only whitespace with exactly the nameRequired code', () => {
+    expect(nameMessages('   ')).toEqual(['nameRequired']);
+    expect(nameMessages('')).toEqual(['nameRequired']);
+  });
+});
 
 describe('costProfileFormSchema amountGross', () => {
   it('refuses a text with exactly one message naming why', () => {
@@ -45,9 +74,22 @@ describe('costProfileFormSchema amountGross', () => {
 });
 
 describe('costProfileFormSchema vatRate', () => {
-  it('accepts a standard rate and refuses any other', () => {
-    expect(costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate: 18 }).success).toBe(true);
-    expect(costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate: 9 }).success).toBe(false);
+  it('refuses a rate not yet picked with exactly the vatRateRequired code on the vatRate path', () => {
+    const result = costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate: null });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual(['vatRateRequired']);
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([['vatRate']]);
+  });
+
+  // The current rates, and the former 8 and 18 a stored profile may still carry.
+  it.each([0, 1, 10, 20, 8, 18])('accepts the whole rate %i and keeps it', (vatRate) => {
+    const result = costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate });
+    expect(result.success).toBe(true);
+    expect(result.data?.vatRate).toBe(vatRate);
+  });
+
+  it.each([1.5, -1, 101])('refuses the rate %s the API would refuse', (vatRate) => {
+    expect(costProfileFormSchema.safeParse({ ...VALID_VALUES, vatRate }).success).toBe(false);
   });
 });
 

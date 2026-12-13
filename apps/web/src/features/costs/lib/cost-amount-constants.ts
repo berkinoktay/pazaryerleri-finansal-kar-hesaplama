@@ -5,7 +5,8 @@
 export const AMOUNT_MAX_FRACTION_DIGITS = 2;
 
 /**
- * The standard VAT rates (percent) a cost may carry, in ascending order. The cost profile
- * form offers exactly these; a quick-cost VAT select adds a stored rate outside them.
+ * The current Turkish VAT rates (percent), in ascending order: since 10 July 2023 the
+ * former 8 became 10 and the former 18 became 20. A new profile offers exactly these; a
+ * select that edits a stored rate outside them (an older 8 or 18) also offers that rate.
  */
-export const VAT_RATE_OPTIONS = [0, 1, 8, 10, 18, 20] as const;
+export const VAT_RATE_OPTIONS = [0, 1, 10, 20] as const;

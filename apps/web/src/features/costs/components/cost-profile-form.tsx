@@ -1,7 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 import Decimal from 'decimal.js';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
@@ -29,33 +29,35 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 
-import { VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
 import {
   isCostProfileValidationError,
   readCostProfileFieldIssues,
 } from '../lib/cost-profile-field-error';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
-import { readAmountDraft } from '../lib/quick-amount-draft';
+import { quickVatRateLabel, quickVatRateOptions, readAmountDraft } from '../lib/quick-amount-draft';
 import { CostProfileType, isPurchaseProfile } from '../types/cost-profile.types';
 import type { CostProfile } from '../types/cost-profile.types';
 import {
   AMOUNT_INVALID_ERROR_CODE,
   AMOUNT_TOO_LARGE_ERROR_CODE,
   INVALID_FIELD_ERROR_CODE,
+  NAME_TOO_LONG_ERROR_CODE,
   NOTE_TOO_LONG_ERROR_CODE,
+  VAT_RATE_REQUIRED_ERROR_CODE,
   costProfileFormSchema,
+  type CostProfileFormInput,
   type CostProfileFormValues,
 } from '../validation/cost-profile.schema';
 
 import { CostProfileTypeBadge } from './cost-profile-type-badge';
 
 // Validation codes the schema (or a server field issue) sets as `message`, each
-// an argument-free key under `costs.form.validation.*` in next-intl. Anything
-// not in this set is a genuine zod-internal message (e.g. "Invalid enum value")
-// and should pass through untranslated.
+// an argument-free key under `costs.form.validation.*` in next-intl. A code whose
+// message takes an argument (the name and note limits) has its own branch in
+// `renderValidation` instead. Anything not in this set is a genuine zod-internal
+// message (e.g. "Invalid enum value") and should pass through untranslated.
 const VALIDATION_CODES = [
   'nameRequired',
-  'nameTooLong',
   'amountRequired',
   'amountNegative',
   INVALID_FIELD_ERROR_CODE,
@@ -121,6 +123,7 @@ interface CostProfileFormProps {
  *
  * Used by `CostProfileCreateDialog` (Costs page CTA) and the detail tab.
  * Fields: name, type (hidden when `lockedType` is set), amount, vatRate, note.
+ * A new profile's VAT starts unpicked; an edit offers the stored rate too.
  */
 export function CostProfileForm({
   initialValues,
@@ -137,14 +140,20 @@ export function CostProfileForm({
   const tValidation = useTranslations('costs.form.validation');
   const tAmountEditor = useTranslations('products.costCell.popover');
   const tQuickCostErrors = useTranslations('costs.quickCost.errors');
+  const tVatRates = useTranslations('costs.vatRates');
 
   // Translate the schema's error code (costs.form.validation.<code>) for the
   // canonical FormMessage; unknown codes pass through (zod-internal messages).
-  // An invalid amount shows the in-place cost editor's message, a too-large one
-  // the quick cost entry's; a too-long note names the limit.
+  // An invalid amount and an unpicked VAT rate show the in-place cost editor's
+  // message, a too-large amount the quick cost entry's; a too-long name or note names the
+  // limit.
   const renderValidation = (code: string): string => {
     if (code === AMOUNT_INVALID_ERROR_CODE) return tAmountEditor('amountInvalid');
+    if (code === VAT_RATE_REQUIRED_ERROR_CODE) return tAmountEditor('vatRequired');
     if (code === AMOUNT_TOO_LARGE_ERROR_CODE) return tQuickCostErrors('AMOUNT_TOO_LARGE');
+    if (code === NAME_TOO_LONG_ERROR_CODE) {
+      return tValidation('nameTooLong', { max: COST_PROFILE_NAME_MAX_LENGTH });
+    }
     if (code === NOTE_TOO_LONG_ERROR_CODE) {
       return tValidation('noteTooLong', { max: COST_PROFILE_NOTE_MAX_LENGTH });
     }
@@ -158,16 +167,23 @@ export function CostProfileForm({
   const initialAmountText =
     initialAmountGross === '' ? '' : formatTrMoneyFixed(new Decimal(initialAmountGross));
 
-  const form = useForm<CostProfileFormValues>({
+  const form = useForm<CostProfileFormInput, unknown, CostProfileFormValues>({
     resolver: zodResolver(costProfileFormSchema),
     defaultValues: {
       name: initialValues?.name ?? '',
       type: lockedType ?? initialValues?.type ?? CostProfileType.COGS,
       amountGross: initialAmountText,
-      vatRate: initialValues?.vatRate ?? 18,
+      // A new profile assumes no rate: the seller picks one before the save.
+      vatRate: initialValues?.vatRate ?? null,
       note: initialValues?.note ?? null,
     },
   });
+
+  // The current rates; an edit of a stored rate outside them offers that rate too. Built
+  // from the form's own default rate, not from `initialValues`: a parent may re-render the
+  // form with fresh values after a refetch while the fields keep their first defaults, and
+  // the select must still offer the rate its field holds.
+  const vatOptions = quickVatRateOptions(form.formState.defaultValues?.vatRate ?? null);
 
   // A save the API refused as invalid: each issue under its field, the first one
   // focused, or the form-level message when no issue is on a field of this form.
@@ -299,23 +315,30 @@ export function CostProfileForm({
           )}
         />
 
-        {/* VAT rate */}
+        {/* VAT rate: empty (the placeholder) until a rate is picked. The picked value is
+            looked up among the offered rates, never read with Number(): Number('') is 0,
+            a silent 0% rate. */}
         <FormField
           control={form.control}
           name="vatRate"
           render={({ field }) => (
             <FormItem>
               <FormLabel>{t('fields.vatRate')}</FormLabel>
-              <Select value={String(field.value)} onValueChange={(v) => field.onChange(Number(v))}>
+              <Select
+                value={field.value === null ? '' : String(field.value)}
+                onValueChange={(next) =>
+                  field.onChange(vatOptions.find((rate) => String(rate) === next) ?? null)
+                }
+              >
                 <FormControl>
-                  <SelectTrigger>
-                    <SelectValue />
+                  <SelectTrigger ref={field.ref} aria-required>
+                    <SelectValue placeholder={t('fields.vatRatePlaceholder')} />
                   </SelectTrigger>
                 </FormControl>
                 <SelectContent>
-                  {VAT_RATE_OPTIONS.map((rate) => (
+                  {vatOptions.map((rate) => (
                     <SelectItem key={rate} value={String(rate)}>
-                      %{rate}
+                      {quickVatRateLabel(rate, tVatRates, tAmountEditor)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -373,7 +396,7 @@ export function CostProfileForm({
  */
 function CostProfileFormServerError(): React.ReactElement | null {
   const tErrors = useTranslations('common.errors');
-  const { errors } = useFormState<CostProfileFormValues>();
+  const { errors } = useFormState<CostProfileFormInput>();
   if (errors.root?.server === undefined) return null;
   return (
     <p role="alert" aria-atomic="true" className="text-2xs text-destructive font-medium">
@@ -400,7 +423,7 @@ export function CostProfileEditImpactNote({
   orgId,
   profile,
 }: CostProfileEditImpactNoteProps): React.ReactElement | null {
-  const { control } = useFormContext<CostProfileFormValues>();
+  const { control } = useFormContext<CostProfileFormInput>();
   const [type, vatRate, amountGross] = useWatch({
     control,
     name: ['type', 'vatRate', 'amountGross'],

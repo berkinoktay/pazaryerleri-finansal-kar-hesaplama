@@ -989,7 +989,7 @@ describe('ParentRowCostCell conflict and VAT', () => {
     // after a rate is picked.
     await openVatSelect(user);
     expect(eachOwnOption()).toBeNull();
-    await user.click(screen.getByRole('option', { name: tVatRates('8') }));
+    await user.click(screen.getByRole('option', { name: tVatRates('1') }));
     await openVatSelect(user);
     expect(eachOwnOption()).toBeNull();
     await user.click(screen.getByRole('option', { name: tVatRates('10') }));
@@ -1135,7 +1135,9 @@ describe('ParentRowCostCell conflict and VAT', () => {
     );
     await openVatSelect(user);
     expect(eachOwnOption()).toBeNull();
-    await user.click(screen.getByRole('option', { name: tVatRates('18') }));
+    // The former 18% is no longer a current rate, so the list does not offer it.
+    expect(screen.queryByRole('option', { name: tPopover('vatOption', { rate: 18 }) })).toBeNull();
+    await user.click(screen.getByRole('option', { name: tVatRates('20') }));
     await user.click(popoverSave());
 
     await waitFor(() => expect(traffic.puts).toHaveLength(2));
@@ -1147,7 +1149,7 @@ describe('ParentRowCostCell conflict and VAT', () => {
     expect(traffic.puts[1]).toEqual({
       target: LISTED_TARGET,
       amountGross: '80.50',
-      vatRate: 18,
+      vatRate: 20,
       detachPurchaseProfiles: false,
     });
   });

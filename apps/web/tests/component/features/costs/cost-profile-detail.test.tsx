@@ -30,6 +30,7 @@ import { FORMATS } from '../../../../src/i18n/formats';
 import enMessages from '../../../../messages/en.json';
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
+import { pickFormVatRate } from '../../../helpers/cost-profile-form';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { render, screen, waitFor, within, createTestQueryClient } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
@@ -81,6 +82,17 @@ const tQuickCostErrors = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'costs.quickCost.errors',
+});
+const tVatRates = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.vatRates',
+});
+// A stored rate outside the current rates is labelled with the cost editor's VAT option copy.
+const tPopover = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell.popover',
 });
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -435,22 +447,25 @@ describe('CostProfileDetail', () => {
   it('calls the update API when the edit form is saved', async () => {
     setupDefaultHandlers();
     let updateCalled = false;
+    const renamed = 'Hammadde COGS updated';
 
     server.use(
       http.patch(
         `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
         async () => {
           updateCalled = true;
-          return HttpResponse.json({ ...MOCK_PROFILE, name: 'Hammadde COGS — güncel' });
+          return HttpResponse.json({ ...MOCK_PROFILE, name: renamed });
         },
       ),
     );
 
     const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
 
-    // Wait for form to load then submit
-    await screen.findByRole('button', { name: 'Kaydet' });
-    await user.click(screen.getByRole('button', { name: 'Kaydet' }));
+    // Wait for the form to load, change the name, then submit
+    const nameInput = await screen.findByLabelText(tForm('fields.name'));
+    await user.clear(nameInput);
+    await user.type(nameInput, renamed);
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => {
       expect(updateCalled).toBe(true);
@@ -585,7 +600,7 @@ describe('CostProfileDetail', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
-  it('pre-fills the saved amount in Turkish notation and an untouched save keeps it', async () => {
+  it('pre-fills the saved amount and the stored 18% rate; an untouched save sends them back in one PATCH', async () => {
     setupDefaultHandlers();
     const previewCalls = serveImpact(SHARED_IMPACT);
     const { bodies } = servePatch();
@@ -593,10 +608,21 @@ describe('CostProfileDetail', () => {
 
     // The saved '25.50' is shown in Turkish notation with both decimals kept.
     expect(await screen.findByLabelText(tForm('fields.amountGross'))).toHaveValue('25,50');
+    expect(screen.getByRole('combobox', { name: tForm('fields.vatRate') })).toHaveTextContent(
+      tPopover('vatOption', { rate: 18 }),
+    );
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
+    // The cached profile may be stale, so the web never skips the save: the API judges it.
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toMatchObject({ amountGross: '25.50' });
+    expect(bodies[0]).toEqual({
+      name: MOCK_PROFILE.name,
+      type: MOCK_PROFILE.type,
+      amountGross: '25.50',
+      vatRate: 18,
+      note: null,
+    });
+    expect(bodies).toHaveLength(1);
     expect(screen.queryByRole('alertdialog')).toBeNull();
     // Not a priced change: neither a note nor the gate asked for a preview.
     expect(previewCalls()).toBe(0);
@@ -634,10 +660,69 @@ describe('CostProfileDetail', () => {
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toMatchObject({ name: 'Renamed cost' });
+    // The untouched stored 18% rate and amount go back unchanged.
+    expect(bodies[0]).toMatchObject({ name: 'Renamed cost', vatRate: 18, amountGross: '25.50' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     // Neither a note nor the gate asked for a preview.
     expect(previewCalls()).toBe(0);
+  });
+
+  it('clearing a saved note sends a null note, which clears it', async () => {
+    setupDefaultHandlers();
+    server.use(
+      http.get(`http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`, () =>
+        HttpResponse.json({ ...MOCK_PROFILE, note: 'Supplier invoice 12' }),
+      ),
+    );
+    const { bodies } = servePatch();
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+
+    const noteInput = await screen.findByLabelText(tForm('fields.note'));
+    await waitFor(() => expect(noteInput).toHaveValue('Supplier invoice 12'));
+    await user.clear(noteInput);
+    await user.type(noteInput, '   ');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ note: null });
+  });
+
+  it('an 18% profile shows its rate and offers it next to the current rates', async () => {
+    setupDefaultHandlers();
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+
+    const vatSelect = await screen.findByRole('combobox', { name: tForm('fields.vatRate') });
+    expect(vatSelect).toHaveTextContent(tPopover('vatOption', { rate: 18 }));
+
+    await user.click(vatSelect);
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual([
+      tVatRates('0'),
+      tVatRates('1'),
+      tVatRates('10'),
+      tPopover('vatOption', { rate: 18 }),
+      tVatRates('20'),
+    ]);
+  });
+
+  it('choosing 20% on an 18% profile is a priced change', async () => {
+    setupDefaultHandlers();
+    const previewCalls = serveImpact({
+      ...ZERO_IMPACT,
+      changedOrderCount: 2,
+      linkedProductCount: 1,
+    });
+    const { bodies } = servePatch();
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+
+    await screen.findByRole('combobox', { name: tForm('fields.vatRate') });
+    await pickFormVatRate(user, '20');
+    expect(await screen.findByText(tImpact('note', { count: 2 }))).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ vatRate: 20 });
+    expect(previewCalls()).toBeGreaterThan(0);
   });
 
   it('cancel sends no PATCH', async () => {
@@ -690,9 +775,16 @@ describe('CostProfileDetail', () => {
       ),
     );
     // The saved '25.50' in another notation than the seeded '25,50' is not a priced
-    // change, so the save goes straight to the PATCH; the field keeps that typed text.
-    await submitNewAmount('25,5');
+    // change, so the save of the renamed profile goes straight to the PATCH; the field
+    // keeps that typed text.
+    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+    const nameInput = await screen.findByLabelText(tForm('fields.name'));
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Renamed cost');
     const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
+    await user.clear(amountInput);
+    await user.type(amountInput, '25,5');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     const message = await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'));
     expect(amountInput).toHaveAttribute('aria-invalid', 'true');

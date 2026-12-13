@@ -154,8 +154,8 @@ export function quickAmountUnchanged(
 }
 
 /**
- * The VAT rates a quick-cost VAT select offers: the standard rates, plus `current` when it is
- * a stored rate outside them (so a select never renders empty), in ascending order.
+ * The VAT rates a VAT select offers: the current rates, plus `current` when it is a stored
+ * rate outside them (so a select never renders empty), in ascending order.
  */
 export function quickVatRateOptions(current: number | null): number[] {
   const options: number[] = [...VAT_RATE_OPTIONS];
@@ -169,9 +169,7 @@ type StandardVatRate = (typeof VAT_RATE_OPTIONS)[number];
 const VAT_RATE_LABEL_KEY = {
   0: '0',
   1: '1',
-  8: '8',
   10: '10',
-  18: '18',
   20: '20',
 } as const satisfies Record<StandardVatRate, string>;
 
@@ -179,7 +177,7 @@ const VAT_RATE_LABEL_KEY = {
 export type VatRateLabelKey = (typeof VAT_RATE_LABEL_KEY)[StandardVatRate];
 
 /**
- * The label of a VAT option in a quick-cost VAT select: a standard rate uses its own
+ * The label of a VAT option in a VAT select: a standard rate uses its own
  * `costs.vatRates` label, and a stored rate outside that list uses
  * `products.costCell.popover.vatOption`. Takes the two translators of those namespaces.
  */

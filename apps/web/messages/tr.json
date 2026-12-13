@@ -3320,9 +3320,7 @@
     "vatRates": {
       "0": "%0",
       "1": "%1",
-      "8": "%8",
       "10": "%10",
-      "18": "%18",
       "20": "%20"
     },
     "form": {
@@ -3333,6 +3331,7 @@
         "amountGross": "Maliyet (KDV dahil)",
         "amountGrossHelp": "Tedarikçi faturanızdaki KDV-dahil tutarı girin.",
         "vatRate": "KDV oranı",
+        "vatRatePlaceholder": "KDV oranı seç",
         "note": "Not",
         "notePlaceholder": "İsteğe bağlı açıklama…",
         "typeLockedPurchase": "Hammadde profili başka bir türe çevrilemez. Başka bir tür için yeni bir profil oluştur.",
@@ -3340,7 +3339,7 @@
       },
       "validation": {
         "nameRequired": "Maliyet adı zorunludur.",
-        "nameTooLong": "Maliyet adı en fazla 100 karakter olabilir.",
+        "nameTooLong": "Maliyet adı en fazla {max} karakter olabilir.",
         "amountRequired": "Tutar zorunludur.",
         "amountNegative": "Tutar 0 veya daha büyük olmalıdır.",
         "noteTooLong": "Not en fazla {max} karakter olabilir.",
@@ -3355,7 +3354,8 @@
       "purchaseTitle": "Yeni ürün maliyeti profili",
       "purchaseDescription": "Hammadde türünde bir ürün maliyeti profili oluştur. Kaydettiğinde bu ürüne bağlanır.",
       "extraTitle": "Yeni ek gider",
-      "extraDescription": "Bir ek gider oluştur. Kaydettiğinde bu ürüne bağlanır."
+      "extraDescription": "Bir ek gider oluştur. Kaydettiğinde bu ürüne bağlanır.",
+      "editDescription": "Yaptığın değişiklikler bugünkü siparişlere de gün sonuna (00:00) kadar yansır; kapanmış günlerin maliyeti değişmez."
     },
     "archive": {
       "confirmTitle": "Profili arşivle",

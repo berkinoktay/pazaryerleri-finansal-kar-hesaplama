@@ -4694,10 +4694,13 @@
             "example": 18
           },
           "note": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "maxLength": 500,
-            "description": "Optional free-text note for the profile.",
-            "example": "Kumaş + dikiş maliyeti"
+            "description": "Free-text note for the profile. null clears the saved note; an omitted note keeps it.",
+            "example": null
           }
         }
       },
@@ -15729,7 +15732,7 @@
           "CostProfiles"
         ],
         "summary": "Update a cost profile",
-        "description": "Partial update. Only the provided fields are changed. Appends a version row with the diff of changed fields. Uses SELECT FOR UPDATE to serialize concurrent PATCHes. A type change that crosses the COGS role boundary (COGS to another type, or another type to COGS) is refused with 409 COST_PROFILE_ROLE_IMMUTABLE; changes among the non-COGS types are allowed.",
+        "description": "Partial update. Only the provided fields are changed. Appends a version row with the diff of changed fields. Uses SELECT FOR UPDATE to serialize concurrent PATCHes. A type change that crosses the COGS role boundary (COGS to another type, or another type to COGS) is refused with 409 COST_PROFILE_ROLE_IMMUTABLE; changes among the non-COGS types are allowed. A null note clears the saved note. A patch that changes no field returns the profile unchanged: it writes no version and recomputes nothing.",
         "security": [
           {
             "bearerAuth": []

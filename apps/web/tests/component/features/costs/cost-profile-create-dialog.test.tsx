@@ -1,7 +1,7 @@
 import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 
-import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import { CostProfileCreateDialog } from '@/features/costs/components/cost-profile-create-dialog';
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
@@ -9,6 +9,7 @@ import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import trMessages from '../../../../messages/tr.json';
 import { validationApiError } from '../../../helpers/api-error';
 import { makeCostProfile } from '../../../helpers/cost-fixtures';
+import { pickFormVatRate } from '../../../helpers/cost-profile-form';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -28,6 +29,16 @@ const tErrors = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'common.errors',
+});
+const tVatRates = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.vatRates',
+});
+const tPopover = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.costCell.popover',
 });
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
@@ -113,6 +124,84 @@ describe('CostProfileCreateDialog', () => {
     },
   );
 
+  it.each([
+    ['the Costs page', undefined],
+    ['a purchase section', CostProfileType.COGS],
+  ] as const)(
+    'opened from %s, a new profile starts with no VAT rate and offers only the current rates',
+    async (_origin, presetType) => {
+      const { user } = render(
+        <CostProfileCreateDialog
+          orgId={ORG_ID}
+          storeId={STORE_ID}
+          open={true}
+          onOpenChange={() => {}}
+          {...(presetType === undefined ? {} : { presetType })}
+        />,
+      );
+      const vatSelect = screen.getByRole('combobox', { name: tForm('fields.vatRate') });
+
+      expect(vatSelect).toHaveTextContent(tForm('fields.vatRatePlaceholder'));
+
+      await user.click(vatSelect);
+      const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+      expect(options.map((option) => option.textContent)).toEqual([
+        tVatRates('0'),
+        tVatRates('1'),
+        tVatRates('10'),
+        tVatRates('20'),
+      ]);
+    },
+  );
+
+  it('saving without a VAT rate sends nothing, asks for one and focuses the select', async () => {
+    const { bodies } = serveCreate();
+    const { user } = render(
+      <CostProfileCreateDialog
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+        presetType={CostProfileType.COGS}
+      />,
+    );
+    const vatSelect = screen.getByRole('combobox', { name: tForm('fields.vatRate') });
+
+    await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
+    await user.type(screen.getByLabelText(tForm('fields.amountGross')), '30,00');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    const message = await screen.findByText(tPopover('vatRequired'));
+    expectMessageUnder(vatSelect, message);
+    await waitFor(() => expect(vatSelect).toHaveFocus());
+    expect(bodies).toHaveLength(0);
+  });
+
+  it('a picked rate is sent', async () => {
+    const { bodies } = serveCreate();
+    const { user } = render(
+      <CostProfileCreateDialog
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+        presetType={CostProfileType.COGS}
+      />,
+    );
+
+    await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
+    await user.type(screen.getByLabelText(tForm('fields.amountGross')), '30,00');
+    // A save before the pick is refused in the form, so the one body that arrives is the
+    // save after the pick.
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+    await screen.findByText(tPopover('vatRequired'));
+    await pickFormVatRate(user, '20');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ type: CostProfileType.COGS, vatRate: 20 });
+  });
+
   it('with a preset type the select is hidden and the profile is created with that type', async () => {
     const bodies: unknown[] = [];
     server.use(
@@ -136,6 +225,7 @@ describe('CostProfileCreateDialog', () => {
     expect(screen.queryByText(tForm('fields.type'))).toBeNull();
     await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
     await user.type(screen.getByLabelText(tForm('fields.amountGross')), '30,00');
+    await pickFormVatRate(user, '20');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
@@ -169,6 +259,7 @@ describe('CostProfileCreateDialog', () => {
 
     await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
     await user.type(screen.getByLabelText(tForm('fields.amountGross')), '12.50');
+    await pickFormVatRate(user, '20');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
@@ -190,6 +281,7 @@ describe('CostProfileCreateDialog', () => {
 
     await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
     await user.type(screen.getByLabelText(tForm('fields.amountGross')), '30,00');
+    await pickFormVatRate(user, '20');
     await user.click(noteInput);
     await user.paste('x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH + 1));
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
@@ -207,6 +299,63 @@ describe('CostProfileCreateDialog', () => {
 
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH) });
+  });
+
+  it('a whitespace-only note on a new profile is left out of the body', async () => {
+    const { bodies } = serveCreate();
+    const { user } = render(
+      <CostProfileCreateDialog
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+        presetType={CostProfileType.OTHER}
+      />,
+    );
+
+    await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
+    await user.type(screen.getByLabelText(tForm('fields.amountGross')), '30,00');
+    await pickFormVatRate(user, '20');
+    await user.type(screen.getByLabelText(tForm('fields.note')), '   ');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ name: 'Kutu', amountGross: '30.00', vatRate: 20 });
+    expect(bodies[0]).not.toHaveProperty('note');
+  });
+
+  it('refuses a name longer than the limit with a message naming it and sends nothing; a name at the limit is sent', async () => {
+    const { bodies } = serveCreate();
+    const { user } = render(
+      <CostProfileCreateDialog
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+        presetType={CostProfileType.OTHER}
+      />,
+    );
+    const nameInput = screen.getByLabelText(tForm('fields.name'));
+
+    await user.click(nameInput);
+    await user.paste('x'.repeat(COST_PROFILE_NAME_MAX_LENGTH + 1));
+    await user.type(screen.getByLabelText(tForm('fields.amountGross')), '30,00');
+    await pickFormVatRate(user, '20');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    const message = await screen.findByText(
+      tForm('validation.nameTooLong', { max: COST_PROFILE_NAME_MAX_LENGTH }),
+    );
+    expectMessageUnder(nameInput, message);
+    await waitFor(() => expect(nameInput).toHaveFocus());
+    expect(bodies).toHaveLength(0);
+
+    await user.clear(nameInput);
+    await user.paste('x'.repeat(COST_PROFILE_NAME_MAX_LENGTH));
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH) });
   });
 
   it('shows an amount the API refused under the amount and keeps the dialog open with the typed text', async () => {
@@ -237,6 +386,7 @@ describe('CostProfileCreateDialog', () => {
 
     await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
     await user.type(amountInput, '12,50');
+    await pickFormVatRate(user, '20');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     const message = await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'));
@@ -282,6 +432,7 @@ describe('CostProfileCreateDialog', () => {
 
       await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
       await user.type(screen.getByLabelText(tForm('fields.amountGross')), '12,50');
+      await pickFormVatRate(user, '20');
       await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
       const message = await screen.findByText(tErrors('VALIDATION_ERROR'));

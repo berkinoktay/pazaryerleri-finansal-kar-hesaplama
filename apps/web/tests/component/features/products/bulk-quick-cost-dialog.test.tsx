@@ -240,14 +240,19 @@ describe('BulkQuickCostDialog', () => {
     await bulkDialog();
 
     await user.type(amountField(), '150');
-    await pickVatRate(user, '18');
+    await openVatSelect(user);
+    // The former 18% is no longer a current rate, so the list does not offer it.
+    expect(
+      screen.queryByRole('option', { name: tCostCell('popover.vatOption', { rate: 18 }) }),
+    ).toBeNull();
+    await user.click(screen.getByRole('option', { name: tVatRates('20') }));
     await user.click(submitButton());
 
     await waitFor(() => expect(traffic.puts).toHaveLength(1));
     expect(traffic.puts[0]).toEqual({
       target: TARGET,
       amountGross: '150.00',
-      vatRate: 18,
+      vatRate: 20,
       detachPurchaseProfiles: false,
     });
   });
@@ -404,7 +409,7 @@ describe('BulkQuickCostDialog', () => {
     // "Each product's own rate" was just refused: it is not offered again, also after a pick.
     await openVatSelect(user);
     expect(eachOwnOption()).toBeNull();
-    await user.click(screen.getByRole('option', { name: tVatRates('8') }));
+    await user.click(screen.getByRole('option', { name: tVatRates('1') }));
     await openVatSelect(user);
     expect(eachOwnOption()).toBeNull();
     await user.click(screen.getByRole('option', { name: tVatRates('10') }));

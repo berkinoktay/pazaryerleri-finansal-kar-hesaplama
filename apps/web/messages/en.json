@@ -3320,9 +3320,7 @@
     "vatRates": {
       "0": "0%",
       "1": "1%",
-      "8": "8%",
       "10": "10%",
-      "18": "18%",
       "20": "20%"
     },
     "form": {
@@ -3333,6 +3331,7 @@
         "amountGross": "Cost (VAT included)",
         "amountGrossHelp": "Enter the VAT-included amount from your supplier invoice.",
         "vatRate": "VAT rate",
+        "vatRatePlaceholder": "Choose a VAT rate",
         "note": "Note",
         "notePlaceholder": "Optional description…",
         "typeLockedPurchase": "A COGS profile can't be changed to another type. To use another type, create a new profile.",
@@ -3340,7 +3339,7 @@
       },
       "validation": {
         "nameRequired": "Cost name is required.",
-        "nameTooLong": "Cost name must be 100 characters or fewer.",
+        "nameTooLong": "Cost name must be {max} characters or fewer.",
         "amountRequired": "Amount is required.",
         "amountNegative": "Amount must be 0 or greater.",
         "noteTooLong": "The note can be at most {max} characters.",
@@ -3355,7 +3354,8 @@
       "purchaseTitle": "New product cost profile",
       "purchaseDescription": "Create a product cost profile of the COGS type. When you save, it is attached to this product.",
       "extraTitle": "New extra expense",
-      "extraDescription": "Create an extra expense. When you save, it is attached to this product."
+      "extraDescription": "Create an extra expense. When you save, it is attached to this product.",
+      "editDescription": "Your changes also reach today's orders until the day closes at 00:00; closed days keep their cost."
     },
     "archive": {
       "confirmTitle": "Archive profile",

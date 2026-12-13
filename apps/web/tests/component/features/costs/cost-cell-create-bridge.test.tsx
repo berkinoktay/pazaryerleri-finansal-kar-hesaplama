@@ -10,6 +10,7 @@ import {
 
 import trMessages from '../../../../messages/tr.json';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
+import { pickFormVatRate } from '../../../helpers/cost-profile-form';
 import { render, screen, waitFor } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
@@ -119,7 +120,7 @@ describe('CostCellCreateBridge', () => {
       />,
     );
 
-    // Fill in the required fields: name + amount (other fields have defaults)
+    // Fill in the required fields: name, amount and VAT rate (the type has a default)
     const nameInput = screen.getByLabelText('Maliyet adı');
     await user.clear(nameInput);
     await user.type(nameInput, 'Yeni Maliyet');
@@ -127,6 +128,7 @@ describe('CostCellCreateBridge', () => {
     const amountInput = screen.getByLabelText('Maliyet (KDV dahil)');
     await user.clear(amountInput);
     await user.type(amountInput, '30,00');
+    await pickFormVatRate(user, '20');
 
     // Submit
     const submitButton = screen.getByRole('button', { name: 'Kaydet' });
@@ -179,6 +181,7 @@ describe('CostCellCreateBridge', () => {
     const amountInput = screen.getByLabelText(costForm.fields.amountGross);
     await user.clear(amountInput);
     await user.type(amountInput, '30,00');
+    await pickFormVatRate(user, '20');
 
     await user.click(screen.getByRole('button', { name: costForm.submit }));
 
@@ -248,6 +251,7 @@ describe('CostCellCreateBridge', () => {
     expect(screen.queryByText(costForm.fields.type)).toBeNull();
     await user.type(screen.getByLabelText(costForm.fields.name), 'Kutu');
     await user.type(screen.getByLabelText(costForm.fields.amountGross), '30,00');
+    await pickFormVatRate(user, '20');
 
     try {
       await user.click(screen.getByRole('button', { name: costForm.submit }));
