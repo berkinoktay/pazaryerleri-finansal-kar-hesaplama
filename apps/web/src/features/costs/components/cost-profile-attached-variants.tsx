@@ -20,7 +20,8 @@ import { useDetachCostProfiles } from '../hooks/use-detach-cost-profiles';
 
 // ─── Skeleton ────────────────────────────────────────────────────────────────
 
-function AttachedVariantsSkeleton(): React.ReactElement {
+// The trailing placeholder stands in for the detach button, which only a writer gets.
+function AttachedVariantsSkeleton({ canWrite }: { canWrite: boolean }): React.ReactElement {
   const tCommon = useTranslations('common');
   return (
     <div className="gap-xs flex flex-col" role="status" aria-busy aria-label={tCommon('loading')}>
@@ -31,7 +32,7 @@ function AttachedVariantsSkeleton(): React.ReactElement {
             <Skeleton className="h-4 w-64" />
             <Skeleton className="h-3 w-40" />
           </div>
-          <Skeleton className="h-8 w-16" />
+          {canWrite ? <Skeleton className="h-8 w-16" /> : null}
         </div>
       ))}
     </div>
@@ -165,7 +166,7 @@ export function CostProfileAttachedVariants({
   }
 
   if (isLoading) {
-    return <AttachedVariantsSkeleton />;
+    return <AttachedVariantsSkeleton canWrite={canWrite} />;
   }
 
   if (variants.length === 0) {

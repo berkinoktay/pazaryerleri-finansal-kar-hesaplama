@@ -62,7 +62,8 @@ export interface CostProfileDetailProps {
  *   PageHeader with breadcrumb (leading) · title · type + archive badges · meta
  *   ─────────────────────────────────────────────────────────────────────────
  *   Tabs: Detay / Geçmiş / Bağlı varyantlar
- *     Detay tab            → form inside a Card
+ *     Detay tab            → the form for a writer, the profile as text
+ *                            (CostProfileReadOnlyFields) for a viewer
  *     Geçmiş tab           → reverse-chronological event timeline (inline diff)
  *     Bağlı varyantlar tab → image-led list with deep link to /products
  *
