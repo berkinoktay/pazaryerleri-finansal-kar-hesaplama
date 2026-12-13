@@ -41,7 +41,7 @@ vi.mock('@/providers/theme-provider', () => ({
 import { AppShell } from '@/components/layout/app-shell';
 import { type Organization, type Store } from '@/components/patterns/org-store-switcher';
 import { useSwitcherPreviewStores } from '@/features/stores/hooks/use-switcher-preview-stores';
-import { render, screen } from '@/../tests/helpers/render';
+import { render, screen, waitFor } from '@/../tests/helpers/render';
 
 const messages = {
   common: {
@@ -254,5 +254,22 @@ describe('AppShell', () => {
     expect(screen.getByText('Pano')).toBeInTheDocument();
     expect(screen.getByText('Siparişler')).toBeInTheDocument();
     expect(screen.getByText('Ürünler')).toBeInTheDocument();
+  });
+
+  it('the notification bell shows no unread badge and an empty list', async () => {
+    const { user } = renderShell();
+    const { label, empty } = messages.notificationBell;
+    // The mobile header bell and the desktop sidebar bell both render to the DOM; CSS picks
+    // one per viewport, so each must be checked.
+    const bells = screen.getAllByRole('button', { name: label });
+    expect(bells).toHaveLength(2);
+
+    for (const bell of bells) {
+      expect(bell).not.toHaveTextContent(/\d/);
+      await user.click(bell);
+      expect(await screen.findByText(empty)).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByText(empty)).not.toBeInTheDocument());
+    }
   });
 });
