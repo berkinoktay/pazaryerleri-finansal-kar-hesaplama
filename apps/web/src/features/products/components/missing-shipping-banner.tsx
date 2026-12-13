@@ -65,6 +65,9 @@ export function MissingShippingBanner({
           <div>
             <AlertTitle>{t('storeSetup.title')}</AlertTitle>
             <AlertDescription>{t('storeSetup.description')}</AlertDescription>
+            {canOpenShippingSettings ? null : (
+              <AlertDescription>{t('settingsAdminOnly')}</AlertDescription>
+            )}
           </div>
           {canOpenShippingSettings ? (
             <Button asChild size="sm" variant="outline">
@@ -99,6 +102,9 @@ export function MissingShippingBanner({
         <div>
           <AlertTitle>{t('title', { count: variantCount })}</AlertTitle>
           <AlertDescription>{breakdown}</AlertDescription>
+          {!canOpenShippingSettings && counts.ownTariffMissing > 0 ? (
+            <AlertDescription>{t('settingsAdminOnly')}</AlertDescription>
+          ) : null}
         </div>
         {canOpenShippingSettings && counts.ownTariffMissing > 0 ? (
           <Button asChild size="sm" variant="outline">

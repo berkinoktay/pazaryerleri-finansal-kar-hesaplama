@@ -118,7 +118,8 @@ export function DesiCell({ variant, className, ...props }: DesiCellProps): React
  *   - A desi: the number in Turkish format, tinted with the trailing dot when overridden.
  *     A stored 0 is a value and renders "0".
  *
- * No `aria-label`: the override label says "you set this", which is wrong for a viewer.
+ * The writer's override label says "you set this", which is wrong for a viewer, so the
+ * marker is announced with a neutral "set manually" line instead.
  */
 export function ReadOnlyDesi({ variant }: { variant: VariantSummary }): React.ReactElement {
   const t = useTranslations('products.desiCell');
@@ -145,9 +146,12 @@ export function ReadOnlyDesi({ variant }: { variant: VariantSummary }): React.Re
     >
       {formatTrDecimal(variant.dimensionalWeight)}
       {overridden ? (
-        <span aria-hidden className="text-primary text-2xs">
-          ●
-        </span>
+        <>
+          <span aria-hidden className="text-primary text-2xs">
+            ●
+          </span>
+          <span className="sr-only">{t('overrideReadOnly')}</span>
+        </>
       ) : null}
     </span>
   );

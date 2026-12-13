@@ -178,6 +178,9 @@ describe('ReadOnlyDesi', () => {
     expect(value).toHaveClass('text-primary');
     // The trailing filled dot (U+25CF) marks the override; it is decorative.
     expect(within(value).getByText('●')).toHaveAttribute('aria-hidden');
+    // A screen reader hears a neutral "set manually", not the writer's "you set this".
+    expect(within(value).getByText(desiCell.overrideReadOnly)).toHaveClass('sr-only');
+    expect(screen.queryByText(desiCell.overrideAria)).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
   });
 

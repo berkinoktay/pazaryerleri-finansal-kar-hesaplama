@@ -177,16 +177,39 @@ describe('MissingShippingBanner', () => {
       description: withCount(banner.reasonOwnTariffMissing, 2),
     },
   ])(
-    'without canOpenShippingSettings a $reason banner keeps its text and has no link',
+    'without canOpenShippingSettings a $reason banner keeps its text, says who can fix it and has no link',
     ({ counts, title, description }) => {
       render(<MissingShippingBanner counts={counts} canOpenShippingSettings={false} />);
 
       const alert = screen.getByRole('alert');
       expect(alert).toHaveTextContent(title);
       expect(alert).toHaveTextContent(description);
+      expect(alert).toHaveTextContent(banner.settingsAdminOnly);
       expect(screen.queryByRole('link')).toBeNull();
     },
   );
+
+  it('a role that cannot open the settings gets no admin line for a missing desi alone', () => {
+    render(
+      <MissingShippingBanner
+        counts={{ total: 2, noDesi: 2, noCarrier: 0, ownTariffMissing: 0, overflow: 0 }}
+        canOpenShippingSettings={false}
+      />,
+    );
+
+    expect(screen.getByRole('alert')).not.toHaveTextContent(banner.settingsAdminOnly);
+  });
+
+  it('a role that can open the settings gets the link and no admin line', () => {
+    render(
+      <MissingShippingBanner
+        counts={{ total: 2, noDesi: 0, noCarrier: 2, ownTariffMissing: 0, overflow: 0 }}
+        canOpenShippingSettings
+      />,
+    );
+
+    expect(screen.getByRole('alert')).not.toHaveTextContent(banner.settingsAdminOnly);
+  });
 });
 
 describe('ProductsMissingShippingBanner', () => {

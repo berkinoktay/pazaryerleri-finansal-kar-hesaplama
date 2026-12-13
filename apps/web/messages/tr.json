@@ -3157,6 +3157,7 @@
     "desiCell": {
       "addDesi": "Desi gir",
       "missingReadOnly": "Desi yok",
+      "overrideReadOnly": "Bu desi değeri elle girildi.",
       "overrideAria": "Bu desi değerini sen girdin.",
       "parentRange": "{min} – {max}",
       "popover": {
@@ -3759,6 +3760,7 @@
         "reasonOverflow": "yüksek desi ({count})",
         "reasonOwnTariffMissing": "kendi kargo tarifende fiyatı yok ({count})",
         "ownTariffCta": "Kargo tarifeni gir",
+        "settingsAdminOnly": "Kargo ayarlarını bir yönetici ya da organizasyon sahibi değiştirebilir.",
         "storeSetup": {
           "title": "Kargo ayarı eksik",
           "description": "Bu mağaza için kargo firması seçilmemiş. Bu yüzden ürünlerde kargo maliyeti ve tahmini kâr hesaplanamıyor.",

@@ -3157,6 +3157,7 @@
     "desiCell": {
       "addDesi": "Enter desi",
       "missingReadOnly": "No desi",
+      "overrideReadOnly": "This dimensional weight was set manually.",
       "overrideAria": "You set this dimensional weight manually.",
       "parentRange": "{min} – {max}",
       "popover": {
@@ -3697,6 +3698,7 @@
         "reasonOverflow": "high desi ({count})",
         "reasonOwnTariffMissing": "no price in your own tariff ({count})",
         "ownTariffCta": "Enter your shipping tariff",
+        "settingsAdminOnly": "An admin or the organization owner can change the shipping settings.",
         "storeSetup": {
           "title": "Shipping setup is incomplete",
           "description": "No carrier is selected for this store, so shipping cost and estimated profit can't be calculated for its products.",
