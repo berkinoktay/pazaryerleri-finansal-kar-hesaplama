@@ -190,7 +190,6 @@ function renderBar(rows: ProductRow[] = SELECTED_ROWS): {
       storeId={STORE_ID}
       selectedRows={rows}
       onClearSelection={onClearSelection}
-      canWrite
     />
   );
   const { user, rerender } = render(bar(rows), { queryClient });
@@ -518,7 +517,6 @@ describe('ProductsBulkCostActionBar write purchase cost', () => {
         storeId={STORE_ID}
         selectedRows={rows}
         onClearSelection={() => setRows([])}
-        canWrite
       />
     );
   }
@@ -711,7 +709,6 @@ describe('ProductsBulkCostActionBar focus after a picker, a confirm or a write',
             onClear();
             setRows([]);
           }}
-          canWrite
           selectAllRef={selectAllRef}
         />
       </>

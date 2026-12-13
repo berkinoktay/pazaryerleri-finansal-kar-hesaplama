@@ -863,3 +863,40 @@ describe('ProductsTable selection', () => {
     expect(screen.getByText(selectedText(1))).toBeInTheDocument();
   });
 });
+
+// Decision K3: a viewer sees no write control. Every bulk action writes, so a viewer gets no
+// row selection at all.
+describe('ProductsTable viewer', () => {
+  function soloProduct(id: string): ProductWithVariants {
+    return makeProduct({
+      id: `p-${id}`,
+      title: `Product ${id}`,
+      variantCount: 1,
+      variants: [makeVariant({ id: `v-${id}`, stockCode: `STK-${id.toUpperCase()}` })],
+    });
+  }
+
+  it('a viewer gets no selection checkboxes', () => {
+    // Rendered with the full tr.json catalog from the shared render helper.
+    render(
+      <TestScope role="VIEWER">
+        <ProductsTable {...baseProps} data={[soloProduct('a'), soloProduct('b')]} />
+      </TestScope>,
+    );
+
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+    expect(screen.queryByRole('checkbox', { name: trMessages.products.a11y.selectAll })).toBeNull();
+  });
+
+  it('a member still gets the selection checkboxes', () => {
+    render(
+      <TestScope role="MEMBER">
+        <ProductsTable {...baseProps} data={[soloProduct('a'), soloProduct('b')]} />
+      </TestScope>,
+    );
+
+    expect(
+      screen.getByRole('checkbox', { name: trMessages.products.a11y.selectAll }),
+    ).toBeInTheDocument();
+  });
+});

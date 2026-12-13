@@ -71,11 +71,6 @@ export interface ProductsBulkCostActionBarProps {
   /** Clears the table's row selection state */
   onClearSelection: () => void;
   /**
-   * DATA_WRITE: shows the "write purchase cost" action, so a member who cannot
-   * write is not offered a write the API would refuse. UX only.
-   */
-  canWrite: boolean;
-  /**
    * The table's select-all checkbox. Takes the focus when the bar closes while holding it,
    * and when a dialog closes after a write that ended the selection (the bar is gone, so
    * the control that opened the dialog is too).
@@ -96,19 +91,19 @@ const PROFILE_PICKER_DIALOGS: ReadonlySet<ActiveDialog> = new Set<ActiveDialog>(
 ]);
 
 /**
- * Actions kept inline on a phone when the write purchase cost action is shown.
- * The bar never collapses a primary action to its icon, so the labelled
- * primary plus four icon actions overflow a 375 px screen (the clear button
- * and the desi action fall off the edges). On a phone only the primary stays
- * inline; the rest go to the bar's own "More" menu. Without the primary the
- * four icon actions still fit, so a viewer's bar is unchanged.
+ * Actions kept inline on a phone. The bar never collapses a primary action to
+ * its icon, so the labelled write purchase cost primary plus four icon actions
+ * overflow a 375 px screen (the clear button and the desi action fall off the
+ * edges). On a phone only the primary stays inline; the rest go to the bar's
+ * own "More" menu.
  */
 const PHONE_INLINE_ACTIONS = 1;
 
 /**
  * Floating action bar for bulk cost operations on selected products table rows.
  *
- * Visible when ≥ 2 rows are selected. With `canWrite` it first offers "write
+ * Visible when ≥ 2 rows are selected. Every action writes, so the products
+ * table mounts the bar for DATA_WRITE users only. It first offers "write
  * purchase cost" (one amount for every selected product, BulkQuickCostDialog).
  * Then three profile operations:
  *   1. "Maliyet ekle"          → combobox → useAttachCostProfiles
@@ -125,7 +120,6 @@ export function ProductsBulkCostActionBar({
   storeId,
   selectedRows,
   onClearSelection,
-  canWrite,
   selectAllRef,
 }: ProductsBulkCostActionBarProps): React.ReactElement | null {
   const t = useTranslations('products.bulkCost');
@@ -180,7 +174,7 @@ export function ProductsBulkCostActionBar({
   // The bar stays mounted (exit animation), so the viewport is known before a
   // selection first shows it.
   const isMobile = useIsMobile();
-  const overflowAfter = canWrite && isMobile ? PHONE_INLINE_ACTIONS : undefined;
+  const overflowAfter = isMobile ? PHONE_INLINE_ACTIONS : undefined;
 
   // Any cost mutation in flight (or a detach preview still checking) drives the
   // bar's busy state — disables every action + the clear button so a seller
@@ -341,16 +335,14 @@ export function ProductsBulkCostActionBar({
 
   // ─── BulkActionBar actions ──────────────────────────────────────────────────
 
-  const quickCostAction: BulkAction = {
-    id: 'quickCost',
-    label: t('quick.action'),
-    icon: <Coins01Icon className="size-icon-sm" />,
-    onClick: () => openDialog('quickCost'),
-    tone: 'primary',
-  };
-
   const actions: BulkAction[] = [
-    ...(canWrite ? [quickCostAction] : []),
+    {
+      id: 'quickCost',
+      label: t('quick.action'),
+      icon: <Coins01Icon className="size-icon-sm" />,
+      onClick: () => openDialog('quickCost'),
+      tone: 'primary',
+    },
     {
       id: 'attach',
       label: t('attach'),
@@ -532,20 +524,18 @@ export function ProductsBulkCostActionBar({
         onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('desi', event)}
       />
 
-      {canWrite ? (
-        <BulkQuickCostDialog
-          open={activeDialog === 'quickCost'}
-          onOpenChange={(o) => setActiveDialog(o ? 'quickCost' : null)}
-          orgId={orgId}
-          storeId={storeId}
-          variantIds={dialogVariantIds}
-          onDone={() => {
-            setActiveDialog(null);
-            onClearSelection();
-          }}
-          onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('quickCost', event)}
-        />
-      ) : null}
+      <BulkQuickCostDialog
+        open={activeDialog === 'quickCost'}
+        onOpenChange={(o) => setActiveDialog(o ? 'quickCost' : null)}
+        orgId={orgId}
+        storeId={storeId}
+        variantIds={dialogVariantIds}
+        onDone={() => {
+          setActiveDialog(null);
+          onClearSelection();
+        }}
+        onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('quickCost', event)}
+      />
     </>
   );
 }
