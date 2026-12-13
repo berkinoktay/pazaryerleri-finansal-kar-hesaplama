@@ -52,10 +52,12 @@ import {
   EACH_OWN_VAT,
   quickCostTargetIds,
   quickVatRateLabel,
+  quickAmountRefusalMessage,
   quickVatRateOptions,
   readAmountDraft,
   readVatChoice,
   sameAmount,
+  type AmountRefusal,
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import { isFocusLost, returnFocusOnClose } from '@/lib/is-focus-lost';
@@ -217,7 +219,7 @@ function ReadOnlyParentCost({
  * write accepts (refused before sending), or a field issue the server named.
  */
 type EntryError =
-  | { kind: 'AMOUNT_INVALID' }
+  | { kind: 'AMOUNT_REFUSED'; reason: AmountRefusal }
   | { kind: 'TOO_MANY_VARIANTS' }
   | { kind: 'SERVER'; code: QuickCostFieldCode };
 
@@ -250,6 +252,7 @@ function WritableParentCost({
   product,
 }: ParentRowCostCellProps): React.ReactElement {
   const t = useTranslations('products.costCell');
+  const tPopover = useTranslations('products.costCell.popover');
   const tParent = useTranslations('products.parentCostCell');
   const tErrors = useTranslations('costs.quickCost.errors');
   const queryClient = useQueryClient();
@@ -442,7 +445,7 @@ function WritableParentCost({
     }
     const draft = readAmountDraft(inputRef.current?.value ?? '');
     if (!draft.ok) {
-      setError({ kind: 'AMOUNT_INVALID' });
+      setError({ kind: 'AMOUNT_REFUSED', reason: draft.reason });
       return;
     }
     if (overLimit) {
@@ -583,8 +586,8 @@ function WritableParentCost({
 
   function errorMessage(value: EntryError): string {
     switch (value.kind) {
-      case 'AMOUNT_INVALID':
-        return t('popover.amountInvalid');
+      case 'AMOUNT_REFUSED':
+        return quickAmountRefusalMessage(value.reason, tPopover, tErrors);
       case 'TOO_MANY_VARIANTS':
         return tParent('tooManyVariants', {
           count: ids.length,
@@ -917,7 +920,7 @@ function ParentPurchaseForm({
   );
   const [amountTouched, setAmountTouched] = React.useState(false);
   const [vatTouched, setVatTouched] = React.useState(false);
-  const [amountInvalid, setAmountInvalid] = React.useState(false);
+  const [amountRefusal, setAmountRefusal] = React.useState<AmountRefusal | null>(null);
   const [vatInvalid, setVatInvalid] = React.useState(() => draft?.vatRequired === true);
   // Never set back: only a closed popover (a new form) offers the choice again.
   const [eachOwnOffered, setEachOwnOffered] = React.useState(() => draft?.vatRequired !== true);
@@ -948,7 +951,7 @@ function ParentPurchaseForm({
     if (!amountTouched && !vatTouched) return;
     const amount = readAmountDraft(inputRef.current?.value ?? '');
     const vat = readVatChoice(vatValue, vatOptions);
-    setAmountInvalid(!amount.ok);
+    setAmountRefusal(amount.ok ? null : amount.reason);
     setVatInvalid(!vat.ok);
     if (!amount.ok || !vat.ok) return;
     if (overLimit) {
@@ -1048,14 +1051,14 @@ function ParentPurchaseForm({
             fixedFraction
             onChange={() => {
               setAmountTouched(true);
-              setAmountInvalid(false);
+              setAmountRefusal(null);
               setTooManyVariants(false);
               setServerError(null);
             }}
             readOnly={entry.isBusy}
             autoComplete="off"
-            invalid={amountInvalid}
-            aria-describedby={amountInvalid ? amountErrorId : undefined}
+            invalid={amountRefusal !== null}
+            aria-describedby={amountRefusal !== null ? amountErrorId : undefined}
             className="min-w-0 pointer-coarse:h-11"
           />
           <Select
@@ -1091,9 +1094,9 @@ function ParentPurchaseForm({
           </Select>
         </div>
 
-        {amountInvalid ? (
+        {amountRefusal !== null ? (
           <p id={amountErrorId} role="alert" className="text-destructive text-xs">
-            {t('popover.amountInvalid')}
+            {quickAmountRefusalMessage(amountRefusal, tPopover, tErrors)}
           </p>
         ) : null}
         {vatInvalid ? (

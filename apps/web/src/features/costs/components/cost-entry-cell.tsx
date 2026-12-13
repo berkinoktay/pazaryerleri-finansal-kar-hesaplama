@@ -20,7 +20,12 @@ import {
   type QuickCostEntry,
   type QuickCostSubmitInput,
 } from '@/features/costs/hooks/use-quick-cost-entry';
-import { quickAmountUnchanged, readAmountDraft } from '@/features/costs/lib/quick-amount-draft';
+import {
+  quickAmountRefusalMessage,
+  quickAmountUnchanged,
+  readAmountDraft,
+  type AmountRefusal,
+} from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
@@ -69,7 +74,9 @@ const AMOUNT_BUTTON_CLASS: Record<AmountFace, string> = {
 };
 
 /** Why the in-cell field refuses the draft: the text itself, or a field issue the server named. */
-type EntryError = { kind: 'AMOUNT_INVALID' } | { kind: 'SERVER'; code: QuickCostFieldCode };
+type EntryError =
+  | { kind: 'AMOUNT_REFUSED'; reason: AmountRefusal }
+  | { kind: 'SERVER'; code: QuickCostFieldCode };
 
 /**
  * One field compared with its own earlier value (same source, same format), so a string
@@ -100,7 +107,8 @@ function amountFaceOf(isMissing: boolean, missingTone: 'quiet' | 'alert'): Amoun
  *   changed draft (iOS "Done" blurs, which is why the confirm button exists).
  * - The text is read with `readAmountDraft`: a dot followed by one or two digits is the decimal
  *   ("12.50"), three digits after a dot stay a thousands group ("1.250"), and a sign, a
- *   misplaced dot or an amount above the column ceiling is refused inline, never reinterpreted.
+ *   misplaced dot or an amount above the column ceiling is refused inline, never reinterpreted
+ *   (an amount above the ceiling, such as a pasted barcode, says it is too large).
  * - The save sends no VAT rate, so the server applies the variant's default rate.
  * - An amount equal to the saved quick amount sends nothing.
  * - After a save the cell keeps showing what the backend last said, marked busy, until the
@@ -222,6 +230,7 @@ function WritableCostEntry({
   onChanged,
 }: CostEntryCellProps): React.ReactElement {
   const t = useTranslations('products.costCell');
+  const tPopover = useTranslations('products.costCell.popover');
   const tErrors = useTranslations('costs.quickCost.errors');
   const tClearConfirm = useTranslations('costs.quickClearConfirm');
   const queryClient = useQueryClient();
@@ -403,7 +412,7 @@ function WritableCostEntry({
     }
     const draft = readAmountDraft(inputRef.current?.value ?? '');
     if (!draft.ok) {
-      setError({ kind: 'AMOUNT_INVALID' });
+      setError({ kind: 'AMOUNT_REFUSED', reason: draft.reason });
       return;
     }
     // The saved quick amount retyped ('150' or '150,00' for 150.00) changes nothing: nothing is
@@ -496,8 +505,8 @@ function WritableCostEntry({
 
   function errorMessage(value: EntryError): string {
     switch (value.kind) {
-      case 'AMOUNT_INVALID':
-        return t('popover.amountInvalid');
+      case 'AMOUNT_REFUSED':
+        return quickAmountRefusalMessage(value.reason, tPopover, tErrors);
       case 'SERVER':
         return tErrors(value.code);
       default: {

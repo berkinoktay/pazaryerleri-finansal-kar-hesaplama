@@ -34,9 +34,11 @@ import {
   EACH_OWN_VAT,
   quickCostTargetIds,
   quickVatRateLabel,
+  quickAmountRefusalMessage,
   quickVatRateOptions,
   readAmountDraft,
   readVatChoice,
+  type AmountRefusal,
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 
@@ -165,7 +167,8 @@ interface BulkQuickCostFormProps {
  * The amount is read from the field's own text (`readAmountDraft`): a dot
  * followed by one or two digits is the decimal ("12.50"), three digits after a
  * dot stay a thousands group ("1.250"), and a sign, a misplaced dot or an amount
- * above the column ceiling is refused with the inline message, never reinterpreted. The VAT select starts on "each
+ * above the column ceiling is refused with an inline message (a too-large amount
+ * has its own), never reinterpreted. The VAT select starts on "each
  * product's own rate" (no rate is sent); when the server cannot find a rate for
  * every product, the select is emptied and marked, and the next submit sends the
  * picked rate. From then on "each product's own rate" is not offered until the
@@ -200,7 +203,7 @@ function BulkQuickCostForm({
   const vatOptions = quickVatRateOptions(null);
 
   const [vatValue, setVatValue] = React.useState<string>(EACH_OWN_VAT);
-  const [amountInvalid, setAmountInvalid] = React.useState(false);
+  const [amountRefusal, setAmountRefusal] = React.useState<AmountRefusal | null>(null);
   const [vatInvalid, setVatInvalid] = React.useState(false);
   // Never set back: only a closed dialog (a new form) offers the choice again.
   const [eachOwnOffered, setEachOwnOffered] = React.useState(true);
@@ -213,7 +216,7 @@ function BulkQuickCostForm({
     if (doneRef.current || entry.isBusy || overLimit) return;
     const amount = readAmountDraft(inputRef.current?.value ?? '');
     const vat = readVatChoice(vatValue, vatOptions);
-    setAmountInvalid(!amount.ok);
+    setAmountRefusal(amount.ok ? null : amount.reason);
     setVatInvalid(!vat.ok);
     if (!amount.ok || !vat.ok) return;
 
@@ -311,18 +314,18 @@ function BulkQuickCostForm({
               autoFocus
               placeholder={tCostCell('purchaseInput')}
               onChange={() => {
-                setAmountInvalid(false);
+                setAmountRefusal(null);
                 setServerError(null);
               }}
               readOnly={entry.isBusy}
               autoComplete="off"
-              invalid={amountInvalid}
-              aria-describedby={amountInvalid ? amountErrorId : undefined}
+              invalid={amountRefusal !== null}
+              aria-describedby={amountRefusal !== null ? amountErrorId : undefined}
               className="min-w-0 pointer-coarse:h-11"
             />
-            {amountInvalid ? (
+            {amountRefusal !== null ? (
               <p id={amountErrorId} role="alert" className="text-destructive text-xs">
-                {tCostCell('popover.amountInvalid')}
+                {quickAmountRefusalMessage(amountRefusal, tPopover, tErrors)}
               </p>
             ) : null}
           </div>

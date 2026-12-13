@@ -66,6 +66,11 @@ const tClearConfirm = createTranslator({
   namespace: 'costs.quickClearConfirm',
 });
 const tCostForm = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.form' });
+const tQuickErrors = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickCost.errors',
+});
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -890,6 +895,20 @@ describe('CostCellPopover', () => {
     await user.clear(input);
     await user.type(input, '12,505{Enter}');
     expect(screen.getByText(tPopover('amountInvalid'))).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+  });
+
+  it('the amount editor refuses a 13-digit barcode with the too-large message and sends nothing', async () => {
+    const { bodies } = serveProfilesCountingPatches();
+    const { user, input } = await openAmountEditor();
+
+    await user.clear(input);
+    await user.type(input, '8690000000017{Enter}');
+
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAccessibleDescription(tQuickErrors('AMOUNT_TOO_LARGE'));
+    // Announced when it appears, like every other quick amount field.
+    expect(screen.getByRole('alert')).toHaveTextContent(tQuickErrors('AMOUNT_TOO_LARGE'));
     expect(bodies).toHaveLength(0);
   });
 
@@ -2114,6 +2133,21 @@ describe('CostCellPopover quick purchase form', () => {
     await user.type(input, '175');
     await user.tab();
     expect(input).toHaveValue('175');
+    expect(traffic.puts).toHaveLength(0);
+  });
+
+  it('refuses a 13-digit barcode with the too-large message and sends nothing', async () => {
+    const traffic = serveQuick({
+      variant: [{ body: makeVariantCostProfilesResponse({ defaultQuickVatRate: 20 }) }],
+    });
+    const { user } = renderPopover();
+    const input = await openPopover(user);
+
+    await user.type(input, '8690000000017{Enter}');
+
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAccessibleDescription(tQuickErrors('AMOUNT_TOO_LARGE'));
+    expect(screen.getByRole('alert')).toHaveTextContent(tQuickErrors('AMOUNT_TOO_LARGE'));
     expect(traffic.puts).toHaveLength(0);
   });
 

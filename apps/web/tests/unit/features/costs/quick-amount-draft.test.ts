@@ -6,6 +6,7 @@ import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 import { formatTrMoneyFixed } from '@/components/patterns/money-input';
 import {
   EACH_OWN_VAT,
+  quickAmountRefusalMessage,
   quickAmountUnchanged,
   quickCostTargetIds,
   quickVatRateLabel,
@@ -123,6 +124,26 @@ describe('readAmountDraft', () => {
       });
     },
   );
+});
+
+describe('quickAmountRefusalMessage', () => {
+  const tPopover = (key: 'amountInvalid'): string => `products.costCell.popover.${key}`;
+  const tQuickCostErrors = (key: 'AMOUNT_TOO_LARGE'): string => `costs.quickCost.errors.${key}`;
+
+  it.each(['empty', 'invalid', 'negative'] as const)(
+    'shows the invalid-amount message for a %s refusal',
+    (reason) => {
+      expect(quickAmountRefusalMessage(reason, tPopover, tQuickCostErrors)).toBe(
+        'products.costCell.popover.amountInvalid',
+      );
+    },
+  );
+
+  it('shows the too-large message for a too-large refusal', () => {
+    expect(quickAmountRefusalMessage('tooLarge', tPopover, tQuickCostErrors)).toBe(
+      'costs.quickCost.errors.AMOUNT_TOO_LARGE',
+    );
+  });
 });
 
 describe('sameAmount', () => {

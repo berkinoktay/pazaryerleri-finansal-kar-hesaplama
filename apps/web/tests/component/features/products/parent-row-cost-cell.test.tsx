@@ -635,6 +635,20 @@ describe('ParentRowCostCell direct entry', () => {
     expect(traffic.puts).toHaveLength(0);
   });
 
+  it('a 13-digit barcode + Enter is refused with the too-large message and sends nothing', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(amountButton());
+    await user.clear(amountField());
+    await user.type(amountField(), '8690000000017{Enter}');
+
+    expect(amountField()).toHaveAttribute('aria-invalid', 'true');
+    expect(amountField()).toHaveAccessibleDescription(tQuickErrors('AMOUNT_TOO_LARGE'));
+    expect(screen.getByRole('alert')).toHaveTextContent(tQuickErrors('AMOUNT_TOO_LARGE'));
+    expect(traffic.puts).toHaveLength(0);
+  });
+
   it('a field issue the web does not map shows the generic field message', async () => {
     serve([
       {
@@ -1092,6 +1106,22 @@ describe('ParentRowCostCell conflict and VAT', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(tPopover('amountInvalid'));
     expect(amountField()).toHaveAccessibleDescription(tPopover('amountInvalid'));
+    expect(traffic.puts).toHaveLength(0);
+  });
+
+  it('a 13-digit barcode in the popover is refused with the too-large message and sends nothing', async () => {
+    const traffic = serve();
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(detailsButton());
+    const field = await screen.findByRole('textbox', { name: tCostCell('purchaseInput') });
+    await user.clear(field);
+    await user.type(field, '8690000000017');
+    await user.click(popoverSave());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(tQuickErrors('AMOUNT_TOO_LARGE'));
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(field).toHaveAccessibleDescription(tQuickErrors('AMOUNT_TOO_LARGE'));
     expect(traffic.puts).toHaveLength(0);
   });
 });

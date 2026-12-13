@@ -566,6 +566,18 @@ describe('CostEntryCell direct entry', () => {
     },
   );
 
+  it('refuses a 13-digit barcode with the too-large message on the field and sends nothing', async () => {
+    const traffic = serve();
+    const { user } = renderCell();
+
+    await typeInCell(user, '8690000000017{Enter}');
+
+    expect(cellInput()).toHaveAttribute('aria-invalid', 'true');
+    expect(cellInput()).toHaveAccessibleDescription(tQuickErrors('AMOUNT_TOO_LARGE'));
+    expect(screen.getByRole('alert')).toHaveTextContent(tQuickErrors('AMOUNT_TOO_LARGE'));
+    expect(traffic.puts).toHaveLength(0);
+  });
+
   it.each(['150', '150,00', '150.00'])(
     'retyping the saved amount as %j sends nothing and leaves the field',
     async (text) => {

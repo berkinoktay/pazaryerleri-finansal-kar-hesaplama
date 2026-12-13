@@ -20,6 +20,29 @@ export type AmountRefusal = 'empty' | 'invalid' | 'negative' | 'tooLarge';
 /** What a quick amount field holds: the amount to send, or why it is refused. */
 export type AmountDraft = { ok: true; amountGross: string } | { ok: false; reason: AmountRefusal };
 
+/** The inline message of each refusal in a quick amount field: only a too-large amount has its own. */
+const QUICK_AMOUNT_REFUSAL_MESSAGE = {
+  empty: 'invalid',
+  invalid: 'invalid',
+  negative: 'invalid',
+  tooLarge: 'tooLarge',
+} as const satisfies Record<AmountRefusal, 'invalid' | 'tooLarge'>;
+
+/**
+ * A too-large amount (a pasted barcode, say) shows `costs.quickCost.errors.AMOUNT_TOO_LARGE`, the
+ * text of the server's refusal and of the profile form; every other refusal shows
+ * `products.costCell.popover.amountInvalid`.
+ */
+export function quickAmountRefusalMessage(
+  reason: AmountRefusal,
+  tPopover: (key: 'amountInvalid') => string,
+  tQuickCostErrors: (key: 'AMOUNT_TOO_LARGE') => string,
+): string {
+  return QUICK_AMOUNT_REFUSAL_MESSAGE[reason] === 'tooLarge'
+    ? tQuickCostErrors('AMOUNT_TOO_LARGE')
+    : tPopover('amountInvalid');
+}
+
 function refused(reason: AmountRefusal): AmountDraft {
   return { ok: false, reason };
 }
