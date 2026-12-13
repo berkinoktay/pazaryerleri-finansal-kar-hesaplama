@@ -35,7 +35,7 @@ export interface ParentRowDesiCellProps {
  *     desi endpoint. On the missing-desi tab the row carries only its missing
  *     variants, so only those are written.
  *
- * A member who cannot write (decision K3) gets the same range as text, or the
+ * A member who cannot write gets the same range as text, or the
  * muted "no desi" line when a variant misses desi, or a dash, and never mounts
  * the bulk desi mutation (UX only; the backend refuses the write).
  */

@@ -61,7 +61,7 @@ const INTERACTIVE_NUMERIC_CELL_CLASS = '-mr-xs inline-flex';
 
 /**
  * The desi of one variant: the editable cell and its popover for a member who
- * can write, plain text for a viewer (decision K3). The text is not pulled
+ * can write, plain text for a viewer (a viewer sees no write control). The text is not pulled
  * right by INTERACTIVE_NUMERIC_CELL_CLASS: it has no button padding to offset.
  */
 function VariantDesi({

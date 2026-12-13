@@ -111,7 +111,7 @@ export function DesiCell({ variant, className, ...props }: DesiCellProps): React
 }
 
 /**
- * The desi of a variant for a member who cannot write (decision K3): plain text, no button,
+ * The desi of a variant for a member who cannot write: plain text, no button,
  * like the cost cell's read-only face.
  *   - Missing desi (the backend's `isDimensionalWeightMissing`): one muted "no desi" line.
  *   - An empty desi the backend does not flag (a digital variant needs none): a dash.
