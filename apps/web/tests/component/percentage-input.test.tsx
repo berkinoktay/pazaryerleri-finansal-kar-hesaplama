@@ -50,4 +50,39 @@ describe('<PercentageInput>', () => {
     const lastCall = onChange.mock.calls[onChange.mock.calls.length - 1]?.[0] as Decimal | null;
     expect(lastCall?.isNegative()).toBe(false);
   });
+
+  it('reads "12.5" as 12.5 and "1.250" as 1250', async () => {
+    const onChange = vi.fn<(next: Decimal | null) => void>();
+    const { user } = render(<PercentageInput onChange={onChange} />);
+    const input = screen.getByRole('textbox');
+
+    await user.type(input, '12.5');
+    expect(onChange.mock.lastCall?.[0]?.toString()).toBe('12.5');
+
+    await user.clear(input);
+    await user.type(input, '1.250');
+    expect(onChange.mock.lastCall?.[0]?.toString()).toBe('1250');
+  });
+
+  it('reads "-12.5" as -12.5 by default and flips it with nonNegative', async () => {
+    const onSignedChange = vi.fn<(next: Decimal | null) => void>();
+    const signed = render(<PercentageInput onChange={onSignedChange} />);
+    await signed.user.type(screen.getByRole('textbox'), '-12.5');
+    expect(onSignedChange.mock.lastCall?.[0]?.toString()).toBe('-12.5');
+    signed.unmount();
+
+    const onUnsignedChange = vi.fn<(next: Decimal | null) => void>();
+    const unsigned = render(<PercentageInput nonNegative onChange={onUnsignedChange} />);
+    await unsigned.user.type(screen.getByRole('textbox'), '-12.5');
+    expect(onUnsignedChange.mock.lastCall?.[0]?.toString()).toBe('12.5');
+  });
+
+  it('reads a dot after the decimal comma ("1,250.50") as no value', async () => {
+    const onChange = vi.fn<(next: Decimal | null) => void>();
+    const { user } = render(<PercentageInput onChange={onChange} />);
+
+    await user.type(screen.getByRole('textbox'), '1,250.50');
+
+    expect(onChange.mock.lastCall?.[0]).toBeNull();
+  });
 });

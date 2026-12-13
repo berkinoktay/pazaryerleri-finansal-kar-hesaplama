@@ -83,10 +83,11 @@ describe('<MoneyInput>', () => {
     const onChange = vi.fn<(next: Decimal | null, text: string) => void>();
     const { user } = render(<MoneyInput onChange={onChange} />);
 
-    // The text is what the field shows, whatever the shared parser makes of it.
+    // The text is what the field shows; the value reads the dot before two digits as the decimal.
     await user.type(screen.getByRole('textbox'), '12.50');
 
     expect(onChange.mock.lastCall?.[1]).toBe('12.50');
+    expect(onChange.mock.lastCall?.[0]?.toString()).toBe('12.5');
   });
 
   it('passes the field text without the stripped characters', async () => {
@@ -151,6 +152,65 @@ describe('<MoneyInput>', () => {
     expect(input.value).toBe('999,5');
     const lastCall = onChange.mock.calls[onChange.mock.calls.length - 1]?.[0] as Decimal | null;
     expect(lastCall?.toString()).toBe('999.5');
+  });
+
+  it('accepts "999.5" under a max of 999.99', async () => {
+    const onChange = vi.fn<(next: Decimal | null, text: string) => void>();
+    const { user } = render(<MoneyInput max={new Decimal('999.99')} onChange={onChange} />);
+    const input = screen.getByRole('textbox');
+
+    await user.type(input, '999.5');
+
+    expect(input).toHaveValue('999.5');
+    expect(onChange.mock.lastCall?.[0]?.toString()).toBe('999.5');
+  });
+
+  it('a controlled input keeps the typed "12.5" instead of rewriting it', async () => {
+    const onValue = vi.fn<(next: Decimal | null) => void>();
+    function ControlledField(): ReactElement {
+      const [value, setValue] = useState<Decimal | null>(null);
+      return (
+        <MoneyInput
+          value={value}
+          onChange={(next) => {
+            onValue(next);
+            setValue(next);
+          }}
+        />
+      );
+    }
+    const { user } = render(<ControlledField />);
+    const input = screen.getByRole('textbox');
+
+    await user.type(input, '12.5');
+
+    expect(input).toHaveValue('12.5');
+    expect(onValue.mock.lastCall?.[0]?.toString()).toBe('12.5');
+  });
+
+  it('reads a malformed grouping "0.125" as no amount, never as 125', async () => {
+    const onValue = vi.fn<(next: Decimal | null) => void>();
+    function ControlledField(): ReactElement {
+      const [value, setValue] = useState<Decimal | null>(null);
+      return (
+        <MoneyInput
+          value={value}
+          onChange={(next) => {
+            onValue(next);
+            setValue(next);
+          }}
+        />
+      );
+    }
+    const { user } = render(<ControlledField />);
+    const input = screen.getByRole('textbox');
+
+    await user.type(input, '0.125');
+
+    expect(input).toHaveValue('0.125');
+    expect(onValue.mock.lastCall?.[0]).toBeNull();
+    const emitted = onValue.mock.calls.map(([next]) => next?.toString() ?? null);
+    expect(emitted).not.toContain('125');
   });
 });
 

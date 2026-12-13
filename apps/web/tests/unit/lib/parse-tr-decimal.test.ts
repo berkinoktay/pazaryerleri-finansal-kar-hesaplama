@@ -2,7 +2,13 @@ import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 
 import { formatTrMoney, parseTrMoney } from '@/components/patterns/money-input';
-import { formatTrDecimal, formatTrDecimalFixed, parseTrDecimal } from '@/lib/parse-tr-decimal';
+import {
+  formatTrDecimal,
+  formatTrDecimalFixed,
+  hasWellFormedGrouping,
+  parseTrDecimal,
+  rewriteDotDecimal,
+} from '@/lib/parse-tr-decimal';
 
 const GROUPING = { grouping: true } as const;
 const NO_GROUPING = { grouping: false } as const;
@@ -133,9 +139,44 @@ describe('parseTrDecimal (grouping: false, desi semantics)', () => {
   });
 });
 
-describe('parseTrMoney delegates to parseTrDecimal in grouping mode', () => {
-  it.each(['1.234,50', '1.5', '-12,5', '1,', ...INVALID_IN_BOTH_MODES])(
-    'agrees for %j',
+describe('rewriteDotDecimal', () => {
+  it.each([
+    ['12.50', '12,50'],
+    ['12.5', '12,5'],
+    ['.5', ',5'],
+    ['-12.5', '-12,5'],
+    ['+12.5', '+12,5'],
+  ])('rewrites %j to the decimal comma', (input, expected) => {
+    expect(rewriteDotDecimal(input)).toBe(expected);
+  });
+
+  it.each(['1.250', '12.505', '1.250,50', '12.', '1.25.000', '12,5', '1.2.3'])(
+    'leaves %j unchanged',
+    (input) => {
+      expect(rewriteDotDecimal(input)).toBe(input);
+    },
+  );
+});
+
+describe('hasWellFormedGrouping', () => {
+  it.each(['1.250', '12.345', '1.234,50', '12,5', '-1.250', '5', ''])(
+    'accepts %j: no dot, or every dot in a well-formed thousands grouping',
+    (input) => {
+      expect(hasWellFormedGrouping(input)).toBe(true);
+    },
+  );
+
+  it.each(['0.125', '1.2345', '12.', '1.25.000', '1,250.50', '.500'])(
+    'refuses %j: a dot outside a well-formed grouping or after the decimal comma',
+    (input) => {
+      expect(hasWellFormedGrouping(input)).toBe(false);
+    },
+  );
+});
+
+describe('parseTrMoney', () => {
+  it.each(['1.234,50', '-12,5', '1,', '1.250', ...INVALID_IN_BOTH_MODES])(
+    'agrees with parseTrDecimal in grouping mode for %j',
     (input) => {
       const viaMoney = parseTrMoney(input);
       const viaShared = parseTrDecimal(input, GROUPING);
@@ -146,6 +187,33 @@ describe('parseTrMoney delegates to parseTrDecimal in grouping mode', () => {
       expect(viaMoney?.eq(viaShared)).toBe(true);
     },
   );
+
+  it('reads a dot followed by one or two digits as the decimal separator', () => {
+    expect(parseTrMoney('12.50')?.toString()).toBe('12.5');
+    expect(parseTrMoney('1.5')?.toString()).toBe('1.5');
+    expect(parseTrMoney('.5')?.toString()).toBe('0.5');
+    expect(parseTrMoney(' 12.5 ')?.toString()).toBe('12.5');
+  });
+
+  it.each(['0.125', '1.2345', '12..', '1.25.', '12,5.', '1,250.50', '.'])(
+    'returns null for the malformed grouping %j instead of guessing an amount',
+    (input) => {
+      expect(parseTrMoney(input)).toBeNull();
+    },
+  );
+
+  it.each([
+    ['12.', '12'],
+    ['0.', '0'],
+    ['1.250.', '1250'],
+    ['-12.', '-12'],
+  ])('reads the trailing typed dot of %j as not yet typed: %s', (input, expected) => {
+    expect(parseTrMoney(input)?.toString()).toBe(expected);
+  });
+
+  it('keeps a well-formed thousands grouping: "12.345" is 12345', () => {
+    expect(parseTrMoney('12.345')?.toString()).toBe('12345');
+  });
 });
 
 describe('formatTrDecimal', () => {

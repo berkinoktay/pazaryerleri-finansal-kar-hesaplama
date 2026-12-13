@@ -118,7 +118,7 @@ export function selectProfitableOnly(
 export function selectByTargetMargin(
   rows: readonly CommissionTariffRow[],
   state: CommissionSelectionState,
-  targetPct: number,
+  targetPct: Decimal,
   strategy: TargetStrategy,
 ): CommissionSelectionState {
   const selection = { ...state.selection };
@@ -127,7 +127,7 @@ export function selectByTargetMargin(
     let chosen: PricedBand | undefined;
     for (const band of row.bands) {
       if (!hasKnownPrice(band)) continue;
-      if (band.marginPct === null || Number(band.marginPct) < targetPct) continue;
+      if (band.marginPct === null || new Decimal(band.marginPct).lessThan(targetPct)) continue;
       if (chosen === undefined) {
         chosen = band;
         continue;

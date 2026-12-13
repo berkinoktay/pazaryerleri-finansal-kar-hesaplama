@@ -4,7 +4,13 @@ import Decimal from 'decimal.js';
 import * as React from 'react';
 
 import { Input, type InputProps } from '@/components/ui/input';
-import { formatTrDecimal, formatTrDecimalFixed, parseTrDecimal } from '@/lib/parse-tr-decimal';
+import {
+  formatTrDecimal,
+  formatTrDecimalFixed,
+  hasWellFormedGrouping,
+  parseTrDecimal,
+  rewriteDotDecimal,
+} from '@/lib/parse-tr-decimal';
 import { cn } from '@/lib/utils';
 
 /**
@@ -28,17 +34,41 @@ import { cn } from '@/lib/utils';
  * @useWhen accepting a TRY monetary value as form input (use PercentageInput for %, Input type="number" for raw integers, Currency for read-only display)
  */
 
+/** One dot right after the last digit: a separator the user is still typing. */
+const TRAILING_TYPED_DOT = /[0-9]\.$/;
+
+const DECIMAL_COMMA = ',';
+
 /**
- * Parse a tr-TR money string into a Decimal: "1.234,50" -> 1234.5,
- * "1234" -> 1234, "-12,5" -> -12.5, "" or "abc" -> null. A thin wrapper over
- * the shared `parseTrDecimal` (`@/lib/parse-tr-decimal`) in grouping mode,
- * where '.' is a thousands separator and ',' the decimal separator.
+ * Parse a tr-TR money or percent string into a Decimal: "12.50" -> 12.5,
+ * "1.250" -> 1250, "12.345" -> 12345, "1.234,50" -> 1234.5, "1234" -> 1234,
+ * "-12,5" -> -12.5, "" or "abc" -> null. A dot followed by one or two digits
+ * is the decimal separator (`rewriteDotDecimal`); every other dot must sit in a
+ * well-formed thousands grouping (`hasWellFormedGrouping`), so a malformed
+ * grouping such as "0.125", "1.2345" or "1,250.50" gives null instead of a
+ * guessed amount. One trailing dot after a whole number is a separator still
+ * being typed and is left out: "12." reads as 12 on its way to "12.50" or
+ * "12.500", the amount so far either way, as "12," does, and "1.250." reads as
+ * 1250. After a decimal part it cannot be a separator, so "1.25." and "12,5."
+ * give null. The text then goes to the shared `parseTrDecimal`
+ * (`@/lib/parse-tr-decimal`) in grouping mode, where '.' is a thousands
+ * separator and ',' the decimal separator.
  *
  * Returns `null` for empty / unparseable input so callers can distinguish
  * "user cleared the field" from "user typed 0".
  */
 export function parseTrMoney(input: string): Decimal | null {
-  return parseTrDecimal(input, { grouping: true });
+  // Trimmed first: the dot-decimal pattern is anchored, and PercentageInput passes the raw text.
+  const text = input.trim();
+  if (TRAILING_TYPED_DOT.test(text)) {
+    // The text before the dot must already read as a whole number, with no decimal rewrite.
+    const wholeNumber = text.slice(0, -1);
+    if (wholeNumber.includes(DECIMAL_COMMA) || !hasWellFormedGrouping(wholeNumber)) return null;
+    return parseTrDecimal(wholeNumber, { grouping: true });
+  }
+  const normalized = rewriteDotDecimal(text);
+  if (!hasWellFormedGrouping(normalized)) return null;
+  return parseTrDecimal(normalized, { grouping: true });
 }
 
 /**

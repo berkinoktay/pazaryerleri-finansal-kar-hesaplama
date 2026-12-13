@@ -1,5 +1,6 @@
 'use client';
 
+import type Decimal from 'decimal.js';
 import { ArrowLeft01Icon, Delete02Icon, DownloadCircle01Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import { parseAsFloat, parseAsString, parseAsStringEnum, useQueryStates } from 'nuqs';
@@ -334,7 +335,7 @@ export function CommissionTariffDetailClient({
   ): void => {
     setChoices((prev) => fn(filteredRows, prev));
   };
-  const onTargetMargin = (targetPct: number, strategy: TargetStrategy): void => {
+  const onTargetMargin = (targetPct: Decimal, strategy: TargetStrategy): void => {
     setChoices((prev) => selectByTargetMargin(filteredRows, prev, targetPct, strategy));
   };
 

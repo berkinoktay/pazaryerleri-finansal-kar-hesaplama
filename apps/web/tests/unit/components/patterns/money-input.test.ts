@@ -16,6 +16,14 @@ describe('parseTrMoney', () => {
     expect(parseTrMoney('-1.234')?.toString()).toBe('-1234');
   });
 
+  it('reads "12.50" as 12.5 and "1.250" as 1250', () => {
+    expect(parseTrMoney('12.50')?.toString()).toBe('12.5');
+    expect(parseTrMoney('1.250')?.toString()).toBe('1250');
+    expect(parseTrMoney('.5')?.toString()).toBe('0.5');
+    // The pattern keeps every fraction digit: scale checks belong to the caller.
+    expect(parseTrMoney('12,505')?.toString()).toBe('12.505');
+  });
+
   it('returns null for empty / whitespace / lone separators', () => {
     expect(parseTrMoney('')).toBeNull();
     expect(parseTrMoney('   ')).toBeNull();

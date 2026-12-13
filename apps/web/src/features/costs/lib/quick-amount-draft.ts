@@ -3,6 +3,7 @@ import Decimal from 'decimal.js';
 import { COST_AMOUNT_GROSS_MAX, COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
 import { parseTrMoney } from '@/components/patterns/money-input';
+import { hasWellFormedGrouping, rewriteDotDecimal } from '@/lib/parse-tr-decimal';
 
 import type { QuickAmount } from '../types/cost-profile.types';
 
@@ -54,23 +55,7 @@ function refused(reason: AmountRefusal): AmountDraft {
  */
 const AMOUNT_TEXT = /^[0-9.]*(?:,[0-9]*)?$/;
 
-/**
- * A dot followed by one or two digits, and nothing else but leading digits: the dot is the
- * decimal separator ("12.50", "12.5", ".5"). Three digits after a dot do not match: "1.250"
- * stays a thousands group.
- */
-const DOT_DECIMAL = /^[0-9]*\.[0-9]{1,2}$/;
-
-/**
- * A well-formed Turkish thousands grouping: one to three leading digits (not starting with 0),
- * then groups of a dot and exactly three digits. It matches "1.250", "12.500" and "12.505"; it
- * does not match ".500", "0.500", "1250.000", "1.2345", "1.25.000" or "1.250.50".
- */
-const GROUPED_INTEGER = /^[1-9][0-9]{0,2}(?:\.[0-9]{3})+$/;
-
 const DECIMAL_COMMA = ',';
-
-const GROUPING_DOT = '.';
 
 const MINUS_SIGN = '-';
 
@@ -80,14 +65,11 @@ const MINUS_SIGN = '-';
  * the integer part.
  */
 function readUnsignedAmount(text: string): AmountDraft {
-  const normalized = DOT_DECIMAL.test(text) ? text.replace(GROUPING_DOT, DECIMAL_COMMA) : text;
+  const normalized = rewriteDotDecimal(text);
   if (!AMOUNT_TEXT.test(normalized)) return refused('invalid');
+  if (!hasWellFormedGrouping(normalized)) return refused('invalid');
   const commaIndex = normalized.indexOf(DECIMAL_COMMA);
-  const integerPart = commaIndex === -1 ? normalized : normalized.slice(0, commaIndex);
   const fractionPart = commaIndex === -1 ? '' : normalized.slice(commaIndex + 1);
-  if (integerPart.includes(GROUPING_DOT) && !GROUPED_INTEGER.test(integerPart)) {
-    return refused('invalid');
-  }
   if (fractionPart.length > AMOUNT_MAX_FRACTION_DIGITS) return refused('invalid');
   const amount = parseTrMoney(normalized);
   if (amount === null) return refused('invalid');
