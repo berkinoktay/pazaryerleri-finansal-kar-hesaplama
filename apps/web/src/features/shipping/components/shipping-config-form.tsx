@@ -5,9 +5,12 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { CAPABILITIES } from '@pazarsync/utils';
+
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { ApiError } from '@/lib/api-error';
+import { useCan } from '@/providers/current-scope';
 
 import { useShippingCarriers } from '../hooks/use-shipping-carriers';
 import { useShippingConfig } from '../hooks/use-shipping-config';
@@ -33,14 +36,20 @@ export interface ShippingConfigFormProps {
  * issues with. Used both to localize a client-side zod failure and to
  * paint the inline message when the server returns the same code.
  */
-const KNOWN_FIELD_ERROR_CODES = new Set([
+const KNOWN_FIELD_ERROR_CODES = [
   'SHIPPING_CARRIER_REQUIRED_FOR_TRENDYOL_CONTRACT',
   'SHIPPING_CARRIER_PLATFORM_MISMATCH',
   'SHIPPING_CARRIER_NOT_FOUND',
-]);
+] as const;
 
-function knownErrorCodeFor(value: string | undefined): string | undefined {
-  return value !== undefined && KNOWN_FIELD_ERROR_CODES.has(value) ? value : undefined;
+type KnownFieldErrorCode = (typeof KNOWN_FIELD_ERROR_CODES)[number];
+
+function isKnownFieldErrorCode(value: string): value is KnownFieldErrorCode {
+  return KNOWN_FIELD_ERROR_CODES.some((code) => code === value);
+}
+
+function knownErrorCodeFor(value: string | undefined): KnownFieldErrorCode | undefined {
+  return value !== undefined && isKnownFieldErrorCode(value) ? value : undefined;
 }
 
 /**
@@ -55,7 +64,7 @@ function deriveServerErrorCode(error: unknown): string | undefined {
     );
     return carrierIssue?.code;
   }
-  if (KNOWN_FIELD_ERROR_CODES.has(error.code)) return error.code;
+  if (isKnownFieldErrorCode(error.code)) return error.code;
   return undefined;
 }
 
@@ -111,6 +120,9 @@ export function ShippingConfigForm({
   const t = useTranslations('shipping.settings');
   const tErr = useTranslations('shipping.errors');
   const tCommon = useTranslations('common');
+  // A role without STORES_CONFIGURE sees the saved source and carrier read-only: no save,
+  // no clear, locked controls. UX only: the PATCH route refuses the write anyway.
+  const canConfigure = useCan(CAPABILITIES.STORES_CONFIGURE);
 
   const configQuery = useShippingConfig(orgId, storeId);
   const carriersQuery = useShippingCarriers(orgId, platform);
@@ -175,7 +187,11 @@ export function ShippingConfigForm({
         <p className="text-muted-foreground text-sm">{t('subtitle')}</p>
       </header>
 
-      <ShippingTariffSourceSegment value={source} onChange={handleSegmentChange} />
+      <ShippingTariffSourceSegment
+        value={source}
+        onChange={handleSegmentChange}
+        disabled={!canConfigure}
+      />
 
       {source === 'TRENDYOL_CONTRACT' ? (
         <div className="gap-2xs flex flex-col">
@@ -186,11 +202,11 @@ export function ShippingConfigForm({
                 carriers={carriersQuery.data ?? []}
                 value={carrierId}
                 onChange={handleCarrierChange}
-                disabled={carriersQuery.isLoading}
+                disabled={carriersQuery.isLoading || !canConfigure}
                 invalid={errorCode !== undefined}
               />
             </div>
-            {carrierId !== null ? (
+            {canConfigure && carrierId !== null ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -205,7 +221,7 @@ export function ShippingConfigForm({
           </div>
           {errorCode !== undefined ? (
             <p className="text-destructive text-sm" role="alert">
-              {tErr(errorCode as Parameters<typeof tErr>[0])}
+              {tErr(errorCode)}
             </p>
           ) : (
             <p className="text-muted-foreground text-xs">{t('carrierHelp')}</p>
@@ -214,15 +230,17 @@ export function ShippingConfigForm({
         </div>
       ) : null}
 
-      <div className="flex justify-end">
-        <Button
-          type="button"
-          onClick={handleSave}
-          disabled={updateMutation.isPending || configQuery.isLoading}
-        >
-          {updateMutation.isPending ? tCommon('loading') : tCommon('save')}
-        </Button>
-      </div>
+      {canConfigure ? (
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            onClick={handleSave}
+            disabled={updateMutation.isPending || configQuery.isLoading}
+          >
+            {updateMutation.isPending ? tCommon('loading') : tCommon('save')}
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }
