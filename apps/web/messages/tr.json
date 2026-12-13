@@ -3351,7 +3351,7 @@
       "title": "Yeni maliyet profili",
       "description": "Ürün varyantlarına atayabileceğin yeniden kullanılabilir bir maliyet profili oluştur.",
       "purchaseTitle": "Yeni ürün maliyeti profili",
-      "purchaseDescription": "Bir ürün maliyeti profili oluştur. Kaydettiğinde bu ürüne bağlanır.",
+      "purchaseDescription": "Hammadde türünde bir ürün maliyeti profili oluştur. Kaydettiğinde bu ürüne bağlanır.",
       "extraTitle": "Yeni ek gider",
       "extraDescription": "Bir ek gider oluştur. Kaydettiğinde bu ürüne bağlanır."
     },

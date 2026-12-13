@@ -72,9 +72,12 @@ export const costProfileFormSchema = z.object({
     .number()
     .int()
     .refine((v) => VAT_RATE_OPTIONS.some((rate) => rate === v)),
+  // Measured without the surrounding whitespace, as the API trims before its own limit.
   note: z
     .string()
-    .max(COST_PROFILE_NOTE_MAX_LENGTH, { message: NOTE_TOO_LONG_ERROR_CODE })
+    .refine((note) => note.trim().length <= COST_PROFILE_NOTE_MAX_LENGTH, {
+      message: NOTE_TOO_LONG_ERROR_CODE,
+    })
     .nullable(),
 });
 

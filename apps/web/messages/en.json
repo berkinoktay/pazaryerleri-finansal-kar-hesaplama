@@ -3351,7 +3351,7 @@
       "title": "New cost profile",
       "description": "Create a reusable cost profile you can attach to product variants.",
       "purchaseTitle": "New product cost profile",
-      "purchaseDescription": "Create a product cost profile. When you save, it is attached to this product.",
+      "purchaseDescription": "Create a product cost profile of the COGS type. When you save, it is attached to this product.",
       "extraTitle": "New extra expense",
       "extraDescription": "Create an extra expense. When you save, it is attached to this product."
     },

@@ -65,4 +65,12 @@ describe('costProfileFormSchema note', () => {
     });
     expect(atLimit.success).toBe(true);
   });
+
+  it('measures the note without its surrounding whitespace, as the API does', () => {
+    const padded = costProfileFormSchema.safeParse({
+      ...VALID_VALUES,
+      note: `  ${'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH)}\n`,
+    });
+    expect(padded.success).toBe(true);
+  });
 });

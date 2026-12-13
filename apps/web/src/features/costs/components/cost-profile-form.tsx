@@ -175,7 +175,10 @@ export function CostProfileForm({
   // reopened form never shows an earlier save's errors.
   const showServerFieldErrors = (error: unknown): boolean => {
     if (!isCostProfileValidationError(error)) return false;
-    const issues = readCostProfileFieldIssues(error);
+    // With the type locked the type field is not shown, so an issue on it has no place.
+    const issues = readCostProfileFieldIssues(error).filter(
+      (issue) => !(issue.field === 'type' && lockedType !== undefined),
+    );
     if (issues.length === 0) {
       form.setError(SERVER_ERROR, { type: 'server' });
       return true;

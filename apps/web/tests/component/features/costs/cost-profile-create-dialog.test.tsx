@@ -247,47 +247,53 @@ describe('CostProfileCreateDialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
-  it('shows a form-level message when the API refuses only a field the form does not show, and clears it on the next save', async () => {
-    const problem = validationApiError([{ field: 'storeId', code: 'INVALID_STORE_ID' }]).problem;
-    let createCalls = 0;
-    server.use(
-      http.post(PROFILES_URL, () => {
-        createCalls += 1;
-        if (createCalls === 1) {
-          return HttpResponse.json(problem, {
-            status: 422,
-            headers: { 'content-type': 'application/problem+json' },
+  it.each([
+    ['a field the form never shows', 'storeId'],
+    ['the type, which a preset type hides', 'type'],
+  ])(
+    'shows a form-level message when the API refuses only %s, and clears it on the next save',
+    async (_label, field) => {
+      const problem = validationApiError([{ field, code: 'INVALID_STORE_ID' }]).problem;
+      let createCalls = 0;
+      server.use(
+        http.post(PROFILES_URL, () => {
+          createCalls += 1;
+          if (createCalls === 1) {
+            return HttpResponse.json(problem, {
+              status: 422,
+              headers: { 'content-type': 'application/problem+json' },
+            });
+          }
+          return HttpResponse.json(makeCostProfile({ type: CostProfileType.OTHER }), {
+            status: 201,
           });
-        }
-        return HttpResponse.json(makeCostProfile({ type: CostProfileType.OTHER }), {
-          status: 201,
-        });
-      }),
-    );
-    const onOpenChange = vi.fn();
-    const { user } = render(
-      <CostProfileCreateDialog
-        orgId={ORG_ID}
-        storeId={STORE_ID}
-        open={true}
-        onOpenChange={onOpenChange}
-        presetType={CostProfileType.OTHER}
-      />,
-    );
+        }),
+      );
+      const onOpenChange = vi.fn();
+      const { user } = render(
+        <CostProfileCreateDialog
+          orgId={ORG_ID}
+          storeId={STORE_ID}
+          open={true}
+          onOpenChange={onOpenChange}
+          presetType={CostProfileType.OTHER}
+        />,
+      );
 
-    await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
-    await user.type(screen.getByLabelText(tForm('fields.amountGross')), '12,50');
-    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
+      await user.type(screen.getByLabelText(tForm('fields.amountGross')), '12,50');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
-    const message = await screen.findByText(tErrors('VALIDATION_ERROR'));
-    expect(message).toHaveAttribute('role', 'alert');
-    expect(createCalls).toBe(1);
-    expect(onOpenChange).not.toHaveBeenCalled();
+      const message = await screen.findByText(tErrors('VALIDATION_ERROR'));
+      expect(message).toHaveAttribute('role', 'alert');
+      expect(createCalls).toBe(1);
+      expect(onOpenChange).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    expect(createCalls).toBe(2);
-    expect(screen.queryByText(tErrors('VALIDATION_ERROR'))).toBeNull();
-  });
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+      expect(createCalls).toBe(2);
+      expect(screen.queryByText(tErrors('VALIDATION_ERROR'))).toBeNull();
+    },
+  );
 });
