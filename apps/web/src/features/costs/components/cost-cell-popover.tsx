@@ -53,7 +53,10 @@ import { CostProfileType, isPurchaseProfile } from '@/features/costs/types/cost-
 import { EM_DASH } from '@/lib/format-percent';
 import { focusFirst, focusIfLost, isFocusLost, returnFocusOnClose } from '@/lib/is-focus-lost';
 import { pickNeighbourId } from '@/lib/pick-neighbour-id';
-import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
+import {
+  type TodayImpactRunResult,
+  useTodayImpactGate,
+} from '@/lib/today-order-impact/use-today-impact-gate';
 import { useIsMounted } from '@/lib/use-is-mounted';
 import { cn } from '@/lib/utils';
 
@@ -336,10 +339,6 @@ export function CostCellPopoverView({
     detachMutation.isPending ||
     updateMutation.isPending ||
     entry.isBusy;
-  // Id of the latest amount save; bumped when a save still being checked is dropped.
-  const saveIdRef = React.useRef(0);
-  // Id of the latest detach; bumped when a detach still being checked is dropped.
-  const detachIdRef = React.useRef(0);
 
   const attached = attachedQuery.data;
   // A read that failed with nothing cached is not "no cost": the sections and the total give
@@ -421,8 +420,6 @@ export function CostCellPopoverView({
 
   async function handleDetach(profile: CostProfile, removeButton: HTMLElement): Promise<void> {
     if (rowActionsBusy) return;
-    detachIdRef.current += 1;
-    const detachId = detachIdRef.current;
     const profileIds = [profile.id];
     const variantIds = [variantId];
     // The row that takes the focus once this one leaves, in the order the panel lists them.
@@ -433,15 +430,12 @@ export function CostCellPopoverView({
         .filter((id) => id !== editingProfileId),
       profile.id,
     );
-    // Set when the gate runs the detach itself (nothing to ask). Still false
-    // once `run` resolves means the gate opened its dialog instead.
-    let detachedAtOnce = false;
+    let result: TodayImpactRunResult;
     try {
-      await detachGate.run({
+      result = await detachGate.run({
         change: { kind: 'COST_DETACH', profileIds, variantIds },
         policy: 'WHEN_UNCALCULABLE',
         action: async () => {
-          detachedAtOnce = true;
           await detachMutation.mutateAsync({ orgId, profileIds, variantIds });
         },
       });
@@ -454,9 +448,9 @@ export function CostCellPopoverView({
     }
     // Dropped while checking (the popover closed): no dialog opened and nothing
     // was detached, so a popover reopened meanwhile is left open.
-    if (detachIdRef.current !== detachId) return;
+    if (result === 'DROPPED') return;
     // The impact dialog replaces the popover, as the create bridge does.
-    if (!detachedAtOnce) {
+    if (result === 'ASKED') {
       setOpen(false);
       return;
     }
@@ -477,18 +471,16 @@ export function CostCellPopoverView({
   }
 
   // Drops an amount save whose preview is still loading (no dialog yet). The
-  // bumped id tells handleSaveAmount that its run was dropped, not answered.
+  // dropped run resolves DROPPED, so handleSaveAmount leaves the popover alone.
   function dropCheckingSave() {
     if (!editGate.isChecking || editGate.pending !== null) return;
     editGate.cancel();
-    saveIdRef.current += 1;
   }
 
   // Drops a detach whose preview is still loading (no dialog yet), like a save.
   function dropCheckingDetach() {
     if (!detachGate.isChecking || detachGate.pending !== null) return;
     detachGate.cancel();
-    detachIdRef.current += 1;
   }
 
   function handleOpenChange(next: boolean) {
@@ -549,20 +541,15 @@ export function CostCellPopoverView({
 
   async function handleSaveAmount(profile: CostProfile, amountGross: string): Promise<void> {
     if (rowActionsBusy) return;
-    saveIdRef.current += 1;
-    const saveId = saveIdRef.current;
     // Only the amount is sent: the PATCH keeps every omitted field, and the
     // cached VAT rate could undo a VAT change made elsewhere since the popover loaded.
     const body = { amountGross };
-    // Set when the gate saves at once (no other product uses the profile).
-    // Still false once `run` resolves means the gate opened its dialog instead.
-    let savedAtOnce = false;
+    let result: TodayImpactRunResult;
     try {
-      await editGate.run({
+      result = await editGate.run({
         change: { kind: 'COST_PROFILE_EDIT', profileId: profile.id, originVariantId: variantId },
         policy: 'WHEN_SHARED',
         action: async () => {
-          savedAtOnce = true;
           await updateMutation.mutateAsync({ orgId, profileId: profile.id, body });
           onChanged?.();
         },
@@ -574,16 +561,16 @@ export function CostCellPopoverView({
     }
     // Dropped while checking (Escape, Cancel, the popover closed): no dialog
     // opened and nothing was saved, so the popover is left as the seller left it.
-    if (saveIdRef.current !== saveId) return;
-    if (savedAtOnce) {
-      // The row's edit button takes the focus only if it is still lost: a seller who moved on
-      // while the save ran keeps the focus where it went.
-      setFocusEditOf(profile.id);
-      setEditingProfileId(null);
+    if (result === 'DROPPED') return;
+    // The impact dialog replaces the popover, as the create bridge does.
+    if (result === 'ASKED') {
+      setOpen(false);
       return;
     }
-    // The impact dialog replaces the popover, as the create bridge does.
-    setOpen(false);
+    // The row's edit button takes the focus only if it is still lost: a seller who moved on
+    // while the save ran keeps the focus where it went.
+    setFocusEditOf(profile.id);
+    setEditingProfileId(null);
   }
 
   function renderAttachedRow(profile: CostProfile): React.ReactElement {

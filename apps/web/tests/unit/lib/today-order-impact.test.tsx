@@ -14,6 +14,7 @@ import {
   shouldAskBeforeAction,
   type TodayImpactPolicy,
   type TodayImpactPreview,
+  type TodayImpactRunResult,
   useTodayImpactGate,
 } from '@/lib/today-order-impact/use-today-impact-gate';
 
@@ -193,10 +194,16 @@ describe('useTodayImpactGate', () => {
     const action = vi.fn<() => void>();
     const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
 
+    let outcome: TodayImpactRunResult | null = null;
     await act(async () => {
-      await result.current.run({ change: DETACH_CHANGE, policy: 'WHEN_UNCALCULABLE', action });
+      outcome = await result.current.run({
+        change: DETACH_CHANGE,
+        policy: 'WHEN_UNCALCULABLE',
+        action,
+      });
     });
 
+    expect(outcome).toBe('RAN');
     expect(action).toHaveBeenCalledOnce();
     expect(result.current.pending).toBeNull();
     expect(result.current.isChecking).toBe(false);
@@ -207,10 +214,16 @@ describe('useTodayImpactGate', () => {
     const action = vi.fn<() => void>();
     const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
 
+    let outcome: TodayImpactRunResult | null = null;
     await act(async () => {
-      await result.current.run({ change: DETACH_CHANGE, policy: 'WHEN_UNCALCULABLE', action });
+      outcome = await result.current.run({
+        change: DETACH_CHANGE,
+        policy: 'WHEN_UNCALCULABLE',
+        action,
+      });
     });
 
+    expect(outcome).toBe('ASKED');
     expect(action).not.toHaveBeenCalled();
     expect(result.current.pending).toEqual({
       change: DETACH_CHANGE,
@@ -251,10 +264,16 @@ describe('useTodayImpactGate', () => {
     const action = vi.fn<() => void>();
     const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
 
+    let outcome: TodayImpactRunResult | null = null;
     await act(async () => {
-      await result.current.run({ change: DETACH_CHANGE, policy: 'WHEN_UNCALCULABLE', action });
+      outcome = await result.current.run({
+        change: DETACH_CHANGE,
+        policy: 'WHEN_UNCALCULABLE',
+        action,
+      });
     });
 
+    expect(outcome).toBe('ASKED');
     expect(result.current.pending?.preview.status).toBe('failed');
     expect(action).not.toHaveBeenCalled();
 
@@ -276,7 +295,7 @@ describe('useTodayImpactGate', () => {
     const action = vi.fn<() => void>();
     const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
 
-    let running: Promise<void> = Promise.resolve();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
     act(() => {
       running = result.current.run({ change: ARCHIVE_CHANGE, policy: 'ALWAYS', action });
     });
@@ -289,6 +308,7 @@ describe('useTodayImpactGate', () => {
       await running;
     });
 
+    await expect(running).resolves.toBe('ASKED');
     expect(result.current.pending?.preview).toEqual({ status: 'ready', impact: BARE_IMPACT });
     expect(action).not.toHaveBeenCalled();
   });
@@ -304,7 +324,7 @@ describe('useTodayImpactGate', () => {
     const action = vi.fn<() => void>();
     const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
 
-    let running: Promise<void> = Promise.resolve();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
     act(() => {
       running = result.current.run({ change: DETACH_CHANGE, policy: 'WHEN_UNCALCULABLE', action });
     });
@@ -318,6 +338,7 @@ describe('useTodayImpactGate', () => {
       await running;
     });
 
+    await expect(running).resolves.toBe('RAN');
     expect(result.current.isChecking).toBe(false);
     expect(action).toHaveBeenCalledOnce();
   });
@@ -333,7 +354,7 @@ describe('useTodayImpactGate', () => {
     const action = vi.fn<() => void>();
     const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
 
-    let running: Promise<void> = Promise.resolve();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
     act(() => {
       running = result.current.run({ change: DETACH_CHANGE, policy: 'WHEN_UNCALCULABLE', action });
     });
@@ -347,6 +368,7 @@ describe('useTodayImpactGate', () => {
       await running;
     });
 
+    await expect(running).resolves.toBe('DROPPED');
     expect(action).not.toHaveBeenCalled();
     expect(result.current.pending).toBeNull();
   });
@@ -364,7 +386,7 @@ describe('useTodayImpactGate', () => {
       wrapper: makeWrapper(),
     });
 
-    let running: Promise<void> = Promise.resolve();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
     act(() => {
       running = result.current.run({ change: DETACH_CHANGE, policy: 'WHEN_UNCALCULABLE', action });
     });
@@ -373,9 +395,80 @@ describe('useTodayImpactGate', () => {
     // The form that started the run closes (a bulk desi form inside a dialog).
     unmount();
     release.resolve();
-    await running;
+    await expect(running).resolves.toBe('DROPPED');
 
     expect(action).not.toHaveBeenCalled();
+  });
+
+  it('a newer run drops one still checking: the first resolves DROPPED, the second RAN', async () => {
+    // The first (detach) preview is held; the second (edit) one is served at
+    // once. The two changes differ, so each run sends its own request.
+    const release = deferred();
+    server.use(
+      http.post(PATH, async ({ request }) => {
+        const body: unknown = await request.json();
+        const isDetach =
+          typeof body === 'object' &&
+          body !== null &&
+          'kind' in body &&
+          body.kind === 'COST_DETACH';
+        if (isDetach) await release.promise;
+        return HttpResponse.json(ZERO_IMPACT);
+      }),
+    );
+    const firstAction = vi.fn<() => void>();
+    const secondAction = vi.fn<() => void>();
+    const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
+
+    let first: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
+    act(() => {
+      first = result.current.run({
+        change: DETACH_CHANGE,
+        policy: 'WHEN_UNCALCULABLE',
+        action: firstAction,
+      });
+    });
+    await waitFor(() => expect(result.current.isChecking).toBe(true));
+
+    let second: TodayImpactRunResult | null = null;
+    await act(async () => {
+      second = await result.current.run({
+        change: EDIT_CHANGE,
+        policy: 'WHEN_SHARED',
+        action: secondAction,
+      });
+    });
+
+    expect(second).toBe('RAN');
+    expect(secondAction).toHaveBeenCalledOnce();
+
+    // The first preview lands after the newer run superseded it: nothing runs.
+    release.resolve();
+    await act(async () => {
+      await expect(first).resolves.toBe('DROPPED');
+    });
+
+    expect(firstAction).not.toHaveBeenCalled();
+    expect(result.current.isChecking).toBe(false);
+    expect(result.current.pending).toBeNull();
+  });
+
+  // Guards unchanged behaviour: an action run at once that rejects makes run
+  // reject with no result, and the callers' catch blocks rely on that.
+  it('an action run at once that rejects rejects run', async () => {
+    serveImpact(ZERO_IMPACT);
+    const action = vi.fn<() => Promise<void>>().mockRejectedValue(new Error('write failed'));
+    const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
+
+    await act(async () => {
+      await expect(
+        result.current.run({ change: DETACH_CHANGE, policy: 'WHEN_UNCALCULABLE', action }),
+      ).rejects.toThrow('write failed');
+    });
+
+    expect(action).toHaveBeenCalledOnce();
+    expect(result.current.isChecking).toBe(false);
+    expect(result.current.pending).toBeNull();
   });
 
   it('keeps the dialog open when the action rejects', async () => {

@@ -33,7 +33,10 @@ import { useReplaceCostProfiles } from '@/features/costs/hooks/use-replace-cost-
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { returnFocusOnClose } from '@/lib/is-focus-lost';
-import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
+import {
+  type TodayImpactRunResult,
+  useTodayImpactGate,
+} from '@/lib/today-order-impact/use-today-impact-gate';
 
 import { announceBulkWrite } from '../lib/bulk-write-toast';
 
@@ -164,8 +167,6 @@ export function ProductsBulkCostActionBar({
   // A bulk detach that would leave today's orders without any cost asks first.
   const detachGate = useTodayImpactGate({ orgId, storeId });
   const detachGateBusy = detachGate.isChecking || detachGate.pending !== null;
-  // Id of the latest bulk detach; bumped when a detach still being checked is dropped.
-  const detachIdRef = React.useRef(0);
   const barRef = React.useRef<BulkActionBarHandle>(null);
 
   const variantIds = React.useMemo(() => resolveVariantIds(selectedRows), [selectedRows]);
@@ -216,7 +217,6 @@ export function ProductsBulkCostActionBar({
   function dropCheckingDetach(): void {
     if (!detachGate.isChecking || detachGate.pending !== null) return;
     detachGate.cancel();
-    detachIdRef.current += 1;
   }
 
   function closePicker(): void {
@@ -258,20 +258,15 @@ export function ProductsBulkCostActionBar({
   }
 
   async function handleDetach(profileId: string | null): Promise<void> {
-    // Before the id bump and the gate: over the cap no preview is sent either.
+    // Before the gate: over the cap no preview is sent either.
     if (profileId === null || detachGateBusy || costOverLimit) return;
-    detachIdRef.current += 1;
-    const detachId = detachIdRef.current;
     const profileIds = [profileId];
-    // Set when the gate runs the detach itself (nothing to ask). Still false
-    // once `run` resolves means the gate opened its dialog instead.
-    let detachedAtOnce = false;
+    let runResult: TodayImpactRunResult;
     try {
-      await detachGate.run({
+      runResult = await detachGate.run({
         change: { kind: 'COST_DETACH', profileIds, variantIds: dialogVariantIds },
         policy: 'WHEN_UNCALCULABLE',
         action: async () => {
-          detachedAtOnce = true;
           const result = await detachMutation.mutateAsync({
             orgId,
             profileIds,
@@ -292,14 +287,14 @@ export function ProductsBulkCostActionBar({
       // flow), so such a refusal shows no message here.
       return;
     }
-    // Dropped while checking (the picker closed): nothing was detached and no
-    // dialog opened, so any dialog the seller opened meanwhile (attach, replace,
-    // desi, quick cost or the detach picker again, all driven by activeDialog)
-    // is left open. Required: once cancel() clears isChecking the bar is no
-    // longer busy, so another dialog can open before the dropped preview lands.
-    if (detachIdRef.current !== detachId) return;
-    // The impact dialog replaces the picker, as the replace confirm does.
-    if (!detachedAtOnce) setActiveDialog(null);
+    // The impact dialog replaces the picker, as the replace confirm does. A
+    // detach dropped while checking (the picker closed) must not close anything:
+    // nothing was detached and no dialog opened, so any dialog the seller opened
+    // meanwhile (attach, replace, desi, quick cost or the detach picker again, all
+    // driven by activeDialog) is left open. Required: once cancel() clears
+    // isChecking the bar is no longer busy, so another dialog can open before the
+    // dropped preview lands.
+    if (runResult === 'ASKED') setActiveDialog(null);
   }
 
   function handleReplacePick(profileId: string | null) {

@@ -37,9 +37,23 @@ export interface TodayImpactRunArgs {
   action: TodayImpactAction;
 }
 
+/**
+ * How a `run` ended. A rejecting action run at once rejects `run` instead (no result).
+ * - `RAN`: nothing to ask; the action ran here and resolved.
+ * - `ASKED`: the dialog holds the landed (or failed) preview; the action waits for confirm.
+ *   With ALWAYS this resolves once the preview lands, not when the loading dialog opened.
+ * - `DROPPED`: a cancel, a newer run or the owner's unmount came first, before the preview
+ *   landed. Nothing ran and no dialog is open for this run.
+ */
+export type TodayImpactRunResult = 'RAN' | 'ASKED' | 'DROPPED';
+
 export interface TodayImpactGate {
-  /** Loads a fresh preview, then runs `action` at once or opens the dialog (policy). */
-  run: (args: TodayImpactRunArgs) => Promise<void>;
+  /**
+   * Loads a fresh preview, then runs `action` at once or opens the dialog
+   * (policy). Resolves how it ended (`TodayImpactRunResult`); rejects only when
+   * an action run at once rejects.
+   */
+  run: (args: TodayImpactRunArgs) => Promise<TodayImpactRunResult>;
   /** What the dialog renders; null = closed. */
   pending: TodayImpactPending | null;
   /** True between `run` and its decision when no dialog is open yet. */
@@ -129,7 +143,7 @@ export function useTodayImpactGate(scope: { orgId: string; storeId: string }): T
   );
 
   const run = React.useCallback(
-    async ({ change, policy, action }: TodayImpactRunArgs): Promise<void> => {
+    async ({ change, policy, action }: TodayImpactRunArgs): Promise<TodayImpactRunResult> => {
       runIdRef.current += 1;
       const runId = runIdRef.current;
       actionRef.current = null;
@@ -141,15 +155,16 @@ export function useTodayImpactGate(scope: { orgId: string; storeId: string }): T
       }
 
       const preview = await loadPreview(change);
-      if (runIdRef.current !== runId) return;
+      if (runIdRef.current !== runId) return 'DROPPED';
       setIsChecking(false);
 
       if (!shouldAskBeforeAction(policy, preview)) {
         await action();
-        return;
+        return 'RAN';
       }
       actionRef.current = action;
       setPending({ change, preview });
+      return 'ASKED';
     },
     [loadPreview],
   );

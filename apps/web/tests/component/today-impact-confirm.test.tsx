@@ -12,6 +12,7 @@ import { todayImpactKeys } from '@/lib/today-order-impact/today-order-impact-key
 import {
   type TodayImpactAction,
   type TodayImpactPolicy,
+  type TodayImpactRunResult,
   useTodayImpactGate,
 } from '@/lib/today-order-impact/use-today-impact-gate';
 
@@ -97,7 +98,7 @@ interface GateHarnessProps {
   change: TodayOrderImpactChange;
   policy: TodayImpactPolicy;
   action: TodayImpactAction;
-  onRun?: (running: Promise<void>) => void;
+  onRun?: (running: Promise<TodayImpactRunResult>) => void;
   onCloseAutoFocus?: (event: Event) => void;
 }
 
@@ -258,7 +259,7 @@ describe('<TodayImpactConfirm>', () => {
       }),
     );
     const action = vi.fn<() => void>();
-    let running: Promise<void> = Promise.resolve();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
     const { user } = render(
       <GateHarness
         change={ARCHIVE_CHANGE}
@@ -288,6 +289,8 @@ describe('<TodayImpactConfirm>', () => {
       await running;
     });
 
+    // Cancelled while its dialog still showed the loading state: the run was dropped.
+    await expect(running).resolves.toBe('DROPPED');
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(action).not.toHaveBeenCalled();
   });
