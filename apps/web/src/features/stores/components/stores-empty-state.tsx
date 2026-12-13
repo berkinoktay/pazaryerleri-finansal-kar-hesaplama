@@ -3,11 +3,15 @@
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 
+import { CAPABILITIES } from '@pazarsync/utils';
+
 import { EmptyState } from '@/components/patterns/empty-state';
 import { MarketplaceLogo, type MarketplacePlatform } from '@/components/patterns/marketplace-logo';
 import { Button } from '@/components/ui/button';
+import { useCan } from '@/providers/current-scope';
 
 import { ConnectStoreModal } from './connect-store-modal';
+import { NoStoreAccessState } from './no-store-access-state';
 
 export interface StoresEmptyStateProps {
   orgId: string;
@@ -15,12 +19,22 @@ export interface StoresEmptyStateProps {
 
 const SUPPORTED_PLATFORMS: readonly MarketplacePlatform[] = ['TRENDYOL', 'HEPSIBURADA'];
 
+/**
+ * Zero-stores state of the connections page. A role that can connect a store gets
+ * the connect copy, the connect action and the supported-marketplaces footer; any
+ * other role gets the no-store-access state, which points them to an admin.
+ */
 export function StoresEmptyState({ orgId }: StoresEmptyStateProps): React.ReactElement {
+  const canConnect = useCan(CAPABILITIES.STORES_CONNECT);
   const t = useTranslations('stores');
   const tConnect = useTranslations('stores.connect');
   const tPlatforms = useTranslations('stores.platforms');
   const tStatus = useTranslations('stores.platformStatus');
   const [open, setOpen] = useState(false);
+
+  if (!canConnect) {
+    return <NoStoreAccessState />;
+  }
 
   return (
     <>
