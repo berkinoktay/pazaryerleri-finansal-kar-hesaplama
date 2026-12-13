@@ -748,7 +748,7 @@
     "title": "Dashboard",
     "empty": {
       "title": "Dashboard content under planning",
-      "description": "Store summary and period controls are ready in the rail. Detailed reports will populate this area later."
+      "description": "Detailed reports will populate this area later."
     }
   },
   "dashboard": {
@@ -758,22 +758,17 @@
     },
     "quickAccess": {
       "pendingOrders": {
-        "label": "Pending Orders",
-        "cta": "Review now →"
+        "label": "Pending orders",
+        "cta": "See earlier days →"
       },
       "noCostProducts": {
-        "label": "Products Missing Cost",
-        "cta": "Bulk update →"
+        "label": "Products missing a cost",
+        "cta": "See in products →"
       },
       "returnReviews": {
-        "label": "Return Reviews",
-        "cta": "Awaiting approval →"
+        "label": "Open returns",
+        "cta": "See in returns →"
       }
-    },
-    "missingCostWidget": {
-      "label": "{count} products missing cost",
-      "percentOfTotal": "{percent}% of total products",
-      "cta": "Complete costs →"
     }
   },
   "placeholderPage": {

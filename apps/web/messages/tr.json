@@ -748,7 +748,7 @@
     "title": "Gösterge paneli",
     "empty": {
       "title": "Pano içeriği planlama aşamasında",
-      "description": "Mağaza özeti ve dönem kontrolü solda hazır. Detaylı raporlar ileride bu alana eklenecek."
+      "description": "Detaylı raporlar ileride bu alana eklenecek."
     }
   },
   "dashboard": {
@@ -758,22 +758,17 @@
     },
     "quickAccess": {
       "pendingOrders": {
-        "label": "Bekleyen Sipariş",
-        "cta": "Hemen incele →"
+        "label": "Bekleyen siparişler",
+        "cta": "Önceki günlerde gör →"
       },
       "noCostProducts": {
-        "label": "Maliyet Eksik Ürün",
-        "cta": "Toplu güncelle →"
+        "label": "Maliyeti eksik ürünler",
+        "cta": "Ürünlerde gör →"
       },
       "returnReviews": {
-        "label": "İade İncelemesi",
-        "cta": "Onay bekle →"
+        "label": "Açık iadeler",
+        "cta": "İadelerde gör →"
       }
-    },
-    "missingCostWidget": {
-      "label": "Maliyetsiz {count} ürün",
-      "percentOfTotal": "{percent}% toplam ürünün",
-      "cta": "Maliyetleri tamamla →"
     }
   },
   "placeholderPage": {

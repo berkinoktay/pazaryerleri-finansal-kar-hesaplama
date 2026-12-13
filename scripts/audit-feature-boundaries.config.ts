@@ -57,7 +57,7 @@ export function evaluateCrossFeatureImport(imp: CrossFeatureImport): ViolationDe
   // The `costs` feature is an audited cross-feature provider, by design.
   // Cost profiles are org-scoped primitives consumed by `products` (cost entry
   // cell, popover, parent row, bulk bar), `live-performance` (the same cost entry
-  // cell), `dashboard` (missing-cost widget), `orders`, and `settlements`.
+  // cell), `orders`, and `settlements`.
   // Promoting hooks into `lib/` would break the vertical-slice cohesion of the
   // feature — the api layer + hooks + types belong together under `features/costs`.
   // Cross-feature consumers import only from the public surfaces `hooks/`,
