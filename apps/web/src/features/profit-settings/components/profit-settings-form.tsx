@@ -1,6 +1,6 @@
 'use client';
 
-import { DEFAULT_PROFIT_SETTINGS } from '@pazarsync/utils';
+import { CAPABILITIES, DEFAULT_PROFIT_SETTINGS } from '@pazarsync/utils';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -12,6 +12,7 @@ import { Card, CardContent, CardFooter } from '@/components/ui/card';
 import { SettingsCardHeader } from '@/components/patterns/settings-section';
 import { Switch } from '@/components/ui/switch';
 import { DOMAIN_ICONS } from '@/lib/domain-icons';
+import { useCan } from '@/providers/current-scope';
 
 import { useStoreProfitSettings } from '../hooks/use-store-profit-settings';
 import { useUpdateStoreProfitSettings } from '../hooks/use-update-store-profit-settings';
@@ -48,12 +49,16 @@ export function ProfitSettingsForm({
 }: ProfitSettingsFormProps): React.ReactElement {
   const t = useTranslations('settings.profitSettings');
   const tCommon = useTranslations('common');
+  // A role without STORES_CONFIGURE sees the saved toggles locked and no save. UX only: the
+  // PATCH route refuses the write anyway.
+  const canConfigure = useCan(CAPABILITIES.STORES_CONFIGURE);
 
   const settingsQuery = useStoreProfitSettings(orgId, storeId);
   const updateMutation = useUpdateStoreProfitSettings(orgId, storeId);
 
   const [pendingDraft, setPendingDraft] = useState<FormDraft | null>(null);
   const draft = resolveDraft(pendingDraft, settingsQuery.data);
+  const switchesDisabled = settingsQuery.isLoading || !canConfigure;
 
   const setField = (field: keyof FormDraft, value: boolean): void => {
     setPendingDraft({ ...draft, [field]: value });
@@ -96,7 +101,7 @@ export function ProfitSettingsForm({
                 onCheckedChange={(v) => {
                   setField('includeStopaj', v);
                 }}
-                disabled={settingsQuery.isLoading}
+                disabled={switchesDisabled}
               />
             }
           />
@@ -112,21 +117,23 @@ export function ProfitSettingsForm({
                 onCheckedChange={(v) => {
                   setField('includeNegativeNetVat', v);
                 }}
-                disabled={settingsQuery.isLoading}
+                disabled={switchesDisabled}
               />
             }
           />
         </SettingsRowGroup>
       </CardContent>
-      <CardFooter className="justify-end">
-        <Button
-          type="button"
-          onClick={handleSave}
-          disabled={updateMutation.isPending || settingsQuery.isLoading}
-        >
-          {updateMutation.isPending ? tCommon('loading') : tCommon('save')}
-        </Button>
-      </CardFooter>
+      {canConfigure ? (
+        <CardFooter className="justify-end">
+          <Button
+            type="button"
+            onClick={handleSave}
+            disabled={updateMutation.isPending || settingsQuery.isLoading}
+          >
+            {updateMutation.isPending ? tCommon('loading') : tCommon('save')}
+          </Button>
+        </CardFooter>
+      ) : null}
     </Card>
   );
 }

@@ -4,6 +4,8 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { CAPABILITIES } from '@pazarsync/utils';
+
 import { SettingsCardHeader } from '@/components/patterns/settings-section';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter } from '@/components/ui/card';
@@ -23,6 +25,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { DOMAIN_ICONS } from '@/lib/domain-icons';
+import { useCan } from '@/providers/current-scope';
 
 interface CategoryRow {
   key: string;
@@ -41,6 +44,10 @@ const CATEGORY_ROWS: CategoryRow[] = [
 const SELLER_LEVEL_OPTIONS = ['level1', 'level2', 'level3'] as const;
 type SellerLevelOption = (typeof SELLER_LEVEL_OPTIONS)[number];
 
+function isSellerLevelOption(value: string): value is SellerLevelOption {
+  return SELLER_LEVEL_OPTIONS.some((option) => option === value);
+}
+
 /**
  * Main column of the Komisyon (Commission) settings page.
  *
@@ -58,6 +65,9 @@ type SellerLevelOption = (typeof SELLER_LEVEL_OPTIONS)[number];
 export function CommissionSettings(): React.ReactElement {
   const t = useTranslations('settings.commission');
   const tStatus = useTranslations('featureStatus');
+  // A role without STORES_CONFIGURE gets the draft read-only: the seller level is locked and
+  // the save and import actions are hidden, matching the other store settings forms.
+  const canConfigure = useCan(CAPABILITIES.STORES_CONFIGURE);
 
   const [sellerLevel, setSellerLevel] = useState<SellerLevelOption>('level1');
 
@@ -90,8 +100,9 @@ export function CommissionSettings(): React.ReactElement {
               <Select
                 value={sellerLevel}
                 onValueChange={(value) => {
-                  setSellerLevel(value as SellerLevelOption);
+                  if (isSellerLevelOption(value)) setSellerLevel(value);
                 }}
+                disabled={!canConfigure}
               >
                 <SelectTrigger aria-label={t('sellerLevel.label')}>
                   <SelectValue />
@@ -107,9 +118,11 @@ export function CommissionSettings(): React.ReactElement {
             </div>
           </CardContent>
 
-          <CardFooter className="justify-end">
-            <Button type="submit">{t('categoryRates.saveButton')}</Button>
-          </CardFooter>
+          {canConfigure ? (
+            <CardFooter className="justify-end">
+              <Button type="submit">{t('categoryRates.saveButton')}</Button>
+            </CardFooter>
+          ) : null}
         </form>
       </Card>
 
@@ -145,14 +158,16 @@ export function CommissionSettings(): React.ReactElement {
           </Table>
         </CardContent>
 
-        <CardFooter className="justify-end">
-          <Button type="button" variant="outline" onClick={notifyDraft}>
-            {t('categoryRates.importButton')}
-          </Button>
-          <Button type="button" onClick={notifyDraft}>
-            {t('categoryRates.saveButton')}
-          </Button>
-        </CardFooter>
+        {canConfigure ? (
+          <CardFooter className="justify-end">
+            <Button type="button" variant="outline" onClick={notifyDraft}>
+              {t('categoryRates.importButton')}
+            </Button>
+            <Button type="button" onClick={notifyDraft}>
+              {t('categoryRates.saveButton')}
+            </Button>
+          </CardFooter>
+        ) : null}
       </Card>
     </>
   );

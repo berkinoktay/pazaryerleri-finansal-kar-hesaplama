@@ -1,3 +1,4 @@
+import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -22,6 +23,14 @@ import {
 import { useSwitcherPreviewStores } from '@/features/stores/hooks/use-switcher-preview-stores';
 import { render, screen, waitFor } from '@/../tests/helpers/render';
 import { http, HttpResponse, server } from '@/../tests/helpers/msw';
+
+import trMessages from '../../messages/tr.json';
+
+const tSwitcher = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'orgStoreSwitcher',
+});
 
 // The render helper wraps in NextIntl (the real tr.json catalog), TooltipProvider,
 // and a QueryClient — everything the two-pane panel needs (its preview query for
@@ -125,10 +134,47 @@ describe('OrgStoreSwitcher', () => {
     const onAddStore = vi.fn();
     const { user } = renderSwitcher({ onAddStore });
     await user.click(screen.getByRole('button', { name: /Acme A\.Ş\./ }));
-    // With onAddStore wired, the "+ Yeni Mağaza" create action is a button
-    // (opens the connect-store modal) instead of a settings-page link.
+    // With onAddStore wired, the header offers the "+ Yeni Mağaza" button (it
+    // opens the connect-store modal); without it no connect action renders.
     await user.click(await screen.findByRole('button', { name: '+ Yeni Mağaza' }));
     expect(onAddStore).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders no connect-store action without onAddStore', async () => {
+    const label = tSwitcher('connectStore');
+    const { user } = renderSwitcher();
+    // Before the panel opens the trigger is the only button on screen.
+    await user.click(screen.getByRole('button', { name: /Acme/ }));
+    // The non-active store only renders inside the open panel, never in the trigger.
+    expect(await screen.findByText(mockStores[1].name)).toBeInTheDocument();
+
+    expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument();
+  });
+
+  it('renders no connect-store action in an empty active org without onAddStore', async () => {
+    const label = tSwitcher('connectStore');
+    const { user } = renderSwitcher({ stores: [] });
+    await user.click(screen.getByRole('button', { name: /Acme/ }));
+    expect(await screen.findByText(tSwitcher('storesEmptyInOrg'))).toBeInTheDocument();
+
+    expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument();
+  });
+
+  it('hides the header connect action while another org is previewed', async () => {
+    const label = tSwitcher('connectStore');
+    serveOrgBStores([apiStore({ id: 'store-b1', name: 'Beta Trendyol' })]);
+    const { user } = renderSwitcher({ onAddStore: vi.fn() });
+    await user.click(screen.getByRole('button', { name: /Acme/ }));
+    // While the active org is previewed the header offers the action.
+    expect(await screen.findByRole('button', { name: label })).toBeInTheDocument();
+
+    await user.click(await screen.findByText('Beta Ltd'));
+    expect(await screen.findByText('Beta Trendyol')).toBeInTheDocument();
+
+    // The action connects a store to the ACTIVE org, so it must not follow the preview.
+    expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
   });
 
   it('shows a role badge for each organization in the panel', async () => {

@@ -41,18 +41,15 @@ export type CarrierDesiTariffRow = components['schemas']['CarrierDesiTariffRow']
 export type CarrierBaremTariffRow = components['schemas']['CarrierBaremTariffRow'];
 export type CarrierTariffs = components['schemas']['CarrierTariffs'];
 
+/** The tariff source is the Prisma domain enum; the feature imports it from here. */
+export type { ShippingTariffSource } from '@pazarsync/db/enums';
+
 /**
- * Local domain enums for shipping. ShippingTariffSource is also surfaced
- * by the generated OpenAPI schema (components['schemas']['ShippingTariffSource'])
- * but we re-declare a TypeScript-string-literal alias here so consumers
- * inside the feature don't have to dig through the components tree.
- *
  * ShippingTariffApplied and ShippingEstimateStatus do NOT have direct
  * top-level schema components in the OpenAPI spec (they ride on the
  * products list response item shape) — defining them here gives the
  * downstream PR 6 popover/state mapper one clear import target.
  */
-export type ShippingTariffSource = 'TRENDYOL_CONTRACT' | 'OWN_CONTRACT';
 export type ShippingTariffApplied = 'NORMAL' | 'BAREM' | 'OWN_CONTRACT';
 export type ShippingEstimateStatus =
   | 'OK'
