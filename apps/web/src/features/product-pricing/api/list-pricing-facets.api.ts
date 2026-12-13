@@ -11,8 +11,9 @@ export type PricingFacetsResponse = components['schemas']['ProductFacetsResponse
  * include products with at least one variant in the default listing scope
  * (still in Trendyol's feed, not ARCHIVED). The pricing list applies the same
  * listing scope, so an archived or delisted variant appears in neither list.
- * The pricing list additionally keeps only calculable variants, so an option
- * here can still lead to an empty pricing table.
+ * The pricing list additionally keeps only calculable variants (cost, shipping
+ * estimate and commission all known and a non-zero sale price; see the API's
+ * deriveCalculable), so an option here can still lead to an empty pricing table.
  * Feature-local (not imported from features/products) to respect the feature
  * boundary; the shared contract is the generated `ProductFacetsResponse` schema.
  */

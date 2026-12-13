@@ -3643,7 +3643,7 @@
         },
         "noProducts": {
           "title": "Henüz fiyatlanabilecek ürün yok",
-          "description": "Bu mağazada fiyatlanmaya hazır bir ürün bulunamadı. Maliyeti ya da desisi eksik ürünler burada listelenmez. Ürünler senkronize edildikçe ve maliyet ile desileri girildikçe burada görünür."
+          "description": "Bu mağazada fiyatlanmaya hazır bir ürün bulunamadı. Maliyeti ya da desisi eksik ürünler burada listelenmez. Kârı hesaplanabilen ürünler burada görünür."
         },
         "noMatches": {
           "title": "Eşleşen ürün bulunamadı",

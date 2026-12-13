@@ -3643,7 +3643,7 @@
         },
         "noProducts": {
           "title": "No products to price yet",
-          "description": "No product ready for pricing was found for this store. Products missing a cost or desi are not listed here. They appear here once they sync and their cost and desi are entered."
+          "description": "No product ready for pricing was found for this store. Products missing a cost or desi are not listed here. Products whose profit can be calculated appear here."
         },
         "noMatches": {
           "title": "No products match",
