@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { isFinalCostWriteRefusal } from '@/features/costs/lib/cost-write-refusal';
+import {
+  isCostWriteValidationRefusal,
+  isFinalCostWriteRefusal,
+} from '@/features/costs/lib/cost-write-refusal';
 import { networkError } from '@/lib/api-error';
 
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
@@ -28,5 +31,28 @@ describe('isFinalCostWriteRefusal', () => {
     expect(isFinalCostWriteRefusal(new Error('boom'))).toBe(false);
     expect(isFinalCostWriteRefusal({ status: 409, code: 'CONFLICT' })).toBe(false);
     expect(isFinalCostWriteRefusal(undefined)).toBe(false);
+  });
+});
+
+describe('isCostWriteValidationRefusal', () => {
+  it('is true for a 422 VALIDATION_ERROR', () => {
+    expect(
+      isCostWriteValidationRefusal(
+        validationApiError([{ field: 'variantIds', code: 'INVALID_FIELD' }]),
+      ),
+    ).toBe(true);
+  });
+
+  it('is false for a 422 with its own code, a 409, a 500, no answer and a non-ApiError', () => {
+    expect(
+      isCostWriteValidationRefusal(problemApiError(422, 'COST_PROFILE_VARIANT_ORG_MISMATCH')),
+    ).toBe(false);
+    expect(
+      isCostWriteValidationRefusal(problemApiError(409, 'COST_PROFILE_ARCHIVED_CANNOT_ATTACH')),
+    ).toBe(false);
+    expect(isCostWriteValidationRefusal(problemApiError(500, 'INTERNAL_ERROR'))).toBe(false);
+    expect(isCostWriteValidationRefusal(networkError())).toBe(false);
+    expect(isCostWriteValidationRefusal(new Error('boom'))).toBe(false);
+    expect(isCostWriteValidationRefusal(undefined)).toBe(false);
   });
 });

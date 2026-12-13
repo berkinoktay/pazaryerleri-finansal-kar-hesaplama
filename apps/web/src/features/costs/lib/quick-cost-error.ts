@@ -1,9 +1,9 @@
 import { ApiError, problemMetaValue } from '@/lib/api-error';
 
+import { isCostWriteValidationRefusal } from './cost-write-refusal';
+
 /** Code of the `409` a quick-cost set answers when a target's purchase cost comes from a profile. */
 const QUICK_COST_PURCHASE_PROFILE_CONFLICT = 'QUICK_COST_PURCHASE_PROFILE_CONFLICT';
-
-const VALIDATION_ERROR = 'VALIDATION_ERROR';
 
 /**
  * The purchase-profile conflict of a quick-cost set: the purchase profiles the targets are
@@ -79,7 +79,7 @@ function isQuickCostFieldCode(code: string): code is QuickCostFieldCode {
 export function readQuickCostFieldIssue(
   error: unknown,
 ): { field: string; code: QuickCostFieldCode } | null {
-  if (!(error instanceof ApiError) || error.code !== VALIDATION_ERROR) return null;
+  if (!isCostWriteValidationRefusal(error)) return null;
   const issues = error.problem.errors ?? [];
   const issue = issues.find((candidate) => candidate.code === VAT_RATE_REQUIRED) ?? issues[0];
   if (issue === undefined) return null;

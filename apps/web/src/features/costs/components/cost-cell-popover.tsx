@@ -440,9 +440,12 @@ export function CostCellPopoverView({
         },
       });
     } catch {
-      // A detach run at once failed: the global MutationCache onError has
-      // already toasted it and onError restored the attached list. The restored
-      // row's remove button takes the focus back once it is enabled.
+      // A detach run at once failed and onError restored the attached list. The
+      // global MutationCache onError toasts most failures but silences a
+      // VALIDATION_ERROR, so that one shows no message here; this detach sends
+      // one server-issued profile id and one variant id, so the API has no field
+      // to refuse in practice. The restored row's remove button takes the focus
+      // back once it is enabled.
       setFocusRemoveOf(profile.id);
       return;
     }

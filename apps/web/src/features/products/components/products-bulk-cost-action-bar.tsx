@@ -31,6 +31,7 @@ import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-pr
 import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-profiles';
 import { useReplaceCostProfiles } from '@/features/costs/hooks/use-replace-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
+import { isCostWriteValidationRefusal } from '@/features/costs/lib/cost-write-refusal';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import {
@@ -136,7 +137,7 @@ export function ProductsBulkCostActionBar({
   // opened it. The table clears the selection on a new page, search, filter,
   // tab or store and after every write, so a dialog still open keeps counting,
   // previewing and writing what the seller opened it with, never an empty list
-  // the API would refuse with a silent 422.
+  // the API would refuse as invalid (a 422).
   const [dialogVariantIds, setDialogVariantIds] = React.useState<string[]>([]);
   const [replaceProfileId, setReplaceProfileId] = React.useState<string | null>(null);
   const [replaceConfirmOpen, setReplaceConfirmOpen] = React.useState(false);
@@ -164,6 +165,12 @@ export function ProductsBulkCostActionBar({
   const attachMutation = useAttachCostProfiles();
   const detachMutation = useDetachCostProfiles();
   const replaceMutation = useReplaceCostProfiles();
+  // A write the API refused as invalid (422 VALIDATION_ERROR): the global toast leaves that code
+  // to the surface that sent it. Read from the mutation: the next write of the same kind clears it
+  // as it starts (mutate resets error), openDialog resets all three.
+  const attachRefused = isCostWriteValidationRefusal(attachMutation.error);
+  const detachRefused = isCostWriteValidationRefusal(detachMutation.error);
+  const replaceRefused = isCostWriteValidationRefusal(replaceMutation.error);
   // A bulk detach that would leave today's orders without any cost asks first.
   const detachGate = useTodayImpactGate({ orgId, storeId });
   const detachGateBusy = detachGate.isChecking || detachGate.pending !== null;
@@ -201,6 +208,12 @@ export function ProductsBulkCostActionBar({
   // ─── Action handlers ────────────────────────────────────────────────────────
 
   function openDialog(dialog: BulkDialog): void {
+    // A new dialog starts without the line of an earlier refused write. Safe to reset here:
+    // the bar is busy while any of these writes is in flight, so no action can open a dialog
+    // then, and a reset never drops a pending write's own onSuccess.
+    attachMutation.reset();
+    detachMutation.reset();
+    replaceMutation.reset();
     setDialogVariantIds(variantIds);
     setActiveDialog(dialog);
   }
@@ -259,7 +272,10 @@ export function ProductsBulkCostActionBar({
 
   async function handleDetach(profileId: string | null): Promise<void> {
     // Before the gate: over the cap no preview is sent either.
-    if (profileId === null || detachGateBusy || costOverLimit) return;
+    if (profileId === null || detachGateBusy || detachMutation.isPending || costOverLimit) return;
+    // The preview runs before the write, so the line of an earlier refused detach would stay
+    // on screen while it loads; clear it now. Never pending here (the guard above).
+    detachMutation.reset();
     const profileIds = [profileId];
     let runResult: TodayImpactRunResult;
     try {
@@ -282,9 +298,9 @@ export function ProductsBulkCostActionBar({
       });
     } catch {
       // A detach run at once failed and the picker stays open for another try.
-      // The global MutationCache onError toasts most failures, but it silences
-      // VALIDATION_ERROR (and UNAUTHENTICATED, handled by the session-expired
-      // flow), so such a refusal shows no message here.
+      // The global MutationCache onError toasts most failures; it silences
+      // VALIDATION_ERROR, which the picker shows through `detachRefused`, and
+      // UNAUTHENTICATED, handled by the session-expired flow.
       return;
     }
     // The impact dialog replaces the picker, as the replace confirm does. A
@@ -376,9 +392,8 @@ export function ProductsBulkCostActionBar({
     },
   ];
 
-  // A picked profile goes to its dialog's handler. Dispatched by id instead of a
-  // handler in the dialog config: the detach handler reads a ref, and the React
-  // Compiler refuses a ref-reading function inside a value mapped during render.
+  // A picked profile goes to its dialog's handler, dispatched by the dialog id, so
+  // the dialog config mapped during render holds data only, no handler.
   function handlePick(dialog: PickerDialog, profileId: string | null): void {
     switch (dialog) {
       case 'attach':
@@ -406,6 +421,8 @@ export function ProductsBulkCostActionBar({
     emptyKey: Parameters<typeof t>[0];
     loading: boolean;
     disabled?: boolean;
+    /** The picker's last write was refused as invalid; its line shows under the combobox. */
+    refused: boolean;
   }> = [
     {
       id: 'attach',
@@ -415,6 +432,7 @@ export function ProductsBulkCostActionBar({
       emptyKey: 'attachDialog.empty',
       loading: attachMutation.isPending || profilesLoading,
       disabled: attachMutation.isPending || costOverLimit,
+      refused: attachRefused,
     },
     {
       id: 'detach',
@@ -424,6 +442,8 @@ export function ProductsBulkCostActionBar({
       emptyKey: 'detachDialog.empty',
       loading: detachMutation.isPending || detachGate.isChecking || profilesLoading,
       disabled: detachMutation.isPending || detachGateBusy || costOverLimit,
+      // A detach run at once fails in the picker; one run from the impact confirm fails there.
+      refused: detachRefused,
     },
     {
       id: 'replace',
@@ -433,6 +453,8 @@ export function ProductsBulkCostActionBar({
       emptyKey: 'replaceDialog.empty',
       loading: profilesLoading,
       disabled: costOverLimit,
+      // The replace writes from its confirm, which shows its own refusal.
+      refused: false,
     },
   ];
 
@@ -490,6 +512,7 @@ export function ProductsBulkCostActionBar({
               loading={dialog.loading}
               disabled={dialog.disabled}
             />
+            {dialog.refused ? <BulkWriteRefusedLine /> : null}
             {profilesFailed ? (
               <CostProfilePickerLoadError onRetry={() => void profilesQuery.refetch()} />
             ) : null}
@@ -507,14 +530,19 @@ export function ProductsBulkCostActionBar({
         onConfirm={handleReplaceConfirm}
         loading={replaceMutation.isPending}
         onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('replace', event)}
-      />
+      >
+        {replaceRefused ? <BulkWriteRefusedLine /> : null}
+      </ConfirmDialog>
 
       <TodayImpactConfirm
         gate={detachGate}
         title={tDetachConfirm('title')}
         confirmLabel={tDetachConfirm('confirm')}
         onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('detach', event)}
-      />
+      >
+        {/* The picker is already closed on this path, so the line never shows twice. */}
+        {detachRefused ? <BulkWriteRefusedLine /> : null}
+      </TodayImpactConfirm>
 
       <BulkDesiDialog
         open={activeDialog === 'desi'}
@@ -539,5 +567,15 @@ export function ProductsBulkCostActionBar({
         onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('quickCost', event)}
       />
     </>
+  );
+}
+
+/** The line of a bulk cost write the API refused as invalid. */
+function BulkWriteRefusedLine(): React.ReactElement {
+  const t = useTranslations('products.bulkCost');
+  return (
+    <p role="alert" className="text-destructive text-xs">
+      {t('writeRefused')}
+    </p>
   );
 }
