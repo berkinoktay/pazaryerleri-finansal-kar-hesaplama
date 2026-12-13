@@ -175,6 +175,26 @@ describe('useQuickCostEntry submit', () => {
     expect(result.current.conflictState).toBeNull();
   });
 
+  it('onSet receives the server changedVariantCount and onChanged still fires', async () => {
+    answerPut(200, SAVED_RESPONSE);
+    const calls: string[] = [];
+    const onSet = vi.fn((count: number) => {
+      calls.push(`onSet:${String(count)}`);
+    });
+    const onChanged = vi.fn(() => {
+      calls.push('onChanged');
+    });
+    const { result } = renderEntry({ onSet, onChanged });
+
+    await submit(result);
+
+    expect(onSet).toHaveBeenCalledTimes(1);
+    expect(onSet).toHaveBeenCalledWith(CHANGED_COUNT);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    // onSet runs first, so a caller that closes on onChanged has already announced the count.
+    expect(calls).toEqual([`onSet:${String(CHANGED_COUNT)}`, 'onChanged']);
+  });
+
   it('in PRODUCT mode the request target is still a VARIANTS target with the given ids', async () => {
     const bodies = answerPut(200, SAVED_RESPONSE);
     const { result } = renderEntry({
@@ -369,6 +389,29 @@ describe('useQuickCostEntry conflict', () => {
     });
     expect(result.current.conflictState).toBeNull();
     expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('write to all reports its changed count through onSet', async () => {
+    answerConflictThen(
+      { profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 },
+      { status: 200, body: SAVED_RESPONSE },
+    );
+    const onSet = vi.fn<(count: number) => void>();
+    const { result } = renderEntry({
+      mode: 'BULK',
+      variantIds: [VARIANT_ID, SECOND_VARIANT_ID],
+      onSet,
+    });
+
+    await submit(result, { amountGross: AMOUNT, vatRate: VAT_RATE });
+    // The 409 is not a write: nothing is reported yet.
+    expect(onSet).not.toHaveBeenCalled();
+
+    const outcome = await resolveOnlyThese(result);
+
+    expect(outcome).toEqual({ status: 'SAVED', changedVariantCount: CHANGED_COUNT });
+    expect(onSet).toHaveBeenCalledTimes(1);
+    expect(onSet).toHaveBeenCalledWith(CHANGED_COUNT);
   });
 
   it('the detach retry refreshes the detached profiles and their attached-variant lists', async () => {

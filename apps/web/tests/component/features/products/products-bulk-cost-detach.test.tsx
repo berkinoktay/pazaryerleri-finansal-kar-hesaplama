@@ -27,7 +27,8 @@ import {
 // the whole file; these tests need the real hooks so MSW can count requests.
 
 const toastSuccess = vi.hoisted(() => vi.fn());
-vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn() } }));
+const toastInfo = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { success: toastSuccess, info: toastInfo, error: vi.fn() } }));
 
 // Expected copy comes from the catalog so these tests stay ASCII.
 const tBulk = createTranslator({
@@ -118,7 +119,10 @@ function capturePosts(url: string, answer: Record<string, unknown>): unknown[] {
 // Serves the store's profiles and records every detach body.
 function serveProfilesCapturingDetaches(): unknown[] {
   serveProfiles();
-  return capturePosts(DETACH_URL, { detached: VARIANT_IDS.length });
+  return capturePosts(DETACH_URL, {
+    detached: VARIANT_IDS.length,
+    changedVariantCount: VARIANT_IDS.length,
+  });
 }
 
 // Removing the cost from the selection leaves four of today's orders without one.
@@ -310,6 +314,7 @@ describe('ProductsBulkCostActionBar keeps the selection a dialog was opened with
     serveProfiles();
     const bodies = capturePosts(ATTACH_URL, {
       attached: VARIANT_IDS.length,
+      changedVariantCount: VARIANT_IDS.length,
       bufferEntriesPromoted: 0,
     });
     const { user, dropSelection } = renderBar();
@@ -352,6 +357,7 @@ describe('ProductsBulkCostActionBar keeps the selection a dialog was opened with
     serveProfiles();
     const bodies = capturePosts(REPLACE_URL, {
       variantsAffected: VARIANT_IDS.length,
+      changedVariantCount: VARIANT_IDS.length,
       finalProfilesPerVariant: 1,
       bufferEntriesPromoted: 0,
     });
@@ -409,6 +415,118 @@ describe('ProductsBulkCostActionBar keeps the selection a dialog was opened with
   });
 });
 
+describe('ProductsBulkCostActionBar toasts what the server changed', () => {
+  // Two variants are selected; the toast counts the variants the server says the
+  // write changed, and a write that changed nothing gets its own note.
+  beforeEach(() => {
+    toastSuccess.mockClear();
+    toastInfo.mockClear();
+  });
+
+  type WriteAction = 'attach' | 'detach' | 'replace';
+
+  const WRITES = {
+    attach: {
+      url: ATTACH_URL,
+      placeholder: 'attachDialog.placeholder',
+      unchanged: 'toast.attachUnchanged',
+      answer: (count: number) => ({
+        attached: count,
+        changedVariantCount: count,
+        bufferEntriesPromoted: 0,
+      }),
+    },
+    detach: {
+      url: DETACH_URL,
+      placeholder: 'detachDialog.placeholder',
+      unchanged: 'toast.detachUnchanged',
+      answer: (count: number) => ({ detached: count, changedVariantCount: count }),
+    },
+    replace: {
+      url: REPLACE_URL,
+      placeholder: 'replaceDialog.placeholder',
+      unchanged: 'toast.replaceUnchanged',
+      answer: (count: number) => ({
+        variantsAffected: count,
+        changedVariantCount: count,
+        finalProfilesPerVariant: 1,
+        bufferEntriesPromoted: 0,
+      }),
+    },
+  } as const;
+
+  // Runs `action` on the two selected variants through the bar; the server
+  // answers that `changedVariantCount` of them changed. The detach preview finds
+  // no order to ask about, so the detach runs at once.
+  async function writeThroughBar(
+    action: WriteAction,
+    changedVariantCount: number,
+  ): Promise<{ onClearSelection: ReturnType<typeof vi.fn> }> {
+    serveProfiles();
+    if (action === 'detach') serveImpact(ZERO_IMPACT);
+    const bodies = capturePosts(WRITES[action].url, WRITES[action].answer(changedVariantCount));
+    const { user, onClearSelection } = renderBar();
+
+    await user.click(screen.getByRole('button', { name: tBulk(action) }));
+    await user.click(
+      await screen.findByRole('button', { name: new RegExp(tBulk(WRITES[action].placeholder)) }),
+    );
+    await user.click(await screen.findByText(PROFILE.name));
+    if (action === 'replace') {
+      const confirm = await screen.findByRole('alertdialog');
+      await user.click(
+        within(confirm).getByRole('button', { name: tBulk('replaceConfirm.confirm') }),
+      );
+    }
+
+    await waitFor(() =>
+      expect(bodies).toEqual([{ profileIds: [PROFILE_ID], variantIds: VARIANT_IDS }]),
+    );
+    return { onClearSelection };
+  }
+
+  it('attach toasts the server count, not the selection', async () => {
+    const { onClearSelection } = await writeThroughBar('attach', 1);
+
+    await waitFor(() => expect(onClearSelection).toHaveBeenCalledTimes(1));
+    expect(toastSuccess).toHaveBeenCalledTimes(1);
+    expect(toastSuccess).toHaveBeenCalledWith(tBulk('toast.attached', { count: 1 }));
+    expect(toastInfo).not.toHaveBeenCalled();
+  });
+
+  it('detach toasts the server count', async () => {
+    const { onClearSelection } = await writeThroughBar('detach', 1);
+
+    await waitFor(() => expect(onClearSelection).toHaveBeenCalledTimes(1));
+    expect(toastSuccess).toHaveBeenCalledTimes(1);
+    expect(toastSuccess).toHaveBeenCalledWith(tBulk('toast.detached', { count: 1 }));
+    expect(toastInfo).not.toHaveBeenCalled();
+  });
+
+  it('replace toasts the server count', async () => {
+    const { onClearSelection } = await writeThroughBar('replace', 1);
+
+    await waitFor(() => expect(onClearSelection).toHaveBeenCalledTimes(1));
+    expect(toastSuccess).toHaveBeenCalledTimes(1);
+    expect(toastSuccess).toHaveBeenCalledWith(tBulk('toast.replaced', { count: 1 }));
+    expect(toastInfo).not.toHaveBeenCalled();
+  });
+
+  it.each(['attach', 'detach', 'replace'] as const)(
+    '%s that changed nothing shows the unchanged note and still clears the selection',
+    async (action) => {
+      const { onClearSelection } = await writeThroughBar(action, 0);
+
+      await waitFor(() => expect(onClearSelection).toHaveBeenCalledTimes(1));
+      expect(toastInfo).toHaveBeenCalledTimes(1);
+      expect(toastInfo).toHaveBeenCalledWith(tBulk(WRITES[action].unchanged));
+      expect(toastSuccess).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    },
+  );
+});
+
 describe('ProductsBulkCostActionBar bulk desi', () => {
   it('a desi save that lands after its dialog was dismissed leaves a dialog opened meanwhile open', async () => {
     // Holds the bulk desi PATCH until the test releases it.
@@ -428,6 +546,7 @@ describe('ProductsBulkCostActionBar bulk desi', () => {
     serveProfiles();
     const attachBodies = capturePosts(ATTACH_URL, {
       attached: VARIANT_IDS.length,
+      changedVariantCount: VARIANT_IDS.length,
       bufferEntriesPromoted: 0,
     });
     const { user, onClearSelection } = renderBar();
@@ -590,10 +709,15 @@ describe('ProductsBulkCostActionBar variant limit', () => {
         return HttpResponse.json({ data: [PROFILE], meta: { nextCursor: null, hasMore: false } });
       }),
     );
-    const attaches = capturePosts(ATTACH_URL, { attached: 0, bufferEntriesPromoted: 0 });
-    const detaches = capturePosts(DETACH_URL, { detached: 0 });
+    const attaches = capturePosts(ATTACH_URL, {
+      attached: 0,
+      changedVariantCount: 0,
+      bufferEntriesPromoted: 0,
+    });
+    const detaches = capturePosts(DETACH_URL, { detached: 0, changedVariantCount: 0 });
     const replaces = capturePosts(REPLACE_URL, {
       variantsAffected: 0,
+      changedVariantCount: 0,
       finalProfilesPerVariant: 1,
       bufferEntriesPromoted: 0,
     });
@@ -838,6 +962,7 @@ describe('ProductsBulkCostActionBar focus after a picker, a confirm or a write',
     serveProfiles();
     const bodies = capturePosts(ATTACH_URL, {
       attached: VARIANT_IDS.length,
+      changedVariantCount: VARIANT_IDS.length,
       bufferEntriesPromoted: 0,
     });
     const { user, onClear } = renderHarness();
@@ -854,6 +979,7 @@ describe('ProductsBulkCostActionBar focus after a picker, a confirm or a write',
     serveProfiles();
     const bodies = capturePosts(REPLACE_URL, {
       variantsAffected: VARIANT_IDS.length,
+      changedVariantCount: VARIANT_IDS.length,
       finalProfilesPerVariant: 1,
       bufferEntriesPromoted: 0,
     });
@@ -879,7 +1005,11 @@ describe('ProductsBulkCostActionBar focus after a picker, a confirm or a write',
       http.post(ATTACH_URL, async ({ request }) => {
         bodies.push(await request.json());
         await write.promise;
-        return HttpResponse.json({ attached: VARIANT_IDS.length, bufferEntriesPromoted: 0 });
+        return HttpResponse.json({
+          attached: VARIANT_IDS.length,
+          changedVariantCount: VARIANT_IDS.length,
+          bufferEntriesPromoted: 0,
+        });
       }),
     );
     const { user, onClear } = renderHarness();

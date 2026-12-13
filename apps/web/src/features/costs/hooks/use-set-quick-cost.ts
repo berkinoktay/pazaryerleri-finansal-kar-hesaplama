@@ -82,10 +82,11 @@ function patchAfterSet(
  * forbidden, rate-limited and server errors keep the global toast.
  *
  * `options.onSuccess` runs from the mutation's own options, so it fires even if
- * the calling component unmounts before the request settles.
+ * the calling component unmounts before the request settles. It receives the
+ * server's answer, whose `changedVariantCount` counts the targets that changed.
  */
 export function useSetQuickCost(options?: {
-  onSuccess?: () => void;
+  onSuccess?: (data: SetQuickCostResponse) => void;
 }): UseMutationResult<SetQuickCostResponse, Error, UseSetQuickCostVariables, MutationContext> {
   const queryClient = useQueryClient();
 
@@ -104,9 +105,9 @@ export function useSetQuickCost(options?: {
       }
       return { snapshots };
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       refreshLivePerformance(queryClient);
-      options?.onSuccess?.();
+      options?.onSuccess?.(data);
     },
     onError: (_err, _variables, context) => {
       if (context === undefined) return;

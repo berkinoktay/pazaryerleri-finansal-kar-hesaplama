@@ -402,6 +402,10 @@ describe('useSetQuickCost settle', () => {
     expect(client.getQueryState(costsKeys.missingCostStats(ORG_ID))?.isInvalidated).toBe(true);
     expect(invalidateSpy).toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
     expect(onSuccess).toHaveBeenCalledTimes(1);
+    // The caller gets the server answer, so it can show the changed count.
+    expect(onSuccess).toHaveBeenCalledWith(
+      expect.objectContaining({ changedVariantCount: SET_OK.changedVariantCount }),
+    );
     // Without a detach no profile changed what it reaches.
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: costsKeys.profiles(ORG_ID) });
     expect(invalidateSpy).not.toHaveBeenCalledWith({

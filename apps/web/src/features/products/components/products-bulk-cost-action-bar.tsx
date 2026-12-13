@@ -9,7 +9,6 @@ import {
 } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
-import { toast } from 'sonner';
 
 import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
 
@@ -35,6 +34,8 @@ import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
+
+import { announceBulkWrite } from '../lib/bulk-write-toast';
 
 import { BulkDesiDialog } from './bulk-desi-dialog';
 import { BulkQuickCostDialog } from './bulk-quick-cost-dialog';
@@ -236,7 +237,6 @@ export function ProductsBulkCostActionBar({
   function handleAttach(profileId: string | null) {
     if (profileId === null || costOverLimit) return;
     const profile = profilesQuery.data?.data.find((p) => p.id === profileId);
-    const affected = dialogVariantIds.length;
     attachMutation.mutate(
       {
         orgId,
@@ -245,8 +245,11 @@ export function ProductsBulkCostActionBar({
         ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
       },
       {
-        onSuccess: () => {
-          toast.success(t('toast.attached', { count: affected }));
+        onSuccess: (data) => {
+          announceBulkWrite(data.changedVariantCount, {
+            changed: t('toast.attached', { count: data.changedVariantCount }),
+            unchanged: t('toast.attachUnchanged'),
+          });
           setActiveDialog(null);
           onClearSelection();
         },
@@ -260,7 +263,6 @@ export function ProductsBulkCostActionBar({
     detachIdRef.current += 1;
     const detachId = detachIdRef.current;
     const profileIds = [profileId];
-    const affected = dialogVariantIds.length;
     // Set when the gate runs the detach itself (nothing to ask). Still false
     // once `run` resolves means the gate opened its dialog instead.
     let detachedAtOnce = false;
@@ -270,12 +272,15 @@ export function ProductsBulkCostActionBar({
         policy: 'WHEN_UNCALCULABLE',
         action: async () => {
           detachedAtOnce = true;
-          await detachMutation.mutateAsync({
+          const result = await detachMutation.mutateAsync({
             orgId,
             profileIds,
             variantIds: dialogVariantIds,
           });
-          toast.success(t('toast.detached', { count: affected }));
+          announceBulkWrite(result.changedVariantCount, {
+            changed: t('toast.detached', { count: result.changedVariantCount }),
+            unchanged: t('toast.detachUnchanged'),
+          });
           setActiveDialog(null);
           onClearSelection();
         },
@@ -308,7 +313,6 @@ export function ProductsBulkCostActionBar({
   async function handleReplaceConfirm(): Promise<void> {
     if (replaceProfileId === null) return;
     const profile = profilesQuery.data?.data.find((p) => p.id === replaceProfileId);
-    const affected = dialogVariantIds.length;
     return new Promise<void>((resolve, reject) => {
       replaceMutation.mutate(
         {
@@ -318,8 +322,11 @@ export function ProductsBulkCostActionBar({
           ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
         },
         {
-          onSuccess: () => {
-            toast.success(t('toast.replaced', { count: affected }));
+          onSuccess: (data) => {
+            announceBulkWrite(data.changedVariantCount, {
+              changed: t('toast.replaced', { count: data.changedVariantCount }),
+              unchanged: t('toast.replaceUnchanged'),
+            });
             setReplaceProfileId(null);
             setReplaceConfirmOpen(false);
             onClearSelection();
