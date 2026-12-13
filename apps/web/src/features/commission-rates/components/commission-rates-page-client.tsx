@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { FilterTabs } from '@/components/patterns/filter-tabs';
 import { PageHeader } from '@/components/patterns/page-header';
 import { TimeAgo } from '@/components/patterns/time-ago';
+import { useUrlSearchDraft } from '@/lib/use-url-search-draft';
 
 import { useCommissionRates } from '../hooks/use-commission-rates';
 import { useCommissionRatesFilters } from '../hooks/use-commission-rates-filters';
@@ -28,8 +29,6 @@ interface CommissionRatesPageClientProps {
   pageIntent: string;
 }
 
-const SEARCH_DEBOUNCE_MS = 250;
-
 export function CommissionRatesPageClient({
   orgId,
   storeId,
@@ -40,26 +39,11 @@ export function CommissionRatesPageClient({
   const { filters, setFilters } = useCommissionRatesFilters();
   const noStoreSelected = orgId === null || storeId === null;
 
-  // Search input has its own local state so each keystroke doesn't push
-  // a URL update; we debounce the URL write to ~250ms idle. The local
-  // state is only seeded from URL once on mount — handleClearFilters
-  // resets both layers in a single transition for the in-app reset path,
-  // and we accept that browser back/forward won't repaint the draft
-  // value (acceptable v1 trade-off for filter pages).
-  // Trimmed on read too: an untrimmed URL (an old history entry, a bookmark) queries the
-  // same cache key as its trimmed form and is never rewritten by the search effect.
-  const q = filters.q.trim();
-  const [qInput, setQInput] = React.useState(q);
-
-  React.useEffect(() => {
-    // Trimmed: the API rejects a search that is empty once trimmed.
-    const settled = qInput.trim();
-    if (settled === q) return;
-    const handle = window.setTimeout(() => {
-      void setFilters({ q: settled });
-    }, SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(handle);
-  }, [qInput, q, setFilters]);
+  const {
+    search: q,
+    draft: qInput,
+    setDraft: setQInput,
+  } = useUrlSearchDraft(filters.q, (search) => void setFilters({ q: search }));
 
   const query = useCommissionRates(
     noStoreSelected

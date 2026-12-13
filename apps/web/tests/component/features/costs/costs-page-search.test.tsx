@@ -1,4 +1,5 @@
 import { createTranslator } from 'next-intl';
+import type { OnUrlUpdateFunction } from 'nuqs/adapters/testing';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -80,20 +81,34 @@ function serveListRecordingTypes(): (string | null)[] {
   return types;
 }
 
-async function renderPage(initialSearchParams = ''): Promise<{
+interface RenderedPage {
   searchBox: HTMLElement;
   user: ReturnType<typeof render>['user'];
-}> {
-  const { user } = render(
-    <NuqsTestHarness initialSearchParams={initialSearchParams}>
+  /** Replaces the URL without the page writing it, the way Back or Forward does. */
+  navigate: (searchParams: string) => void;
+  /** The `q` of every URL write the page made (null when the write cleared it). */
+  searchWrites: (string | null)[];
+}
+
+async function renderPage(initialSearchParams = ''): Promise<RenderedPage> {
+  const searchWrites: (string | null)[] = [];
+  const onUrlUpdate: OnUrlUpdateFunction = ({ searchParams }) => {
+    searchWrites.push(searchParams.get('q'));
+  };
+  // The adapter copies a changed `initialSearchParams` into its URL, so each navigation
+  // must pass a string that differs from the previous one.
+  const tree = (searchParams: string): React.ReactElement => (
+    <NuqsTestHarness initialSearchParams={searchParams} onUrlUpdate={onUrlUpdate}>
       <TestScope>
         <CostsPageClient orgId={ORG_ID} storeId={STORE_ID} />
       </TestScope>
-    </NuqsTestHarness>,
+    </NuqsTestHarness>
   );
+  const { user, rerender } = render(tree(initialSearchParams));
   await screen.findByText(PROFILE.name);
   const searchBox = screen.getByPlaceholderText(tCosts('table.filters.searchPlaceholder'));
-  return { searchBox, user };
+  const navigate = (searchParams: string): void => rerender(tree(searchParams));
+  return { searchBox, user, navigate, searchWrites };
 }
 
 function waitPastDebounce(): Promise<void> {
@@ -133,6 +148,34 @@ describe('CostsPageClient search', () => {
     expect(searches.length).toBeGreaterThan(0);
     expect(searches.every((q) => q === 'pack')).toBe(true);
     expect(searchBox).toHaveValue('pack');
+  });
+
+  it('shows the URL search in the box after a Back navigation', async () => {
+    serveListRecordingSearches();
+    const { searchBox, navigate, searchWrites } = await renderPage('?q=pack');
+    expect(searchBox).toHaveValue('pack');
+
+    navigate('');
+
+    await waitFor(() => expect(searchBox).toHaveValue(''));
+    await waitPastDebounce();
+    expect(searchBox).toHaveValue('');
+    // The page does not undo the Back by writing the old search again.
+    expect(searchWrites).not.toContain('pack');
+  });
+
+  it('drops a search still being typed when the URL changes underneath it', async () => {
+    serveListRecordingSearches();
+    const { searchBox, user, navigate, searchWrites } = await renderPage('?q=pack');
+
+    await user.clear(searchBox);
+    await user.type(searchBox, 'box');
+    navigate('?q=other');
+
+    await waitFor(() => expect(searchBox).toHaveValue('other'));
+    await waitPastDebounce();
+    expect(searchBox).toHaveValue('other');
+    expect(searchWrites).not.toContain('box');
   });
 });
 

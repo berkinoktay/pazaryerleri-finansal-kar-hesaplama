@@ -1,4 +1,4 @@
-import { NuqsTestingAdapter } from 'nuqs/adapters/testing';
+import { NuqsTestingAdapter, type OnUrlUpdateFunction } from 'nuqs/adapters/testing';
 import * as React from 'react';
 
 /**
@@ -9,16 +9,26 @@ import * as React from 'react';
  * the clicked tab appears to "un-click". `hasMemory` makes the adapter
  * behave like a real one; `rateLimitFactor={0}` keeps updates synchronous so
  * no throttle timer outlives the test (the CI teardown crash class).
+ *
+ * `onUrlUpdate` is called for every URL write the page makes. With `hasMemory`, re-rendering
+ * with a different `initialSearchParams` string replaces the URL the way Back or Forward does.
  */
 export function NuqsTestHarness({
   children,
   initialSearchParams = '',
+  onUrlUpdate,
 }: {
   children: React.ReactNode;
   initialSearchParams?: string;
+  onUrlUpdate?: OnUrlUpdateFunction;
 }): React.ReactElement {
   return (
-    <NuqsTestingAdapter searchParams={initialSearchParams} rateLimitFactor={0} hasMemory>
+    <NuqsTestingAdapter
+      searchParams={initialSearchParams}
+      rateLimitFactor={0}
+      hasMemory
+      onUrlUpdate={onUrlUpdate}
+    >
       {children}
     </NuqsTestingAdapter>
   );

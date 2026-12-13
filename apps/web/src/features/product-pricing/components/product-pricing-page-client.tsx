@@ -4,6 +4,7 @@ import * as React from 'react';
 
 import { PageHeader } from '@/components/patterns/page-header';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { useUrlSearchDraft } from '@/lib/use-url-search-draft';
 
 import type { ProductPricingItem } from '../api/list-product-pricing.api';
 import {
@@ -26,8 +27,6 @@ interface ProductPricingPageClientProps {
   pageIntent: string;
 }
 
-const SEARCH_DEBOUNCE_MS = 250;
-
 export function ProductPricingPageClient({
   orgId,
   storeId,
@@ -42,24 +41,11 @@ export function ProductPricingPageClient({
   // this state only drives the mobile Sheet.
   const [panelItem, setPanelItem] = React.useState<ProductPricingItem | null>(null);
 
-  // The search input keeps local state so each keystroke doesn't push a URL
-  // update; the URL write is debounced to ~250ms idle. Seeded from the URL
-  // once on mount — handleClearFilters resets both layers together. (Margin
-  // bounds no longer need this: the chip editor commits explicitly.)
-  // Trimmed on read too: an untrimmed URL (an old history entry, a bookmark) queries the
-  // same cache key as its trimmed form and is never rewritten by the search effect.
-  const q = filters.q.trim();
-  const [qInput, setQInput] = React.useState(q);
-
-  React.useEffect(() => {
-    // Trimmed: the API rejects a search that is empty once trimmed.
-    const settled = qInput.trim();
-    if (settled === q) return;
-    const handle = window.setTimeout(() => {
-      void setFilters({ q: settled });
-    }, SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(handle);
-  }, [qInput, q, setFilters]);
+  const {
+    search: q,
+    draft: qInput,
+    setDraft: setQInput,
+  } = useUrlSearchDraft(filters.q, (search) => void setFilters({ q: search }));
 
   const query = useProductPricingList(
     noStoreSelected

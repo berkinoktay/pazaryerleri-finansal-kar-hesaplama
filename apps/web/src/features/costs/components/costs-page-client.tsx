@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { pickNeighbourId } from '@/lib/pick-neighbour-id';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
+import { useUrlSearchDraft } from '@/lib/use-url-search-draft';
 import { useCan } from '@/providers/current-scope';
 
 import { CostProfileType, type CostProfile } from '../types/cost-profile.types';
@@ -75,24 +76,18 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
     },
     { history: 'push' },
   );
-  // Trimmed on read too: an untrimmed URL (an old history entry, a bookmark) queries the
-  // same cache key as its trimmed form and is never rewritten by the search effect.
-  const q = filters.q.trim();
+  // Stable while the nuqs setter is, so an unrelated re-render does not restart the debounce.
+  const writeSearch = React.useCallback(
+    (search: string): void => void setFilters({ q: search }),
+    [setFilters],
+  );
+  const {
+    search: q,
+    draft: qInput,
+    setDraft: setQInput,
+  } = useUrlSearchDraft(filters.q, writeSearch);
   const typeFilter: CostProfileType | '' = filters.type ?? '';
   const showArchived = filters.archived;
-
-  // Search keeps a local echo so each keystroke doesn't push a history entry;
-  // the settled value lands in the URL (and the server query) after ~250ms
-  // idle. Mirrors the products page pattern. The URL gets the trimmed text:
-  // the API rejects a search that is empty once trimmed, and trimming at the
-  // source keeps one cache key per search (the box keeps what was typed).
-  const [qInput, setQInput] = React.useState(q);
-  React.useEffect(() => {
-    const settled = qInput.trim();
-    if (settled === q) return;
-    const handle = window.setTimeout(() => void setFilters({ q: settled }), 250);
-    return () => window.clearTimeout(handle);
-  }, [qInput, q, setFilters]);
 
   // ─── Dialog state ───────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = React.useState(false);
