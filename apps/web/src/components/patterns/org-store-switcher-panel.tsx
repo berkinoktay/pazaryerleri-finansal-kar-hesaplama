@@ -111,6 +111,9 @@ export function OrgStoreSwitcherPanel({
   const previewStores: Store[] = previewIsActiveOrg ? activeOrgStores : preview.stores;
   const isLoadingStores = remoteOrgId !== null && preview.isLoading;
   const isStoresError = remoteOrgId !== null && preview.isError;
+  // `onAddStore` connects a store to the ACTIVE org, so the header offers it
+  // only while that org is previewed (the empty-list body gates the same way).
+  const headerAddStore = previewIsActiveOrg ? onAddStore : undefined;
 
   function handleSelectStore(store: Store): void {
     // Re-selecting the already-active store is a plain close — no switch.
@@ -155,7 +158,7 @@ export function OrgStoreSwitcherPanel({
         previewOrgId={previewOrgId}
         onPreviewOrg={setPreviewOrgId}
         storeCount={isLoadingStores ? null : previewStores.length}
-        onAddStore={onAddStore}
+        onAddStore={headerAddStore}
         onRequestClose={onRequestClose}
       >
         {storeBody}
@@ -182,7 +185,7 @@ export function OrgStoreSwitcherPanel({
       <div className="flex flex-col">
         <StoreHeader
           count={isLoadingStores ? null : previewStores.length}
-          onAddStore={onAddStore}
+          onAddStore={headerAddStore}
           onRequestClose={onRequestClose}
         />
         {storeBody}
@@ -265,7 +268,7 @@ interface StoreHeaderProps {
   className?: string;
 }
 
-/** Store-pane header: "Stores (N)" label + a "+ New Store" connect CTA. */
+/** Store-pane header: "Stores (N)" label + a "+ New Store" connect CTA when `onAddStore` is set. */
 function StoreHeader({
   count,
   onAddStore,
@@ -287,33 +290,28 @@ interface StoreConnectActionProps {
 }
 
 /**
- * "+ New Store" affordance. When the caller's role grants it (`onAddStore`
- * provided) this closes the shell and opens the connect-store modal; otherwise
- * it links to the store-management settings page.
+ * "+ New Store" affordance. When the caller can connect a store (`onAddStore`
+ * provided) this closes the shell and opens the connect-store modal. Without
+ * `onAddStore` there is no affordance at all: a role that cannot connect a
+ * store gets no connect action, so the heading keeps only its label.
  */
 function StoreConnectAction({
   onAddStore,
   onRequestClose,
-}: StoreConnectActionProps): React.ReactElement {
+}: StoreConnectActionProps): React.ReactElement | null {
   const t = useTranslations('orgStoreSwitcher');
-  if (onAddStore !== undefined) {
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          onRequestClose();
-          onAddStore();
-        }}
-        className={CREATE_ACTION_CLASS}
-      >
-        {t('connectStore')}
-      </button>
-    );
-  }
+  if (onAddStore === undefined) return null;
   return (
-    <Link href="/settings/stores" className={CREATE_ACTION_CLASS}>
+    <button
+      type="button"
+      onClick={() => {
+        onRequestClose();
+        onAddStore();
+      }}
+      className={CREATE_ACTION_CLASS}
+    >
       {t('connectStore')}
-    </Link>
+    </button>
   );
 }
 
@@ -335,7 +333,8 @@ interface StoreListBodyProps {
  * The previewed org's store list, with all four fetch states: loading
  * (skeleton rows), error (one muted line), empty (an org with no stores yet),
  * and the populated list. Empty branches to two CTAs — connect a store when
- * previewing the ACTIVE org, or "switch to this org" for another org.
+ * previewing the ACTIVE org (only with `onAddStore`), or "switch to this org"
+ * for another org.
  */
 function StoreListBody({
   variant,

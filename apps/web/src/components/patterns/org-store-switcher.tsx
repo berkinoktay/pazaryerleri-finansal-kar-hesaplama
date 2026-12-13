@@ -63,10 +63,12 @@ export interface OrgStoreSwitcherProps {
   /** Cross-org store pick: switch org AND store in one step. */
   onSelectScope: (orgId: string, storeId: string, storeName: string) => void;
   /**
-   * In-panel "connect a new store" action. When provided (the caller's role
-   * grants it), the Stores section header surfaces a "+ Yeni Mağaza" button
-   * that closes the shell and runs this — typically opening the connect-store
-   * modal. When omitted, the header falls back to a settings-page link.
+   * In-panel "connect a new store" action for the ACTIVE org. When provided
+   * (the caller's role grants it), the Stores section header and the active
+   * org's empty store list surface a "+ New Store" button that closes the
+   * shell and runs this, typically opening the connect-store modal. The header
+   * shows it only while the active org is previewed. When omitted, no connect
+   * action renders anywhere in the panel.
    */
   onAddStore?: () => void;
   /**
