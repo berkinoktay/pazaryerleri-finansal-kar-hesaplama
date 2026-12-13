@@ -7,8 +7,7 @@ import { cn } from '@/lib/utils';
 /**
  * Top-of-Dashboard quick-access row: three link cards to the lists that usually need
  * attention (pending orders, products missing a cost, open returns). No counts yet; they
- * arrive with a later dashboard data source. Replaces the old DashboardContextMiddle which
- * used to live in the 3-rail's ContextRail middle slot.
+ * arrive with a later dashboard data source.
  */
 export function QuickAccessPanel(): React.ReactElement {
   const t = useTranslations('dashboard.quickAccess');

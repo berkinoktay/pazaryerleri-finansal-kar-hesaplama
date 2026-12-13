@@ -25,8 +25,8 @@ function selectStoreSlice(data: MissingCostStats, storeId: string): MissingCostS
 
 /**
  * Missing-cost stats. Pass `storeId` to scope the returned count/totalVariants
- * to the active store (the default for every store-context surface — banner,
- * dashboard widget). Omit it only for a genuine org-wide aggregate. The fetch is
+ * to the active store (the default for every store-context surface, such as the
+ * products banner). Omit it only for a genuine org-wide aggregate. The fetch is
  * org-wide and shared across consumers (keyed by orgId); `select` derives each
  * consumer's store slice from the same cached response, so switching store
  * re-selects without a refetch.

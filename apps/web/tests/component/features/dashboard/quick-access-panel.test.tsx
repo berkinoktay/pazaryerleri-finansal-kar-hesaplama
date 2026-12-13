@@ -35,6 +35,8 @@ describe('QuickAccessPanel', () => {
 
   it('renders no count', () => {
     render(<QuickAccessPanel />);
-    expect(screen.queryAllByText(/^\d+$/)).toHaveLength(0);
+    for (const link of screen.getAllByRole('link')) {
+      expect(link).not.toHaveTextContent(/\d/);
+    }
   });
 });
