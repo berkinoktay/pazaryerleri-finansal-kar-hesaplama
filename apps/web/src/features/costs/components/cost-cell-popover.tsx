@@ -362,6 +362,16 @@ export function CostCellPopoverView({
   const attachedProfiles = attached?.data ?? [];
   const purchaseProfiles = attachedProfiles.filter(isPurchaseProfile);
   const extraProfiles = attachedProfiles.filter((profile) => !isPurchaseProfile(profile));
+  // A hand-over whose row left the list or opened its amount editor (which has no remove
+  // button) is dropped, so that button cannot take the focus later in the same opening.
+  if (
+    focusRemoveOf !== null &&
+    attached !== undefined &&
+    (focusRemoveOf === editingProfileId ||
+      !attachedProfiles.some((profile) => profile.id === focusRemoveOf))
+  ) {
+    setFocusRemoveOf(null);
+  }
   const attachedIds = React.useMemo(
     () => new Set((attached?.data ?? []).map((p) => p.id)),
     [attached],
