@@ -424,7 +424,7 @@ describe('BufferOrderDetail', () => {
         }),
       ),
       http.post(`${API}/organizations/${ORG_ID}/cost-profile-attachments/attach`, () =>
-        HttpResponse.json({ attached: 1 }),
+        HttpResponse.json({ attached: 1, changedVariantCount: 1 }),
       ),
     );
 

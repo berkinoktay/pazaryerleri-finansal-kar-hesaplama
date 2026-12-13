@@ -492,7 +492,7 @@ describe('ParentRowCostCell direct entry', () => {
       ),
       http.post(ATTACH_URL, async ({ request }) => {
         attachBodies.push(await request.json());
-        return HttpResponse.json({ attached: 1 });
+        return HttpResponse.json({ attached: 1, changedVariantCount: 1 });
       }),
     );
     const { user } = renderCell(overCapProduct());

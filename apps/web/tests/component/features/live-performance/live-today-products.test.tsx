@@ -258,7 +258,7 @@ function serveCostedRowPopover(): {
     }),
     http.post(`${API}/organizations/${ORG_ID}/cost-profile-attachments/detach`, () => {
       detachCalls += 1;
-      return HttpResponse.json({ detached: 1 });
+      return HttpResponse.json({ detached: 1, changedVariantCount: 1 });
     }),
   );
   return { getCalls: () => getCalls, patchBodies, detachCalls: () => detachCalls };
@@ -737,7 +737,7 @@ describe('LiveTodayProducts', () => {
         }),
       ),
       http.post(`${API}/organizations/${ORG_ID}/cost-profile-attachments/attach`, () =>
-        HttpResponse.json({ attached: 1 }),
+        HttpResponse.json({ attached: 1, changedVariantCount: 1 }),
       ),
     );
 

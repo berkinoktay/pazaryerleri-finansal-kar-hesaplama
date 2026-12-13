@@ -98,7 +98,7 @@ describe('CostCellCreateBridge', () => {
         `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profile-attachments/attach`,
         async ({ request }) => {
           attachPayload = (await request.json()) as { profileIds: string[]; variantIds: string[] };
-          return HttpResponse.json({ attached: 1 });
+          return HttpResponse.json({ attached: 1, changedVariantCount: 1 });
         },
       ),
       http.get(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`, () =>
@@ -149,7 +149,7 @@ describe('CostCellCreateBridge', () => {
         `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profile-attachments/attach`,
         () => {
           attachCalls += 1;
-          return HttpResponse.json({ attached: 1 });
+          return HttpResponse.json({ attached: 1, changedVariantCount: 1 });
         },
       ),
       http.get(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`, () =>
@@ -212,7 +212,7 @@ describe('CostCellCreateBridge', () => {
         async () => {
           attachCalls += 1;
           await attachHeld;
-          return HttpResponse.json({ attached: 1 });
+          return HttpResponse.json({ attached: 1, changedVariantCount: 1 });
         },
       ),
       http.get(

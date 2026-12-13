@@ -105,7 +105,7 @@ function countDetaches(): () => number {
   server.use(
     http.post(DETACH_URL, () => {
       calls += 1;
-      return HttpResponse.json({ detached: 1 });
+      return HttpResponse.json({ detached: 1, changedVariantCount: 1 });
     }),
   );
   return () => calls;
@@ -213,7 +213,7 @@ describe('CostProfileAttachedVariants', () => {
         `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profile-attachments/detach`,
         async ({ request }) => {
           capturedBody = await request.json();
-          return HttpResponse.json({ detached: 1 });
+          return HttpResponse.json({ detached: 1, changedVariantCount: 1 });
         },
       ),
     );
@@ -369,7 +369,7 @@ describe('CostProfileAttachedVariants', () => {
           }
           const removed = new Set(detachedVariantIds(body));
           attached = attached.filter((variant) => !removed.has(variant.productVariantId));
-          return HttpResponse.json({ detached: 1 });
+          return HttpResponse.json({ detached: 1, changedVariantCount: 1 });
         }),
       );
       return { detaches };

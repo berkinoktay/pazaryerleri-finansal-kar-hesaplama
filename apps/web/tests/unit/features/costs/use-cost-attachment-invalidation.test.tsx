@@ -67,7 +67,7 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
   it('attach invalidates the products list and the missing-cost stats', async () => {
     server.use(
       http.post(`${ATTACHMENTS_URL}/attach`, () =>
-        HttpResponse.json({ attached: 1, bufferEntriesPromoted: 0 }),
+        HttpResponse.json({ attached: 1, changedVariantCount: 1, bufferEntriesPromoted: 0 }),
       ),
     );
     const client = makeQueryClient();
@@ -83,7 +83,11 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
   });
 
   it('detach invalidates the products list and the missing-cost stats', async () => {
-    server.use(http.post(`${ATTACHMENTS_URL}/detach`, () => HttpResponse.json({ detached: 1 })));
+    server.use(
+      http.post(`${ATTACHMENTS_URL}/detach`, () =>
+        HttpResponse.json({ detached: 1, changedVariantCount: 1 }),
+      ),
+    );
     const client = makeQueryClient();
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useDetachCostProfiles(), {
@@ -101,6 +105,7 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
       http.post(`${ATTACHMENTS_URL}/replace`, () =>
         HttpResponse.json({
           variantsAffected: 1,
+          changedVariantCount: 1,
           finalProfilesPerVariant: 1,
           bufferEntriesPromoted: 0,
         }),
@@ -201,7 +206,7 @@ async function attachAndReadCache(
 ): Promise<ListVariantCostProfilesResponse | undefined> {
   server.use(
     http.post(`${ATTACHMENTS_URL}/attach`, () =>
-      HttpResponse.json({ attached: 1, bufferEntriesPromoted: 0 }),
+      HttpResponse.json({ attached: 1, changedVariantCount: 1, bufferEntriesPromoted: 0 }),
     ),
   );
   const client = makeSeededClient(seed);
@@ -224,6 +229,7 @@ async function replaceAndReadCache(
     http.post(`${ATTACHMENTS_URL}/replace`, () =>
       HttpResponse.json({
         variantsAffected: 1,
+        changedVariantCount: 1,
         finalProfilesPerVariant: 1,
         bufferEntriesPromoted: 0,
       }),
@@ -290,7 +296,11 @@ describe('optimistic writers patch existing entries only, never the server facts
   });
 
   it('a detach on a seeded entry keeps currentCostTry and defaultQuickVatRate as seeded', async () => {
-    server.use(http.post(`${ATTACHMENTS_URL}/detach`, () => HttpResponse.json({ detached: 1 })));
+    server.use(
+      http.post(`${ATTACHMENTS_URL}/detach`, () =>
+        HttpResponse.json({ detached: 1, changedVariantCount: 1 }),
+      ),
+    );
     const client = makeSeededClient(seededEntry([makeProfile(CostProfileType.PACKAGING)]));
     const { result } = renderHook(() => useDetachCostProfiles(), {
       wrapper: makeWrapper(client),

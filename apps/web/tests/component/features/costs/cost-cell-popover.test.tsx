@@ -121,7 +121,7 @@ function serveProfilesCountingDetaches(): { detachCalls: () => number } {
     ),
     http.post(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profile-attachments/detach`, () => {
       detachCalls += 1;
-      return HttpResponse.json({ detached: 1 });
+      return HttpResponse.json({ detached: 1, changedVariantCount: 1 });
     }),
   );
   return { detachCalls: () => detachCalls };
@@ -360,7 +360,7 @@ describe('CostCellPopover', () => {
           ) {
             detachCalled = true;
           }
-          return HttpResponse.json({ detached: 1 });
+          return HttpResponse.json({ detached: 1, changedVariantCount: 1 });
         },
       ),
     );
@@ -400,7 +400,7 @@ describe('CostCellPopover', () => {
         `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profile-attachments/attach`,
         () => {
           attachCalls += 1;
-          return HttpResponse.json({ attached: 1 });
+          return HttpResponse.json({ attached: 1, changedVariantCount: 1 });
         },
       ),
     );
@@ -491,7 +491,7 @@ describe('CostCellPopover', () => {
         `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profile-attachments/detach`,
         () => {
           detachCalls += 1;
-          return HttpResponse.json({ detached: 1 });
+          return HttpResponse.json({ detached: 1, changedVariantCount: 1 });
         },
       ),
     );
@@ -698,7 +698,7 @@ describe('CostCellPopover', () => {
         async () => {
           detachCalls += 1;
           await detachHeld;
-          return HttpResponse.json({ detached: 1 });
+          return HttpResponse.json({ detached: 1, changedVariantCount: 1 });
         },
       ),
     );
@@ -1323,7 +1323,7 @@ describe('CostCellPopover', () => {
             }
             const removed = new Set(detachedProfileIds(body));
             attached = attached.filter((profile) => !removed.has(profile.id));
-            return HttpResponse.json({ detached: 1 });
+            return HttpResponse.json({ detached: 1, changedVariantCount: 1 });
           },
         ),
       );
@@ -1599,7 +1599,7 @@ function serveQuick(options: QuickServeOptions): QuickTraffic {
     http.post(ATTACH_URL, async ({ request }) => {
       traffic.attaches.push(await request.json());
       if (options.attachGate !== undefined) await options.attachGate;
-      return HttpResponse.json({ attached: 1 });
+      return HttpResponse.json({ attached: 1, changedVariantCount: 1 });
     }),
   );
   return traffic;

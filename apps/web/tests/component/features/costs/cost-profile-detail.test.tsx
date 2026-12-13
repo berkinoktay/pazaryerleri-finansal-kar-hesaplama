@@ -866,7 +866,7 @@ describe('CostProfileDetail', () => {
           `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profile-attachments/detach`,
           () => {
             attached = [];
-            return HttpResponse.json({ detached: 1 });
+            return HttpResponse.json({ detached: 1, changedVariantCount: 1 });
           },
         ),
       );
