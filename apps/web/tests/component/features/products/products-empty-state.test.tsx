@@ -25,4 +25,20 @@ describe('ProductsEmptyState', () => {
     render(<ProductsEmptyState variant={variant} />);
     expect(screen.getByText(title)).toBeInTheDocument();
   });
+
+  it('the no-products state asks a reader who can sync to run the first sync', () => {
+    render(<ProductsEmptyState variant="no-products" />);
+
+    expect(screen.getByText(empty.noProducts.title)).toBeInTheDocument();
+    expect(screen.getByText(empty.noProducts.description)).toBeInTheDocument();
+    expect(screen.queryByText(empty.noProducts.descriptionReadOnly)).toBeNull();
+  });
+
+  it('the no-products state tells a reader who cannot sync that products appear after a sync', () => {
+    render(<ProductsEmptyState variant="no-products" canSync={false} />);
+
+    expect(screen.getByText(empty.noProducts.title)).toBeInTheDocument();
+    expect(screen.getByText(empty.noProducts.descriptionReadOnly)).toBeInTheDocument();
+    expect(screen.queryByText(empty.noProducts.description)).toBeNull();
+  });
 });

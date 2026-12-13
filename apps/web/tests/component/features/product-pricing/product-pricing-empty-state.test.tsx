@@ -53,6 +53,18 @@ describe('ProductPricingEmptyState', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('the no-products state says that products missing a cost or desi are not listed', () => {
+    render(<ProductPricingEmptyState variant="no-products" />);
+
+    expect(screen.getByText(EMPTY_TR.noProducts.title)).toBeInTheDocument();
+    expect(screen.getByText(EMPTY_TR.noProducts.description)).toBeInTheDocument();
+    expect(en.features.productPricing.empty.noProducts.description).toMatch(
+      /missing a cost or desi are not listed here/i,
+    );
+    expect(EMPTY_TR.noProducts.description).toMatch(/desi/i);
+    expect(en.features.productPricing.empty.noProducts.title).not.toMatch(/approved/i);
+  });
+
   it('the no-products state keeps its own copy', () => {
     render(<ProductPricingEmptyState variant="no-products" />);
 

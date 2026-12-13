@@ -84,20 +84,22 @@ export function filterRowsToProductParams(rows: FilterRow[]): AdvancedProductPar
 
 /**
  * The products page URL state -> the products list request. Search and the
- * deep-link product id are sent only when non-empty; the status comes ONLY
- * from a status chip. The page never injects a default status: without one
- * the backend lists its default scope (not delisted, not archived), which is
- * also the scope the tab and summary counts use.
+ * deep-link product id are sent only when non-empty; the search is trimmed
+ * first, because the API rejects one that is empty once trimmed. The status
+ * comes ONLY from a status chip. The page never injects a default status:
+ * without one the backend lists its default scope (not delisted, not
+ * archived), which is also the scope the tab and summary counts use.
  */
 export function filtersToListProductsArgs(
   orgId: string,
   storeId: string,
   filters: ProductsFilters,
 ): ListProductsArgs {
+  const q = filters.q.trim();
   return {
     orgId,
     storeId,
-    q: filters.q.length > 0 ? filters.q : undefined,
+    q: q.length > 0 ? q : undefined,
     productId: filters.productId.length > 0 ? filters.productId : undefined,
     overrideMissing: filters.overrideMissing ?? undefined,
     ...filterRowsToProductParams(filters.filters),

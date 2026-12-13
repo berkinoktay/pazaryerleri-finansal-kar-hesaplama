@@ -3069,6 +3069,7 @@
       "noProducts": {
         "title": "Henüz senkronize edilmiş ürün yok",
         "description": "İlk ürünleri senkronize ederek başla.",
+        "descriptionReadOnly": "Ürünler mağaza senkronize edildiğinde burada görünür.",
         "cta": "Şimdi senkronize et"
       },
       "filtered": "Filtreyle eşleşen ürün yok.",
@@ -3282,6 +3283,7 @@
     "empty": {
       "title": "Henüz maliyet profili yok",
       "description": "Ürün varyantlarına atamak için maliyet profilleri oluştur. Her profil bir maliyet türünü (hammadde, ambalaj vb.) temsil eder.",
+      "descriptionReadOnly": "Bu mağaza için eklenen maliyet profilleri burada görünür. Her profil bir maliyet türünü (hammadde, ambalaj vb.) temsil eder.",
       "action": "İlk maliyetini oluştur"
     },
     "noStore": {
@@ -3379,7 +3381,7 @@
       },
       "detailTab": {
         "title": "Profil bilgileri",
-        "description": "Değişiklikler tüm yeni siparişlere uygulanır; geçmiş siparişler etkilenmez."
+        "description": "Tutar, KDV oranı ya da tür değişikliği bugünkü siparişlere de gün sonuna (00:00) kadar yansır; önceki günlerin siparişleri değişmez."
       },
       "historyTab": {
         "title": "Değişiklik geçmişi",
@@ -3640,8 +3642,8 @@
           "cta": "Mağaza bağla"
         },
         "noProducts": {
-          "title": "Henüz onaylı ürün yok",
-          "description": "Bu mağaza için fiyatlanabilecek onaylı bir ürün bulunamadı. Ürünler senkronize edildikçe burada listelenecek."
+          "title": "Henüz fiyatlanabilecek ürün yok",
+          "description": "Bu mağazada fiyatlanmaya hazır bir ürün bulunamadı. Maliyeti ya da desisi eksik ürünler burada listelenmez. Kârı hesaplanabilen ürünler burada görünür."
         },
         "noMatches": {
           "title": "Eşleşen ürün bulunamadı",

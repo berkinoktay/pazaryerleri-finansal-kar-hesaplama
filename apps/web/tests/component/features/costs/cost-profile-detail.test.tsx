@@ -27,6 +27,7 @@ import { EM_DASH } from '@/lib/format-percent';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
 import { FORMATS } from '../../../../src/i18n/formats';
+import enMessages from '../../../../messages/en.json';
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
@@ -409,6 +410,26 @@ describe('CostProfileDetail', () => {
       expect(await screen.findByRole('button', { name: tForm('submit') })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: tDetail('actions.archive') })).toBeInTheDocument();
     });
+  });
+
+  it.each<Role>(['OWNER', 'VIEWER'])(
+    'the detail tab states the same-day rule for %s',
+    async (role) => {
+      setupDefaultHandlers();
+      renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />, role);
+      await screen.findByRole('heading', { name: MOCK_PROFILE.name });
+
+      const description = screen.getByText(tDetail('detailTab.description'));
+      expect(description).toBeInTheDocument();
+      // The old copy said earlier orders are unaffected by any change.
+      expect(description).not.toHaveTextContent(/etkilenmez/);
+    },
+  );
+
+  it('the detail tab description names the 00:00 close in both catalogs', () => {
+    expect(tDetail('detailTab.description')).toMatch(/00:00/);
+    expect(enMessages.costs.detail.detailTab.description).toMatch(/00:00/);
+    expect(enMessages.costs.detail.detailTab.description).toMatch(/today/i);
   });
 
   it('calls the update API when the edit form is saved', async () => {

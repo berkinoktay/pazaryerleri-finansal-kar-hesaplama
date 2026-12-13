@@ -278,6 +278,21 @@ describe('filtersToListProductsArgs (products page request)', () => {
     });
     expect(args).toMatchObject({ q: 'linen', productId: 'product-1', overrideMissing: 'cost' });
   });
+
+  // The API rejects a search that is empty once trimmed.
+  it('sends the search trimmed and no search at all for spaces only', () => {
+    const padded = filtersToListProductsArgs('org-1', 'store-1', {
+      ...DEFAULT_FILTERS,
+      q: '  linen ',
+    });
+    expect(padded.q).toBe('linen');
+
+    const spacesOnly = filtersToListProductsArgs('org-1', 'store-1', {
+      ...DEFAULT_FILTERS,
+      q: '   ',
+    });
+    expect(spacesOnly.q).toBeUndefined();
+  });
 });
 
 describe('enumSingle dataType contract', () => {
