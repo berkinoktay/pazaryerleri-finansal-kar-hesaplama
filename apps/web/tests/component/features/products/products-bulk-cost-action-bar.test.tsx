@@ -3,6 +3,7 @@ import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   ProductsBulkCostActionBar,
   resolveVariantIds,
@@ -19,7 +20,7 @@ import { problemApiError } from '../../../helpers/api-error';
 import { makeCostProfile } from '../../../helpers/cost-fixtures';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
-import { render, screen, waitFor, within } from '../../../helpers/render';
+import { act, render, screen, waitFor, within } from '../../../helpers/render';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -363,6 +364,259 @@ describe('<ProductsBulkCostActionBar>', () => {
       expect(await screen.findByRole('option', { name: /Paketleme/ })).toBeInTheDocument();
       expect(screen.queryByText(tPopover('profilesLoadError'))).toBeNull();
       queryClient.clear();
+    });
+  });
+
+  describe('focus', () => {
+    // The dialogs the bar opens have no trigger of their own. A close returns the focus to
+    // the control that opened the dialog; a write ends the selection, and the products
+    // table's select-all checkbox takes it.
+    const selectAllLabel = trMessages.products.a11y.selectAll;
+    const QUICK_COSTS_URL = 'http://localhost:3001/v1/organizations/org-1/quick-costs';
+    const tCostCell = createTranslator({
+      locale: 'tr',
+      messages: trMessages,
+      namespace: 'products.costCell',
+    });
+    const tConflict = createTranslator({
+      locale: 'tr',
+      messages: trMessages,
+      namespace: 'costs.quickConflict',
+    });
+
+    /** Holds the selection the way the products table does: a clear empties it. */
+    function FocusHarness({ onClear }: { onClear: () => void }): React.ReactElement {
+      const [rows, setRows] = React.useState<ProductRow[]>(() => [
+        makeParentRow('p1', ['v1']),
+        makeParentRow('p2', ['v2']),
+      ]);
+      const selectAllRef = React.useRef<HTMLButtonElement>(null);
+      return (
+        <NextIntlClientProvider locale="tr" messages={messages}>
+          <Checkbox ref={selectAllRef} aria-label={selectAllLabel} />
+          <ProductsBulkCostActionBar
+            orgId="org-1"
+            storeId="store-1"
+            selectedRows={rows}
+            onClearSelection={() => {
+              onClear();
+              setRows([]);
+            }}
+            canWrite
+            selectAllRef={selectAllRef}
+          />
+        </NextIntlClientProvider>
+      );
+    }
+
+    function renderHarness(): ReturnType<typeof render> & { onClear: ReturnType<typeof vi.fn> } {
+      const onClear = vi.fn();
+      return { ...render(<FocusHarness onClear={onClear} />), onClear };
+    }
+
+    // The page outside an open modal is aria-hidden.
+    const selectAll = (): HTMLElement =>
+      screen.getByRole('checkbox', { name: selectAllLabel, hidden: true });
+
+    type OpenerAction = 'quickCost' | 'attach' | 'detach' | 'replace' | 'desi';
+    type CloseWay = 'X' | 'Escape' | 'cancel';
+
+    const OPENER_LABEL: Record<OpenerAction, string> = {
+      quickCost: tQuick('action'),
+      attach: bulkCopy.attach,
+      detach: bulkCopy.detach,
+      replace: bulkCopy.replace,
+      desi: trMessages.products.bulkDesi.actionLabel,
+    };
+
+    async function closeOpenDialog(
+      user: ReturnType<typeof render>['user'],
+      way: CloseWay,
+    ): Promise<void> {
+      const dialog = screen.getByRole('dialog');
+      switch (way) {
+        case 'X':
+          await user.click(within(dialog).getByRole('button', { name: tCommon('close') }));
+          return;
+        case 'Escape':
+          await user.keyboard('{Escape}');
+          return;
+        case 'cancel':
+          await user.click(
+            within(dialog).getByRole('button', { name: trMessages.products.bulkDesi.cancel }),
+          );
+          return;
+        default: {
+          const _exhaustive: never = way;
+          throw new Error(`Unhandled close: ${String(_exhaustive)}`);
+        }
+      }
+    }
+
+    it.each([
+      ['quickCost', 'X'],
+      ['quickCost', 'Escape'],
+      ['attach', 'Escape'],
+      ['detach', 'Escape'],
+      ['replace', 'Escape'],
+      ['desi', 'cancel'],
+      ['desi', 'Escape'],
+      ['desi', 'X'],
+    ] as const)(
+      'closing the %s dialog with %s returns the focus to its opener',
+      async (action, way) => {
+        const { user, onClear } = renderHarness();
+        const opener = screen.getByRole('button', { name: OPENER_LABEL[action] });
+
+        await user.click(opener);
+        await screen.findByRole('dialog');
+        await closeOpenDialog(user, way);
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        await waitFor(() => expect(opener).toHaveFocus());
+        expect(onClear).not.toHaveBeenCalled();
+      },
+    );
+
+    describe('on a phone', () => {
+      beforeEach(stubPhoneViewport);
+      afterEach(() => vi.unstubAllGlobals());
+
+      it('closing a dialog opened from More returns the focus to More', async () => {
+        const { user } = renderHarness();
+        const more = screen.getByRole('button', { name: selectionCopy.more });
+
+        await user.click(more);
+        await user.click(screen.getByRole('menuitem', { name: bulkCopy.attach }));
+        await screen.findByRole('dialog', { name: bulkCopy.attachDialog.title });
+        await user.keyboard('{Escape}');
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        await waitFor(() => expect(more).toHaveFocus());
+      });
+    });
+
+    /** Opens the replace picker, picks the profile and returns the confirm it hands over to. */
+    async function openReplaceConfirm(
+      user: ReturnType<typeof render>['user'],
+    ): Promise<HTMLElement> {
+      await user.click(screen.getByRole('button', { name: bulkCopy.replace }));
+      const picker = await screen.findByRole('dialog', { name: bulkCopy.replaceDialog.title });
+      await user.click(
+        within(picker).getByRole('button', { name: bulkCopy.replaceDialog.placeholder }),
+      );
+      await user.click(
+        await screen.findByRole('option', { name: new RegExp(PACKAGING_PROFILE.name) }),
+      );
+      return screen.findByRole('alertdialog');
+    }
+
+    it.each(['cancel', 'Escape'] as const)(
+      'closing the replace confirm with %s returns the focus to its opener',
+      async (way) => {
+        serveProfiles([PACKAGING_PROFILE]);
+        const { user, onClear } = renderHarness();
+        const opener = screen.getByRole('button', { name: bulkCopy.replace });
+        const confirm = await openReplaceConfirm(user);
+
+        if (way === 'cancel') {
+          await user.click(within(confirm).getByRole('button', { name: messages.common.cancel }));
+        } else {
+          await user.keyboard('{Escape}');
+        }
+
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+        await waitFor(() => expect(opener).toHaveFocus());
+        expect(onClear).not.toHaveBeenCalled();
+      },
+    );
+
+    it('picking in the replace picker hands the focus to the confirm and leaves it there', async () => {
+      serveProfiles([PACKAGING_PROFILE]);
+      const { user } = renderHarness();
+      const confirm = await openReplaceConfirm(user);
+      const cancel = within(confirm).getByRole('button', { name: messages.common.cancel });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(cancel).toHaveFocus());
+
+      // The closed picker's focus return runs from a timer after it unmounts.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+      expect(cancel).toHaveFocus();
+    });
+
+    it('Escape closes the quick cost dialog onto its opener; a second Escape clears onto select-all', async () => {
+      const { user, onClear } = renderHarness();
+      const opener = screen.getByRole('button', { name: tQuick('action') });
+      await user.click(opener);
+      await screen.findByRole('dialog', { name: tQuick('title', { count: 2 }) });
+
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(opener).toHaveFocus());
+      expect(onClear).not.toHaveBeenCalled();
+
+      await user.keyboard('{Escape}');
+
+      expect(onClear).toHaveBeenCalledOnce();
+      await waitFor(() => expect(selectAll()).toHaveFocus());
+    });
+
+    /** Answers the quick-cost write, a profile conflict first when `conflictFirst`. */
+    function serveQuickCostWrites(conflictFirst: boolean): unknown[] {
+      const puts: unknown[] = [];
+      server.use(
+        http.put(QUICK_COSTS_URL, async ({ request }) => {
+          puts.push(await request.json());
+          if (conflictFirst && puts.length === 1) {
+            return HttpResponse.json(
+              problemApiError(409, 'QUICK_COST_PURCHASE_PROFILE_CONFLICT', {
+                profileIds: [PACKAGING_PROFILE.id],
+                conflictingVariantCount: 1,
+                targetVariantCount: 2,
+              }).problem,
+              { status: 409 },
+            );
+          }
+          return HttpResponse.json({ changedVariantCount: 2, bufferEntriesPromoted: 0 });
+        }),
+      );
+      return puts;
+    }
+
+    async function submitQuickCost(user: ReturnType<typeof render>['user']): Promise<void> {
+      await user.click(screen.getByRole('button', { name: tQuick('action') }));
+      const dialog = await screen.findByRole('dialog', { name: tQuick('title', { count: 2 }) });
+      await user.type(
+        within(dialog).getByRole('textbox', { name: tCostCell('purchaseInput') }),
+        '150{Enter}',
+      );
+    }
+
+    it('a saved write purchase cost hands the focus to select-all', async () => {
+      const puts = serveQuickCostWrites(false);
+      const { user, onClear } = renderHarness();
+
+      await submitQuickCost(user);
+
+      await waitFor(() => expect(puts).toHaveLength(1));
+      await waitFor(() => expect(onClear).toHaveBeenCalledOnce());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(selectAll()).toHaveFocus());
+    });
+
+    it('a write to all from the conflict dialog hands the focus to select-all', async () => {
+      const puts = serveQuickCostWrites(true);
+      const { user, onClear } = renderHarness();
+
+      await submitQuickCost(user);
+      const conflict = await screen.findByRole('dialog', { name: tConflict('bulk.title') });
+      await user.click(within(conflict).getByRole('button', { name: tConflict('writeToAll') }));
+
+      await waitFor(() => expect(puts).toHaveLength(2));
+      await waitFor(() => expect(onClear).toHaveBeenCalledOnce());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(selectAll()).toHaveFocus());
     });
   });
 

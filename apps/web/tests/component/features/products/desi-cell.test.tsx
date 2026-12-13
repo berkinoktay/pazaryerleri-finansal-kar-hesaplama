@@ -115,4 +115,26 @@ describe('DesiCell', () => {
     await user.click(screen.getByRole('button'));
     expect(onClick).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps one button element across the value and "Desi gir" faces', () => {
+    const { rerender } = render(
+      <DesiCell
+        variant={makeVariant({
+          dimensionalWeight: '5.00',
+          syncedDimensionalWeight: null,
+          isDimensionalWeightOverridden: true,
+          isDimensionalWeightMissing: false,
+        })}
+      />,
+    );
+    const valueButton = screen.getByRole('button', { name: desiCell.overrideAria });
+    valueButton.focus();
+
+    // A cleared seller desi with no Trendyol desi turns the cell into the call to action.
+    rerender(<DesiCell variant={makeVariant(MISSING_DESI_FIELDS)} />);
+
+    const addButton = screen.getByRole('button', { name: desiCell.addDesi });
+    expect(addButton).toBe(valueButton);
+    expect(addButton).toHaveFocus();
+  });
 });

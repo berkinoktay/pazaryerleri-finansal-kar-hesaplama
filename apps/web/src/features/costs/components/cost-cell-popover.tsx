@@ -51,7 +51,8 @@ import { readAmountDraft, sameAmount } from '@/features/costs/lib/quick-amount-d
 import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import { CostProfileType, isPurchaseProfile } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
-import { isFocusLost } from '@/lib/is-focus-lost';
+import { focusFirst, focusIfLost, isFocusLost, returnFocusOnClose } from '@/lib/is-focus-lost';
+import { pickNeighbourId } from '@/lib/pick-neighbour-id';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { useIsMounted } from '@/lib/use-is-mounted';
 import { cn } from '@/lib/utils';
@@ -98,6 +99,11 @@ export interface CostCellPopoverProps {
 export interface CostCellPopoverViewProps extends CostCellPopoverProps {
   /** The quick-cost controller of the row; its conflict and clear dialogs live at the owner. */
   entry: QuickCostEntry;
+  /**
+   * The popover's trigger, for the owner's dialogs: they close with the popover already
+   * shut, so the trigger takes the focus back. The view keeps its own ref when omitted.
+   */
+  triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 /**
@@ -133,6 +139,9 @@ export function CostCellPopover({
   const open = openProp ?? uncontrolledOpen;
   // The draft the conflict dialog hands back; the caller's draft applies when there is none.
   const [ownDraft, setOwnDraft] = React.useState<QuickPurchaseDraft | null>(null);
+  // The popover's trigger: the conflict dialog and the clear confirmation close with the
+  // popover already shut.
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
 
   function handleOpenChange(next: boolean): void {
     if (!next) setOwnDraft(null);
@@ -143,6 +152,15 @@ export function CostCellPopover({
   function handleVatRequired(input: QuickCostSubmitInput, detachedProfileIds: string[]): void {
     setOwnDraft({ amountGross: input.amountGross, vatRequired: true, detachedProfileIds });
     handleOpenChange(true);
+  }
+
+  /**
+   * The conflict dialog or the clear confirmation closed. Neither has a trigger of its own,
+   * so Radix would leave the focus on the body: the popover's trigger takes it. A VAT answer
+   * reopens the popover, which takes the focus itself, so it is left alone.
+   */
+  function handleDialogCloseAutoFocus(event: Event): void {
+    returnFocusOnClose(event, triggerRef.current);
   }
 
   // The panel saves through this entry: after any settled save the carried
@@ -170,6 +188,7 @@ export function CostCellPopover({
         onOpenChange={handleOpenChange}
         title={title}
         purchaseDraft={ownDraft ?? purchaseDraft}
+        triggerRef={triggerRef}
       >
         {children}
       </CostCellPopoverView>
@@ -182,6 +201,7 @@ export function CostCellPopover({
           mode="SINGLE"
           originVariantId={variantId}
           onVatRequired={handleVatRequired}
+          onCloseAutoFocus={handleDialogCloseAutoFocus}
         />
       ) : null}
 
@@ -189,6 +209,7 @@ export function CostCellPopover({
         gate={entry.clearGate}
         title={tClearConfirm('title')}
         confirmLabel={tClearConfirm('confirm')}
+        onCloseAutoFocus={handleDialogCloseAutoFocus}
       />
     </>
   );
@@ -215,7 +236,10 @@ export function CostCellPopover({
  * replaces it); Clear closes it at once and the owner's confirmation asks.
  *
  * A detach that would leave today's orders without any cost asks first: the
- * impact dialog replaces the popover (rendered outside PopoverContent).
+ * impact dialog replaces the popover (rendered outside PopoverContent). A
+ * detach made at once hands the focus to the next row's remove button (the
+ * previous row's when it was last, the search box when none is left); a failed
+ * one hands it back to the restored row.
  *
  * The pencil of an attached row edits the profile's amount in place, one row
  * at a time, with a note on how many of today's orders the save recalculates.
@@ -243,6 +267,7 @@ export function CostCellPopoverView({
   onOpenChange,
   title,
   purchaseDraft = null,
+  triggerRef: triggerRefProp,
 }: CostCellPopoverViewProps): React.ReactElement {
   const t = useTranslations('products.costCell.popover');
   const tCommon = useTranslations('common');
@@ -260,8 +285,14 @@ export function CostCellPopoverView({
   // The row whose edit button takes the focus once it is back and enabled: the editor held
   // the focus, and its removal would drop it on the body. Cleared once handed over.
   const [focusEditOf, setFocusEditOf] = React.useState<string | null>(null);
+  // The row whose remove button takes the focus once it is enabled: the next row after a
+  // removal made at once (the removed row held the focus), or the restored row after a failed
+  // one. Cleared once handed over.
+  const [focusRemoveOf, setFocusRemoveOf] = React.useState<string | null>(null);
   // The popover's trigger: a confirm this panel opened closes with the popover already shut.
-  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
+  // The owner's ref when it passes one (its own dialogs return the focus there too).
+  const ownTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const triggerRef = triggerRefProp ?? ownTriggerRef;
   // Bumped when the picker attaches a purchase cost profile: the attach removes
   // the quick amount, so the purchase form remounts empty instead of keeping the
   // old amount beside the "comes from the profile" hint. Back to 0 on close.
@@ -325,11 +356,22 @@ export function CostCellPopoverView({
   // A closed panel hands no focus over: a save that answers after the popover closed (or any
   // close, the owner's included) must not pull the focus to a row at the next opening.
   if (!open && focusEditOf !== null) setFocusEditOf(null);
+  if (!open && focusRemoveOf !== null) setFocusRemoveOf(null);
   // Every opening starts with an empty search, whichever way the popover was closed.
   if (!open && pickerSearch !== '') setPickerSearch('');
   const attachedProfiles = attached?.data ?? [];
   const purchaseProfiles = attachedProfiles.filter(isPurchaseProfile);
   const extraProfiles = attachedProfiles.filter((profile) => !isPurchaseProfile(profile));
+  // A hand-over whose row left the list or opened its amount editor (which has no remove
+  // button) is dropped, so that button cannot take the focus later in the same opening.
+  if (
+    focusRemoveOf !== null &&
+    attached !== undefined &&
+    (focusRemoveOf === editingProfileId ||
+      !attachedProfiles.some((profile) => profile.id === focusRemoveOf))
+  ) {
+    setFocusRemoveOf(null);
+  }
   const attachedIds = React.useMemo(
     () => new Set((attached?.data ?? []).map((p) => p.id)),
     [attached],
@@ -377,12 +419,20 @@ export function CostCellPopoverView({
     );
   }
 
-  async function handleDetach(profile: CostProfile): Promise<void> {
+  async function handleDetach(profile: CostProfile, removeButton: HTMLElement): Promise<void> {
     if (rowActionsBusy) return;
     detachIdRef.current += 1;
     const detachId = detachIdRef.current;
     const profileIds = [profile.id];
     const variantIds = [variantId];
+    // The row that takes the focus once this one leaves, in the order the panel lists them.
+    // Only rows with a remove button count: the row in edit mode shows its amount editor.
+    const neighbourId = pickNeighbourId(
+      [...purchaseProfiles, ...extraProfiles]
+        .map((p) => p.id)
+        .filter((id) => id !== editingProfileId),
+      profile.id,
+    );
     // Set when the gate runs the detach itself (nothing to ask). Still false
     // once `run` resolves means the gate opened its dialog instead.
     let detachedAtOnce = false;
@@ -397,14 +447,33 @@ export function CostCellPopoverView({
       });
     } catch {
       // A detach run at once failed: the global MutationCache onError has
-      // already toasted it and onError restored the attached list.
+      // already toasted it and onError restored the attached list. The restored
+      // row's remove button takes the focus back once it is enabled.
+      setFocusRemoveOf(profile.id);
       return;
     }
     // Dropped while checking (the popover closed): no dialog opened and nothing
     // was detached, so a popover reopened meanwhile is left open.
     if (detachIdRef.current !== detachId) return;
     // The impact dialog replaces the popover, as the create bridge does.
-    if (!detachedAtOnce) setOpen(false);
+    if (!detachedAtOnce) {
+      setOpen(false);
+      return;
+    }
+    // The removed row held the focus: the next row's remove button takes it once enabled, or
+    // the search box when no row is left. Both stay inside the panel, since a focus outside
+    // the non-modal popover would close it.
+    if (neighbourId !== null) {
+      setFocusRemoveOf(neighbourId);
+      return;
+    }
+    // The removed row may still be on screen, its disabled button keeping the focus: a focus
+    // there is one the seller did not move either.
+    if (document.activeElement === removeButton) {
+      focusFirst(pickerInputRef.current);
+      return;
+    }
+    focusIfLost(pickerInputRef.current);
   }
 
   // Drops an amount save whose preview is still loading (no dialog yet). The
@@ -446,6 +515,8 @@ export function CostCellPopoverView({
   // Stable, so a row's edit-button ref runs again only when its hand-over or its busy state
   // changes, not on every render of the panel.
   const clearFocusEdit = React.useCallback((): void => setFocusEditOf(null), []);
+  // Stable for the same reason, for a row's remove-button ref.
+  const clearFocusRemove = React.useCallback((): void => setFocusRemoveOf(null), []);
 
   function startEditing(profileId: string) {
     setFocusEditOf(null);
@@ -453,14 +524,13 @@ export function CostCellPopoverView({
   }
 
   /**
-   * A confirm this panel opened (a detach, an amount save that reaches another product) has
-   * closed. The popover shut when it opened and the dialog has no trigger of its own, so Radix
-   * would leave the focus on the body: the popover's trigger takes it. A focus that already
-   * moved on stays where it went.
+   * A confirm or dialog this panel opened (a detach, an amount save that reaches another
+   * product, a new profile) has closed. The popover shut when it opened and the dialog has no
+   * trigger of its own, so Radix would leave the focus on the body: the popover's trigger
+   * takes it. A focus that already moved on stays where it went.
    */
   function handleConfirmCloseAutoFocus(event: Event): void {
-    event.preventDefault();
-    if (isFocusLost()) triggerRef.current?.focus();
+    returnFocusOnClose(event, triggerRef.current);
   }
 
   function openCreateDialog(type: CostProfileType) {
@@ -539,8 +609,10 @@ export function CostCellPopoverView({
         editLabel={t('editAmountLabel', { name: profile.name })}
         focusEdit={focusEditOf === profile.id}
         onEditFocused={clearFocusEdit}
-        onRemove={() => void handleDetach(profile)}
+        onRemove={(removeButton) => void handleDetach(profile, removeButton)}
         removeLabel={t('removeLabel', { name: profile.name })}
+        focusRemove={focusRemoveOf === profile.id}
+        onRemoveFocused={clearFocusRemove}
         isPending={rowActionsBusy}
       />
     );
@@ -700,6 +772,7 @@ export function CostCellPopoverView({
         onOpenChange={setCreateOpen}
         onChanged={onChanged}
         presetType={createType}
+        onCloseAutoFocus={handleConfirmCloseAutoFocus}
       />
 
       <TodayImpactConfirm
@@ -926,8 +999,15 @@ interface AttachedProfileRowProps {
    */
   focusEdit?: boolean;
   onEditFocused?: () => void;
-  onRemove: () => void;
+  /** Gets the pressed remove button. */
+  onRemove: (removeButton: HTMLButtonElement) => void;
   removeLabel: string;
+  /**
+   * The remove button takes the focus once it is enabled, if the focus is still lost (the
+   * removed row held it). `onRemoveFocused` runs when the hand-over is settled.
+   */
+  focusRemove?: boolean;
+  onRemoveFocused?: () => void;
   isPending?: boolean;
 }
 
@@ -953,6 +1033,8 @@ function AttachedProfileRow({
   onEditFocused,
   onRemove,
   removeLabel,
+  focusRemove = false,
+  onRemoveFocused,
   isPending = false,
 }: AttachedProfileRowProps): React.ReactElement {
   // A disabled button cannot take the focus: while a write still runs the hand-over waits, and
@@ -964,6 +1046,14 @@ function AttachedProfileRow({
       onEditFocused?.();
     },
     [focusEdit, isPending, onEditFocused],
+  );
+  const removeButtonRef = React.useCallback(
+    (node: HTMLButtonElement | null): void => {
+      if (node === null || !focusRemove || isPending) return;
+      if (isFocusLost()) node.focus();
+      onRemoveFocused?.();
+    },
+    [focusRemove, isPending, onRemoveFocused],
   );
   return (
     <CostLineRow
@@ -983,9 +1073,10 @@ function AttachedProfileRow({
         <Edit01Icon />
       </button>
       <button
+        ref={removeButtonRef}
         type="button"
         aria-label={removeLabel}
-        onClick={onRemove}
+        onClick={(event) => onRemove(event.currentTarget)}
         disabled={isPending}
         className={cn(ROW_ICON_BUTTON_CLASS, 'hover:text-destructive hover:bg-destructive-surface')}
       >

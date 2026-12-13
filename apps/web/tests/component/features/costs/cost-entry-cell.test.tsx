@@ -17,8 +17,10 @@ import { EM_DASH } from '@/lib/format-percent';
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
+import { hold } from '../../../helpers/hold';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
+import { spyOnScrollIntoView } from '../../../helpers/scroll-into-view';
 
 // Turkish copy comes from the catalog so the tests stay ASCII.
 const tCostCell = createTranslator({
@@ -47,6 +49,11 @@ const tQuickErrors = createTranslator({
   namespace: 'costs.quickCost.errors',
 });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tClearConfirm = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickClearConfirm',
+});
 
 // --- Constants ---
 
@@ -56,6 +63,7 @@ const VARIANT_ID = 'variant-uuid-001';
 const PRODUCT_LABEL = 'Blue Shirt';
 const API = `http://localhost:3001/v1/organizations/${ORG_ID}`;
 const QUICK_COSTS_URL = `${API}/quick-costs`;
+const QUICK_CLEAR_URL = `${API}/quick-costs/clear`;
 const VARIANT_URL = `${API}/variants/${VARIANT_ID}/cost-profiles`;
 const ALL_PROFILES_URL = `${API}/cost-profiles`;
 const PROFILE_URL = `${API}/cost-profiles/profile-uuid-001`;
@@ -126,15 +134,6 @@ const BUSY: WriteReply = {
   status: 503,
   body: problemApiError(503, 'COST_WRITE_BUSY').problem,
 };
-
-/** A pending answer the test releases. */
-function hold(): { promise: Promise<void>; release: () => void } {
-  let release = (): void => {};
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-}
 
 interface ServeOptions {
   /** The quick-cost PUT's answers in order; the last one repeats. */
@@ -577,6 +576,65 @@ describe('CostEntryCell direct entry', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(tQuickErrors('AMOUNT_TOO_LARGE'));
     expect(cellInput()).toHaveValue('175');
   });
+
+  // On a phone the opened field, its confirm and the details button can sit off-screen.
+  it('opening the field scrolls its controls into view once, to the nearest edge', async () => {
+    const scroll = spyOnScrollIntoView();
+    try {
+      const { user, container } = renderCell();
+      expect(scroll.calls).toHaveLength(0);
+
+      await user.click(amountButton());
+
+      expect(scroll.calls).toHaveLength(1);
+      expect(scroll.calls[0]?.options).toEqual({ block: 'nearest', inline: 'nearest' });
+      const target = scroll.targetAt(0);
+      // The cell's own root, mounted straight into the container: no wider ancestor
+      // (a table cell is wider than a phone screen).
+      expect(target.parentElement).toBe(container);
+      expect(target).toContainElement(cellInput());
+      expect(target).toContainElement(confirmButton());
+      expect(target).toContainElement(detailsButton());
+    } finally {
+      scroll.restore();
+    }
+  });
+
+  it('typing and Escape do not scroll again; reopening the field does', async () => {
+    const scroll = spyOnScrollIntoView();
+    try {
+      const { user } = renderCell();
+
+      await typeInCell(user, '175');
+      expect(scroll.calls).toHaveLength(1);
+      await user.keyboard('{Escape}');
+      expect(queryCellInput()).toBeNull();
+      expect(scroll.calls).toHaveLength(1);
+
+      await user.click(amountButton());
+      expect(scroll.calls).toHaveLength(2);
+      expect(scroll.targetAt(1)).toContainElement(cellInput());
+    } finally {
+      scroll.restore();
+    }
+  });
+
+  it('a read-only cell never scrolls; a writable one does when its field opens', async () => {
+    const scroll = spyOnScrollIntoView();
+    try {
+      const { user, unmount } = renderCell({ canWrite: false });
+      await user.click(screen.getByText(formatCurrency('150.00')));
+      expect(queryCellInput()).toBeNull();
+      expect(scroll.calls).toHaveLength(0);
+
+      unmount();
+      renderCell();
+      await user.click(amountButton());
+      expect(scroll.calls).toHaveLength(1);
+    } finally {
+      scroll.restore();
+    }
+  });
 });
 
 describe('CostEntryCell popover and dialogs', () => {
@@ -694,6 +752,30 @@ describe('CostEntryCell popover and dialogs', () => {
     expect(screen.getByRole('dialog', { name: tConflict('single.title', { count: 1 }) })).toBe(
       dialog,
     );
+  });
+
+  it.each([
+    ['confirmed', () => tClearConfirm('confirm')],
+    ['cancelled', () => tCommon('cancel')],
+  ])('a quick clear confirm %s hands the focus to the details button', async (_how, label) => {
+    serve({
+      variant: makeVariantCostProfilesResponse({
+        quickAmount: { amountGross: '150.00', vatRate: 20 },
+        currentCostTry: '150.00',
+      }),
+    });
+    server.use(http.post(QUICK_CLEAR_URL, () => HttpResponse.json({ clearedVariantCount: 1 })));
+    const { user } = renderCell();
+
+    await user.click(detailsButton());
+    await user.click(await screen.findByRole('button', { name: tPopover('clearQuick') }));
+    const confirm = await screen.findByRole('alertdialog', { name: tClearConfirm('title') });
+    const button = within(confirm).getByRole('button', { name: label() });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(detailsButton()).toHaveFocus());
   });
 });
 

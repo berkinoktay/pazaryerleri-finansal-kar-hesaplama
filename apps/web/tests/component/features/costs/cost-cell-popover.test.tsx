@@ -21,6 +21,7 @@ import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impa
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
+import { hold } from '../../../helpers/hold';
 import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
@@ -1253,6 +1254,219 @@ describe('CostCellPopover', () => {
     );
   });
 
+  describe('focus after a removal made at once', () => {
+    // Three extra expenses, listed in this order. The default preview answers zero, so a
+    // removal never asks.
+    const SHIPPING_PROFILE = makeCostProfile({
+      id: 'profile-uuid-003',
+      organizationId: ORG_ID,
+      storeId: STORE_ID,
+      name: 'Kargo',
+      type: CostProfileType.SHIPPING,
+      amountGross: '15.00',
+      vatRate: 20,
+    });
+    const MARKETING_PROFILE = makeCostProfile({
+      id: 'profile-uuid-004',
+      organizationId: ORG_ID,
+      storeId: STORE_ID,
+      name: 'Reklam',
+      type: CostProfileType.MARKETING,
+      amountGross: '5.00',
+      vatRate: 20,
+    });
+    const THREE_EXTRAS = [PACKAGING_PROFILE, SHIPPING_PROFILE, MARKETING_PROFILE];
+
+    const removeButton = (name: string): HTMLElement =>
+      screen.getByRole('button', { name: removeLabel(name) });
+    const searchBox = (): HTMLElement => screen.getByPlaceholderText(tPopover('searchPlaceholder'));
+
+    function detachedProfileIds(body: unknown): string[] {
+      if (typeof body !== 'object' || body === null || !('profileIds' in body)) return [];
+      const { profileIds } = body;
+      if (!Array.isArray(profileIds)) return [];
+      return profileIds.filter((id): id is string => typeof id === 'string');
+    }
+
+    // Serves the attached rows and a detach that drops them from the next read. `gate` holds
+    // the detach until the test releases it; `fails` answers it with a 500.
+    function serveRemovableRows(
+      rows: CostProfile[],
+      options: { gate?: Promise<void>; fails?: boolean } = {},
+    ): { detaches: unknown[] } {
+      let attached = rows;
+      const detaches: unknown[] = [];
+      server.use(
+        http.get(
+          `${TEST_API_BASE}/v1/organizations/${ORG_ID}/variants/${VARIANT_ID}/cost-profiles`,
+          () => HttpResponse.json(makeVariantCostProfilesResponse({ data: attached })),
+        ),
+        http.get(`${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`, () =>
+          HttpResponse.json(allProfilesResponse),
+        ),
+        http.post(
+          `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profile-attachments/detach`,
+          async ({ request }) => {
+            const body: unknown = await request.json();
+            detaches.push(body);
+            if (options.gate !== undefined) await options.gate;
+            if (options.fails === true) {
+              return HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, {
+                status: 500,
+              });
+            }
+            const removed = new Set(detachedProfileIds(body));
+            attached = attached.filter((profile) => !removed.has(profile.id));
+            return HttpResponse.json({ detached: 1 });
+          },
+        ),
+      );
+      return { detaches };
+    }
+
+    // Presses a row's remove button from the keyboard, as a seller who tabbed to it.
+    async function removeFromKeyboard(
+      user: ReturnType<typeof render>['user'],
+      name: string,
+    ): Promise<void> {
+      const button = await screen.findByRole('button', { name: removeLabel(name) });
+      button.focus();
+      await user.keyboard('{Enter}');
+    }
+
+    it.each([
+      ['the next row', 'Paketleme', 'Kargo'],
+      ['the previous row when the removed one was last', 'Reklam', 'Kargo'],
+    ])('a removal hands the focus to %s', async (_which, removed, focused) => {
+      const { detaches } = serveRemovableRows(THREE_EXTRAS);
+      const { user } = renderPopover();
+      await openPopover(user);
+
+      await removeFromKeyboard(user, removed);
+
+      await waitFor(() => expect(detaches).toHaveLength(1));
+      await waitFor(() => expect(removeButton(focused)).toHaveFocus());
+      expect(screen.queryByRole('button', { name: removeLabel(removed) })).toBeNull();
+    });
+
+    it('a removal skips a next row that is in edit mode, which has no remove button', async () => {
+      const { detaches } = serveRemovableRows(THREE_EXTRAS);
+      const { user } = renderPopover();
+      await openPopover(user);
+      await user.click(
+        await screen.findByRole('button', {
+          name: tPopover('editAmountLabel', { name: 'Kargo' }),
+        }),
+      );
+      expect(screen.getByLabelText(tPopover('amountInputLabel'))).toBeInTheDocument();
+
+      await removeFromKeyboard(user, 'Paketleme');
+
+      await waitFor(() => expect(detaches).toHaveLength(1));
+      await waitFor(() => expect(removeButton('Reklam')).toHaveFocus());
+    });
+
+    it('removing the only row hands the focus to the search box', async () => {
+      const { detaches } = serveRemovableRows([PACKAGING_PROFILE]);
+      const { user } = renderPopover();
+      await openPopover(user);
+
+      await removeFromKeyboard(user, 'Paketleme');
+
+      await waitFor(() => expect(detaches).toHaveLength(1));
+      await waitFor(() => expect(searchBox()).toHaveFocus());
+    });
+
+    it('a failed removal hands the focus to the restored row', async () => {
+      const { detaches } = serveRemovableRows(THREE_EXTRAS, { fails: true });
+      const { user } = renderPopover();
+      await openPopover(user);
+
+      await removeFromKeyboard(user, 'Kargo');
+
+      await waitFor(() => expect(detaches).toHaveLength(1));
+      await waitFor(() => expect(removeButton('Kargo')).toHaveFocus());
+    });
+
+    it('a focus moved to the search box while the removal ran stays there', async () => {
+      const detach = hold();
+      const { detaches } = serveRemovableRows(THREE_EXTRAS, { gate: detach.promise });
+      const { user } = renderPopover();
+      await openPopover(user);
+
+      try {
+        await removeFromKeyboard(user, 'Paketleme');
+        await waitFor(() => expect(detaches).toHaveLength(1));
+        await user.click(searchBox());
+      } finally {
+        detach.release();
+      }
+
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: removeLabel('Paketleme') })).toBeNull(),
+      );
+      await waitFor(() => expect(removeButton('Kargo')).toBeEnabled());
+      expect(searchBox()).toHaveFocus();
+    });
+
+    it('a removal that answers after the popover closed pulls no focus at the next opening', async () => {
+      const detach = hold();
+      const { detaches } = serveRemovableRows(THREE_EXTRAS, { gate: detach.promise });
+      const onChanged = vi.fn();
+      // The owner opens the popover itself with the focus lost, as a cell does after a VAT
+      // answer: a stale hand-over would take the focus before Radix moves it into the panel.
+      function Owner(): React.ReactElement {
+        const [open, setOpen] = React.useState(false);
+        return (
+          <>
+            <button type="button">Outside</button>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.currentTarget.blur();
+                setOpen(true);
+              }}
+            >
+              Reopen
+            </button>
+            <CostCellPopover
+              orgId={ORG_ID}
+              variantId={VARIANT_ID}
+              storeId={STORE_ID}
+              onChanged={onChanged}
+              open={open}
+              onOpenChange={setOpen}
+            >
+              <button type="button">Open</button>
+            </CostCellPopover>
+          </>
+        );
+      }
+      // The app keeps a closed popover's list cached, so the rows mount with the next opening.
+      const queryClient = createTestQueryClient();
+      queryClient.setDefaultOptions({ queries: { retry: false, gcTime: 60_000, staleTime: 0 } });
+      const { user } = render(<Owner />, { queryClient });
+      await user.click(screen.getByRole('button', { name: 'Open' }));
+
+      try {
+        await removeFromKeyboard(user, 'Kargo');
+        await waitFor(() => expect(detaches).toHaveLength(1));
+        // A click outside closes the popover while the removal runs; the removal then lands.
+        await user.click(screen.getByRole('button', { name: 'Outside' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      } finally {
+        detach.release();
+      }
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+
+      await user.click(screen.getByRole('button', { name: 'Reopen' }));
+
+      await screen.findByRole('dialog');
+      await waitFor(() => expect(removeButton('Reklam')).toBeEnabled());
+      expect(removeButton('Reklam')).not.toHaveFocus();
+    });
+  });
+
   it('a profile linked only to sizes of one product saves without a dialog', async () => {
     const { bodies } = serveProfilesCountingPatches();
     serveImpactKeepingBodies({ ...ZERO_IMPACT, changedOrderCount: 2, linkedProductCount: 1 });
@@ -1336,15 +1550,6 @@ interface QuickTraffic {
   clears: unknown[];
   attaches: unknown[];
   variantReads: () => number;
-}
-
-/** A pending answer the test releases. */
-function hold(): { promise: Promise<void>; release: () => void } {
-  let release = (): void => {};
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
 }
 
 /** The reply at `index`, or the last one once the list is used up. */
@@ -2323,6 +2528,135 @@ describe('CostCellPopover quick purchase form', () => {
       expect(created[0]).toMatchObject({ type, name: 'Kutu', amountGross: '30.00' });
     },
   );
+
+  describe('focus after a dialog the popover handed over to', () => {
+    type User = ReturnType<typeof render>['user'];
+    const openTrigger = (): HTMLElement => screen.getByRole('button', { name: 'Open' });
+
+    async function openCreateDialog(user: User): Promise<HTMLElement> {
+      await openPopover(user);
+      await user.click(screen.getByRole('button', { name: tPopover('newExtraProfile') }));
+      return screen.findByRole('dialog', { name: trMessages.costs.createDialog.title });
+    }
+
+    function serveCreate(status: 201 | 409): void {
+      server.use(
+        http.post(ALL_PROFILES_URL, () =>
+          status === 201
+            ? HttpResponse.json(makeCostProfile({ id: 'profile-uuid-009' }), { status })
+            : HttpResponse.json(problemApiError(409, 'CONFLICT').problem, { status }),
+        ),
+      );
+    }
+
+    async function submitCreate(user: User, dialog: HTMLElement): Promise<void> {
+      await user.type(within(dialog).getByLabelText(tCostForm('fields.name')), 'Kutu');
+      await user.type(within(dialog).getByLabelText(tCostForm('fields.amountGross')), '30,00');
+      await user.click(within(dialog).getByRole('button', { name: tCostForm('submit') }));
+    }
+
+    const closeWithCancel = (user: User, dialog: HTMLElement): Promise<void> =>
+      user.click(within(dialog).getByRole('button', { name: tCostForm('cancel') }));
+    const closeWithEscape = (user: User): Promise<void> => user.keyboard('{Escape}');
+
+    it.each([
+      ['Cancel', closeWithCancel],
+      ['Escape', closeWithEscape],
+    ])(
+      'closing the new profile dialog with %s hands the focus to the trigger',
+      async (_how, close) => {
+        serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+        const { user } = renderPopover();
+        const dialog = await openCreateDialog(user);
+
+        await close(user, dialog);
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        await waitFor(() => expect(openTrigger()).toHaveFocus());
+      },
+    );
+
+    it('a created and attached profile hands the focus to the trigger', async () => {
+      const traffic = serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+      serveCreate(201);
+      const { user } = renderPopover();
+      const dialog = await openCreateDialog(user);
+
+      await submitCreate(user, dialog);
+
+      await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(openTrigger()).toHaveFocus());
+    });
+
+    it('a refused create keeps the dialog open with the focus inside it', async () => {
+      const traffic = serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });
+      serveCreate(409);
+      const { user } = renderPopover();
+      const dialog = await openCreateDialog(user);
+
+      await submitCreate(user, dialog);
+
+      const submit = within(dialog).getByRole('button', { name: tCostForm('submit') });
+      await waitFor(() => expect(submit).toBeEnabled());
+      expect(dialog).toBeInTheDocument();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(traffic.attaches).toHaveLength(0);
+    });
+
+    it.each([
+      ['confirmed', () => tClearConfirm('confirm')],
+      ['cancelled', () => tCommon('cancel')],
+    ])('a quick clear confirm %s hands the focus to the trigger', async (_how, label) => {
+      serveQuick({
+        variant: [
+          {
+            body: makeVariantCostProfilesResponse({
+              quickAmount: QUICK_150,
+              currentCostTry: '150.00',
+            }),
+          },
+        ],
+      });
+      const { user } = renderPopover();
+      await openPopover(user);
+
+      await user.click(screen.getByRole('button', { name: tPopover('clearQuick') }));
+      const confirm = await screen.findByRole('alertdialog', { name: tClearConfirm('title') });
+      const button = within(confirm).getByRole('button', { name: label() });
+      await waitFor(() => expect(button).toBeEnabled());
+      await user.click(button);
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() => expect(openTrigger()).toHaveFocus());
+    });
+
+    it('cancelling the conflict dialog hands the focus to the trigger', async () => {
+      serveQuick({
+        variant: [
+          {
+            body: makeVariantCostProfilesResponse({
+              data: [COGS_PROFILE],
+              currentCostTry: '25.00',
+              defaultQuickVatRate: 20,
+            }),
+          },
+        ],
+        puts: [CONFLICT],
+      });
+      const { user } = renderPopover();
+      const input = await openPopover(user);
+      await user.type(input, '80,5{Enter}');
+
+      const dialog = await screen.findByRole('dialog', {
+        name: tConflict('single.title', { count: 1 }),
+      });
+      await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(openTrigger()).toHaveFocus());
+    });
+  });
 
   it('uncontrolled use (no open prop) opens from its trigger', async () => {
     serveQuick({ variant: [{ body: makeVariantCostProfilesResponse() }] });

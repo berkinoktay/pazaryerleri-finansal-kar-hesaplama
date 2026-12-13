@@ -57,7 +57,7 @@ import {
   sameAmount,
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
-import { isFocusLost } from '@/lib/is-focus-lost';
+import { isFocusLost, returnFocusOnClose } from '@/lib/is-focus-lost';
 import { cn } from '@/lib/utils';
 
 import type { ProductWithVariants, VariantSummary } from '../api/list-products.api';
@@ -316,6 +316,15 @@ function WritableParentCost({
     node.focus();
   }, []);
 
+  // The edit span's ref: it keeps editRef current and, when the field opens, scrolls the
+  // cell's controls (the field, its confirm button and the details button) into view, since
+  // on a phone they can open off-screen. Stable, so a re-render (a keystroke, the differ
+  // confirm) never scrolls again; 'nearest' leaves controls that are already visible alone.
+  const editSpanRef = React.useCallback((node: HTMLSpanElement | null): void => {
+    editRef.current = node;
+    node?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, []);
+
   // The popover saves through this entry: a save that changed something makes the cell
   // busy, and after any settled save the carried answer is dropped.
   const formEntry: QuickCostEntry = {
@@ -364,9 +373,7 @@ function WritableParentCost({
    * stays where it went.
    */
   function handleConflictCloseAutoFocus(event: Event): void {
-    event.preventDefault();
-    if (!isFocusLost()) return;
-    (amountButtonNodeRef.current ?? inputRef.current)?.focus();
+    returnFocusOnClose(event, amountButtonNodeRef.current, inputRef.current);
   }
 
   function openPopoverWithDraft(draft: ParentPurchaseDraft): void {
@@ -541,7 +548,7 @@ function WritableParentCost({
   return (
     <>
       {editing ? (
-        <span ref={editRef} onBlur={handleEditBlur} className="gap-3xs flex flex-col items-end">
+        <span ref={editSpanRef} onBlur={handleEditBlur} className="gap-3xs flex flex-col items-end">
           <span className="gap-3xs flex items-center">
             <MoneyInput
               ref={inputRef}

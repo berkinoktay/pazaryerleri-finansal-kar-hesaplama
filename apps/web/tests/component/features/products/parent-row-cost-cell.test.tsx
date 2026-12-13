@@ -20,6 +20,7 @@ import { makeCostProfile } from '../../../helpers/cost-fixtures';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
 import { render, screen, waitFor, within } from '../../../helpers/render';
+import { spyOnScrollIntoView } from '../../../helpers/scroll-into-view';
 
 // Turkish copy comes from the catalog so the tests stay ASCII.
 const tCostCell = createTranslator({
@@ -505,6 +506,89 @@ describe('ParentRowCostCell direct entry', () => {
     // Lets a request fired by the pick reach the handler before the check.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(attachBodies).toEqual([]);
+  });
+
+  // On a phone the opened field, its confirm and the details button can sit off-screen.
+  it('opening the field scrolls its controls into view once, to the nearest edge', async () => {
+    const scroll = spyOnScrollIntoView();
+    try {
+      const { user, container } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+      expect(scroll.calls).toHaveLength(0);
+
+      await user.click(amountButton());
+
+      expect(scroll.calls).toHaveLength(1);
+      expect(scroll.calls[0]?.options).toEqual({ block: 'nearest', inline: 'nearest' });
+      const target = scroll.targetAt(0);
+      // The cell's own root, mounted straight into the container: no wider ancestor
+      // (the products table wraps the cell in its own cell class).
+      expect(target.parentElement).toBe(container);
+      expect(target).toContainElement(amountField());
+      expect(target).toContainElement(screen.getByRole('button', { name: tCostCell('saveAria') }));
+      expect(target).toContainElement(detailsButton());
+    } finally {
+      scroll.restore();
+    }
+  });
+
+  it('typing and Escape do not scroll again; reopening the field does', async () => {
+    const scroll = spyOnScrollIntoView();
+    try {
+      const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+      await user.click(amountButton());
+      await user.keyboard('175');
+      expect(scroll.calls).toHaveLength(1);
+      await user.keyboard('{Escape}');
+      expect(queryAmountField()).toBeNull();
+      expect(scroll.calls).toHaveLength(1);
+
+      await user.click(amountButton());
+      expect(scroll.calls).toHaveLength(2);
+      expect(scroll.targetAt(1)).toContainElement(amountField());
+    } finally {
+      scroll.restore();
+    }
+  });
+
+  it('a read-only cell never scrolls; a writable one does when its field opens', async () => {
+    const scroll = spyOnScrollIntoView();
+    try {
+      const { user, unmount } = renderCell(makeProduct(quick('120.00'), quick('180.00')), {
+        canWrite: false,
+      });
+      await user.click(screen.getByText(formatCurrency('120.00')));
+      expect(queryAmountField()).toBeNull();
+      expect(scroll.calls).toHaveLength(0);
+
+      unmount();
+      renderCell(makeProduct(quick('120.00'), quick('180.00')));
+      await user.click(amountButton());
+      expect(scroll.calls).toHaveLength(1);
+    } finally {
+      scroll.restore();
+    }
+  });
+
+  it('cancelling the differ confirm hands the focus back to the field without a new scroll', async () => {
+    const traffic = serve();
+    const scroll = spyOnScrollIntoView();
+    try {
+      const { user } = renderCell(makeProduct(quick('100.00'), quick('120.00')));
+
+      await user.click(amountButton());
+      expect(scroll.calls).toHaveLength(1);
+      await user.keyboard('150{Enter}');
+      const dialog = await differConfirmDialog();
+      await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() => expect(amountField()).toHaveFocus());
+      expect(scroll.calls).toHaveLength(1);
+      expect(traffic.puts).toHaveLength(0);
+    } finally {
+      scroll.restore();
+    }
   });
 });
 

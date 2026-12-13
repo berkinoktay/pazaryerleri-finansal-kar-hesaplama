@@ -5,13 +5,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
+import { Checkbox } from '@/components/ui/checkbox';
 import { ProductsBulkCostActionBar } from '@/features/products/components/products-bulk-cost-action-bar';
 import type { ProductRow } from '@/features/products/components/products-bulk-cost-action-bar.types';
 
 import trMessages from '../../../../messages/tr.json';
+import { problemApiError } from '../../../helpers/api-error';
+import { hold } from '../../../helpers/hold';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
-import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
+import {
+  act,
+  createTestQueryClient,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '../../../helpers/render';
 
 // The sibling products-bulk-cost-action-bar.test.tsx mocks the cost hooks for
 // the whole file; these tests need the real hooks so MSW can count requests.
@@ -668,4 +678,253 @@ describe('ProductsBulkCostActionBar variant limit', () => {
       ).toBeEnabled();
     },
   );
+});
+
+describe('ProductsBulkCostActionBar focus after a picker, a confirm or a write', () => {
+  // The dialogs the bar opens have no trigger of their own. A close returns the focus to
+  // the control that opened the dialog; a write ends the selection, and the products
+  // table's select-all checkbox takes it.
+  beforeEach(() => toastSuccess.mockClear());
+
+  const SELECT_ALL_LABEL = trMessages.products.a11y.selectAll;
+
+  type Picker = 'attach' | 'detach' | 'replace';
+
+  const PICKER_PLACEHOLDER = {
+    attach: 'attachDialog.placeholder',
+    detach: 'detachDialog.placeholder',
+    replace: 'replaceDialog.placeholder',
+  } as const;
+
+  /** Holds the selection the way the products table does: a clear empties it. */
+  function FocusHarness({ onClear }: { onClear: () => void }): React.ReactElement {
+    const [rows, setRows] = React.useState<ProductRow[]>(SELECTED_ROWS);
+    const selectAllRef = React.useRef<HTMLButtonElement>(null);
+    return (
+      <>
+        <Checkbox ref={selectAllRef} aria-label={SELECT_ALL_LABEL} />
+        <ProductsBulkCostActionBar
+          orgId={ORG_ID}
+          storeId={STORE_ID}
+          selectedRows={rows}
+          onClearSelection={() => {
+            onClear();
+            setRows([]);
+          }}
+          canWrite
+          selectAllRef={selectAllRef}
+        />
+      </>
+    );
+  }
+
+  function renderHarness(): {
+    user: ReturnType<typeof render>['user'];
+    onClear: ReturnType<typeof vi.fn>;
+    queryClient: QueryClient;
+  } {
+    const queryClient = createTestQueryClient();
+    const onClear = vi.fn();
+    const { user } = render(<FocusHarness onClear={onClear} />, { queryClient });
+    return { user, onClear, queryClient };
+  }
+
+  // The page outside an open modal is aria-hidden.
+  const selectAll = (): HTMLElement =>
+    screen.getByRole('checkbox', { name: SELECT_ALL_LABEL, hidden: true });
+
+  // Opens the picker of `picker` and picks the profile.
+  async function pickProfile(
+    user: ReturnType<typeof render>['user'],
+    picker: Picker,
+  ): Promise<void> {
+    await user.click(screen.getByRole('button', { name: tBulk(picker) }));
+    await user.click(
+      await screen.findByRole('button', { name: new RegExp(tBulk(PICKER_PLACEHOLDER[picker])) }),
+    );
+    await user.click(await screen.findByText(PROFILE.name));
+  }
+
+  it.each(['cancel', 'Escape'] as const)(
+    'closing the detach confirm with %s returns the focus to its opener',
+    async (way) => {
+      const bodies = serveProfilesCapturingDetaches();
+      serveImpact(BARE_IMPACT);
+      const { user, onClear } = renderHarness();
+      const opener = screen.getByRole('button', { name: tBulk('detach') });
+      await pickProfile(user, 'detach');
+      const confirm = await screen.findByRole('alertdialog');
+
+      if (way === 'cancel') {
+        await user.click(within(confirm).getByRole('button', { name: tCommon('cancel') }));
+      } else {
+        await user.keyboard('{Escape}');
+      }
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() => expect(opener).toHaveFocus());
+      expect(bodies).toEqual([]);
+      expect(onClear).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a confirmed detach hands the focus to select-all', async () => {
+    const bodies = serveProfilesCapturingDetaches();
+    serveImpact(BARE_IMPACT);
+    const { user, onClear } = renderHarness();
+    await pickProfile(user, 'detach');
+    const confirm = await screen.findByRole('alertdialog');
+
+    await user.click(within(confirm).getByRole('button', { name: tDetach('confirm') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    await waitFor(() => expect(onClear).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(selectAll()).toHaveFocus());
+  });
+
+  it('the detach picker hands the focus to the confirm and leaves it there', async () => {
+    serveProfilesCapturingDetaches();
+    serveImpact(BARE_IMPACT);
+    const { user } = renderHarness();
+    await pickProfile(user, 'detach');
+    const confirm = await screen.findByRole('alertdialog');
+    const cancel = within(confirm).getByRole('button', { name: tCommon('cancel') });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(cancel).toHaveFocus());
+
+    // The closed picker's focus return runs from a timer after it unmounts.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    expect(cancel).toHaveFocus();
+  });
+
+  it('closing the picker while the detach is checked returns the focus to an enabled opener', async () => {
+    const bodies = serveProfilesCapturingDetaches();
+    const preview = holdImpact(BARE_IMPACT);
+    const { user, queryClient } = renderHarness();
+    const opener = screen.getByRole('button', { name: tBulk('detach') });
+    await pickProfile(user, 'detach');
+    await waitFor(() => expect(preview.previewCalls()).toBe(1));
+
+    try {
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // The dropped check no longer holds the bar busy.
+      expect(opener).toBeEnabled();
+      await waitFor(() => expect(opener).toHaveFocus());
+    } finally {
+      preview.release();
+    }
+
+    // The late answer opens nothing and leaves the focus where it is.
+    await previewLanded(queryClient);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(bodies).toEqual([]);
+    expect(opener).toHaveFocus();
+  });
+
+  it('a detach that runs at once hands the focus to select-all', async () => {
+    const bodies = serveProfilesCapturingDetaches();
+    serveImpact(ZERO_IMPACT);
+    const { user, onClear } = renderHarness();
+
+    await pickProfile(user, 'detach');
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    await waitFor(() => expect(onClear).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(selectAll()).toHaveFocus());
+  });
+
+  it('a saved attach hands the focus to select-all', async () => {
+    serveProfiles();
+    const bodies = capturePosts(ATTACH_URL, {
+      attached: VARIANT_IDS.length,
+      bufferEntriesPromoted: 0,
+    });
+    const { user, onClear } = renderHarness();
+
+    await pickProfile(user, 'attach');
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    await waitFor(() => expect(onClear).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(selectAll()).toHaveFocus());
+  });
+
+  it('a confirmed replace hands the focus to select-all', async () => {
+    serveProfiles();
+    const bodies = capturePosts(REPLACE_URL, {
+      variantsAffected: VARIANT_IDS.length,
+      finalProfilesPerVariant: 1,
+      bufferEntriesPromoted: 0,
+    });
+    const { user, onClear } = renderHarness();
+    await pickProfile(user, 'replace');
+    const confirm = await screen.findByRole('alertdialog');
+
+    await user.click(
+      within(confirm).getByRole('button', { name: tBulk('replaceConfirm.confirm') }),
+    );
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    await waitFor(() => expect(onClear).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(selectAll()).toHaveFocus());
+  });
+
+  it('Escape on the attach picker mid-write gives select-all the focus; the write landing leaves it', async () => {
+    serveProfiles();
+    const write = hold();
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(ATTACH_URL, async ({ request }) => {
+        bodies.push(await request.json());
+        await write.promise;
+        return HttpResponse.json({ attached: VARIANT_IDS.length, bufferEntriesPromoted: 0 });
+      }),
+    );
+    const { user, onClear } = renderHarness();
+    await pickProfile(user, 'attach');
+    await waitFor(() => expect(bodies).toHaveLength(1));
+
+    try {
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // The bar is busy and its controls are disabled: select-all takes the focus at once.
+      expect(screen.getByRole('button', { name: tBulk('attach') })).toBeDisabled();
+      await waitFor(() => expect(selectAll()).toHaveFocus());
+    } finally {
+      write.release();
+    }
+
+    await waitFor(() => expect(onClear).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByRole('region')).toBeNull());
+    expect(selectAll()).toHaveFocus();
+  });
+
+  it('a failed attach keeps the picker open and moves the focus to neither target', async () => {
+    serveProfiles();
+    let attempts = 0;
+    server.use(
+      http.post(ATTACH_URL, () => {
+        attempts += 1;
+        return HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 });
+      }),
+    );
+    const { user, onClear, queryClient } = renderHarness();
+    const opener = screen.getByRole('button', { name: tBulk('attach') });
+
+    await pickProfile(user, 'attach');
+
+    await waitFor(() => expect(attempts).toBe(1));
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    // Gives a focus move that would follow the failure a moment to happen.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getByRole('dialog', { name: tBulk('attachDialog.title') })).toBeInTheDocument();
+    expect(opener).not.toHaveFocus();
+    expect(selectAll()).not.toHaveFocus();
+    expect(onClear).not.toHaveBeenCalled();
+  });
 });

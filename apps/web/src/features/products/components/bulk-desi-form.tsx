@@ -10,6 +10,7 @@ import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { focusIfLost } from '@/lib/is-focus-lost';
 import { formatTrDecimal } from '@/lib/parse-tr-decimal';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { cn } from '@/lib/utils';
@@ -96,6 +97,10 @@ export function BulkDesiForm({
   const [errorCode, setErrorCode] = React.useState<BulkDesiErrorCode | null>(null);
   const clearGate = useTodayImpactGate({ orgId, storeId });
   const busy = mutation.isPending || clearGate.isChecking || clearGate.pending !== null;
+  const clearAllRef = React.useRef<HTMLButtonElement>(null);
+  // Set by a successful save: the host is closing the form, and places the focus itself.
+  // Written and read in handlers only.
+  const doneRef = React.useRef(false);
 
   // `next` is null to clear every override, or the value to apply: `payload`
   // goes on the wire ("2.5"), `display` into the toast ("2,5").
@@ -119,6 +124,7 @@ export function BulkDesiForm({
           ? t('toast.cleared', { count: data.updated })
           : t('toast.applied', { count: data.updated, value: next.display }),
       );
+      doneRef.current = true;
       onDone();
     } catch (err) {
       // Not swallowed: the global MutationCache onError already toasts every
@@ -141,6 +147,16 @@ export function BulkDesiForm({
       policy: 'WHEN_UNCALCULABLE',
       action: () => submit(null),
     });
+  }
+
+  // The reset's confirm has no trigger, so its own close would drop the focus on the body. A
+  // Cancel, an Escape or a failed reset (submit never rejects: the confirm closes and the
+  // inline error shows) hands it back to the reset button. After a successful save the host
+  // is closing the form and places the focus.
+  function handleClearConfirmCloseAutoFocus(event: Event): void {
+    event.preventDefault();
+    if (doneRef.current) return;
+    focusIfLost(clearAllRef.current);
   }
 
   function handleApply(e: React.FormEvent<HTMLFormElement>) {
@@ -221,6 +237,7 @@ export function BulkDesiForm({
         <div className="gap-xs flex flex-wrap items-center justify-end">
           {allowClearAll ? (
             <Button
+              ref={clearAllRef}
               type="button"
               variant="ghost"
               size="sm"
@@ -252,6 +269,7 @@ export function BulkDesiForm({
         gate={clearGate}
         title={tClearConfirm('title')}
         confirmLabel={tClearConfirm('confirm')}
+        onCloseAutoFocus={handleClearConfirmCloseAutoFocus}
       />
     </>
   );

@@ -23,7 +23,7 @@ import { readAmountDraft } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
 import type { QuickAmount } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
-import { isFocusLost } from '@/lib/is-focus-lost';
+import { isFocusLost, returnFocusOnClose } from '@/lib/is-focus-lost';
 import { cn } from '@/lib/utils';
 
 export interface CostEntryCellProps {
@@ -237,6 +237,8 @@ function WritableCostEntry({
   const focusAmountRef = React.useRef(false);
   // The mounted amount button, written by its ref callback; read in handlers only.
   const amountButtonNodeRef = React.useRef<HTMLButtonElement | null>(null);
+  // The popover's trigger (the details button); read in handlers only.
+  const popoverTriggerRef = React.useRef<HTMLButtonElement | null>(null);
 
   const currentKey = quickAmountKey(quickAmount);
   // The first change of the row's key after a save is that save's answer and ends the busy
@@ -254,6 +256,15 @@ function WritableCostEntry({
     if (node === null || !focusAmountRef.current) return;
     focusAmountRef.current = false;
     node.focus();
+  }, []);
+
+  // The edit span's ref: it keeps editRef current and, when the field opens, scrolls the
+  // cell's controls (the field, its confirm button and the details button) into view, since
+  // on a phone they can open off-screen. Stable, so a re-render (a keystroke) never scrolls
+  // again; 'nearest' leaves controls that are already visible where they are.
+  const editSpanRef = React.useCallback((node: HTMLSpanElement | null): void => {
+    editRef.current = node;
+    node?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, []);
 
   // The popover saves through this entry: after any settled save the carried
@@ -303,11 +314,18 @@ function WritableCostEntry({
    * VAT answer opened) stays where it went; taking it would dismiss that popover.
    */
   function handleConflictCloseAutoFocus(event: Event): void {
-    event.preventDefault();
-    if (!isFocusLost()) return;
     // In edit mode the amount button is not mounted (a popover save from a dirty cell): the
     // field takes the focus back.
-    (amountButtonNodeRef.current ?? inputRef.current)?.focus();
+    returnFocusOnClose(event, amountButtonNodeRef.current, inputRef.current);
+  }
+
+  /**
+   * The clear confirmation closed. It replaced the popover and has no trigger of its own, so
+   * Radix would leave the focus on the body: the popover's details button takes it. A focus
+   * that already moved on stays where it went.
+   */
+  function handleClearConfirmCloseAutoFocus(event: Event): void {
+    returnFocusOnClose(event, popoverTriggerRef.current);
   }
 
   function openPopoverWithDraft(draft: QuickPurchaseDraft): void {
@@ -417,7 +435,7 @@ function WritableCostEntry({
   return (
     <>
       {editing ? (
-        <span ref={editRef} onBlur={handleEditBlur} className="gap-3xs flex flex-col items-end">
+        <span ref={editSpanRef} onBlur={handleEditBlur} className="gap-3xs flex flex-col items-end">
           <span className="gap-3xs flex items-center">
             <MoneyInput
               ref={inputRef}
@@ -499,6 +517,7 @@ function WritableCostEntry({
         onOpenChange={handlePopoverOpenChange}
         title={productLabel}
         purchaseDraft={purchaseDraft}
+        triggerRef={popoverTriggerRef}
       >
         <CostDetailsButton productLabel={productLabel} />
       </CostCellPopoverView>
@@ -519,6 +538,7 @@ function WritableCostEntry({
         gate={entry.clearGate}
         title={tClearConfirm('title')}
         confirmLabel={tClearConfirm('confirm')}
+        onCloseAutoFocus={handleClearConfirmCloseAutoFocus}
       />
     </>
   );

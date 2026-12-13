@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Link } from '@/i18n/navigation';
+import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
@@ -156,6 +157,25 @@ export function CostProfileDetail({
     update.mutate({ orgId, profileId, body });
   }
 
+  // The header's archive or restore button. Both are one Button in one slot, so the label
+  // swaps in place on the same element and an archived profile keeps the focus on it.
+  const headerActionRef = React.useRef<HTMLButtonElement | null>(null);
+  // The form's save button.
+  const submitRef = React.useRef<HTMLButtonElement | null>(null);
+  // The attached variants tab: it takes the focus when the last variant is detached.
+  const variantsTabRef = React.useRef<HTMLButtonElement | null>(null);
+
+  // The two confirms have no trigger of their own, so Radix would leave the focus on the
+  // body when they close: the control the flow started from takes it. A focus that already
+  // moved on stays where it went.
+  function handleArchiveConfirmCloseAutoFocus(event: Event): void {
+    returnFocusOnClose(event, headerActionRef.current);
+  }
+
+  function handleEditConfirmCloseAutoFocus(event: Event): void {
+    returnFocusOnClose(event, submitRef.current);
+  }
+
   // The whole screen (header title/meta/actions, tab counts, form) hangs off
   // the profile query, so a full page-anatomy placeholder beats a '…' title
   // with three generic bars. Rendered after all hooks, so this early return
@@ -197,11 +217,18 @@ export function CostProfileDetail({
 
   const headerActions = profile ? (
     isArchived ? (
-      <Button variant="outline" size="sm" onClick={handleRestore} disabled={restore.isPending}>
+      <Button
+        ref={headerActionRef}
+        variant="outline"
+        size="sm"
+        onClick={handleRestore}
+        disabled={restore.isPending}
+      >
         {tDetail('actions.restore')}
       </Button>
     ) : (
       <Button
+        ref={headerActionRef}
         variant="outline"
         size="sm"
         onClick={handleArchiveClick}
@@ -242,7 +269,7 @@ export function CostProfileDetail({
               </span>
             ) : null}
           </TabsTrigger>
-          <TabsTrigger value={TAB_VARIANTS}>
+          <TabsTrigger ref={variantsTabRef} value={TAB_VARIANTS}>
             {tDetail('tabs.attachedVariants')}
             {variants.length > 0 ? (
               <span className="bg-muted text-muted-foreground ml-xs text-2xs rounded-full px-1.5 py-px font-medium tabular-nums">
@@ -280,6 +307,7 @@ export function CostProfileDetail({
                     }}
                     isSubmitting={update.isPending || editGateBusy || archiveGateBusy}
                     footerNote={<CostProfileEditImpactNote orgId={orgId} profile={profile} />}
+                    submitRef={submitRef}
                   />
                 </div>
               )}
@@ -318,6 +346,7 @@ export function CostProfileDetail({
                 profileId={profileId}
                 variants={variants}
                 isLoading={variantsLoading}
+                emptyFocusTargetRef={variantsTabRef}
               />
             </CardContent>
           </Card>
@@ -331,6 +360,7 @@ export function CostProfileDetail({
         description={tDetail('archiveConfirm.description')}
         tone="default"
         confirmLabel={tDetail('archiveConfirm.confirm')}
+        onCloseAutoFocus={handleArchiveConfirmCloseAutoFocus}
       />
 
       {/* Shared-profile confirmation of a priced edit */}
@@ -342,6 +372,7 @@ export function CostProfileDetail({
         }
         confirmLabel={tEditConfirm('confirm')}
         tone="default"
+        onCloseAutoFocus={handleEditConfirmCloseAutoFocus}
       />
     </div>
   );

@@ -83,4 +83,23 @@ describe('DataTableRowActions', () => {
     const item = within(menu).getByText('Arşivle').closest('[role="menuitem"]') as HTMLElement;
     expect(item).toHaveClass('text-warning');
   });
+
+  it('hands the kebab button to onTriggerRef as it mounts, and null as it unmounts', () => {
+    const onTriggerRef = vi.fn();
+    const { unmount } = renderWithIntl(
+      <DataTableRowActions
+        row={ROW}
+        actions={[{ label: 'Edit', onSelect: vi.fn() }]}
+        onTriggerRef={onTriggerRef}
+      />,
+    );
+    const kebab = screen.getByRole('button', {
+      name: trMessages.common.dataTable.rowActions.trigger,
+    });
+    expect(onTriggerRef).toHaveBeenLastCalledWith(ROW, kebab);
+
+    unmount();
+
+    expect(onTriggerRef).toHaveBeenLastCalledWith(ROW, null);
+  });
 });

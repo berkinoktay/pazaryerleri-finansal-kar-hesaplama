@@ -543,4 +543,113 @@ describe('CostProfileDetail', () => {
     await user.click(within(dialog).getByRole('button', { name: tEditConfirm('confirm') }));
     await waitFor(() => expect(bodies).toHaveLength(1));
   });
+
+  describe('focus after a confirm closes', () => {
+    // The profile read answers archived once the archive request has run.
+    function serveArchivingProfile(): void {
+      let archived = false;
+      server.use(
+        http.get(
+          `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+          () =>
+            HttpResponse.json({
+              ...MOCK_PROFILE,
+              archivedAt: archived ? '2026-05-01T12:00:00Z' : null,
+            }),
+        ),
+        http.post(ARCHIVE_URL, () => {
+          archived = true;
+          return HttpResponse.json({ ...MOCK_PROFILE, archivedAt: '2026-05-01T12:00:00Z' });
+        }),
+      );
+    }
+
+    it.each([
+      ['cancelled', () => tCommon('cancel'), () => tDetail('actions.archive')],
+      ['confirmed', () => tDetail('archiveConfirm.confirm'), () => tDetail('actions.restore')],
+    ])(
+      'an archive confirm %s hands the focus to the header action',
+      async (_how, label, focusedLabel) => {
+        setupDefaultHandlers();
+        serveArchivingProfile();
+        serveBareImpact();
+        const { dialog, user } = await openArchiveDialog();
+        await within(dialog).findByText(tImpact('uncalculableCost', { count: 3 }));
+
+        await user.click(within(dialog).getByRole('button', { name: label() }));
+
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: focusedLabel() })).toHaveFocus(),
+        );
+      },
+    );
+
+    it.each([
+      ['confirmed', () => tEditConfirm('confirm')],
+      ['cancelled', () => tCommon('cancel')],
+    ])('a priced-edit confirm %s hands the focus to the save button', async (_how, label) => {
+      setupDefaultHandlers();
+      serveImpact(SHARED_IMPACT);
+      servePatch();
+      const { user } = await submitNewAmount('30,00');
+
+      const dialog = await screen.findByRole('alertdialog');
+      await user.click(within(dialog).getByRole('button', { name: label() }));
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: tForm('submit') })).toHaveFocus(),
+      );
+    });
+
+    it('detaching the last variant hands the focus to the attached variants tab', async () => {
+      setupDefaultHandlers();
+      // One variant until the detach runs; the default preview answers zero, so it runs at once.
+      let attached = [
+        {
+          linkId: 'link-1',
+          productVariantId: 'variant-1',
+          barcode: '8680000000001',
+          stockCode: 'SKU-001',
+          productId: 'product-1',
+          productTitle: 'Cotton shirt',
+          productImageUrl: null,
+          attachedAt: '2026-04-01T10:00:00Z',
+          attachedBy: null,
+        },
+      ];
+      server.use(
+        http.get(
+          `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}/attached-variants`,
+          () =>
+            HttpResponse.json({
+              data: attached,
+              meta: { cursor: null, hasMore: false, total: attached.length },
+            }),
+        ),
+        http.post(
+          `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profile-attachments/detach`,
+          () => {
+            attached = [];
+            return HttpResponse.json({ detached: 1 });
+          },
+        ),
+      );
+      const variantsTab = (): HTMLElement =>
+        screen.getByRole('tab', { name: new RegExp(`^${tDetail('tabs.attachedVariants')}`) });
+      const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+      await screen.findByRole('tab', { name: new RegExp(`^${tDetail('tabs.attachedVariants')}`) });
+      await user.click(variantsTab());
+
+      await user.click(
+        await screen.findByRole('button', {
+          name: tDetail('attachedVariants.detachLabel', { stockCode: 'SKU-001' }),
+        }),
+      );
+
+      await screen.findByText(tDetail('attachedVariants.empty.title'));
+      await waitFor(() => expect(variantsTab()).toHaveFocus());
+    });
+  });
 });

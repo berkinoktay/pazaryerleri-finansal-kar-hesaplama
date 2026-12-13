@@ -11,6 +11,8 @@ import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Link } from '@/i18n/navigation';
+import { focusFirst, isFocusLost } from '@/lib/is-focus-lost';
+import { pickNeighbourId } from '@/lib/pick-neighbour-id';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import type { AttachedVariant } from '../types/cost-profile.types';
@@ -45,6 +47,65 @@ export interface CostProfileAttachedVariantsProps {
   profileId: string;
   variants: AttachedVariant[];
   isLoading: boolean;
+  /**
+   * Takes the focus when the last variant is detached: the list gives way to the empty
+   * state, so no row is left to hand it to.
+   */
+  emptyFocusTargetRef?: React.RefObject<HTMLElement | null>;
+}
+
+/** A detach in flight: the row it started from, the row after it, and whether it went through. */
+interface DetachPlan {
+  own: string;
+  neighbour: string | null;
+  done: boolean;
+}
+
+// ─── Detach button ────────────────────────────────────────────────────────────
+
+interface DetachButtonProps {
+  label: string;
+  disabled: boolean;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  /** The button takes the focus once it is enabled, if `canTakeFocus` still allows it. */
+  focusRequested: boolean;
+  /** Runs when the hand-over is settled, whether the button took the focus or not. */
+  onFocusHandled: () => void;
+  canTakeFocus: () => boolean;
+  children: React.ReactNode;
+}
+
+function DetachButton({
+  label,
+  disabled,
+  onClick,
+  focusRequested,
+  onFocusHandled,
+  canTakeFocus,
+  children,
+}: DetachButtonProps): React.ReactElement {
+  // A disabled button cannot take the focus: while a detach still runs the hand-over waits,
+  // and the ref runs again once the button is enabled.
+  const buttonRef = React.useCallback(
+    (node: HTMLButtonElement | null): void => {
+      if (node === null || !focusRequested || disabled) return;
+      if (canTakeFocus()) node.focus();
+      onFocusHandled();
+    },
+    [focusRequested, disabled, canTakeFocus, onFocusHandled],
+  );
+  return (
+    <Button
+      ref={buttonRef}
+      variant="ghost"
+      size="sm"
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  );
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
@@ -58,6 +119,11 @@ export interface CostProfileAttachedVariantsProps {
  * The detach action sits outside the link to keep both behaviors independent.
  * A detach that would leave today's orders without any cost asks first.
  *
+ * A detach that goes through hands the focus to the next row's detach button (the previous
+ * row's when it was last, `emptyFocusTargetRef` when none is left); a cancelled or failed one
+ * hands it back to the row's own button. The list is not optimistic: the row leaves when the
+ * attached variants are read again.
+ *
  * @useWhen displaying attached product variants in the "Bağlı varyantlar" tab
  */
 export function CostProfileAttachedVariants({
@@ -66,12 +132,33 @@ export function CostProfileAttachedVariants({
   profileId,
   variants,
   isLoading,
+  emptyFocusTargetRef,
 }: CostProfileAttachedVariantsProps): React.ReactElement {
   const t = useTranslations('costs.detail.attachedVariants');
   const tDetachConfirm = useTranslations('costs.detachConfirm');
   const detach = useDetachCostProfiles();
   const detachGate = useTodayImpactGate({ orgId, storeId });
   const detachBusy = detach.isPending || detachGate.isChecking || detachGate.pending !== null;
+  // The row whose detach button takes the focus once it is enabled. Cleared once handed over.
+  const [focusDetachOf, setFocusDetachOf] = React.useState<string | null>(null);
+  // The latest detach; its confirm reads it when it closes.
+  const detachPlanRef = React.useRef<DetachPlan | null>(null);
+  // The detach button the seller pressed. It is disabled while the detach runs and may keep
+  // the focus meanwhile, so the focus on it still counts as one the seller did not move.
+  const detachOriginRef = React.useRef<HTMLElement | null>(null);
+
+  // Stable, so a row's button ref runs again only when its hand-over or its busy state
+  // changes, not on every render of the list.
+  const canTakeFocus = React.useCallback(
+    (): boolean => isFocusLost() || document.activeElement === detachOriginRef.current,
+    [],
+  );
+  const clearFocusDetach = React.useCallback((): void => setFocusDetachOf(null), []);
+
+  // A hand-over to a row that has left the list is dropped.
+  if (focusDetachOf !== null && !variants.some((variant) => variant.linkId === focusDetachOf)) {
+    setFocusDetachOf(null);
+  }
 
   if (isLoading) {
     return <AttachedVariantsSkeleton />;
@@ -87,20 +174,58 @@ export function CostProfileAttachedVariants({
     );
   }
 
-  async function handleDetach(variant: AttachedVariant): Promise<void> {
+  /**
+   * Hands the focus to a row's detach button once it is enabled, or with no row left to the
+   * empty-list target. A focus the seller moved elsewhere meanwhile stays where it went.
+   */
+  function requestDetachFocus(linkId: string | null): void {
+    if (linkId !== null) {
+      setFocusDetachOf(linkId);
+      return;
+    }
+    if (canTakeFocus()) focusFirst(emptyFocusTargetRef?.current);
+  }
+
+  async function handleDetach(variant: AttachedVariant, origin: HTMLElement): Promise<void> {
     const variantIds = [variant.productVariantId];
+    const plan: DetachPlan = {
+      own: variant.linkId,
+      neighbour: pickNeighbourId(
+        variants.map((v) => v.linkId),
+        variant.linkId,
+      ),
+      done: false,
+    };
+    detachPlanRef.current = plan;
+    detachOriginRef.current = origin;
     try {
       await detachGate.run({
         change: { kind: 'COST_DETACH', profileIds: [profileId], variantIds },
         policy: 'WHEN_UNCALCULABLE',
         action: async () => {
           await detach.mutateAsync({ orgId, profileIds: [profileId], variantIds });
+          plan.done = true;
         },
       });
     } catch {
       // A detach run at once failed: the global MutationCache onError has
-      // already toasted it, so there is nothing to add here.
+      // already toasted it. The row stays, and its button takes the focus back.
+      requestDetachFocus(plan.own);
+      return;
     }
+    // Ran at once: the row leaves with the next read. Not done means the confirm opened
+    // instead (its close hands the focus over) or the check was dropped.
+    if (plan.done) requestDetachFocus(plan.neighbour);
+  }
+
+  // The confirm has no trigger of its own, so Radix would leave the focus on the body: a
+  // detach that went through hands it to the next row, a cancel to the row's own button.
+  // It may close after the list emptied and unmounted it, so it reads only refs.
+  function handleDetachConfirmCloseAutoFocus(event: Event): void {
+    event.preventDefault();
+    const plan = detachPlanRef.current;
+    if (plan === null) return;
+    requestDetachFocus(plan.done ? plan.neighbour : plan.own);
   }
 
   return (
@@ -132,15 +257,16 @@ export function CostProfileAttachedVariants({
               <ArrowRight02Icon className="text-muted-foreground/40 size-icon-sm group-hover:text-foreground/60 shrink-0 transition-colors" />
             </Link>
 
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={t('detachLabel', { stockCode: variant.stockCode })}
+            <DetachButton
+              label={t('detachLabel', { stockCode: variant.stockCode })}
               disabled={detachBusy}
-              onClick={() => void handleDetach(variant)}
+              onClick={(event) => void handleDetach(variant, event.currentTarget)}
+              focusRequested={focusDetachOf === variant.linkId}
+              onFocusHandled={clearFocusDetach}
+              canTakeFocus={canTakeFocus}
             >
               {t('detach')}
-            </Button>
+            </DetachButton>
           </li>
         ))}
       </ul>
@@ -148,6 +274,7 @@ export function CostProfileAttachedVariants({
         gate={detachGate}
         title={tDetachConfirm('title')}
         confirmLabel={tDetachConfirm('confirm')}
+        onCloseAutoFocus={handleDetachConfirmCloseAutoFocus}
       />
     </>
   );

@@ -1,7 +1,13 @@
+import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { BulkActionBar, type BulkAction } from '@/components/patterns/bulk-action-bar';
+import {
+  BulkActionBar,
+  type BulkAction,
+  type BulkActionBarHandle,
+} from '@/components/patterns/bulk-action-bar';
 
+import trMessages from '../../messages/tr.json';
 import { render, screen, waitFor } from '../helpers/render';
 
 function makeActions(overrides: Partial<BulkAction>[] = []): BulkAction[] {
@@ -307,6 +313,170 @@ describe('<BulkActionBar>', () => {
         />,
       );
       expect(screen.getByRole('button', { name: 'Daha fazla' })).toBeDisabled();
+    });
+  });
+
+  describe('focus', () => {
+    // English labels keep this block ASCII; the More trigger's name comes from the catalog.
+    const moreLabel = trMessages.common.dataTable.selection.more;
+
+    function focusActions(overrides: Partial<BulkAction>[] = []): BulkAction[] {
+      const defaults: BulkAction[] = [
+        { id: 'export', label: 'Export', onClick: vi.fn() },
+        { id: 'tag', label: 'Tag', onClick: vi.fn() },
+        { id: 'delete', label: 'Delete', onClick: vi.fn() },
+      ];
+      return defaults.map((action, index) => ({ ...action, ...(overrides[index] ?? {}) }));
+    }
+
+    it('actionControl names the inline button of an action', () => {
+      const barRef = React.createRef<BulkActionBarHandle>();
+      render(
+        <BulkActionBar ref={barRef} selectedCount={2} onClear={vi.fn()} actions={focusActions()} />,
+      );
+
+      expect(barRef.current?.actionControl('tag')).toBe(
+        screen.getByRole('button', { name: 'Tag' }),
+      );
+    });
+
+    it('actionControl names the More trigger for an action in the overflow menu', () => {
+      const barRef = React.createRef<BulkActionBarHandle>();
+      render(
+        <BulkActionBar
+          ref={barRef}
+          selectedCount={2}
+          onClear={vi.fn()}
+          overflowAfter={1}
+          actions={focusActions()}
+        />,
+      );
+
+      const more = screen.getByRole('button', { name: moreLabel });
+      expect(barRef.current?.actionControl('tag')).toBe(more);
+      expect(barRef.current?.actionControl('delete')).toBe(more);
+      expect(barRef.current?.actionControl('export')).toBe(
+        screen.getByRole('button', { name: 'Export' }),
+      );
+    });
+
+    it('actionControl names nothing while busy, for an unknown id or a disabled action', () => {
+      const barRef = React.createRef<BulkActionBarHandle>();
+      const { rerender } = render(
+        <BulkActionBar
+          ref={barRef}
+          selectedCount={2}
+          onClear={vi.fn()}
+          actions={focusActions([{}, { disabled: true }])}
+        />,
+      );
+
+      expect(barRef.current?.actionControl('unknown')).toBeNull();
+      expect(barRef.current?.actionControl('tag')).toBeNull();
+      expect(barRef.current?.actionControl('export')).not.toBeNull();
+
+      rerender(
+        <BulkActionBar
+          ref={barRef}
+          selectedCount={2}
+          onClear={vi.fn()}
+          actions={focusActions()}
+          busy
+        />,
+      );
+      expect(barRef.current?.actionControl('export')).toBeNull();
+    });
+
+    it('actionControl names nothing while the bar lingers below minSelected', () => {
+      const barRef = React.createRef<BulkActionBarHandle>();
+      const { rerender } = render(
+        <BulkActionBar
+          ref={barRef}
+          selectedCount={2}
+          minSelected={2}
+          onClear={vi.fn()}
+          actions={focusActions()}
+        />,
+      );
+      expect(barRef.current?.actionControl('export')).not.toBeNull();
+
+      rerender(
+        <BulkActionBar
+          ref={barRef}
+          selectedCount={1}
+          minSelected={2}
+          onClear={vi.fn()}
+          actions={focusActions()}
+        />,
+      );
+
+      // Still on screen for its exit animation, but its controls are on their way out.
+      expect(screen.getByRole('region')).toHaveAttribute('data-state', 'closed');
+      expect(barRef.current?.actionControl('export')).toBeNull();
+    });
+
+    interface ClearingBarProps {
+      /** Passes the outside button as the bar's returnFocusRef. */
+      withReturnFocus: boolean;
+    }
+
+    /** Owns the selection the way a table does: the bar's clear empties it. */
+    function ClearingBar({ withReturnFocus }: ClearingBarProps): React.ReactElement {
+      const [count, setCount] = React.useState(2);
+      const returnRef = React.useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button type="button" ref={returnRef}>
+            Select all
+          </button>
+          <input aria-label="Elsewhere" />
+          <BulkActionBar
+            selectedCount={count}
+            onClear={() => setCount(0)}
+            actions={focusActions()}
+            clearLabel="Clear"
+            position="inline"
+            {...(withReturnFocus ? { returnFocusRef: returnRef } : {})}
+          />
+        </>
+      );
+    }
+
+    it('the clear button hands the focus to returnFocusRef', async () => {
+      const { user } = render(<ClearingBar withReturnFocus />);
+
+      await user.click(screen.getByRole('button', { name: 'Clear' }));
+
+      expect(screen.getByRole('button', { name: 'Select all' })).toHaveFocus();
+    });
+
+    it('Escape to clear with the focus in the bar hands it to returnFocusRef', async () => {
+      const { user } = render(<ClearingBar withReturnFocus />);
+      await user.click(screen.getByRole('button', { name: 'Export' }));
+      expect(screen.getByRole('button', { name: 'Export' })).toHaveFocus();
+
+      await user.keyboard('{Escape}');
+
+      expect(screen.getByRole('button', { name: 'Select all' })).toHaveFocus();
+    });
+
+    it('a focus outside the bar stays where it is', async () => {
+      const { user } = render(<ClearingBar withReturnFocus />);
+      await user.click(screen.getByRole('textbox', { name: 'Elsewhere' }));
+
+      await user.keyboard('{Escape}');
+
+      await waitFor(() => expect(screen.queryByRole('region')).toBeNull());
+      expect(screen.getByRole('textbox', { name: 'Elsewhere' })).toHaveFocus();
+    });
+
+    it('without returnFocusRef the focus is not moved', async () => {
+      const { user } = render(<ClearingBar withReturnFocus={false} />);
+
+      await user.click(screen.getByRole('button', { name: 'Clear' }));
+
+      await waitFor(() => expect(screen.queryByRole('region')).toBeNull());
+      expect(screen.getByRole('button', { name: 'Select all' })).not.toHaveFocus();
     });
   });
 });

@@ -15,7 +15,8 @@ interface CostProfileEmptyStateProps {
    * (zero profiles for the active store).
    */
   variant?: 'list' | 'no-store';
-  onCreateClick?: () => void;
+  /** Gets the click, so the page knows which button opened its dialog. */
+  onCreateClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
 /**

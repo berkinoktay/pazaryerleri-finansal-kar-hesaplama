@@ -72,6 +72,11 @@ interface CostProfileFormProps {
    * amount and VAT only (a profile created from a cost popover section).
    */
   lockedType?: CostProfileType;
+  /**
+   * The submit button: a confirm the save opened (a priced edit of a shared profile) hands
+   * the focus back to it when it closes.
+   */
+  submitRef?: React.Ref<HTMLButtonElement>;
 }
 
 /**
@@ -87,6 +92,7 @@ export function CostProfileForm({
   isSubmitting = false,
   footerNote,
   lockedType,
+  submitRef,
 }: CostProfileFormProps): React.ReactElement {
   const t = useTranslations('costs.form');
   const tTypes = useTranslations('costs.types');
@@ -265,7 +271,7 @@ export function CostProfileForm({
           <Button type="button" variant="ghost" onClick={onCancel} disabled={isSubmitting}>
             {t('cancel')}
           </Button>
-          <Button type="submit" disabled={isSubmitting}>
+          <Button ref={submitRef} type="submit" disabled={isSubmitting}>
             {isSubmitting ? '…' : t('submit')}
           </Button>
         </div>

@@ -9,6 +9,21 @@ import { cn } from '@/lib/utils';
 
 import type { VariantSummary } from '../api/list-products.api';
 
+/** The classes of the "Desi gir" call to action, shared by DesiAddButton and DesiCell. */
+export const DESI_ADD_BUTTON_CLASS =
+  'text-muted-foreground hover:text-primary hover:bg-primary/5 duration-fast gap-2xs inline-flex h-7 cursor-pointer items-center rounded-sm px-2 text-xs transition-colors';
+
+/** The icon and label of the "Desi gir" call to action, shared by DesiAddButton and DesiCell. */
+function DesiAddContent(): React.ReactElement {
+  const t = useTranslations('products.desiCell');
+  return (
+    <>
+      <PlusSignIcon className="size-icon-xs" />
+      {t('addDesi')}
+    </>
+  );
+}
+
 /**
  * The "Desi gir" call to action: the variant cell's missing-desi state and
  * the parent row's popover trigger when no variant of a product has a desi.
@@ -20,26 +35,20 @@ export function DesiAddButton({
   className,
   ...props
 }: React.ComponentPropsWithRef<'button'>): React.ReactElement {
-  const t = useTranslations('products.desiCell');
   return (
-    <button
-      type="button"
-      {...props}
-      className={cn(
-        'text-muted-foreground hover:text-primary hover:bg-primary/5 duration-fast gap-2xs inline-flex h-7 cursor-pointer items-center rounded-sm px-2 text-xs transition-colors',
-        className,
-      )}
-    >
-      <PlusSignIcon className="size-icon-xs" />
-      {t('addDesi')}
+    <button type="button" {...props} className={cn(DESI_ADD_BUTTON_CLASS, className)}>
+      <DesiAddContent />
     </button>
   );
 }
 
-export interface DesiCellProps {
+/**
+ * Button props and a ref (React 19 passes `ref` as a prop), so the desi popover's
+ * trigger renders the cell directly: aria-expanded lands on the button and the
+ * focus returns to it when the popover or its clear confirmation closes.
+ */
+export interface DesiCellProps extends React.ComponentPropsWithRef<'button'> {
   variant: VariantSummary;
-  /** Called when the cell is clicked: opens the desi popover. */
-  onClick?: () => void;
 }
 
 /**
@@ -60,14 +69,21 @@ export interface DesiCellProps {
  *       call to action.
  *
  * The 32px height (`h-7`) matches the cost cell to keep dense-table rhythm.
+ *
+ * Both faces are one host `<button>`, so a desi cleared to "Desi gir" (or set
+ * from it) keeps the same DOM node, and the focus on it, when the value changes.
  */
-export function DesiCell({ variant, onClick }: DesiCellProps): React.ReactElement {
+export function DesiCell({ variant, className, ...props }: DesiCellProps): React.ReactElement {
   const t = useTranslations('products.desiCell');
 
   // An empty desi the backend does not flag (a digital variant needs none)
   // still has no value to show, so the call to action is the honest rendering.
   if (variant.isDimensionalWeightMissing || variant.dimensionalWeight === null) {
-    return <DesiAddButton onClick={onClick} />;
+    return (
+      <button type="button" {...props} className={cn(DESI_ADD_BUTTON_CLASS, className)}>
+        <DesiAddContent />
+      </button>
+    );
   }
 
   const overridden = variant.isDimensionalWeightOverridden;
@@ -75,11 +91,12 @@ export function DesiCell({ variant, onClick }: DesiCellProps): React.ReactElemen
   return (
     <button
       type="button"
-      onClick={onClick}
       aria-label={overridden ? t('overrideAria') : undefined}
+      {...props}
       className={cn(
         'gap-2xs hover:bg-muted/60 duration-fast inline-flex h-7 cursor-pointer items-center rounded-sm px-2 text-sm tabular-nums transition-colors',
         overridden ? 'text-primary font-medium' : 'text-foreground',
+        className,
       )}
     >
       {formatTrDecimal(variant.dimensionalWeight)}

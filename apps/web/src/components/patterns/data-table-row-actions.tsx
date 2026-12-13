@@ -43,6 +43,11 @@ export interface DataTableRowActionsProps<TData> {
   actions: RowAction<TData>[] | ((row: TData) => RowAction<TData>[]);
   /** Override the kebab trigger's accessible label (defaults to a localized one). */
   triggerLabel?: string;
+  /**
+   * Receives the row's kebab button when it mounts and null when it unmounts, so a flow the
+   * menu started (a dialog with no trigger of its own) can hand the focus back to it.
+   */
+  onTriggerRef?: (row: TData, trigger: HTMLButtonElement | null) => void;
 }
 
 /**
@@ -60,8 +65,13 @@ export function DataTableRowActions<TData>({
   row,
   actions,
   triggerLabel,
+  onTriggerRef,
 }: DataTableRowActionsProps<TData>): React.ReactElement | null {
   const t = useTranslations('common.dataTable.rowActions');
+  const triggerRef = React.useCallback(
+    (trigger: HTMLButtonElement | null): void => onTriggerRef?.(row, trigger),
+    [onTriggerRef, row],
+  );
   const items = typeof actions === 'function' ? actions(row) : actions;
   if (items.length === 0) return null;
 
@@ -71,7 +81,13 @@ export function DataTableRowActions<TData>({
     <div className="-mr-2xs flex justify-end">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label={triggerLabel ?? t('trigger')}>
+          <Button
+            // No ref without a listener: the trigger stays exactly as it was.
+            ref={onTriggerRef === undefined ? undefined : triggerRef}
+            variant="ghost"
+            size="icon-sm"
+            aria-label={triggerLabel ?? t('trigger')}
+          >
             <MoreVerticalIcon className="size-icon-sm" />
           </Button>
         </DropdownMenuTrigger>
@@ -117,7 +133,12 @@ function RowActionsColumnHeader(): React.ReactElement {
  */
 export function createRowActionsColumn<TData>(
   actions: RowAction<TData>[] | ((row: TData) => RowAction<TData>[]),
-  options?: { id?: string; triggerLabel?: string },
+  options?: {
+    id?: string;
+    triggerLabel?: string;
+    /** See `DataTableRowActionsProps.onTriggerRef`. */
+    onTriggerRef?: (row: TData, trigger: HTMLButtonElement | null) => void;
+  },
 ): ColumnDef<TData> {
   return {
     id: options?.id ?? ROW_ACTIONS_COLUMN_ID,
@@ -132,6 +153,7 @@ export function createRowActionsColumn<TData>(
         row={row.original}
         actions={actions}
         triggerLabel={options?.triggerLabel}
+        onTriggerRef={options?.onTriggerRef}
       />
     ),
   };
