@@ -1,3 +1,4 @@
+import { renderHook } from '@testing-library/react';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { NuqsTestingAdapter, type OnUrlUpdateFunction } from 'nuqs/adapters/testing';
@@ -155,5 +156,21 @@ describe('useProductsFilters', () => {
   it('falls back to no override tab for a retired overrideMissing=vat link', () => {
     renderHarness({ overrideMissing: 'vat' });
     expect(screen.getByTestId('overrideMissing').textContent).toBe('null');
+  });
+
+  // The page's search debounce depends on setFilters and its step-back effect on
+  // replacePage: a new function on every render would restart them.
+  it('keeps setFilters and replacePage the same functions across re-renders', () => {
+    const { result, rerender } = renderHook(() => useProductsFilters(), {
+      wrapper: ({ children }) => (
+        <NuqsTestingAdapter rateLimitFactor={0}>{children}</NuqsTestingAdapter>
+      ),
+    });
+    const { setFilters, replacePage } = result.current;
+
+    rerender();
+
+    expect(result.current.setFilters).toBe(setFilters);
+    expect(result.current.replacePage).toBe(replacePage);
   });
 });

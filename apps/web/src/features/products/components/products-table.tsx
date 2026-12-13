@@ -144,8 +144,9 @@ interface ProductsTableProps {
    */
   rowSetKey: string;
 
-  // URL-driven filter state — passed in so the toolbar's controlled-search
-  // input stays in sync with the URL.
+  // `q` is the search box text (the page's draft, spaces included), not the
+  // URL value: the page writes the trimmed search to the URL once the typing
+  // settles. The rest is URL-driven filter state.
   q: string;
   overrideMissing: ProductOverrideMissing | null;
   sort: ProductListSortExtended;

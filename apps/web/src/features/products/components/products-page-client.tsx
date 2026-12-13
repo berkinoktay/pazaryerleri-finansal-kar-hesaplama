@@ -10,6 +10,7 @@ import { PageSyncFooterTrace } from '@/features/sync/components/page-sync-footer
 import { StaleDataBanner } from '@/features/sync/components/stale-data-banner';
 import { useStoreSyncs } from '@/features/sync/hooks/use-store-syncs';
 import { toSyncCenterLogs } from '@/features/sync/lib/derive-sync-snapshot';
+import { useUrlSearchDraft } from '@/lib/use-url-search-draft';
 import { useCan } from '@/providers/current-scope';
 
 import { useProductFacets } from '../hooks/use-product-facets';
@@ -57,14 +58,29 @@ export function ProductsPageClient({
   pageIntent,
 }: ProductsPageClientProps): React.ReactElement {
   const { filters, setFilters, replacePage } = useProductsFilters();
+  // Stable while the filter setter is, so an unrelated re-render does not restart the debounce.
+  const writeSearch = React.useCallback(
+    // setFilters also moves to page 1 and clears a deep-linked productId.
+    (search: string): void => void setFilters({ q: search }),
+    [setFilters],
+  );
+  // The box keeps its own text; the trimmed search lands in the URL once per settled edit.
+  const {
+    search: q,
+    draft: qInput,
+    setDraft: setQInput,
+  } = useUrlSearchDraft(filters.q, writeSearch);
   const [syncCenterOpen, setSyncCenterOpen] = React.useState(false);
 
   const noStoreSelected = orgId === null || storeId === null;
 
   // No status chip means no status param: the backend applies its default
   // listing scope (not delisted, not archived), so the page never narrows
-  // the list on its own.
-  const listArgs = noStoreSelected ? null : filtersToListProductsArgs(orgId, storeId, filters);
+  // the list on its own. The trimmed search drives the request, its query key
+  // and the selection's rowSetKey together.
+  const listArgs = noStoreSelected
+    ? null
+    : filtersToListProductsArgs(orgId, storeId, { ...filters, q });
   const productsQuery = useProducts(listArgs);
   const facetsQuery = useProductFacets(orgId, storeId);
   const { activeSyncs, recentSyncs } = useStoreSyncs(storeId);
@@ -123,7 +139,7 @@ export function ProductsPageClient({
   const listFailed = productsQuery.isError && productsQuery.data === undefined;
   // Advanced-filter chips are the single filter system now (search aside) —
   // status/brand/category all live inside filters.filters.
-  const hasActiveSearchOrFilter = filters.q.length > 0 || filters.filters.length > 0;
+  const hasActiveSearchOrFilter = q.length > 0 || filters.filters.length > 0;
 
   const syncCenterLogs = toSyncCenterLogs(activeSyncs, recentSyncs);
 
@@ -193,13 +209,16 @@ export function ProductsPageClient({
             emptyVariant !== undefined ? (
               <ProductsEmptyState
                 variant={emptyVariant}
-                onClearFilters={() => void setFilters({ q: '', filters: [], page: 1 })}
+                onClearFilters={() => {
+                  setQInput('');
+                  void setFilters({ q: '', filters: [], page: 1 });
+                }}
                 canSync={canSync}
               />
             ) : undefined
           }
           pagination={pagination}
-          q={filters.q}
+          q={qInput}
           overrideMissing={filters.overrideMissing}
           sort={filters.sort}
           filterFields={filterFields}
@@ -214,7 +233,7 @@ export function ProductsPageClient({
               page: 1,
             })
           }
-          onSearchChange={(next) => void setFilters({ q: next, page: 1 })}
+          onSearchChange={setQInput}
           onSortChange={(next) => void setFilters({ sort: next })}
           onPageChange={(next) => void setFilters({ page: next })}
           onPerPageChange={(next) => void setFilters({ perPage: next, page: 1 })}
