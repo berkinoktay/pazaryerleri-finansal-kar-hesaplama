@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import {
   bulkUpdateVariantDimensionalWeight,
@@ -40,6 +41,8 @@ export type BulkDesiMutation = ReturnType<typeof useBulkUpdateVariantDimensional
  * is what reconciles with the server. On success only, the live performance
  * root is refreshed as well: today's orders read the desi
  * (refreshLivePerformance).
+ *
+ * Never pauses offline (`WRITE_NETWORK_MODE`).
  */
 export function useBulkUpdateVariantDimensionalWeight(): UseMutationResult<
   BulkUpdateVariantDimensionalWeightResponse,
@@ -56,6 +59,7 @@ export function useBulkUpdateVariantDimensionalWeight(): UseMutationResult<
     MutationContext
   >({
     mutationFn: bulkUpdateVariantDimensionalWeight,
+    networkMode: WRITE_NETWORK_MODE,
     onMutate: async ({ orgId, storeId, variantIds, dimensionalWeight }) => {
       await queryClient.cancelQueries({ queryKey: productKeys.lists(orgId, storeId) });
       const idSet = new Set(variantIds);

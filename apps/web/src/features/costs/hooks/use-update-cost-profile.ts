@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import { updateCostProfile, type UpdateCostProfileArgs } from '../api/update-cost-profile.api';
 import type { CostProfile, ListVariantCostProfilesResponse } from '../types/cost-profile.types';
@@ -30,6 +31,11 @@ import { costsKeys } from './costs-keys';
  * stay in sync via the convention that every feature's keys.all = [<feature>].
  *
  * No custom onError — the global QueryProvider error pipeline handles toasting.
+ *
+ * Never pauses offline (`WRITE_NETWORK_MODE`). Besides the profile screens, the shared
+ * quick cost conflict dialog reaches this write through "update the profile", which it
+ * offers in the single-variant and whole-product entries only, never in the bulk one; a
+ * paused update would keep that dialog pending.
  */
 export function useUpdateCostProfile(): UseMutationResult<
   CostProfile,
@@ -40,6 +46,7 @@ export function useUpdateCostProfile(): UseMutationResult<
 
   return useMutation<CostProfile, Error, UpdateCostProfileArgs>({
     mutationFn: updateCostProfile,
+    networkMode: WRITE_NETWORK_MODE,
     onSuccess: async (data, variables) => {
       void queryClient.invalidateQueries({ queryKey: costsKeys.profile(variables.profileId) });
       void queryClient.invalidateQueries({

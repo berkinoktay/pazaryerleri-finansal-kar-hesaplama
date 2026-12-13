@@ -8,6 +8,7 @@ import { costsKeys } from '@/features/costs/hooks/costs-keys';
 import { productKeys } from '@/features/products/query-keys';
 
 import { HttpResponse, http, server } from '../../../helpers/msw';
+import { hasPausedMutation, reconnect, rejectionOf, whileOffline } from '../../../helpers/offline';
 
 const ORG_ID = '00000000-0000-0000-0000-000000000099';
 const PROFILE_ID = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
@@ -206,6 +207,43 @@ describe('useUpdateCostProfile', () => {
     expect(queryClient.getQueryData(costsKeys.variantAttachments(VARIANT_ID))).toEqual({
       ...OLD_LIST,
       data: [UPDATED_PROFILE],
+    });
+  });
+
+  // The quick cost conflict dialog waits on this write: a paused one would keep it pending.
+  it('fails at once offline instead of pausing and never resends on reconnect', async () => {
+    let calls = 0;
+    server.use(
+      http.patch(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+        () => {
+          calls += 1;
+          return HttpResponse.error();
+        },
+      ),
+    );
+    const queryClient = makeQueryClient();
+    const { result } = renderHook(() => useUpdateCostProfile(), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    await whileOffline(queryClient, async () => {
+      const rejection = rejectionOf(
+        result.current.mutateAsync({
+          orgId: ORG_ID,
+          profileId: PROFILE_ID,
+          body: { amountGross: '15.00' },
+        }),
+      );
+      // A paused write would stay pending: waitFor then fails instead of the test hanging.
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
+      expect(result.current.isPending).toBe(false);
+      expect(hasPausedMutation(queryClient)).toBe(false);
+
+      await reconnect(queryClient);
+      expect(calls).toBe(1);
     });
   });
 });

@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import {
   detachCostProfiles,
@@ -38,6 +39,8 @@ interface MutationContext {
  * `options.onSuccess` runs after a successful detach, from the mutation's own
  * options, so it fires even if the calling component unmounts before the
  * request settles (a per-call `mutate(vars, { onSuccess })` would not).
+ *
+ * Never pauses offline (`WRITE_NETWORK_MODE`).
  */
 export function useDetachCostProfiles(options?: {
   onSuccess?: () => void;
@@ -46,6 +49,7 @@ export function useDetachCostProfiles(options?: {
 
   return useMutation<DetachResponse, Error, DetachCostProfilesArgs, MutationContext>({
     mutationFn: detachCostProfiles,
+    networkMode: WRITE_NETWORK_MODE,
     onMutate: async (variables) => {
       const snapshots: SnapshotEntry[] = [];
       const removeIds = new Set(variables.profileIds);

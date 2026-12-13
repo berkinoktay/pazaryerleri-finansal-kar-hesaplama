@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import {
   replaceCostProfiles,
@@ -43,12 +44,15 @@ interface MutationContext {
  * the new cost set (refreshLivePerformance).
  *
  * No custom onError toast — the global QueryProvider pipeline handles toasting.
+ *
+ * Never pauses offline (`WRITE_NETWORK_MODE`).
  */
 export function useReplaceCostProfiles() {
   const queryClient = useQueryClient();
 
   return useMutation<ReplaceResponse, Error, UseReplaceCostProfilesVariables, MutationContext>({
     mutationFn: replaceCostProfiles,
+    networkMode: WRITE_NETWORK_MODE,
     onMutate: async (variables) => {
       const snapshots: SnapshotEntry[] = [];
       if (variables.optimisticProfiles === undefined) return { snapshots };

@@ -9,6 +9,7 @@ import { useBulkUpdateVariantDimensionalWeight } from '@/features/products/hooks
 import { productKeys } from '@/features/products/query-keys';
 
 import { http, HttpResponse, server } from '../../helpers/msw';
+import { hasPausedMutation, reconnect, rejectionOf, whileOffline } from '../../helpers/offline';
 import { makeProductWithVariants, makeVariantSummary } from '../../helpers/product-fixtures';
 
 const ORG_ID = '00000000-0000-0000-0000-000000000099';
@@ -214,5 +215,46 @@ describe('useBulkUpdateVariantDimensionalWeight', () => {
     });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+
+  // Offline the write is sent at once and fails, so the bulk dialog never waits on a
+  // paused write that would run later, after the seller closed it.
+  it('fails at once offline instead of pausing, restores the missing flag and never resends on reconnect', async () => {
+    const client = makeClient();
+    const key = seedListCache(client);
+    const before = client.getQueryData<ListProductsResponse>(key);
+    // Each call records V1 as it met it: onMutate has patched the list by then.
+    const seenAtRequest: unknown[] = [];
+    server.use(
+      http.patch(BULK_URL, () => {
+        seenAtRequest.push(client.getQueryData<ListProductsResponse>(key)?.data[0]?.variants[0]);
+        return HttpResponse.error();
+      }),
+    );
+    const { result } = renderHook(() => useBulkUpdateVariantDimensionalWeight(), {
+      wrapper: wrap(client),
+    });
+
+    await whileOffline(client, async () => {
+      const rejection = rejectionOf(
+        result.current.mutateAsync({
+          orgId: ORG_ID,
+          storeId: STORE_ID,
+          variantIds: [V1, V2],
+          dimensionalWeight: null,
+        }),
+      );
+      // A paused write would stay pending: waitFor then fails instead of the test hanging.
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
+      expect(result.current.isPending).toBe(false);
+      expect(hasPausedMutation(client)).toBe(false);
+      expect(seenAtRequest[0]).toMatchObject({ isDimensionalWeightMissing: true });
+      expect(client.getQueryData<ListProductsResponse>(key)).toEqual(before);
+
+      await reconnect(client);
+      expect(seenAtRequest).toHaveLength(1);
+    });
   });
 });

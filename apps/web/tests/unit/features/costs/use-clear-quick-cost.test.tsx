@@ -14,6 +14,7 @@ import {
 import { problemApiError } from '../../../helpers/api-error';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { HttpResponse, http, server } from '../../../helpers/msw';
+import { hasPausedMutation, reconnect, rejectionOf, whileOffline } from '../../../helpers/offline';
 
 // A quick-cost clear removes the purchase cost of the listed variants. The hook
 // drops the cached quick amount before the response (keeping every other field),
@@ -153,5 +154,31 @@ describe('useClearQuickCost', () => {
     expect(client.getQueryState(costsKeys.missingCostStats(ORG_ID))?.isInvalidated).toBe(true);
     expect(invalidateSpy).not.toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
     expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('fails at once offline instead of pausing, restores the quick amount and never resends on reconnect', async () => {
+    let calls = 0;
+    server.use(
+      http.post(CLEAR_URL, () => {
+        calls += 1;
+        return HttpResponse.error();
+      }),
+    );
+    const client = makeClient();
+    const { result } = renderHook(() => useClearQuickCost(), { wrapper: makeWrapper(client) });
+
+    await whileOffline(client, async () => {
+      const rejection = rejectionOf(result.current.mutateAsync(ARGS));
+      // A paused write would stay pending: waitFor then fails instead of the test hanging.
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
+      expect(result.current.isPending).toBe(false);
+      expect(hasPausedMutation(client)).toBe(false);
+      expect(readCache(client)).toEqual(SEEDED_ENTRY);
+
+      await reconnect(client);
+      expect(calls).toBe(1);
+    });
   });
 });
