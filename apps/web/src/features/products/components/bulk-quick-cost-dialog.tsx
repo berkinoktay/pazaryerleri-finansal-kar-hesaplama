@@ -153,9 +153,10 @@ interface BulkQuickCostFormProps {
 }
 
 /**
- * The amount is read from the field's own text (`readAmountDraft`): a sign, an
- * English decimal point or an amount above the column ceiling is refused with
- * the inline message, never reinterpreted. The VAT select starts on "each
+ * The amount is read from the field's own text (`readAmountDraft`): a dot
+ * followed by one or two digits is the decimal ("12.50"), three digits after a
+ * dot stay a thousands group ("1.250"), and a sign, a misplaced dot or an amount
+ * above the column ceiling is refused with the inline message, never reinterpreted. The VAT select starts on "each
  * product's own rate" (no rate is sent); when the server cannot find a rate for
  * every product, the select is emptied and marked, and the next submit sends the
  * picked rate. From then on "each product's own rate" is not offered until the

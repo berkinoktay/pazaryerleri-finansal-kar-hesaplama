@@ -3332,20 +3332,28 @@
         "amountGrossHelp": "Enter the VAT-included amount from your supplier invoice.",
         "vatRate": "VAT rate",
         "note": "Note",
-        "notePlaceholder": "Optional description…"
+        "notePlaceholder": "Optional description…",
+        "typeLockedPurchase": "A COGS profile can't be changed to another type. To use another type, create a new profile.",
+        "typeLockedExtra": "This profile can't be changed to COGS. To enter a product cost, create a new COGS profile."
       },
       "validation": {
         "nameRequired": "Cost name is required.",
         "nameTooLong": "Cost name must be 100 characters or fewer.",
         "amountRequired": "Amount is required.",
-        "amountNegative": "Amount must be 0 or greater."
+        "amountNegative": "Amount must be 0 or greater.",
+        "noteTooLong": "The note can be at most {max} characters.",
+        "invalidField": "Check this field and try again."
       },
       "submit": "Save",
       "cancel": "Cancel"
     },
     "createDialog": {
       "title": "New cost profile",
-      "description": "Create a reusable cost profile you can attach to product variants."
+      "description": "Create a reusable cost profile you can attach to product variants.",
+      "purchaseTitle": "New product cost profile",
+      "purchaseDescription": "Create a product cost profile of the COGS type. When you save, it is attached to this product.",
+      "extraTitle": "New extra expense",
+      "extraDescription": "Create an extra expense. When you save, it is attached to this product."
     },
     "archive": {
       "confirmTitle": "Archive profile",

@@ -1,4 +1,8 @@
-export { COST_AMOUNT_GROSS_MAX, COST_WRITE_MAX_VARIANT_IDS } from './cost-limits';
+export {
+  COST_AMOUNT_GROSS_MAX,
+  COST_PROFILE_NOTE_MAX_LENGTH,
+  COST_WRITE_MAX_VARIANT_IDS,
+} from './cost-limits';
 export { formatCurrency, formatNumber, formatPercent } from './currency';
 export {
   DESI_WRITE_MAX_VARIANT_IDS,

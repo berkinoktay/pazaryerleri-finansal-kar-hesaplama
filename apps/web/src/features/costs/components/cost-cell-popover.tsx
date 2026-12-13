@@ -1105,9 +1105,10 @@ interface AttachedProfileAmountEditorProps {
  * The attached row in edit mode: the amount (VAT included), the note on how
  * many of today's orders the save recalculates, Save and Cancel. Stacked as a
  * column so it fits a 375 px panel. The amount is read from the field's own
- * text (`readAmountDraft`), so "12.50" is refused rather than saved as 1250;
- * an empty or unparsable amount shows an inline message, and an unchanged
- * amount leaves edit mode without a request. Blur never commits.
+ * text (`readAmountDraft`), so a dot followed by one or two digits is the
+ * decimal ("12.50" is saved as 12.50, never as 1250) while "1.250" stays a
+ * thousands group; an empty or refused amount shows an inline message, and an
+ * unchanged amount leaves edit mode without a request. Blur never commits.
  */
 function AttachedProfileAmountEditor({
   orgId,
@@ -1128,7 +1129,8 @@ function AttachedProfileAmountEditor({
     event.preventDefault();
     if (isPending) return;
     // Read from the text: the field reports only keystrokes, so an Enter without
-    // typing reads the seeded amount, and a sign or a dot decimal is refused.
+    // typing reads the seeded amount, a dot before one or two digits is the decimal,
+    // and a sign or a misplaced dot is refused.
     const draft = readAmountDraft(inputRef.current?.value ?? '');
     if (!draft.ok) {
       setInvalid(true);

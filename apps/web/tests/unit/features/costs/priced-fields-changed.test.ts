@@ -43,6 +43,26 @@ describe('pricedFieldsChanged', () => {
     );
   });
 
+  it('reads the amount like the form field: the Turkish notation names the same amount', () => {
+    expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, amountGross: '45,00' })).toBe(false);
+    expect(
+      pricedFieldsChanged(
+        { ...PROFILE, amountGross: '1250.50' },
+        { ...SAVED_VALUES, amountGross: '1.250,50' },
+      ),
+    ).toBe(false);
+    expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, amountGross: '45,01' })).toBe(true);
+    // A dot and three digits is a thousands group: 4500, not 45.
+    expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, amountGross: '4.500' })).toBe(true);
+  });
+
+  it('text the form field cannot read is a change', () => {
+    expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, amountGross: '' })).toBe(true);
+    expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, amountGross: 'abc' })).toBe(true);
+    // A plain number reader takes this for 45; the form refuses it.
+    expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, amountGross: '45.0000' })).toBe(true);
+  });
+
   it('name and note are never a change', () => {
     expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, name: 'Renamed' })).toBe(false);
     expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, note: 'A new note' })).toBe(false);

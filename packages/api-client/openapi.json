@@ -4627,7 +4627,7 @@
           "amountGross": {
             "type": "string",
             "pattern": "^\\d+(\\.\\d{1,2})?$",
-            "description": "KDV-dahil tutar. Ondalık string, en fazla 2 basamak.",
+            "description": "VAT-included amount. Decimal string, at most 2 fraction digits, at most 9999999999.99.",
             "example": "25.50"
           },
           "vatRate": {
@@ -4683,7 +4683,7 @@
           "amountGross": {
             "type": "string",
             "pattern": "^\\d+(\\.\\d{1,2})?$",
-            "description": "KDV-dahil tutar. Ondalık string, en fazla 2 basamak.",
+            "description": "VAT-included amount. Decimal string, at most 2 fraction digits, at most 9999999999.99.",
             "example": "25.50"
           },
           "vatRate": {
@@ -15554,7 +15554,7 @@
             }
           },
           "422": {
-            "description": "Validation failed",
+            "description": "Validation failed (e.g. AMOUNT_INVALID_FORMAT, AMOUNT_TOO_LARGE, NOTE_TOO_LONG on their fields)",
             "content": {
               "application/json": {
                 "schema": {
@@ -15825,7 +15825,7 @@
             }
           },
           "422": {
-            "description": "Validation failed",
+            "description": "Validation failed (e.g. AMOUNT_INVALID_FORMAT, AMOUNT_TOO_LARGE, NOTE_TOO_LONG on their fields)",
             "content": {
               "application/json": {
                 "schema": {

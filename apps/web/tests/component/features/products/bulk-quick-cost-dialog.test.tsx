@@ -417,7 +417,22 @@ describe('BulkQuickCostDialog', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
   });
 
-  it.each(['-150', '12.50'])('"%s" shows the invalid message and sends nothing', async (text) => {
+  it('reads a dot followed by two digits as the decimal', async () => {
+    const traffic = serve();
+    const { user } = renderDialog();
+    await bulkDialog();
+
+    await user.type(amountField(), '12.50{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    expect(traffic.puts[0]).toEqual({
+      target: TARGET,
+      amountGross: '12.50',
+      detachPurchaseProfiles: false,
+    });
+  });
+
+  it.each(['-150'])('"%s" shows the invalid message and sends nothing', async (text) => {
     const traffic = serve();
     const { user } = renderDialog();
     await bulkDialog();

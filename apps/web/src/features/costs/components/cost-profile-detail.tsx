@@ -20,6 +20,7 @@ import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-ga
 import { useCan } from '@/providers/current-scope';
 
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
+import { isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { useCostProfile } from '../hooks/use-cost-profile';
 import { useCostProfileVersions } from '../hooks/use-cost-profile-versions';
@@ -32,6 +33,7 @@ import {
   CostProfileEditImpactNote,
   CostProfileForm,
   profileToFormValues,
+  type CostProfileFormSubmitHelpers,
 } from './cost-profile-form';
 import { CostProfileHistoryList } from './cost-profile-history-list';
 import { CostProfileAttachedVariants } from './cost-profile-attached-variants';
@@ -132,22 +134,33 @@ export function CostProfileDetail({
   // The preview failed, so whether another product shares the cost is unknown.
   const editImpactUnknown = editGate.pending?.preview.status === 'failed';
 
-  async function savePricedEdit(body: UpdateCostProfileInput): Promise<void> {
+  // A refusal that a retry cannot change (a 4xx other than 429) closes the confirm and
+  // shows any field message in the form, which keeps the typed values; any other failure
+  // keeps the confirm open for a retry.
+  async function savePricedEdit(
+    body: UpdateCostProfileInput,
+    helpers: CostProfileFormSubmitHelpers,
+  ): Promise<void> {
     try {
       await editGate.run({
         change: { kind: 'COST_PROFILE_EDIT', profileId },
         policy: 'WHEN_SHARED',
         action: async () => {
-          await update.mutateAsync({ orgId, profileId, body });
+          try {
+            await update.mutateAsync({ orgId, profileId, body });
+          } catch (error) {
+            if (!isFinalCostWriteRefusal(error)) throw error;
+            helpers.showServerFieldErrors(error);
+          }
         },
       });
     } catch {
-      // A save run at once failed: the global MutationCache onError has
-      // already toasted it; the form keeps the typed values.
+      // A save run at once failed in a way a retry may change: the global
+      // MutationCache onError has already toasted it; the form keeps the typed values.
     }
   }
 
-  function handleFormSubmit(values: CostProfileFormValues) {
+  function handleFormSubmit(values: CostProfileFormValues, helpers: CostProfileFormSubmitHelpers) {
     if (profile === undefined || editGateBusy || archiveGateBusy) return;
     const body: UpdateCostProfileInput = {
       name: values.name,
@@ -158,10 +171,19 @@ export function CostProfileDetail({
     };
     // Compared with the saved profile, not the form's initial values.
     if (pricedFieldsChanged(profile, values)) {
-      void savePricedEdit(body);
+      void savePricedEdit(body, helpers);
       return;
     }
-    update.mutate({ orgId, profileId, body });
+    // A field the API refused shows its message under that field; the form keeps the
+    // typed values.
+    update.mutate(
+      { orgId, profileId, body },
+      {
+        onError: (error) => {
+          helpers.showServerFieldErrors(error);
+        },
+      },
+    );
   }
 
   // The header's archive or restore button. Both are one Button in one slot, so the label
@@ -318,6 +340,7 @@ export function CostProfileDetail({
                       }}
                       isSubmitting={update.isPending || editGateBusy || archiveGateBusy}
                       footerNote={<CostProfileEditImpactNote orgId={orgId} profile={profile} />}
+                      savedType={profile.type}
                       submitRef={submitRef}
                     />
                   ) : (

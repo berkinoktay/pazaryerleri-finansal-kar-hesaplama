@@ -8,15 +8,13 @@
  * feedback_no_string_literal_enum_duplicates.
  */
 
-import Decimal from 'decimal.js';
 import { z } from 'zod';
 
 import { CostProfileType } from '@pazarsync/db/enums';
+import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
-const VAT_RATES = [0, 1, 8, 10, 18, 20] as const;
-
-/** The API takes the amount with at most two fraction digits. */
-export const AMOUNT_MAX_FRACTION_DIGITS = 2;
+import { VAT_RATE_OPTIONS } from '../lib/cost-amount-constants';
+import { readAmountDraft, type AmountRefusal } from '../lib/quick-amount-draft';
 
 /**
  * Message code for an amount that is not a valid amount: unparsable text
@@ -26,13 +24,32 @@ export const AMOUNT_MAX_FRACTION_DIGITS = 2;
  */
 export const AMOUNT_INVALID_ERROR_CODE = 'amountInvalid';
 
-function parseAmount(value: string): Decimal | null {
-  try {
-    return new Decimal(value);
-  } catch {
-    return null;
-  }
-}
+/**
+ * Message code for an amount above the ceiling of the amount columns. It is not a
+ * `costs.form.validation.*` key: the form shows the quick cost entry's message for the
+ * same refusal (`costs.quickCost.errors.AMOUNT_TOO_LARGE`).
+ */
+export const AMOUNT_TOO_LARGE_ERROR_CODE = 'amountTooLarge';
+
+/**
+ * Message code for a note longer than the shared note limit
+ * (`costs.form.validation.noteTooLong`, which names the limit).
+ */
+export const NOTE_TOO_LONG_ERROR_CODE = 'noteTooLong';
+
+/**
+ * Message code for a field the API refused with a code the form has no message of its
+ * own for (`costs.form.validation.invalidField`).
+ */
+export const INVALID_FIELD_ERROR_CODE = 'invalidField';
+
+/** The message code of each reason the amount reader refuses a text. */
+const AMOUNT_REFUSAL_CODES = {
+  empty: 'amountRequired',
+  invalid: AMOUNT_INVALID_ERROR_CODE,
+  negative: 'amountNegative',
+  tooLarge: AMOUNT_TOO_LARGE_ERROR_CODE,
+} as const satisfies Record<AmountRefusal, string>;
 
 export const costProfileFormSchema = z.object({
   name: z.string().min(1, { message: 'nameRequired' }).max(100, { message: 'nameTooLong' }),
@@ -44,34 +61,24 @@ export const costProfileFormSchema = z.object({
     CostProfileType.MARKETING,
     CostProfileType.OTHER,
   ]),
-  amountGross: z
-    .string()
-    .min(1, { message: 'amountRequired' })
-    // Text that is not an amount (the field holds what was typed when it does
-    // not parse) and a third fraction digit are refused, never rounded: the
-    // seller sees the amount that is saved.
-    .refine(
-      (v) => {
-        const amount = parseAmount(v);
-        return amount !== null && amount.decimalPlaces() <= AMOUNT_MAX_FRACTION_DIGITS;
-      },
-      { message: AMOUNT_INVALID_ERROR_CODE },
-    )
-    .refine(
-      (v) => {
-        const amount = parseAmount(v);
-        // Not an amount: reported by the refine above.
-        return amount === null || amount.gte(0);
-      },
-      { message: 'amountNegative' },
-    ),
+  // The field holds the text the seller typed. It is read the way every cost amount field
+  // reads it, and a refused text gets exactly one message naming why: never rounded or
+  // corrected, so the seller sees the amount that is saved.
+  amountGross: z.string().superRefine((text, ctx) => {
+    const draft = readAmountDraft(text);
+    if (!draft.ok) ctx.addIssue({ code: 'custom', message: AMOUNT_REFUSAL_CODES[draft.reason] });
+  }),
   vatRate: z
     .number()
     .int()
-    .refine((v) => (VAT_RATES as readonly number[]).includes(v)),
-  note: z.string().max(2000).nullable(),
+    .refine((v) => VAT_RATE_OPTIONS.some((rate) => rate === v)),
+  // Measured without the surrounding whitespace, as the API trims before its own limit.
+  note: z
+    .string()
+    .refine((note) => note.trim().length <= COST_PROFILE_NOTE_MAX_LENGTH, {
+      message: NOTE_TOO_LONG_ERROR_CODE,
+    })
+    .nullable(),
 });
 
 export type CostProfileFormValues = z.infer<typeof costProfileFormSchema>;
-
-export const VAT_RATE_OPTIONS = VAT_RATES;

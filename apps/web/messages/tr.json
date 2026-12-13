@@ -3332,20 +3332,28 @@
         "amountGrossHelp": "Tedarikçi faturanızdaki KDV-dahil tutarı girin.",
         "vatRate": "KDV oranı",
         "note": "Not",
-        "notePlaceholder": "İsteğe bağlı açıklama…"
+        "notePlaceholder": "İsteğe bağlı açıklama…",
+        "typeLockedPurchase": "Hammadde profili başka bir türe çevrilemez. Başka bir tür için yeni bir profil oluştur.",
+        "typeLockedExtra": "Bu profil hammaddeye çevrilemez. Ürün maliyeti girmek için yeni bir hammadde profili oluştur."
       },
       "validation": {
         "nameRequired": "Maliyet adı zorunludur.",
         "nameTooLong": "Maliyet adı en fazla 100 karakter olabilir.",
         "amountRequired": "Tutar zorunludur.",
-        "amountNegative": "Tutar 0 veya daha büyük olmalıdır."
+        "amountNegative": "Tutar 0 veya daha büyük olmalıdır.",
+        "noteTooLong": "Not en fazla {max} karakter olabilir.",
+        "invalidField": "Bu alanı kontrol edip yeniden dene."
       },
       "submit": "Kaydet",
       "cancel": "Vazgeç"
     },
     "createDialog": {
       "title": "Yeni maliyet profili",
-      "description": "Ürün varyantlarına atayabileceğin yeniden kullanılabilir bir maliyet profili oluştur."
+      "description": "Ürün varyantlarına atayabileceğin yeniden kullanılabilir bir maliyet profili oluştur.",
+      "purchaseTitle": "Yeni ürün maliyeti profili",
+      "purchaseDescription": "Hammadde türünde bir ürün maliyeti profili oluştur. Kaydettiğinde bu ürüne bağlanır.",
+      "extraTitle": "Yeni ek gider",
+      "extraDescription": "Bir ek gider oluştur. Kaydettiğinde bu ürüne bağlanır."
     },
     "archive": {
       "confirmTitle": "Profili arşivle",

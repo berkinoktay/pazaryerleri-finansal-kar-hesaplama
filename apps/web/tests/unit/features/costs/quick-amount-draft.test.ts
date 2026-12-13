@@ -12,54 +12,103 @@ import {
   sameAmount,
   type VatRateLabelKey,
 } from '@/features/costs/lib/quick-amount-draft';
-import { VAT_RATE_OPTIONS } from '@/features/costs/validation/cost-profile.schema';
+import { VAT_RATE_OPTIONS } from '@/features/costs/lib/cost-amount-constants';
+
+/** Every accepted raw text with the amount it reads as. */
+const ACCEPTED: ReadonlyArray<readonly [string, string]> = [
+  ['12,50', '12.50'],
+  ['0', '0.00'],
+  ['1.250,5', '1250.50'],
+  ['1.250', '1250.00'],
+  ['12.500', '12500.00'],
+  ['1.250.000,50', '1250000.50'],
+  ['150', '150.00'],
+  ['12,5', '12.50'],
+  ['9999999999,99', '9999999999.99'],
+  ['  150  ', '150.00'],
+  // A dot followed by one or two digits is the decimal separator.
+  ['12.50', '12.50'],
+  ['12.5', '12.50'],
+  ['1.2', '1.20'],
+  ['.5', '0.50'],
+  ['.50', '0.50'],
+  ['0.5', '0.50'],
+  ['1250.5', '1250.50'],
+  ['  12.50  ', '12.50'],
+  ['9999999999.99', '9999999999.99'],
+  // Three digits after a dot stay a thousands group.
+  ['12.505', '12505.00'],
+  ['1.250,50', '1250.50'],
+  ['9.999.999.999,99', '9999999999.99'],
+];
 
 describe('readAmountDraft', () => {
-  it.each([
-    ['12,50', '12.50'],
-    ['0', '0.00'],
-    ['1.250,5', '1250.50'],
-    ['1.250', '1250.00'],
-    ['12.500', '12500.00'],
-    ['1.250.000,50', '1250000.50'],
-    ['150', '150.00'],
-    ['12,5', '12.50'],
-    ['9999999999,99', '9999999999.99'],
-    ['  150  ', '150.00'],
-  ])('accepts %j as %j', (raw, amountGross) => {
+  it.each(ACCEPTED)('accepts %j as %j', (raw, amountGross) => {
     expect(readAmountDraft(raw)).toEqual({ ok: true, amountGross });
   });
 
   it.each([
-    // A dot is accepted only in a well-formed thousands grouping of the integer part:
-    // one to three leading digits (not starting with 0), then groups of exactly three digits.
-    '12.50',
-    '1.2',
+    // A dot is the decimal only before one or two digits; any other dot must sit in a
+    // well-formed thousands grouping: one to three leading digits (not starting with 0),
+    // then groups of exactly three digits.
+    '1.25.0',
+    '1.250.50',
+    '12.',
     '.500',
     '0.500',
     '1250.000',
     '1.2345',
     '1.25.000',
+    // A dot after the decimal comma.
+    '1,250.50',
     // More than two digits after the comma is refused, never rounded.
     '12,505',
     // Counted in the text: '12,500' parses to 12.5 but still holds three fraction digits.
     '12,500',
-    // Empty.
-    '',
-    '  ',
-    // Any sign.
-    '-150',
+    // An inner space.
+    '12 .50',
+    // A plus sign, or a minus sign anywhere but in front.
     '150-',
     '+150',
+    '+12.50',
     // Not a number.
     'abc',
     '1,2,3',
+    '.',
+    ',',
+    // A minus sign before text that is not an amount.
+    '--5',
+    '-',
+  ])('refuses %j as invalid', (raw) => {
+    expect(readAmountDraft(raw)).toEqual({ ok: false, reason: 'invalid' });
+  });
+
+  it.each(['', '   '])('refuses %j as empty', (raw) => {
+    expect(readAmountDraft(raw)).toEqual({ ok: false, reason: 'empty' });
+  });
+
+  it.each(['-150', '-12,50', '-12.50', '-0'])('refuses %j as negative', (raw) => {
+    expect(readAmountDraft(raw)).toEqual({ ok: false, reason: 'negative' });
+  });
+
+  it.each([
     // Above the Decimal(12,2) ceiling.
     '10000000000',
+    '10000000000.00',
+    '10.000.000.000',
     // A 13-digit barcode pasted into the field.
     '8690000000017',
-  ])('refuses %j', (raw) => {
-    expect(readAmountDraft(raw)).toEqual({ ok: false });
+  ])('refuses %j as too large', (raw) => {
+    expect(readAmountDraft(raw)).toEqual({ ok: false, reason: 'tooLarge' });
+  });
+
+  it.each(ACCEPTED)('reads its own output back to the same amount (%j)', (raw) => {
+    const first = readAmountDraft(raw);
+    if (!first.ok) throw new Error(`expected ${raw} to be accepted`);
+    expect(readAmountDraft(first.amountGross)).toEqual({
+      ok: true,
+      amountGross: first.amountGross,
+    });
   });
 });
 

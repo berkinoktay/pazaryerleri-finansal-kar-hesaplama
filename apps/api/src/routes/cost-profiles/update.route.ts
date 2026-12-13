@@ -75,7 +75,8 @@ const updateCostProfileRoute = createRoute({
     },
     422: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },
-      description: 'Validation failed',
+      description:
+        'Validation failed (e.g. AMOUNT_INVALID_FORMAT, AMOUNT_TOO_LARGE, NOTE_TOO_LONG on their fields)',
     },
     429: Common429Response,
     503: CostWrite503Response,

@@ -96,6 +96,12 @@ section "Versioning" for details.
 
 ### Changed
 
+- **Cost profile amount cap** (`POST /v1/organizations/{orgId}/cost-profiles`,
+  `PATCH /v1/organizations/{orgId}/cost-profiles/{id}`). An `amountGross` above `9999999999.99`
+  (the ceiling of the stored Decimal(12,2) column) now answers 422 `VALIDATION_ERROR` with
+  `{ field: "amountGross", code: "AMOUNT_TOO_LARGE" }` instead of a 500, and writes nothing. A
+  malformed amount still answers `AMOUNT_INVALID_FORMAT` alone. Same request and response shape;
+  not breaking. The quick-cost cap is unchanged (it now reads the same shared field schema).
 - **CORS exposes `Retry-After` (every route).** `Access-Control-Expose-Headers` now lists
   `Retry-After` next to `Content-Disposition` and `X-Request-Id`, so a cross-origin browser client
   can read it. The web's sync cooldown reads it from a `429 RATE_LIMITED`; a `503 AUTH_UNAVAILABLE`

@@ -59,8 +59,11 @@ export interface MoneyInputProps extends Omit<
   value?: Decimal | null;
   /** Uncontrolled initial value. */
   defaultValue?: Decimal | null;
-  /** Fires on every keystroke with the parsed Decimal (or null when empty/invalid). */
-  onChange?: (next: Decimal | null) => void;
+  /**
+   * Fires on every accepted keystroke with the parsed Decimal (or null when empty/invalid) and
+   * the field text after this keystroke (non-numeric characters stripped).
+   */
+  onChange?: (next: Decimal | null, text: string) => void;
   /** Max decimal places to display (default 2 for currency; 0 for whole TRY). */
   scale?: number;
   /** When true, negative input is auto-flipped to positive on emit. */
@@ -116,14 +119,14 @@ export const MoneyInput = React.forwardRef<HTMLInputElement, MoneyInputProps>(fu
     const parsed = parseTrMoney(raw);
     if (parsed === null) {
       setDisplayString(raw);
-      onChange?.(null);
+      onChange?.(null, raw);
       return;
     }
     const next = nonNegative && parsed.isNegative() ? parsed.abs() : parsed;
     // Over the ceiling → refuse the keystroke: buffer and value both stay put.
     if (max !== undefined && next.greaterThan(max)) return;
     setDisplayString(raw);
-    onChange?.(next);
+    onChange?.(next, raw);
   };
 
   return (

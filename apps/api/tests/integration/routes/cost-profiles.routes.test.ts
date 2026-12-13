@@ -1,3 +1,4 @@
+import { z } from '@hono/zod-openapi';
 import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -22,6 +23,16 @@ import {
   createStore,
   type MemberRole,
 } from '../../helpers/factories';
+
+// The parts of a 422 body the amount cap tests read (field issues without their meta).
+const ValidationProblemSchema = z.object({
+  code: z.string(),
+  errors: z.array(z.object({ field: z.string(), code: z.string() })).optional(),
+});
+
+// The ceiling of the Decimal(12,2) amount column, and the first amount above it.
+const AMOUNT_CEILING = '9999999999.99';
+const AMOUNT_ABOVE_CEILING = '10000000000.00';
 
 describe('Cost profile routes', () => {
   const app = createApp();
@@ -206,6 +217,57 @@ describe('Cost profile routes', () => {
       const err = (await second.json()) as { code: string };
       expect(err.code).toBe('COST_PROFILE_NAME_TAKEN');
     });
+
+    describe('amount cap (Decimal(12,2) ceiling)', () => {
+      async function postProfile(amountGross: string): Promise<{ res: Response; orgId: string }> {
+        const user = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, user.id);
+        const store = await createStore(org.id);
+        const res = await app.request(`/v1/organizations/${org.id}/cost-profiles`, {
+          method: 'POST',
+          headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            storeId: store.id,
+            name: 'Capped COGS',
+            type: 'COGS',
+            amountGross,
+            vatRate: 18,
+          }),
+        });
+        return { res, orgId: org.id };
+      }
+
+      it('an amount above the ceiling is a 422 AMOUNT_TOO_LARGE on amountGross and writes nothing', async () => {
+        const { res, orgId } = await postProfile(AMOUNT_ABOVE_CEILING);
+
+        expect(res.status).toBe(422);
+        const body = ValidationProblemSchema.parse(await res.json());
+        expect(body.code).toBe('VALIDATION_ERROR');
+        expect(body.errors).toEqual([{ field: 'amountGross', code: 'AMOUNT_TOO_LARGE' }]);
+        expect(await prisma.costProfile.count({ where: { organizationId: orgId } })).toBe(0);
+      });
+
+      it('the ceiling itself is stored', async () => {
+        const { res, orgId } = await postProfile(AMOUNT_CEILING);
+
+        expect(res.status).toBe(201);
+        const stored = await prisma.costProfile.findFirstOrThrow({
+          where: { organizationId: orgId },
+        });
+        expect(stored.amountGross.toString()).toBe(AMOUNT_CEILING);
+      });
+
+      it('a malformed amount is a 422 AMOUNT_INVALID_FORMAT only, never a 500', async () => {
+        const { res, orgId } = await postProfile('abc');
+
+        expect(res.status).toBe(422);
+        const body = ValidationProblemSchema.parse(await res.json());
+        expect(body.code).toBe('VALIDATION_ERROR');
+        expect(body.errors).toEqual([{ field: 'amountGross', code: 'AMOUNT_INVALID_FORMAT' }]);
+        expect(await prisma.costProfile.count({ where: { organizationId: orgId } })).toBe(0);
+      });
+    });
   });
 
   // ─── GET /v1/organizations/:orgId/cost-profiles/:id ─────────────────────────
@@ -303,6 +365,32 @@ describe('Cost profile routes', () => {
       }
       expect(versions[0]?.changedFields).toEqual(['amountGross']);
       expect(versions[1]?.changedFields).toEqual(['name']);
+    });
+
+    it('an amount above the ceiling is a 422 AMOUNT_TOO_LARGE on amountGross and changes nothing', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const profile = await seedProfile(org.id);
+      const versionsBefore = await prisma.costProfileVersion.count({
+        where: { profileId: profile.id },
+      });
+
+      const res = await app.request(`/v1/organizations/${org.id}/cost-profiles/${profile.id}`, {
+        method: 'PATCH',
+        headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amountGross: AMOUNT_ABOVE_CEILING }),
+      });
+
+      expect(res.status).toBe(422);
+      const body = ValidationProblemSchema.parse(await res.json());
+      expect(body.code).toBe('VALIDATION_ERROR');
+      expect(body.errors).toEqual([{ field: 'amountGross', code: 'AMOUNT_TOO_LARGE' }]);
+      const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: profile.id } });
+      expect(stored.amountGross.toString()).toBe(profile.amountGross.toString());
+      expect(await prisma.costProfileVersion.count({ where: { profileId: profile.id } })).toBe(
+        versionsBefore,
+      );
     });
 
     // Role lock (plan D10): a type change may not cross the COGS boundary.

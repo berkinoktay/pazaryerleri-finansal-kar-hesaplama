@@ -2,11 +2,14 @@ import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+
 import { CostProfileCreateDialog } from '@/features/costs/components/cost-profile-create-dialog';
 import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
 import trMessages from '../../../../messages/tr.json';
+import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -24,12 +27,19 @@ const tCreate = createTranslator({
 });
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tTypes = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.types' });
 // The amount form reuses the in-place editor's message for an amount with more
 // than two fraction digits.
 const tPopover = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'products.costCell.popover',
+});
+// ...and the quick cost entry's message for an amount above the stored ceiling.
+const tQuickCostErrors = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.quickCost.errors',
 });
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
@@ -179,6 +189,56 @@ async function typeAmount(user: ReturnType<typeof render>['user'], amount: strin
   const input = screen.getByLabelText(tForm('fields.amountGross'));
   await user.clear(input);
   await user.type(input, amount);
+}
+
+// Answers every PATCH with a 422 refusing the amount as too large; counts the requests.
+function serveAmountTooLargePatch(): () => number {
+  let calls = 0;
+  const problem = validationApiError([{ field: 'amountGross', code: 'AMOUNT_TOO_LARGE' }]).problem;
+  server.use(
+    http.patch(PROFILE_URL, () => {
+      calls += 1;
+      return HttpResponse.json(problem, {
+        status: 422,
+        headers: { 'content-type': 'application/problem+json' },
+      });
+    }),
+  );
+  return () => calls;
+}
+
+/** The field shows the message under itself: marked invalid and described by it. */
+function expectMessageUnder(input: HTMLElement, message: HTMLElement): void {
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  expect(input.getAttribute('aria-describedby')?.split(' ')).toContain(message.id);
+}
+
+// Answers every PATCH with a problem of the given status and code; counts the requests.
+function serveRefusedPatch(status: number, code: string): () => number {
+  let calls = 0;
+  const problem = problemApiError(status, code).problem;
+  server.use(
+    http.patch(PROFILE_URL, () => {
+      calls += 1;
+      return HttpResponse.json(problem, {
+        status,
+        headers: { 'content-type': 'application/problem+json' },
+      });
+    }),
+  );
+  return () => calls;
+}
+
+// Types a new amount, saves, and confirms the priced edit of the shared profile.
+async function confirmPricedEdit(
+  user: ReturnType<typeof render>['user'],
+  amount: string,
+): Promise<HTMLElement> {
+  await typeAmount(user, amount);
+  await user.click(screen.getByRole('button', { name: tForm('submit') }));
+  const confirm = await screen.findByRole('alertdialog');
+  await user.click(within(confirm).getByRole('button', { name: tEditConfirm('confirm') }));
+  return confirm;
 }
 
 describe('CostProfileCreateDialog in edit mode', () => {
@@ -429,6 +489,198 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(screen.queryByText(tImpact('note', { count: 3 }))).toBeNull();
     expect(previewCalls()).toBe(0);
+  });
+
+  describe('reads the amount the seller typed', () => {
+    it('a dot followed by two digits is the decimal separator', async () => {
+      serveImpact(SIZES_ONLY_IMPACT);
+      const { bodies } = servePatch();
+      const { user } = renderEditDialog();
+
+      await typeAmount(user, '12.50');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ amountGross: '12.50' });
+    });
+
+    it('a dot followed by one digit is the decimal, three digits stay a thousands group', async () => {
+      serveImpact(SIZES_ONLY_IMPACT);
+      const { bodies } = servePatch();
+      const { user } = renderEditDialog();
+
+      await typeAmount(user, '12.5');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ amountGross: '12.50' });
+
+      // The dialog stays open in this harness, so the same form saves again.
+      await typeAmount(user, '1.250');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      await waitFor(() => expect(bodies).toHaveLength(2));
+      expect(bodies[1]).toMatchObject({ amountGross: '1250.00' });
+    });
+
+    it('refuses a too-large or a negative amount with its own message and sends nothing', async () => {
+      serveImpact(SIZES_ONLY_IMPACT);
+      const { bodies } = servePatch();
+      const { user, onOpenChange } = renderEditDialog();
+
+      // Above the ceiling of the stored amount.
+      await typeAmount(user, '10000000000');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      expect(await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'))).toBeInTheDocument();
+
+      await typeAmount(user, '-5');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+      expect(await screen.findByText(tForm('validation.amountNegative'))).toBeInTheDocument();
+      expect(screen.queryByText(tQuickCostErrors('AMOUNT_TOO_LARGE'))).not.toBeInTheDocument();
+
+      expect(bodies).toHaveLength(0);
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it('the saved amount retyped in any notation shows no note; another amount shows it', async () => {
+      serveImpact({ ...ZERO_IMPACT, changedOrderCount: 4, linkedProductCount: 1 });
+      const { user } = renderEditDialog();
+      const note = tImpact('note', { count: 4 });
+      const input = screen.getByLabelText(tForm('fields.amountGross'));
+
+      // The saved '10.00' in each notation the form reads. Each round first shows the
+      // note for another amount; clearing still counts as a change, so the note stays
+      // mounted with its loaded preview. The saved amount then arrives in one paste
+      // (no intermediate text): a wrong reading would leave the note visible at once.
+      for (const saved of ['10,00', '10', '10.00']) {
+        await typeAmount(user, '12.50');
+        expect(await screen.findByText(note)).toBeInTheDocument();
+        await user.clear(input);
+        expect(screen.getByText(note)).toBeInTheDocument();
+        await user.paste(saved);
+        expect(input).toHaveValue(saved);
+        expect(screen.queryByText(note)).toBeNull();
+      }
+    });
+  });
+
+  describe('the note limit and the fields the API refuses', () => {
+    it('refuses a note longer than the limit and sends nothing; a note at the limit is sent', async () => {
+      const { bodies } = servePatch();
+      const { user } = renderEditDialog();
+      const noteInput = screen.getByLabelText(tForm('fields.note'));
+
+      await user.click(noteInput);
+      await user.paste('x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH + 1));
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      const message = await screen.findByText(
+        tForm('validation.noteTooLong', { max: COST_PROFILE_NOTE_MAX_LENGTH }),
+      );
+      expectMessageUnder(noteInput, message);
+      await waitFor(() => expect(noteInput).toHaveFocus());
+      expect(bodies).toHaveLength(0);
+
+      await user.clear(noteInput);
+      await user.paste('x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH));
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH) });
+    });
+
+    it('shows an amount the API refused under the amount and keeps the dialog open with the typed text', async () => {
+      // The note's preview while the amount is being retyped.
+      serveImpact(ZERO_IMPACT);
+      const patchCalls = serveAmountTooLargePatch();
+      const { user, onOpenChange } = renderEditDialog();
+      const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
+
+      // The saved amount in another notation is not a priced change, so the save goes
+      // straight to the PATCH.
+      await typeAmount(user, '10,00');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      const message = await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'));
+      expectMessageUnder(amountInput, message);
+      expect(amountInput).toHaveFocus();
+      expect(amountInput).toHaveValue('10,00');
+      expect(patchCalls()).toBe(1);
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the profile keeps its role', () => {
+    it('an extra expense cannot become COGS: that option is disabled and the help says why', async () => {
+      const { user } = renderEditDialog();
+
+      expect(screen.getByText(tForm('fields.typeLockedExtra'))).toBeInTheDocument();
+      expect(screen.queryByText(tForm('fields.typeLockedPurchase'))).toBeNull();
+
+      await user.click(screen.getByRole('combobox', { name: tForm('fields.type') }));
+      const listbox = await screen.findByRole('listbox');
+
+      expect(within(listbox).getByRole('option', { name: tTypes('COGS') })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+      for (const type of ['PACKAGING', 'SHIPPING'] as const) {
+        expect(within(listbox).getByRole('option', { name: tTypes(type) })).not.toHaveAttribute(
+          'aria-disabled',
+        );
+      }
+    });
+  });
+
+  describe('a priced edit the API refuses', () => {
+    it('a refusal a retry cannot change closes the confirm; the dialog stays open with the typed amount', async () => {
+      serveImpact(SHARED_IMPACT);
+      const patchCalls = serveRefusedPatch(409, 'COST_PROFILE_ROLE_IMMUTABLE');
+      const { user, onOpenChange } = renderEditDialog();
+
+      await confirmPricedEdit(user, '30,00');
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(screen.getByRole('dialog', { name: PROFILE.name })).toBeInTheDocument();
+      expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('30,00');
+      expect(patchCalls()).toBe(1);
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it('a server failure keeps the confirm open for a retry; a retry the API refuses closes it', async () => {
+      serveImpact(SHARED_IMPACT);
+      const failedCalls = serveRefusedPatch(500, 'INTERNAL_ERROR');
+      const { user, onOpenChange } = renderEditDialog();
+
+      const confirm = await confirmPricedEdit(user, '30,00');
+
+      await waitFor(() => expect(failedCalls()).toBe(1));
+      const confirmButton = within(confirm).getByRole('button', { name: tEditConfirm('confirm') });
+      await waitFor(() => expect(confirmButton).toBeEnabled());
+      expect(screen.getByRole('alertdialog')).toBe(confirm);
+
+      const refusedCalls = serveRefusedPatch(409, 'COST_PROFILE_ROLE_IMMUTABLE');
+      await user.click(confirmButton);
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(refusedCalls()).toBe(1);
+      expect(failedCalls()).toBe(1);
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it('a field the API refused shows under that field once the confirm closes', async () => {
+      serveImpact(SHARED_IMPACT);
+      const patchCalls = serveAmountTooLargePatch();
+      const { user, onOpenChange } = renderEditDialog();
+      const amountInput = screen.getByLabelText(tForm('fields.amountGross'));
+
+      await confirmPricedEdit(user, '30,00');
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      const message = await screen.findByText(tQuickCostErrors('AMOUNT_TOO_LARGE'));
+      expectMessageUnder(amountInput, message);
+      expect(amountInput).toHaveValue('30,00');
+      expect(patchCalls()).toBe(1);
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
   });
 
   describe('focus after the priced-edit confirm closes', () => {

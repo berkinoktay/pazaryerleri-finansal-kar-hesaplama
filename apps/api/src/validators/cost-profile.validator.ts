@@ -1,6 +1,8 @@
 import { z } from '@hono/zod-openapi';
+import { Decimal } from 'decimal.js';
 
 import { CostProfileType } from '@pazarsync/db/enums';
+import { COST_AMOUNT_GROSS_MAX, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import { CursorMetaSchema } from '../openapi';
 
@@ -21,9 +23,24 @@ export const vatRateSchema = z
   .min(0, 'VAT_RATE_TOO_SMALL')
   .max(100, 'VAT_RATE_TOO_LARGE');
 
-// The gross (VAT-included) amount field: a decimal string with at most two
-// fraction digits. The quick-cost validator reuses it.
-export const amountGrossSchema = z.string().regex(/^\d+(\.\d{1,2})?$/, 'AMOUNT_INVALID_FORMAT');
+const AMOUNT_FORMAT = /^\d+(\.\d{1,2})?$/;
+
+/**
+ * The gross (VAT-included) amount field: a decimal string with at most two fraction
+ * digits, capped at the Decimal(12,2) column's ceiling so a too-large amount (a pasted
+ * barcode) answers 422 AMOUNT_TOO_LARGE instead of overflowing the column (a 500). Zod
+ * still runs the refine after the format check has failed, and `new Decimal('abc')`
+ * throws, so the predicate passes every string the format check refuses and leaves it
+ * to that check (which reports AMOUNT_INVALID_FORMAT alone). The quick-cost validator
+ * reuses it.
+ */
+export const amountGrossSchema = z
+  .string()
+  .regex(AMOUNT_FORMAT, 'AMOUNT_INVALID_FORMAT')
+  .refine(
+    (value) => !AMOUNT_FORMAT.test(value) || new Decimal(value).lte(COST_AMOUNT_GROSS_MAX),
+    'AMOUNT_TOO_LARGE',
+  );
 
 const VAT_RATE_OPENAPI = {
   description: 'VAT rate as a whole-number percentage (0–100).',
@@ -41,11 +58,12 @@ const costProfileBaseObject = z.object({
   }),
   type: CostProfileTypeSchema,
   amountGross: amountGrossSchema.openapi({
-    description: 'KDV-dahil tutar. Ondalık string, en fazla 2 basamak.',
+    description:
+      'VAT-included amount. Decimal string, at most 2 fraction digits, at most 9999999999.99.',
     example: '25.50',
   }),
   vatRate: vatRateSchema.openapi(VAT_RATE_OPENAPI),
-  note: z.string().trim().max(500, 'NOTE_TOO_LONG').optional().openapi({
+  note: z.string().trim().max(COST_PROFILE_NOTE_MAX_LENGTH, 'NOTE_TOO_LONG').optional().openapi({
     description: 'Optional free-text note for the profile.',
     example: 'Kumaş + dikiş maliyeti',
   }),

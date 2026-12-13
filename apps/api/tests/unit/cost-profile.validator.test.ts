@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+
 import {
   createCostProfileSchema,
   listCostProfilesQuerySchema,
@@ -8,6 +10,21 @@ import {
 
 // A cost profile is store-scoped: both schemas require a storeId.
 const STORE_ID = '00000000-0000-4000-8000-000000000000';
+
+// The ceiling of the Decimal(12,2) amount column, and the first amount above it.
+const AMOUNT_CEILING = '9999999999.99';
+const AMOUNT_ABOVE_CEILING = '10000000000.00';
+
+interface ParseOutcome {
+  error?: { issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }> };
+}
+
+/** The issue codes a parse reports on one field, in order (none when it passed). */
+function issueCodes(result: ParseOutcome, field: string): string[] {
+  return (result.error?.issues ?? [])
+    .filter((issue) => issue.path.includes(field))
+    .map((issue) => issue.message);
+}
 
 // ─── createCostProfileSchema ──────────────────────────────────────────────────
 
@@ -44,6 +61,44 @@ describe('createCostProfileSchema', () => {
     expect(result.success).toBe(false);
   });
 
+  it('refuses an amount above the column ceiling with the single issue AMOUNT_TOO_LARGE', () => {
+    const result = createCostProfileSchema.safeParse({
+      ...base,
+      amountGross: AMOUNT_ABOVE_CEILING,
+    });
+    expect(result.success).toBe(false);
+    expect(issueCodes(result, 'amountGross')).toEqual(['AMOUNT_TOO_LARGE']);
+  });
+
+  it('accepts the column ceiling itself', () => {
+    const result = createCostProfileSchema.safeParse({ ...base, amountGross: AMOUNT_CEILING });
+    expect(result.success).toBe(true);
+  });
+
+  it.each(['abc', '1.234'])(
+    'refuses the malformed amount %s with AMOUNT_INVALID_FORMAT only, without throwing',
+    (amountGross) => {
+      const result = createCostProfileSchema.safeParse({ ...base, amountGross });
+      expect(result.success).toBe(false);
+      expect(issueCodes(result, 'amountGross')).toEqual(['AMOUNT_INVALID_FORMAT']);
+    },
+  );
+
+  it('refuses a note longer than the limit with NOTE_TOO_LONG and accepts one at the limit', () => {
+    const tooLong = createCostProfileSchema.safeParse({
+      ...base,
+      note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH + 1),
+    });
+    expect(tooLong.success).toBe(false);
+    expect(issueCodes(tooLong, 'note')).toEqual(['NOTE_TOO_LONG']);
+
+    const atLimit = createCostProfileSchema.safeParse({
+      ...base,
+      note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH),
+    });
+    expect(atLimit.success).toBe(true);
+  });
+
   it('applies defaults: vatRate 0', () => {
     const minimal = {
       storeId: STORE_ID,
@@ -75,6 +130,39 @@ describe('updateCostProfileSchema', () => {
     if (empty.success) {
       expect(empty.data).toEqual({});
     }
+  });
+
+  it('refuses an amount above the column ceiling with the single issue AMOUNT_TOO_LARGE', () => {
+    const result = updateCostProfileSchema.safeParse({ amountGross: AMOUNT_ABOVE_CEILING });
+    expect(result.success).toBe(false);
+    expect(issueCodes(result, 'amountGross')).toEqual(['AMOUNT_TOO_LARGE']);
+  });
+
+  it('accepts the column ceiling itself', () => {
+    const result = updateCostProfileSchema.safeParse({ amountGross: AMOUNT_CEILING });
+    expect(result.success).toBe(true);
+  });
+
+  it.each(['abc', '1.234'])(
+    'refuses the malformed amount %s with AMOUNT_INVALID_FORMAT only, without throwing',
+    (amountGross) => {
+      const result = updateCostProfileSchema.safeParse({ amountGross });
+      expect(result.success).toBe(false);
+      expect(issueCodes(result, 'amountGross')).toEqual(['AMOUNT_INVALID_FORMAT']);
+    },
+  );
+
+  it('refuses a note longer than the limit with NOTE_TOO_LONG and accepts one at the limit', () => {
+    const tooLong = updateCostProfileSchema.safeParse({
+      note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH + 1),
+    });
+    expect(tooLong.success).toBe(false);
+    expect(issueCodes(tooLong, 'note')).toEqual(['NOTE_TOO_LONG']);
+
+    const atLimit = updateCostProfileSchema.safeParse({
+      note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH),
+    });
+    expect(atLimit.success).toBe(true);
   });
 });
 
