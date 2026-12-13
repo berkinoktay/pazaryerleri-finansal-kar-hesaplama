@@ -2,6 +2,8 @@
 
 import { useTranslations } from 'next-intl';
 
+import { ShippingTariffSource as SHIPPING_TARIFF_SOURCE } from '@pazarsync/db/enums';
+
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 import type { ShippingTariffSource } from '../types/shipping.types';
@@ -13,9 +15,11 @@ interface ShippingTariffSourceSegmentProps {
   disabled?: boolean;
 }
 
-/** Narrows a Tabs value to the tariff source union; any other value is ignored. */
+const TARIFF_SOURCES: readonly string[] = Object.values(SHIPPING_TARIFF_SOURCE);
+
+/** Narrows a Tabs value to the tariff source enum; any other value is ignored. */
 function isShippingTariffSource(value: string): value is ShippingTariffSource {
-  return value === 'TRENDYOL_CONTRACT' || value === 'OWN_CONTRACT';
+  return TARIFF_SOURCES.includes(value);
 }
 
 /**
