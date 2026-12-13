@@ -4,6 +4,7 @@ import {
   AMOUNT_INVALID_ERROR_CODE,
   AMOUNT_TOO_LARGE_ERROR_CODE,
   INVALID_FIELD_ERROR_CODE,
+  NAME_TOO_LONG_ERROR_CODE,
   NOTE_TOO_LONG_ERROR_CODE,
   type CostProfileFormValues,
 } from '../validation/cost-profile.schema';
@@ -31,7 +32,7 @@ function isCostProfileFormField(field: string): field is CostProfileFormField {
  */
 const FORM_MESSAGE_BY_WIRE_CODE: ReadonlyMap<string, string> = new Map([
   ['NAME_REQUIRED', 'nameRequired'],
-  ['NAME_TOO_LONG', 'nameTooLong'],
+  ['NAME_TOO_LONG', NAME_TOO_LONG_ERROR_CODE],
   ['AMOUNT_INVALID_FORMAT', AMOUNT_INVALID_ERROR_CODE],
   ['AMOUNT_TOO_LARGE', AMOUNT_TOO_LARGE_ERROR_CODE],
   ['NOTE_TOO_LONG', NOTE_TOO_LONG_ERROR_CODE],

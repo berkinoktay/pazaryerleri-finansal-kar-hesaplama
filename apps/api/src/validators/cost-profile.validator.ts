@@ -4,6 +4,7 @@ import { Decimal } from 'decimal.js';
 import { CostProfileType } from '@pazarsync/db/enums';
 import {
   COST_AMOUNT_GROSS_MAX,
+  COST_PROFILE_NAME_MAX_LENGTH,
   COST_PROFILE_NOTE_MAX_LENGTH,
   COST_VAT_RATE_MAX,
 } from '@pazarsync/utils';
@@ -60,10 +61,15 @@ const noteSchema = z.string().trim().max(COST_PROFILE_NOTE_MAX_LENGTH, 'NOTE_TOO
 // field of the base object carries a default (see vatRateSchema).
 
 const costProfileBaseObject = z.object({
-  name: z.string().trim().min(1, 'NAME_REQUIRED').max(120, 'NAME_TOO_LONG').openapi({
-    description: 'Profile display name. Unique within the store.',
-    example: 'Hammadde COGS',
-  }),
+  name: z
+    .string()
+    .trim()
+    .min(1, 'NAME_REQUIRED')
+    .max(COST_PROFILE_NAME_MAX_LENGTH, 'NAME_TOO_LONG')
+    .openapi({
+      description: 'Profile display name. Unique within the store.',
+      example: 'Hammadde COGS',
+    }),
   type: CostProfileTypeSchema,
   amountGross: amountGrossSchema.openapi({
     description:

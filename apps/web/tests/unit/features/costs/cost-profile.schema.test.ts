@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
 import {
@@ -24,6 +24,35 @@ function amountMessages(amountGross: string): string[] {
     .filter((issue) => issue.path.length === 1 && issue.path[0] === 'amountGross')
     .map((issue) => issue.message);
 }
+
+/** The messages of the issues the schema reports on the name field. */
+function nameMessages(name: string): string[] {
+  const result = costProfileFormSchema.safeParse({ ...VALID_VALUES, name });
+  if (result.success) return [];
+  return result.error.issues
+    .filter((issue) => issue.path.length === 1 && issue.path[0] === 'name')
+    .map((issue) => issue.message);
+}
+
+describe('costProfileFormSchema name', () => {
+  it('accepts a name at the shared limit, which is the 120 the API allows', () => {
+    expect(COST_PROFILE_NAME_MAX_LENGTH).toBe(120);
+    expect(nameMessages('x'.repeat(COST_PROFILE_NAME_MAX_LENGTH))).toEqual([]);
+  });
+
+  it('refuses a name one character over the limit with exactly the nameTooLong code', () => {
+    expect(nameMessages('x'.repeat(COST_PROFILE_NAME_MAX_LENGTH + 1))).toEqual(['nameTooLong']);
+  });
+
+  it('measures the name without its surrounding whitespace, as the API does', () => {
+    expect(nameMessages(`  ${'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH)}\n`)).toEqual([]);
+  });
+
+  it('refuses a name of only whitespace with exactly the nameRequired code', () => {
+    expect(nameMessages('   ')).toEqual(['nameRequired']);
+    expect(nameMessages('')).toEqual(['nameRequired']);
+  });
+});
 
 describe('costProfileFormSchema amountGross', () => {
   it('refuses a text with exactly one message naming why', () => {

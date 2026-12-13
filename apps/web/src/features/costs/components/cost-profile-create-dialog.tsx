@@ -259,7 +259,7 @@ export function CostProfileCreateDialog({
           <DialogHeader>
             <DialogTitle>{isEditing ? editProfile?.name : t(createCopy.title)}</DialogTitle>
             <DialogDescription>
-              {isEditing ? t('form.fields.note') : t(createCopy.description)}
+              {isEditing ? t('createDialog.editDescription') : t(createCopy.description)}
             </DialogDescription>
           </DialogHeader>
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import {
   createCostProfileSchema,
@@ -49,6 +49,21 @@ describe('createCostProfileSchema', () => {
       const hasNameIssue = result.error.issues.some((issue) => issue.path.includes('name'));
       expect(hasNameIssue).toBe(true);
     }
+  });
+
+  it('accepts a name at the shared limit and refuses one character more with NAME_TOO_LONG', () => {
+    const atLimit = createCostProfileSchema.safeParse({
+      ...base,
+      name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH),
+    });
+    expect(atLimit.success).toBe(true);
+
+    const tooLong = createCostProfileSchema.safeParse({
+      ...base,
+      name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH + 1),
+    });
+    expect(tooLong.success).toBe(false);
+    expect(issueCodes(tooLong, 'name')).toEqual(['NAME_TOO_LONG']);
   });
 
   it('rejects amountGross with more than 2 decimal places', () => {
@@ -130,6 +145,19 @@ describe('updateCostProfileSchema', () => {
     if (empty.success) {
       expect(empty.data).toEqual({});
     }
+  });
+
+  it('accepts a name at the shared limit and refuses one character more with NAME_TOO_LONG', () => {
+    const atLimit = updateCostProfileSchema.safeParse({
+      name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH),
+    });
+    expect(atLimit.success).toBe(true);
+
+    const tooLong = updateCostProfileSchema.safeParse({
+      name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH + 1),
+    });
+    expect(tooLong.success).toBe(false);
+    expect(issueCodes(tooLong, 'name')).toEqual(['NAME_TOO_LONG']);
   });
 
   it('refuses an amount above the column ceiling with the single issue AMOUNT_TOO_LARGE', () => {

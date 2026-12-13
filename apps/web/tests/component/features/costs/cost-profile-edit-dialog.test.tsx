@@ -526,6 +526,24 @@ describe('CostProfileCreateDialog in edit mode', () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
   });
 
+  it('the edit dialog is described by its own text, not by the note label', () => {
+    renderEditDialog();
+
+    const dialog = screen.getByRole('dialog', { name: PROFILE.name });
+    expect(dialog).toHaveAccessibleDescription(tCreate('editDescription'));
+    expect(dialog).not.toHaveAccessibleDescription(tForm('fields.note'));
+  });
+
+  it('create mode keeps its own description', () => {
+    render(
+      <CostProfileCreateDialog orgId={ORG_ID} storeId={STORE_ID} open onOpenChange={vi.fn()} />,
+    );
+
+    expect(screen.getByRole('dialog', { name: tCreate('title') })).toHaveAccessibleDescription(
+      tCreate('description'),
+    );
+  });
+
   it('create mode shows no note and no dialog', async () => {
     const previewCalls = serveImpact(SHARED_IMPACT);
     let createCalls = 0;

@@ -11,7 +11,11 @@
 import { z } from 'zod';
 
 import { CostProfileType } from '@pazarsync/db/enums';
-import { COST_PROFILE_NOTE_MAX_LENGTH, COST_VAT_RATE_MAX } from '@pazarsync/utils';
+import {
+  COST_PROFILE_NAME_MAX_LENGTH,
+  COST_PROFILE_NOTE_MAX_LENGTH,
+  COST_VAT_RATE_MAX,
+} from '@pazarsync/utils';
 
 import { readAmountDraft, type AmountRefusal } from '../lib/quick-amount-draft';
 
@@ -29,6 +33,12 @@ export const AMOUNT_INVALID_ERROR_CODE = 'amountInvalid';
  * same refusal (`costs.quickCost.errors.AMOUNT_TOO_LARGE`).
  */
 export const AMOUNT_TOO_LARGE_ERROR_CODE = 'amountTooLarge';
+
+/**
+ * Message code for a name longer than the shared name limit
+ * (`costs.form.validation.nameTooLong`, which names the limit).
+ */
+export const NAME_TOO_LONG_ERROR_CODE = 'nameTooLong';
 
 /**
  * Message code for a note longer than the shared note limit
@@ -54,7 +64,15 @@ const AMOUNT_REFUSAL_CODES = {
 } as const satisfies Record<AmountRefusal, string>;
 
 export const costProfileFormSchema = z.object({
-  name: z.string().min(1, { message: 'nameRequired' }).max(100, { message: 'nameTooLong' }),
+  // Measured without the surrounding whitespace, as the API trims before its own limits. A
+  // blank name is refused as missing; the two conditions exclude each other, so a name gets
+  // at most one message.
+  name: z
+    .string()
+    .refine((name) => name.trim().length > 0, { message: 'nameRequired' })
+    .refine((name) => name.trim().length <= COST_PROFILE_NAME_MAX_LENGTH, {
+      message: NAME_TOO_LONG_ERROR_CODE,
+    }),
   type: z.enum([
     CostProfileType.COGS,
     CostProfileType.PACKAGING,

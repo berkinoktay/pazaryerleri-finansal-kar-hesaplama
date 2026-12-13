@@ -1,7 +1,7 @@
 import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
 
-import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import { CostProfileCreateDialog } from '@/features/costs/components/cost-profile-create-dialog';
 import { CostProfileType } from '@/features/costs/types/cost-profile.types';
@@ -299,6 +299,40 @@ describe('CostProfileCreateDialog', () => {
 
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({ note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH) });
+  });
+
+  it('refuses a name longer than the limit with a message naming it and sends nothing; a name at the limit is sent', async () => {
+    const { bodies } = serveCreate();
+    const { user } = render(
+      <CostProfileCreateDialog
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+        presetType={CostProfileType.OTHER}
+      />,
+    );
+    const nameInput = screen.getByLabelText(tForm('fields.name'));
+
+    await user.click(nameInput);
+    await user.paste('x'.repeat(COST_PROFILE_NAME_MAX_LENGTH + 1));
+    await user.type(screen.getByLabelText(tForm('fields.amountGross')), '30,00');
+    await pickFormVatRate(user, '20');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    const message = await screen.findByText(
+      tForm('validation.nameTooLong', { max: COST_PROFILE_NAME_MAX_LENGTH }),
+    );
+    expectMessageUnder(nameInput, message);
+    await waitFor(() => expect(nameInput).toHaveFocus());
+    expect(bodies).toHaveLength(0);
+
+    await user.clear(nameInput);
+    await user.paste('x'.repeat(COST_PROFILE_NAME_MAX_LENGTH));
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH) });
   });
 
   it('shows an amount the API refused under the amount and keeps the dialog open with the typed text', async () => {

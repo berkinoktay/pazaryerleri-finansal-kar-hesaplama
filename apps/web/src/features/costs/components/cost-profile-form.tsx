@@ -1,7 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
+import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 import Decimal from 'decimal.js';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
@@ -41,6 +41,7 @@ import {
   AMOUNT_INVALID_ERROR_CODE,
   AMOUNT_TOO_LARGE_ERROR_CODE,
   INVALID_FIELD_ERROR_CODE,
+  NAME_TOO_LONG_ERROR_CODE,
   NOTE_TOO_LONG_ERROR_CODE,
   VAT_RATE_REQUIRED_ERROR_CODE,
   costProfileFormSchema,
@@ -51,12 +52,12 @@ import {
 import { CostProfileTypeBadge } from './cost-profile-type-badge';
 
 // Validation codes the schema (or a server field issue) sets as `message`, each
-// an argument-free key under `costs.form.validation.*` in next-intl. Anything
-// not in this set is a genuine zod-internal message (e.g. "Invalid enum value")
-// and should pass through untranslated.
+// an argument-free key under `costs.form.validation.*` in next-intl. A code whose
+// message takes an argument (the name and note limits) has its own branch in
+// `renderValidation` instead. Anything not in this set is a genuine zod-internal
+// message (e.g. "Invalid enum value") and should pass through untranslated.
 const VALIDATION_CODES = [
   'nameRequired',
-  'nameTooLong',
   'amountRequired',
   'amountNegative',
   INVALID_FIELD_ERROR_CODE,
@@ -144,11 +145,15 @@ export function CostProfileForm({
   // Translate the schema's error code (costs.form.validation.<code>) for the
   // canonical FormMessage; unknown codes pass through (zod-internal messages).
   // An invalid amount and an unpicked VAT rate show the in-place cost editor's
-  // message, a too-large amount the quick cost entry's; a too-long note names the limit.
+  // message, a too-large amount the quick cost entry's; a too-long name or note names the
+  // limit.
   const renderValidation = (code: string): string => {
     if (code === AMOUNT_INVALID_ERROR_CODE) return tAmountEditor('amountInvalid');
     if (code === VAT_RATE_REQUIRED_ERROR_CODE) return tAmountEditor('vatRequired');
     if (code === AMOUNT_TOO_LARGE_ERROR_CODE) return tQuickCostErrors('AMOUNT_TOO_LARGE');
+    if (code === NAME_TOO_LONG_ERROR_CODE) {
+      return tValidation('nameTooLong', { max: COST_PROFILE_NAME_MAX_LENGTH });
+    }
     if (code === NOTE_TOO_LONG_ERROR_CODE) {
       return tValidation('noteTooLong', { max: COST_PROFILE_NOTE_MAX_LENGTH });
     }
