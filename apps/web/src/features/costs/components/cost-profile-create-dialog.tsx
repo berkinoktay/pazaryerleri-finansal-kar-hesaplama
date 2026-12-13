@@ -24,7 +24,7 @@ import { useCreateCostProfile } from '../hooks/use-create-cost-profile';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
 import { isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
-import { editedNote, profileFieldsChanged } from '../lib/profile-fields-changed';
+import { editedNote } from '../lib/edited-note';
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 
 import {
@@ -105,7 +105,9 @@ interface CostProfileCreateDialogProps {
  * profile, how many of today's orders the save recalculates. An
  * amount, VAT or type change of a profile that another product also uses asks
  * first (the impact dialog opens over this one, which stays open on cancel); a
- * name-only or note-only save never asks; an unchanged save sends nothing.
+ * name-only or note-only save never asks. An unchanged save is still sent: the cached
+ * profile may be stale, so only the API judges it, and it answers an unchanged patch
+ * without a version or a recompute.
  */
 export function CostProfileCreateDialog({
   orgId,
@@ -211,12 +213,6 @@ export function CostProfileCreateDialog({
 
     if (isEditing && editProfile !== null && editProfile !== undefined) {
       if (editGateBusy) return;
-      // An unchanged save is not an edit: nothing is sent and the dialog closes as saved.
-      if (!profileFieldsChanged(editProfile, values)) {
-        onOpenChange(false);
-        onSuccess?.(editProfile);
-        return;
-      }
       // A cleared note is sent as null, which clears the saved one.
       const editBody: UpdateCostProfileInput = { ...values, note: editedNote(values.note) };
       if (pricedFieldsChanged(editProfile, values)) {
@@ -234,8 +230,8 @@ export function CostProfileCreateDialog({
         },
       );
     } else {
-      // A new profile without a note leaves the field out.
-      const createBody = { ...values, note: values.note ?? undefined, storeId };
+      // A new profile without a note (an empty or whitespace one included) leaves the field out.
+      const createBody = { ...values, note: editedNote(values.note) ?? undefined, storeId };
       createMutation.mutate(
         { orgId, body: createBody },
         {

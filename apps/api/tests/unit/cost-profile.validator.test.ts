@@ -114,6 +114,12 @@ describe('createCostProfileSchema', () => {
     expect(atLimit.success).toBe(true);
   });
 
+  it('refuses a null note: a new profile without a note leaves the field out', () => {
+    const result = createCostProfileSchema.safeParse({ ...base, note: null });
+    expect(result.success).toBe(false);
+    expect(issueCodes(result, 'note')).toHaveLength(1);
+  });
+
   it('applies defaults: vatRate 0', () => {
     const minimal = {
       storeId: STORE_ID,
@@ -191,6 +197,14 @@ describe('updateCostProfileSchema', () => {
       note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH),
     });
     expect(atLimit.success).toBe(true);
+  });
+
+  it('accepts a null note, which clears the saved one', () => {
+    const result = updateCostProfileSchema.safeParse({ note: null });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.note).toBeNull();
+    }
   });
 });
 

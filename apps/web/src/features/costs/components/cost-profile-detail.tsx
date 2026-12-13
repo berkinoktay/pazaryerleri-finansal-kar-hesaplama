@@ -22,7 +22,7 @@ import { useCan } from '@/providers/current-scope';
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 import { isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
-import { editedNote, profileFieldsChanged } from '../lib/profile-fields-changed';
+import { editedNote } from '../lib/edited-note';
 import { useCostProfile } from '../hooks/use-cost-profile';
 import { useCostProfileVersions } from '../hooks/use-cost-profile-versions';
 import { useCostProfileAttachedVariants } from '../hooks/use-cost-profile-attached-variants';
@@ -163,8 +163,8 @@ export function CostProfileDetail({
 
   function handleFormSubmit(values: CostProfileFormValues, helpers: CostProfileFormSubmitHelpers) {
     if (profile === undefined || editGateBusy || archiveGateBusy) return;
-    // An unchanged save is not an edit: nothing is sent.
-    if (!profileFieldsChanged(profile, values)) return;
+    // An unchanged save is still sent: the cached profile may be stale, so only the API
+    // judges it, and it answers an unchanged patch without a version or a recompute.
     const body: UpdateCostProfileInput = {
       name: values.name,
       type: values.type,

@@ -459,6 +459,29 @@ describe('Cost profile routes', () => {
       expect(versions[0]?.note).toBeNull();
     });
 
+    it('a null note against a stored empty note is no change: 200 and no new version', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const profile = await seedProfile(org.id, { note: '' });
+      const versionsBefore = await prisma.costProfileVersion.count({
+        where: { profileId: profile.id },
+      });
+
+      const res = await app.request(`/v1/organizations/${org.id}/cost-profiles/${profile.id}`, {
+        method: 'PATCH',
+        headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: null }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(await prisma.costProfileVersion.count({ where: { profileId: profile.id } })).toBe(
+        versionsBefore,
+      );
+      const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: profile.id } });
+      expect(stored.updatedAt).toEqual(profile.updatedAt);
+    });
+
     it('an amount above the ceiling is a 422 AMOUNT_TOO_LARGE on amountGross and changes nothing', async () => {
       const user = await createAuthenticatedTestUser();
       const org = await createOrganization();

@@ -179,8 +179,11 @@ export function CostProfileForm({
     },
   });
 
-  // The current rates; an edit of a stored rate outside them offers that rate too.
-  const vatOptions = quickVatRateOptions(initialValues?.vatRate ?? null);
+  // The current rates; an edit of a stored rate outside them offers that rate too. Built
+  // from the form's own default rate, not from `initialValues`: a parent may re-render the
+  // form with fresh values after a refetch while the fields keep their first defaults, and
+  // the select must still offer the rate its field holds.
+  const vatOptions = quickVatRateOptions(form.formState.defaultValues?.vatRate ?? null);
 
   // A save the API refused as invalid: each issue under its field, the first one
   // focused, or the form-level message when no issue is on a field of this form.

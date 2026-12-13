@@ -600,7 +600,7 @@ describe('CostProfileDetail', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
-  it('pre-fills the saved amount and the stored 18% rate; an untouched save sends nothing', async () => {
+  it('pre-fills the saved amount and the stored 18% rate; an untouched save sends them back in one PATCH', async () => {
     setupDefaultHandlers();
     const previewCalls = serveImpact(SHARED_IMPACT);
     const { bodies } = servePatch();
@@ -613,15 +613,15 @@ describe('CostProfileDetail', () => {
     );
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
-    // A real change saved after it is the only PATCH that arrives, so the untouched save
-    // sent nothing.
-    const nameInput = screen.getByLabelText(tForm('fields.name'));
-    await user.clear(nameInput);
-    await user.type(nameInput, 'Renamed cost');
-    await user.click(screen.getByRole('button', { name: tForm('submit') }));
-
+    // The cached profile may be stale, so the web never skips the save: the API judges it.
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toMatchObject({ name: 'Renamed cost', amountGross: '25.50', vatRate: 18 });
+    expect(bodies[0]).toEqual({
+      name: MOCK_PROFILE.name,
+      type: MOCK_PROFILE.type,
+      amountGross: '25.50',
+      vatRate: 18,
+      note: null,
+    });
     expect(bodies).toHaveLength(1);
     expect(screen.queryByRole('alertdialog')).toBeNull();
     // Not a priced change: neither a note nor the gate asked for a preview.

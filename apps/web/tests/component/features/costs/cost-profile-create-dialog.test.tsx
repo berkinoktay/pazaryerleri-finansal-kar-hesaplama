@@ -301,6 +301,29 @@ describe('CostProfileCreateDialog', () => {
     expect(bodies[0]).toMatchObject({ note: 'x'.repeat(COST_PROFILE_NOTE_MAX_LENGTH) });
   });
 
+  it('a whitespace-only note on a new profile is left out of the body', async () => {
+    const { bodies } = serveCreate();
+    const { user } = render(
+      <CostProfileCreateDialog
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+        presetType={CostProfileType.OTHER}
+      />,
+    );
+
+    await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
+    await user.type(screen.getByLabelText(tForm('fields.amountGross')), '30,00');
+    await pickFormVatRate(user, '20');
+    await user.type(screen.getByLabelText(tForm('fields.note')), '   ');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ name: 'Kutu', amountGross: '30.00', vatRate: 20 });
+    expect(bodies[0]).not.toHaveProperty('note');
+  });
+
   it('refuses a name longer than the limit with a message naming it and sends nothing; a name at the limit is sent', async () => {
     const { bodies } = serveCreate();
     const { user } = render(

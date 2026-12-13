@@ -414,7 +414,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(previewCalls()).toBe(0);
   });
 
-  it('an unchanged save (the amount in another notation, the name padded) sends no PATCH and closes', async () => {
+  it('an unchanged save (the amount in another notation, the name padded) still sends one PATCH and closes', async () => {
     const previewCalls = serveImpact(SHARED_IMPACT);
     const { bodies } = servePatch();
     const { user, onOpenChange, onSuccess } = renderEditDialog();
@@ -429,12 +429,20 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(amountInput).toHaveValue('10');
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
+    // The cached profile may be stale, so the web never skips the save: the API judges it.
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({
+      name: ` ${PROFILE.name} `,
+      type: PROFILE.type,
+      amountGross: '10.00',
+      vatRate: PROFILE.vatRate,
+      note: null,
+    });
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
-    // The caller still hears of the save, with the profile it passed in.
     expect(onSuccess).toHaveBeenCalledWith(PROFILE);
-    expect(bodies).toHaveLength(0);
+    expect(bodies).toHaveLength(1);
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    // Neither a note nor the gate asked for a preview.
+    // Not a priced change: neither a note nor the gate asked for a preview.
     expect(previewCalls()).toBe(0);
   });
 

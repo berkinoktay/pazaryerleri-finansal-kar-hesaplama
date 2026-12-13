@@ -101,10 +101,11 @@ section "Versioning" for details.
 ### Changed
 
 - **An unchanged cost profile PATCH is a no-op** (`PATCH /v1/organizations/{orgId}/cost-profiles/{id}`).
-  A patch equal to the stored profile (the trimmed name, the amount in any notation, the same VAT
-  rate, type and note) answers 200 with the profile unchanged: it writes no version, leaves
-  `updatedAt` and `updatedBy` as they were and queues no profit recompute. Any real change behaves
-  as before, a name-only one included. Same request and response shape; not breaking.
+  A patch equal to the stored profile (the trimmed name, the amount compared as a decimal with or
+  without trailing zeros, so `25.5` equals `25.50`, and the same VAT rate, type and note) answers
+  200 with the profile unchanged: it writes no version, leaves `updatedAt` and `updatedBy` as they
+  were and queues no profit recompute. Any real change behaves as before, a name-only one
+  included. Same request and response shape; not breaking.
 - **A cost profile PATCH can clear the note** (`PATCH /v1/organizations/{orgId}/cost-profiles/{id}`).
   `UpdateCostProfileInput.note` is now nullable: `null` clears the saved note and records `note` in
   the new version's `changedFields`; an omitted note still keeps it. Before, the field took no
