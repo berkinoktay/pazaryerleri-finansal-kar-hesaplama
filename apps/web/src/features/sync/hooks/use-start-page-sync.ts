@@ -1,9 +1,10 @@
 'use client';
 
 import type { SyncType } from '@pazarsync/db/enums';
+import { CAPABILITIES } from '@pazarsync/utils';
 import * as React from 'react';
 
-import { useCurrentScope } from '@/providers/current-scope';
+import { useCan, useCurrentScope } from '@/providers/current-scope';
 
 import { type TriggerSyncType } from '../api/start-sync.api';
 import { PAGE_SYNC_SOURCES, type PageSyncKey } from '../config/page-sync-sources';
@@ -21,7 +22,8 @@ export interface StartPageSyncResult {
    * Fire the page's manual sync. Fires each of the page's `triggerTypes` that is
    * not already in flight (would 409) or in cooldown (would 429) — proactive
    * skip so no wasted request; remaining real errors still reach the global
-   * toast. No-op when no store is selected or the page has no trigger types.
+   * toast. No-op when no store is selected, the page has no trigger types, or
+   * the caller's role lacks SYNC_TRIGGER.
    */
   startPageSync: () => void;
   /**
@@ -33,7 +35,11 @@ export interface StartPageSyncResult {
   cooldownUntil: number | null;
   /** Any trigger mutation currently pending (optimistic enqueue in flight). */
   pending: boolean;
-  /** Whether the page has any triggerable sync (dashboard / profitability: no). */
+  /**
+   * Whether the caller may fire the page's sync: the page has a triggerable sync
+   * AND the role grants SYNC_TRIGGER (dashboard / profitability, or a role
+   * without SYNC_TRIGGER, a viewer: no).
+   */
   hasAction: boolean;
   /** Convenience: no action to fire, or every trigger type is in cooldown. */
   disabled: boolean;
@@ -52,6 +58,9 @@ export interface StartPageSyncResult {
 export function useStartPageSync(pageKey: PageSyncKey): StartPageSyncResult {
   const { org, store } = useCurrentScope();
   const { activeSyncs } = useOrgSyncs();
+  // UX gate only: the server refuses a trigger without SYNC_TRIGGER anyway, so a
+  // viewer sees no sync action at all instead of a button that always fails.
+  const canTrigger = useCan(CAPABILITIES.SYNC_TRIGGER);
 
   const orgId = org.id;
   const storeId = store?.id ?? null;
@@ -85,10 +94,10 @@ export function useStartPageSync(pageKey: PageSyncKey): StartPageSyncResult {
     ? Math.min(...cooldownDeadlines.filter((d): d is number => d !== null))
     : null;
   const pending = triggerTypes.some((type) => triggerByType[type].isPending);
-  const hasAction = triggerTypes.length > 0;
+  const hasAction = canTrigger && triggerTypes.length > 0;
 
   function startPageSync(): void {
-    if (storeId === null) return;
+    if (storeId === null || !hasAction) return;
     const nowMs = Date.now();
     const activeTypes = new Set<SyncType>(
       activeSyncs.filter((s) => s.storeId === storeId).map((s) => s.syncType),

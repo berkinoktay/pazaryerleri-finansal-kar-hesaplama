@@ -52,7 +52,9 @@ const OTHER_STATUS_VM: Record<SyncStatus, SyncOtherFlowVM['status']> = {
  * The manual-trigger path (which types fire, the proactive in-flight / cooldown
  * skip, and the aggregate cooldown) lives in useStartPageSync — the same hook
  * the stale-data banner fires, so both buttons drive one behavior. Pages whose
- * `triggerTypes` is empty (dashboard / profitability) drop the action half.
+ * `triggerTypes` is empty (dashboard / profitability) drop the action half, and
+ * so does every page for a role without SYNC_TRIGGER (a viewer): the hook's
+ * `hasAction` covers both, while the freshness pill and sources popover stay.
  *
  * The active store comes from the same CurrentScope the pages already read; the
  * store list resolves the "rest of the panel" flow names in the popover.
