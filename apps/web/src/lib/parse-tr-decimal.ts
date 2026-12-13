@@ -8,6 +8,9 @@ import Decimal from 'decimal.js';
  *
  * Lives in `@/lib` because both a shared pattern (MoneyInput / PercentageInput)
  * and the products feature (desi input) parse the same way.
+ *
+ * Money and percent fields read a dot followed by one or two digits as the
+ * decimal separator first (`rewriteDotDecimal`).
  */
 
 export interface ParseTrDecimalOptions {
@@ -56,6 +59,19 @@ export function parseTrDecimal(input: string, options: ParseTrDecimalOptions): D
   const normalized = toDotNotation(trimmed, options.grouping);
   if (normalized === null || !PLAIN_DECIMAL.test(normalized)) return null;
   return new Decimal(normalized);
+}
+
+/**
+ * A dot followed by one or two digits, with only an optional sign and digits before it:
+ * the dot is the decimal separator ("12.50", "12.5", ".5", "-12.5"). Three digits after a
+ * dot do not match ("1.250" stays a thousands group), and neither does a text with a comma
+ * or a second dot.
+ */
+const DOT_DECIMAL = /^([+-]?[0-9]*)\.([0-9]{1,2})$/;
+
+/** Rewrites a dot decimal ("12.5") to the decimal comma ("12,5"); any other text is returned unchanged. */
+export function rewriteDotDecimal(text: string): string {
+  return text.replace(DOT_DECIMAL, '$1,$2');
 }
 
 /**

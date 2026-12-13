@@ -4,7 +4,12 @@ import Decimal from 'decimal.js';
 import * as React from 'react';
 
 import { Input, type InputProps } from '@/components/ui/input';
-import { formatTrDecimal, formatTrDecimalFixed, parseTrDecimal } from '@/lib/parse-tr-decimal';
+import {
+  formatTrDecimal,
+  formatTrDecimalFixed,
+  parseTrDecimal,
+  rewriteDotDecimal,
+} from '@/lib/parse-tr-decimal';
 import { cn } from '@/lib/utils';
 
 /**
@@ -29,16 +34,19 @@ import { cn } from '@/lib/utils';
  */
 
 /**
- * Parse a tr-TR money string into a Decimal: "1.234,50" -> 1234.5,
- * "1234" -> 1234, "-12,5" -> -12.5, "" or "abc" -> null. A thin wrapper over
- * the shared `parseTrDecimal` (`@/lib/parse-tr-decimal`) in grouping mode,
- * where '.' is a thousands separator and ',' the decimal separator.
+ * Parse a tr-TR money or percent string into a Decimal: "12.50" -> 12.5,
+ * "1.250" -> 1250, "1.234,50" -> 1234.5, "1234" -> 1234, "-12,5" -> -12.5,
+ * "" or "abc" -> null. A dot followed by one or two digits is the decimal
+ * separator (`rewriteDotDecimal`); every other text goes to the shared
+ * `parseTrDecimal` (`@/lib/parse-tr-decimal`) in grouping mode, where '.' is a
+ * thousands separator and ',' the decimal separator.
  *
  * Returns `null` for empty / unparseable input so callers can distinguish
  * "user cleared the field" from "user typed 0".
  */
 export function parseTrMoney(input: string): Decimal | null {
-  return parseTrDecimal(input, { grouping: true });
+  // Trimmed first: the dot-decimal pattern is anchored, and PercentageInput passes the raw text.
+  return parseTrDecimal(rewriteDotDecimal(input.trim()), { grouping: true });
 }
 
 /**
