@@ -43,7 +43,7 @@ import {
   type CostEntryCellProps,
 } from '@/features/costs/components/cost-entry-cell';
 import { DeliveryBadge } from './delivery-badge';
-import { DesiCell } from './desi-cell';
+import { DesiCell, ReadOnlyDesi } from './desi-cell';
 import { DesiCellPopover } from './desi-cell-popover';
 import { ParentRowCostCell } from './parent-row-cost-cell';
 import { ParentRowDesiCell } from './parent-row-desi-cell';
@@ -58,6 +58,32 @@ import { VariantStatusBadge } from './variant-status-badge';
 // header and with the plain-text values (multi-variant desi ranges) in the
 // same right-aligned column; the hover fill still covers the padding.
 const INTERACTIVE_NUMERIC_CELL_CLASS = '-mr-xs inline-flex';
+
+/**
+ * The desi of one variant: the editable cell and its popover for a member who
+ * can write, plain text for a viewer (a viewer sees no write control). The text is not pulled
+ * right by INTERACTIVE_NUMERIC_CELL_CLASS: it has no button padding to offset.
+ */
+function VariantDesi({
+  orgId,
+  storeId,
+  variant,
+  canWrite,
+}: {
+  orgId: string;
+  storeId: string;
+  variant: VariantSummary;
+  canWrite: boolean;
+}): React.ReactElement {
+  if (!canWrite) {
+    return <ReadOnlyDesi variant={variant} />;
+  }
+  return (
+    <DesiCellPopover orgId={orgId} storeId={storeId} variant={variant}>
+      <DesiCell variant={variant} className={INTERACTIVE_NUMERIC_CELL_CLASS} />
+    </DesiCellPopover>
+  );
+}
 
 function projectRows(products: ProductWithVariants[]): ProductRow[] {
   return products.map((p) => ({ kind: 'parent', product: p }));
@@ -163,7 +189,7 @@ interface ProductsTableProps {
  * from the `.variant-ident` / `.parent-ident-open` marker classes (see
  * tokens/components.css). NO side-stripe — banned by /ui-design-system BAN 1.
  *
- * Column layout: select · Varyantlar (expand chip + tree) · Ürün bilgisi
+ * Column layout: select (writers only) · Varyantlar (expand chip + tree) · Ürün bilgisi
  * (image + identifiers) · Beden · Renk · Satış fiyatı · Stok · Teslimat · Desi
  * · Maliyet. Retired earlier: the "Barkod" and "Durum" columns (every
  * alphanumeric identifier — model / stock / barcode — now ships inside the
@@ -193,41 +219,44 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
   // closes while holding it, and after a bulk write ends the selection.
   const selectAllRef = React.useRef<HTMLButtonElement>(null);
 
-  const columns = React.useMemo<ColumnDef<ProductRow>[]>(
-    () => [
-      {
-        // Row selection checkbox — parent rows only. Variant sub-rows don't
-        // need independent selection; selecting the parent is the intent.
-        id: 'select',
-        enableSorting: false,
-        meta: { skeleton: 'checkbox' },
-        header: ({ table }) => (
+  const columns = React.useMemo<ColumnDef<ProductRow>[]>(() => {
+    // Row selection checkbox — parent rows only. Variant sub-rows don't
+    // need independent selection; selecting the parent is the intent. Every
+    // bulk action writes, so the column exists for DATA_WRITE users only.
+    const selectColumn: ColumnDef<ProductRow> = {
+      id: 'select',
+      enableSorting: false,
+      meta: { skeleton: 'checkbox' },
+      header: ({ table }) => (
+        <Checkbox
+          ref={selectAllRef}
+          checked={
+            table.getIsAllPageRowsSelected() ||
+            (table.getIsSomePageRowsSelected() ? 'indeterminate' : false)
+          }
+          onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
+          aria-label={t('a11y.selectAll')}
+          className="block"
+        />
+      ),
+      cell: ({ row }) => {
+        // Variant sub-rows don't render a checkbox — they're subsumed
+        // by the parent row's selection.
+        if (row.depth > 0) return null;
+        return (
           <Checkbox
-            ref={selectAllRef}
-            checked={
-              table.getIsAllPageRowsSelected() ||
-              (table.getIsSomePageRowsSelected() ? 'indeterminate' : false)
-            }
-            onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-            aria-label={t('a11y.selectAll')}
+            checked={row.getIsSelected()}
+            onCheckedChange={(value) => row.toggleSelected(!!value)}
+            aria-label={t('a11y.selectRow')}
+            onClick={(e) => e.stopPropagation()}
             className="block"
           />
-        ),
-        cell: ({ row }) => {
-          // Variant sub-rows don't render a checkbox — they're subsumed
-          // by the parent row's selection.
-          if (row.depth > 0) return null;
-          return (
-            <Checkbox
-              checked={row.getIsSelected()}
-              onCheckedChange={(value) => row.toggleSelected(!!value)}
-              aria-label={t('a11y.selectRow')}
-              onClick={(e) => e.stopPropagation()}
-              className="block"
-            />
-          );
-        },
+        );
       },
+    };
+
+    return [
+      ...(canWrite ? [selectColumn] : []),
       {
         // Dedicated "Varyantlar" column, LEFT of the identity ("Ürün") column,
         // to expand/collapse a product's variants — pulled OUT of the identity
@@ -492,27 +521,34 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
               const v = p.variants[0];
               if (v === undefined) return <span className="text-muted-foreground">—</span>;
               return (
-                <DesiCellPopover orgId={props.orgId} storeId={props.storeId} variant={v}>
-                  <DesiCell variant={v} className={INTERACTIVE_NUMERIC_CELL_CLASS} />
-                </DesiCellPopover>
+                <VariantDesi
+                  orgId={props.orgId}
+                  storeId={props.storeId}
+                  variant={v}
+                  canWrite={canWrite}
+                />
               );
             }
             // The known range, or "+ Desi gir" for all variants when none has
-            // a desi (like the cost column's parent-row "Maliyet ekle").
+            // a desi (like the cost column's parent-row "Maliyet ekle"). A
+            // viewer gets the range, the "no desi" line or a dash as text.
             return (
               <ParentRowDesiCell
                 orgId={props.orgId}
                 storeId={props.storeId}
                 product={p}
+                canWrite={canWrite}
                 ctaClassName={INTERACTIVE_NUMERIC_CELL_CLASS}
               />
             );
           }
-          const v = row.original.variant;
           return (
-            <DesiCellPopover orgId={props.orgId} storeId={props.storeId} variant={v}>
-              <DesiCell variant={v} className={INTERACTIVE_NUMERIC_CELL_CLASS} />
-            </DesiCellPopover>
+            <VariantDesi
+              orgId={props.orgId}
+              storeId={props.storeId}
+              variant={row.original.variant}
+              canWrite={canWrite}
+            />
           );
         },
       },
@@ -572,13 +608,15 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
           );
         },
       },
-    ],
+    ];
     // storeId changes only on a store switch, which router.refresh() applies
     // without remounting this table; the cost and desi cells must not keep
-    // writing to the previous store. canWrite is a capability flag: it does
-    // not change during a session.
-    [formatter, t, tCols, props.orgId, props.storeId, canWrite],
-  );
+    // writing to the previous store. canWrite comes from the member's role.
+    // An org switch remounts the page (the dashboard launcher is keyed on the
+    // org), so the table starts over with the new role. Only a role change on
+    // the server followed by a store switch flips it on a mounted table; the
+    // select column then comes back unpinned, which is cosmetic.
+  }, [formatter, t, tCols, props.orgId, props.storeId, canWrite]);
 
   // Map the URL sort string back into TanStack's SortingState shape, and
   // back the other way when the user clicks a header.
@@ -593,7 +631,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
       onRetry={props.onRetry}
       empty={props.empty}
       rowSetKey={props.rowSetKey}
-      enableRowSelection
+      enableRowSelection={canWrite}
       getRowId={(row) => (row.kind === 'parent' ? `p:${row.product.id}` : `v:${row.variant.id}`)}
       getRowCanExpand={(row) =>
         row.original.kind === 'parent' && isMultiVariant(row.original.product)
@@ -653,20 +691,25 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
       pagination={(table) => (
         <DataTablePagination table={table} leading={props.paginationLeading} />
       )}
-      // Always mounted (not gated on selection) so BulkActionBar's own presence
-      // machine can play the exit animation when the selection clears — gating
-      // here would unmount it mid-transition. The bar self-hides below its
-      // minSelected (2 for bulk cost ops, set inside ProductsBulkCostActionBar).
-      fab={(table) => (
-        <ProductsBulkCostActionBar
-          orgId={props.orgId}
-          storeId={props.storeId}
-          selectedRows={getSelectedRowOriginals(table)}
-          onClearSelection={() => table.resetRowSelection()}
-          canWrite={canWrite}
-          selectAllRef={selectAllRef}
-        />
-      )}
+      // Mounted for writers only: every bulk action writes, and a viewer has no
+      // selection to act on. For a writer it is always mounted (not gated on
+      // selection) so BulkActionBar's own presence machine can play the exit
+      // animation when the selection clears — gating here would unmount it
+      // mid-transition. The bar self-hides below its minSelected (2 for bulk
+      // cost ops, set inside ProductsBulkCostActionBar).
+      fab={
+        canWrite
+          ? (table) => (
+              <ProductsBulkCostActionBar
+                orgId={props.orgId}
+                storeId={props.storeId}
+                selectedRows={getSelectedRowOriginals(table)}
+                onClearSelection={() => table.resetRowSelection()}
+                selectAllRef={selectAllRef}
+              />
+            )
+          : undefined
+      }
     />
   );
 }

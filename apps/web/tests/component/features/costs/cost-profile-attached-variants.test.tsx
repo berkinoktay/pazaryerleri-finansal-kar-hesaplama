@@ -136,6 +136,7 @@ function renderOneVariant() {
       profileId={PROFILE_ID}
       variants={[VARIANT_1]}
       isLoading={false}
+      canWrite
     />,
   );
 }
@@ -151,6 +152,7 @@ describe('CostProfileAttachedVariants', () => {
         profileId={PROFILE_ID}
         variants={[]}
         isLoading={false}
+        canWrite
       />,
     );
     expect(screen.getByText('Bağlı varyant yok')).toBeInTheDocument();
@@ -164,6 +166,7 @@ describe('CostProfileAttachedVariants', () => {
         profileId={PROFILE_ID}
         variants={[]}
         isLoading={true}
+        canWrite
       />,
     );
     expect(screen.getByRole('status')).toBeInTheDocument();
@@ -177,6 +180,7 @@ describe('CostProfileAttachedVariants', () => {
         profileId={PROFILE_ID}
         variants={[VARIANT_1, VARIANT_2]}
         isLoading={false}
+        canWrite
       />,
     );
     expect(screen.getByText('Pamuklu T-Shirt')).toBeInTheDocument();
@@ -193,6 +197,7 @@ describe('CostProfileAttachedVariants', () => {
         profileId={PROFILE_ID}
         variants={[VARIANT_1, VARIANT_2]}
         isLoading={false}
+        canWrite
       />,
     );
     // Each detach button has visible text "Ayır" — find by text content
@@ -220,6 +225,7 @@ describe('CostProfileAttachedVariants', () => {
         profileId={PROFILE_ID}
         variants={[VARIANT_1]}
         isLoading={false}
+        canWrite
       />,
     );
 
@@ -271,6 +277,37 @@ describe('CostProfileAttachedVariants', () => {
 
     await waitFor(() => expect(detachCalls()).toBe(1));
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('without canWrite each row links to its product and offers no detach', () => {
+    const detachCalls = countDetaches();
+    renderWithIntl(
+      <CostProfileAttachedVariants
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        profileId={PROFILE_ID}
+        variants={[VARIANT_1, VARIANT_2]}
+        isLoading={false}
+        canWrite={false}
+      />,
+    );
+
+    expect(
+      screen.getByRole('link', {
+        name: tAttached('viewProductLabel', { title: VARIANT_1.productTitle }),
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', {
+        name: tAttached('viewProductLabel', { title: VARIANT_2.productTitle }),
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: DETACH_SKU_001 })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: tAttached('detachLabel', { stockCode: 'SKU-002' }) }),
+    ).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(detachCalls()).toBe(0);
   });
 
   describe('focus after a detach', () => {
@@ -354,6 +391,7 @@ describe('CostProfileAttachedVariants', () => {
             profileId={PROFILE_ID}
             variants={data?.data ?? []}
             isLoading={isLoading}
+            canWrite
             emptyFocusTargetRef={sentinelRef}
           />
         </>

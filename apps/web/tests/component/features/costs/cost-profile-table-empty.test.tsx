@@ -44,6 +44,7 @@ function renderTable(overrides?: {
   hasActiveFilters?: boolean;
   hasMore?: boolean;
   onLoadMore?: () => void;
+  canWrite?: boolean;
 }): { user: ReturnType<typeof userEvent.setup> } {
   const user = userEvent.setup();
   render(
@@ -64,6 +65,7 @@ function renderTable(overrides?: {
         onClearFilters={vi.fn()}
         hasMore={overrides?.hasMore}
         onLoadMore={overrides?.onLoadMore}
+        canWrite={overrides?.canWrite ?? true}
         onEditClick={vi.fn()}
         onArchiveClick={vi.fn()}
         onRestoreClick={vi.fn()}
@@ -128,5 +130,35 @@ describe('CostProfileTable cursor pagination', () => {
 
     await user.click(screen.getByRole('button', { name: messages.costs.table.loadMore }));
     expect(onLoadMore).toHaveBeenCalledOnce();
+  });
+});
+
+describe('CostProfileTable row actions', () => {
+  const PROFILE = makeProfile({ id: 'p-1', name: 'Packaging cost' });
+
+  it('without canWrite a row has no actions menu', () => {
+    renderTable({ data: [PROFILE], canWrite: false });
+
+    expect(
+      screen.queryByRole('button', { name: messages.common.dataTable.rowActions.trigger }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('columnheader', {
+        name: messages.common.dataTable.rowActions.columnHeader,
+      }),
+    ).toBeNull();
+    expect(screen.getByRole('link', { name: PROFILE.name })).toHaveAttribute(
+      'href',
+      `/costs/${PROFILE.id}`,
+    );
+  });
+
+  it('with canWrite the actions menu is there', () => {
+    renderTable({ data: [PROFILE], canWrite: true });
+
+    expect(
+      screen.getByRole('button', { name: messages.common.dataTable.rowActions.trigger }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: PROFILE.name })).toBeInTheDocument();
   });
 });

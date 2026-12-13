@@ -4,9 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Control the snapshot + the manual-sync action per test. vi.hoisted so the refs
 // exist when the (hoisted) vi.mock factories below run.
-const { usePageSyncSnapshotMock, startPageSyncMock } = vi.hoisted(() => ({
+const { usePageSyncSnapshotMock, startPageSyncMock, useStartPageSyncMock } = vi.hoisted(() => ({
   usePageSyncSnapshotMock: vi.fn(),
   startPageSyncMock: vi.fn(),
+  useStartPageSyncMock: vi.fn(),
 }));
 
 vi.mock('@/features/sync/hooks/use-page-sync-snapshot', () => ({
@@ -14,13 +15,15 @@ vi.mock('@/features/sync/hooks/use-page-sync-snapshot', () => ({
 }));
 
 vi.mock('@/features/sync/hooks/use-start-page-sync', () => ({
-  useStartPageSync: () => ({ startPageSync: startPageSyncMock, disabled: false }),
+  useStartPageSync: () => useStartPageSyncMock(),
 }));
 
 import { StaleDataBanner } from '@/features/sync/components/stale-data-banner';
 import type { PageSyncSnapshot } from '@/features/sync/hooks/use-page-sync-snapshot';
 import type { PageSyncSourceRow, PageSyncState } from '@/features/sync/lib/derive-page-sync';
 import { render, screen } from '@/../tests/helpers/render';
+
+import trMessages from '../../messages/tr.json';
 
 const NOW = new Date('2026-07-13T12:00:00.000Z');
 const STALE_MESSAGE = /saattir güncellenmedi/;
@@ -60,6 +63,12 @@ describe('StaleDataBanner', () => {
   beforeEach(() => {
     usePageSyncSnapshotMock.mockReset();
     startPageSyncMock.mockReset();
+    useStartPageSyncMock.mockReset();
+    useStartPageSyncMock.mockReturnValue({
+      startPageSync: startPageSyncMock,
+      disabled: false,
+      hasAction: true,
+    });
   });
 
   it('shows the strip when the primary flow is aged even though a secondary is fresh (Returns)', () => {
@@ -130,5 +139,32 @@ describe('StaleDataBanner', () => {
     );
     render(<StaleDataBanner pageKey="orders" />);
     expect(screen.queryByText(STALE_MESSAGE)).not.toBeInTheDocument();
+  });
+
+  it('a viewer (no SYNC_TRIGGER) sees the stale message without the sync button', () => {
+    useStartPageSyncMock.mockReturnValue({
+      startPageSync: startPageSyncMock,
+      disabled: true,
+      hasAction: false,
+    });
+    usePageSyncSnapshotMock.mockReturnValue(
+      makeSnapshot('stale', [makeSource('ORDERS', 'stale', hoursBefore(30))]),
+    );
+    render(<StaleDataBanner pageKey="orders" />);
+    expect(screen.getByText(STALE_MESSAGE)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: trMessages.syncControl.staleBanner.action }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('the sync button fires startPageSync', async () => {
+    usePageSyncSnapshotMock.mockReturnValue(
+      makeSnapshot('stale', [makeSource('ORDERS', 'stale', hoursBefore(30))]),
+    );
+    const { user } = render(<StaleDataBanner pageKey="orders" />);
+    await user.click(
+      screen.getByRole('button', { name: trMessages.syncControl.staleBanner.action }),
+    );
+    expect(startPageSyncMock).toHaveBeenCalledTimes(1);
   });
 });

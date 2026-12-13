@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 
-import { DesiCell } from '@/features/products/components/desi-cell';
+import { DesiCell, ReadOnlyDesi } from '@/features/products/components/desi-cell';
+import { EM_DASH } from '@/lib/format-percent';
 
 import trMessages from '../../../../messages/tr.json';
 import {
@@ -136,5 +137,81 @@ describe('DesiCell', () => {
     const addButton = screen.getByRole('button', { name: desiCell.addDesi });
     expect(addButton).toBe(valueButton);
     expect(addButton).toHaveFocus();
+  });
+});
+
+// Decision K3: a member who cannot write sees the desi as text, with no button.
+describe('ReadOnlyDesi', () => {
+  it('a flagged missing desi reads "no desi" and offers no button', () => {
+    render(<ReadOnlyDesi variant={makeVariant(MISSING_DESI_FIELDS)} />);
+    expect(screen.getByText(desiCell.missingReadOnly)).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('a synced value is plain text', () => {
+    render(
+      <ReadOnlyDesi
+        variant={makeVariant({
+          dimensionalWeight: '1.20',
+          syncedDimensionalWeight: '1.20',
+          isDimensionalWeightOverridden: false,
+          isDimensionalWeightMissing: false,
+        })}
+      />,
+    );
+    expect(screen.getByText('1,2')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('an override is tinted text with the marker', () => {
+    render(
+      <ReadOnlyDesi
+        variant={makeVariant({
+          dimensionalWeight: '5.00',
+          syncedDimensionalWeight: '1.20',
+          isDimensionalWeightOverridden: true,
+          isDimensionalWeightMissing: false,
+        })}
+      />,
+    );
+    const value = screen.getByText('5');
+    expect(value).toHaveClass('text-primary');
+    // The trailing filled dot (U+25CF) marks the override; it is decorative.
+    expect(within(value).getByText('●')).toHaveAttribute('aria-hidden');
+    // A screen reader hears a neutral "set manually", not the writer's "you set this".
+    expect(within(value).getByText(desiCell.overrideReadOnly)).toHaveClass('sr-only');
+    expect(screen.queryByText(desiCell.overrideAria)).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('a stored 0 is a value', () => {
+    render(
+      <ReadOnlyDesi
+        variant={makeVariant({
+          dimensionalWeight: '0',
+          syncedDimensionalWeight: '0',
+          isDimensionalWeightOverridden: false,
+          isDimensionalWeightMissing: false,
+        })}
+      />,
+    );
+    expect(screen.getByText('0')).toBeInTheDocument();
+    expect(screen.queryByText(desiCell.missingReadOnly)).toBeNull();
+  });
+
+  it('an empty desi the backend does not flag shows a dash', () => {
+    // A digital variant needs no desi, so the backend does not flag it missing.
+    render(
+      <ReadOnlyDesi
+        variant={makeVariant({
+          dimensionalWeight: null,
+          syncedDimensionalWeight: null,
+          isDimensionalWeightOverridden: false,
+          isDimensionalWeightMissing: false,
+        })}
+      />,
+    );
+    expect(screen.getByText(EM_DASH)).toBeInTheDocument();
+    expect(screen.queryByText(desiCell.missingReadOnly)).toBeNull();
   });
 });

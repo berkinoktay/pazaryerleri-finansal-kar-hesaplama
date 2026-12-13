@@ -142,12 +142,7 @@ function serveFailedProfiles(): void {
   );
 }
 
-function renderBar(
-  rows: ProductRow[],
-  onClear = vi.fn(),
-  canWrite = true,
-  queryClient?: QueryClient,
-) {
+function renderBar(rows: ProductRow[], onClear = vi.fn(), queryClient?: QueryClient) {
   return render(
     <NextIntlClientProvider locale="tr" messages={messages}>
       <ProductsBulkCostActionBar
@@ -155,7 +150,6 @@ function renderBar(
         storeId="store-1"
         selectedRows={rows}
         onClearSelection={onClear}
-        canWrite={canWrite}
       />
     </NextIntlClientProvider>,
     queryClient === undefined ? {} : { queryClient },
@@ -236,16 +230,6 @@ describe('<ProductsBulkCostActionBar>', () => {
         await screen.findByRole('dialog', { name: tQuick('title', { count: 2 }) }),
       ).toBeInTheDocument();
     });
-
-    it('without canWrite the write purchase cost action is absent; the others remain', () => {
-      renderBar([makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])], vi.fn(), false);
-      expect(screen.queryByRole('button', { name: tQuick('action') })).toBeNull();
-      expect(barButtons()[1]).toBe(screen.getByRole('button', { name: bulkCopy.attach }));
-      expect(screen.getByRole('button', { name: bulkCopy.detach })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: bulkCopy.replace })).toBeInTheDocument();
-      // clear + attach + detach + replace + desi
-      expect(barButtons()).toHaveLength(5);
-    });
   });
 
   describe('clear button', () => {
@@ -293,13 +277,6 @@ describe('<ProductsBulkCostActionBar>', () => {
       expect(
         await screen.findByRole('dialog', { name: bulkCopy.attachDialog.title }),
       ).toBeInTheDocument();
-    });
-
-    it('without canWrite the four actions stay inline and there is no More', () => {
-      renderBar([makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])], vi.fn(), false);
-      expect(screen.queryByRole('button', { name: selectionCopy.more })).toBeNull();
-      // clear + attach + detach + replace + desi
-      expect(barButtons()).toHaveLength(5);
     });
   });
 
@@ -349,7 +326,7 @@ describe('<ProductsBulkCostActionBar>', () => {
       serveFailedProfiles();
       // Keeps the failed query cached (as the app does), so the reopen must refetch it.
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      const { user } = renderBar(twoRows(), vi.fn(), true, queryClient);
+      const { user } = renderBar(twoRows(), vi.fn(), queryClient);
 
       await openAttachPicker(user);
       await within(await screen.findByRole('listbox')).findByText(tPopover('profilesLoadError'));
@@ -402,7 +379,6 @@ describe('<ProductsBulkCostActionBar>', () => {
               onClear();
               setRows([]);
             }}
-            canWrite
             selectAllRef={selectAllRef}
           />
         </NextIntlClientProvider>

@@ -16,10 +16,11 @@ import { deriveStaleHours, newestPrimarySyncedAt } from '../lib/stale-data';
  * data has aged past its stale window (issue #466). The freshness chip is a
  * passive signal; this is the loud one — "Bu veriler {hours} saattir
  * güncellenmedi · Şimdi eşitle". The action fires the exact same manual sync as
- * the header control (shared useStartPageSync). Composes the Banner pattern in
- * its `warning` tone (no fork) with a full-perimeter hairline — an in-flow
- * region, never an overlay, so it stays consistent with "no self-appearing
- * surfaces".
+ * the header control (shared useStartPageSync). A role without SYNC_TRIGGER
+ * (a viewer) gets the stale message with no sync button, since the hook reports
+ * no action for it. Composes the Banner pattern in its `warning` tone (no fork)
+ * with a full-perimeter hairline — an in-flow region, never an overlay, so it
+ * stays consistent with "no self-appearing surfaces".
  *
  * Staleness is measured against the page's PRIMARY sources only (via
  * newestPrimarySyncedAt), not the control's all-sources timestamp: on Returns a
@@ -38,7 +39,7 @@ import { deriveStaleHours, newestPrimarySyncedAt } from '../lib/stale-data';
 export function StaleDataBanner({ pageKey }: { pageKey: PageSyncKey }): React.ReactElement | null {
   const t = useTranslations('syncControl');
   const snapshot = usePageSyncSnapshot(pageKey);
-  const { startPageSync, disabled } = useStartPageSync(pageKey);
+  const { startPageSync, disabled, hasAction } = useStartPageSync(pageKey);
 
   const { control, sources, now } = snapshot;
 
@@ -64,9 +65,11 @@ export function StaleDataBanner({ pageKey }: { pageKey: PageSyncKey }): React.Re
       title={t('staleBanner.message', { hours })}
       className="rounded-lg border"
       action={
-        <Button variant="outline" size="sm" onClick={startPageSync} disabled={disabled}>
-          {t('staleBanner.action')}
-        </Button>
+        hasAction ? (
+          <Button variant="outline" size="sm" onClick={startPageSync} disabled={disabled}>
+            {t('staleBanner.action')}
+          </Button>
+        ) : undefined
       }
     />
   );

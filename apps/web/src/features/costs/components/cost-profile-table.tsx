@@ -43,6 +43,8 @@ export interface CostProfileTableProps {
   onClearFilters: () => void;
 
   // Row actions
+  /** DATA_WRITE: the row actions (edit, archive or restore). UX only. */
+  canWrite: boolean;
   onEditClick: (profile: CostProfile) => void;
   onArchiveClick: (profile: CostProfile) => void;
   onRestoreClick: (profile: CostProfile) => void;
@@ -133,30 +135,44 @@ export function CostProfileTable(props: CostProfileTableProps): React.ReactEleme
           );
         },
       },
-      createRowActionsColumn<CostProfile>(
-        (profile) =>
-          profile.archivedAt !== null
-            ? [
-                { label: tActions('edit'), icon: <Edit01Icon />, onSelect: props.onEditClick },
-                {
-                  label: tActions('restore'),
-                  icon: <ArrowReloadVerticalIcon />,
-                  onSelect: props.onRestoreClick,
-                  separatorBefore: true,
-                },
-              ]
-            : [
-                { label: tActions('edit'), icon: <Edit01Icon />, onSelect: props.onEditClick },
-                {
-                  label: tActions('archive'),
-                  icon: <Archive01Icon />,
-                  onSelect: props.onArchiveClick,
-                  tone: 'warning',
-                  separatorBefore: true,
-                },
-              ],
-        { onTriggerRef: props.onRowActionsTriggerRef },
-      ),
+      // A viewer sees no write control, so a reader without DATA_WRITE gets no actions column
+      // (and with it no right-pinned column). The name link still opens the profile.
+      ...(props.canWrite
+        ? [
+            createRowActionsColumn<CostProfile>(
+              (profile) =>
+                profile.archivedAt !== null
+                  ? [
+                      {
+                        label: tActions('edit'),
+                        icon: <Edit01Icon />,
+                        onSelect: props.onEditClick,
+                      },
+                      {
+                        label: tActions('restore'),
+                        icon: <ArrowReloadVerticalIcon />,
+                        onSelect: props.onRestoreClick,
+                        separatorBefore: true,
+                      },
+                    ]
+                  : [
+                      {
+                        label: tActions('edit'),
+                        icon: <Edit01Icon />,
+                        onSelect: props.onEditClick,
+                      },
+                      {
+                        label: tActions('archive'),
+                        icon: <Archive01Icon />,
+                        onSelect: props.onArchiveClick,
+                        tone: 'warning',
+                        separatorBefore: true,
+                      },
+                    ],
+              { onTriggerRef: props.onRowActionsTriggerRef },
+            ),
+          ]
+        : []),
     ],
     [
       formatter,
@@ -164,6 +180,7 @@ export function CostProfileTable(props: CostProfileTableProps): React.ReactEleme
       tCols,
       tActions,
       mounted,
+      props.canWrite,
       props.onEditClick,
       props.onArchiveClick,
       props.onRestoreClick,

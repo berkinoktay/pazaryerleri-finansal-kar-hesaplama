@@ -1,5 +1,6 @@
 'use client';
 
+import { CAPABILITIES } from '@pazarsync/utils';
 import { PlusSignIcon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import { parseAsBoolean, parseAsString, parseAsStringEnum, useQueryStates } from 'nuqs';
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { pickNeighbourId } from '@/lib/pick-neighbour-id';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
+import { useCan } from '@/providers/current-scope';
 
 import { CostProfileType, type CostProfile } from '../types/cost-profile.types';
 import { useCostProfilesInfinite } from '../hooks/use-cost-profiles';
@@ -60,6 +62,9 @@ function idsInDocumentOrder(buttons: ReadonlyMap<string, HTMLElement>): string[]
  */
 export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React.ReactElement {
   const t = useTranslations('costs');
+  // DATA_WRITE: the create button and the row actions (edit, archive or restore). A viewer
+  // sees no write control. UX only: the server refuses each of these writes on its own.
+  const canWrite = useCan(CAPABILITIES.DATA_WRITE);
 
   // ─── Filter state — URL-owned (nuqs): reload/share reproduces the view. ──
   const [filters, setFilters] = useQueryStates(
@@ -251,22 +256,24 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
         title={t('page.title')}
         intent={t('page.description')}
         actions={
-          <Button ref={headerCtaRef} onClick={handleCreateClick} size="sm">
-            <PlusSignIcon className="size-icon-xs" />
-            {t('page.createCta')}
-          </Button>
+          canWrite ? (
+            <Button ref={headerCtaRef} onClick={handleCreateClick} size="sm">
+              <PlusSignIcon className="size-icon-xs" />
+              {t('page.createCta')}
+            </Button>
+          ) : undefined
         }
       />
 
       {/* The table chrome (toolbar + headers + pagination) ALWAYS renders so the
           page shape stays stable — loading shows skeleton rows, zero profiles
-          shows the embedded empty state (with its "create first profile" CTA)
-          INSIDE the table body instead of a full-page takeover that left the
+          shows the embedded empty state (with its "create first profile" CTA
+          for a writer) INSIDE the table body instead of a full-page takeover that left the
           right side barren. Mirrors the Returns/Products gold standard. */}
       <CostProfileTable
         data={profiles}
         loading={isLoading}
-        empty={<CostProfileEmptyState onCreateClick={handleCreateClick} />}
+        empty={<CostProfileEmptyState onCreateClick={canWrite ? handleCreateClick : undefined} />}
         q={qInput}
         onSearchChange={setQInput}
         advancedFilter={{
@@ -285,6 +292,7 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
         hasMore={query.hasNextPage}
         onLoadMore={() => void query.fetchNextPage()}
         loadingMore={query.isFetchingNextPage}
+        canWrite={canWrite}
         onEditClick={handleEdit}
         onArchiveClick={handleArchiveClick}
         onRestoreClick={handleRestore}

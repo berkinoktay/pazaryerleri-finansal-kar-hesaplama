@@ -20,7 +20,7 @@ import { pageToStepBackTo, resolveProductsEmptyVariant } from '../lib/products-e
 import { filtersToListProductsArgs } from '../lib/products-filter-fields';
 
 import { MissingCostWarningBanner } from './missing-cost-warning-banner';
-import { MissingShippingBanner } from './missing-shipping-banner';
+import { ProductsMissingShippingBanner } from './missing-shipping-banner';
 import { ProductsEmptyState } from './products-empty-state';
 import { ProductsSummary } from './products-summary';
 import { ProductsTable } from './products-table';
@@ -170,7 +170,7 @@ export function ProductsPageClient({
           onFilterClick={() => void setFilters({ overrideMissing: 'cost', page: 1 })}
         />
 
-        <MissingShippingBanner counts={shippingCounts} />
+        <ProductsMissingShippingBanner counts={shippingCounts} />
 
         <ProductsTable
           orgId={orgId}

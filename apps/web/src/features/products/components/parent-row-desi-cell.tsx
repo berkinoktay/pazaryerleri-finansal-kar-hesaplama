@@ -4,11 +4,12 @@ import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { EM_DASH } from '@/lib/format-percent';
 import { cn } from '@/lib/utils';
 
-import type { ProductWithVariants } from '../api/list-products.api';
+import type { ProductWithVariants, VariantSummary } from '../api/list-products.api';
 import { useBulkUpdateVariantDimensionalWeight } from '../hooks/use-bulk-update-variant-dimensional-weight';
-import { desiRange } from '../lib/format-product';
+import { desiRange, type DesiRange } from '../lib/format-product';
 
 import { BulkDesiForm } from './bulk-desi-form';
 import { DesiAddButton } from './desi-cell';
@@ -17,6 +18,8 @@ export interface ParentRowDesiCellProps {
   orgId: string;
   storeId: string;
   product: ProductWithVariants;
+  /** DATA_WRITE: the "Desi gir" call to action and its popover. Without it the desi is text only. */
+  canWrite: boolean;
   /** Extra classes for the call to action (the table's numeric-cell alignment). */
   ctaClassName?: string;
 }
@@ -32,40 +35,78 @@ export interface ParentRowDesiCellProps {
  *     desi endpoint. On the missing-desi tab the row carries only its missing
  *     variants, so only those are written.
  *
- * One component for both states, owning the popover and the mutation: the
+ * A member who cannot write gets the same range as text, or the
+ * muted "no desi" line when a variant misses desi, or a dash, and never mounts
+ * the bulk desi mutation (UX only; the backend refuses the write).
+ */
+export function ParentRowDesiCell({
+  canWrite,
+  ...props
+}: ParentRowDesiCellProps): React.ReactElement {
+  return canWrite ? (
+    <WritableParentDesi {...props} />
+  ) : (
+    <ReadOnlyParentDesi variants={props.product.variants} />
+  );
+}
+
+/** The range of the known desi values: one value when they match, tinted when overridden. */
+function DesiRangeText({ range }: { range: DesiRange }): React.ReactElement {
+  if (range.isSingle) {
+    return (
+      <span
+        className={cn(
+          'text-sm tabular-nums',
+          range.anyOverridden ? 'text-primary font-medium' : 'text-foreground',
+        )}
+      >
+        {range.min}
+      </span>
+    );
+  }
+  return (
+    <span className="text-foreground text-sm tabular-nums">
+      {range.min} – {range.max}
+    </span>
+  );
+}
+
+function ReadOnlyParentDesi({ variants }: { variants: VariantSummary[] }): React.ReactElement {
+  const t = useTranslations('products.desiCell');
+  const range = desiRange(variants);
+
+  if (range !== null) {
+    return <DesiRangeText range={range} />;
+  }
+  if (variants.some((v) => v.isDimensionalWeightMissing)) {
+    return (
+      <span className="text-muted-foreground text-xs whitespace-nowrap">
+        {t('missingReadOnly')}
+      </span>
+    );
+  }
+  return <span className="text-muted-foreground">{EM_DASH}</span>;
+}
+
+/**
+ * The writer's cell, owning the popover and the mutation for both states: the
  * optimistic update fills in the range the moment "apply" is pressed, so the
  * call to action and its popover stay while the popover is open or the save
  * is pending; the save's toast, inline error and close are not cut short.
  */
-export function ParentRowDesiCell({
+function WritableParentDesi({
   orgId,
   storeId,
   product,
   ctaClassName,
-}: ParentRowDesiCellProps): React.ReactElement {
+}: Omit<ParentRowDesiCellProps, 'canWrite'>): React.ReactElement {
   const t = useTranslations('products.parentDesi');
   const [open, setOpen] = React.useState(false);
   const mutation = useBulkUpdateVariantDimensionalWeight();
   const range = desiRange(product.variants);
 
   if (range !== null && !open && !mutation.isPending) {
-    if (range.isSingle) {
-      return (
-        <span
-          className={cn(
-            'text-sm tabular-nums',
-            range.anyOverridden ? 'text-primary font-medium' : 'text-foreground',
-          )}
-        >
-          {range.min}
-        </span>
-      );
-    }
-    return (
-      <span className="text-foreground text-sm tabular-nums">
-        {range.min} – {range.max}
-      </span>
-    );
+    return <DesiRangeText range={range} />;
   }
 
   const variantIds = product.variants.map((v) => v.id);
