@@ -1,4 +1,5 @@
 import { formatCurrency } from '@pazarsync/utils';
+import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { type JsonBodyType } from 'msw';
 import { createTranslator } from 'next-intl';
 import * as React from 'react';
@@ -213,6 +214,13 @@ async function typeInCell(user: ReturnType<typeof render>['user'], text: string)
   await user.keyboard(text);
 }
 
+/** On a costed row, opens the field, types 150 + Enter and waits for the conflict dialog. */
+async function openConflictFromCell(user: ReturnType<typeof render>['user']): Promise<HTMLElement> {
+  await user.click(amountButton());
+  await user.type(cellInput(), '150{Enter}');
+  return screen.findByRole('dialog', { name: tConflict('single.title', { count: 1 }) });
+}
+
 // --- Tests ---
 
 describe('CostEntryCell display', () => {
@@ -330,7 +338,10 @@ describe('CostEntryCell direct entry', () => {
     expect(
       await screen.findByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
     ).toBeVisible();
-    expect(queryCellInput()).toBeNull();
+    // The field stays under the modal (hidden from the tree) with the typed amount.
+    expect(
+      screen.getByRole('textbox', { name: tCostCell('purchaseInput'), hidden: true }),
+    ).toHaveValue('150');
   });
 
   it('after a save it shows the previous total, busy, never the typed amount, until the row changes', async () => {
@@ -725,19 +736,160 @@ describe('CostEntryCell popover and dialogs', () => {
     ).toBeNull();
   });
 
-  it('after the conflict dialog is cancelled the focus is on the amount button', async () => {
-    serve({ puts: [CONFLICT] });
+  it('Cancel in the conflict dialog keeps the typed amount and focuses the field', async () => {
+    const traffic = serve({ puts: [CONFLICT] });
     const { user } = renderCell(FROM_PROFILE);
 
-    await user.click(amountButton());
-    await user.type(cellInput(), '150{Enter}');
-    const dialog = await screen.findByRole('dialog', {
-      name: tConflict('single.title', { count: 1 }),
-    });
+    const dialog = await openConflictFromCell(user);
     await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(cellInput()).toHaveFocus());
+    expect(cellInput()).toHaveValue('150');
+    expect(traffic.puts).toHaveLength(1);
+
+    // The returned focus selects the draft, so typing replaces it instead of appending.
+    await user.keyboard('175');
+    expect(cellInput()).toHaveValue('175');
+  });
+
+  it('the close button of the conflict dialog keeps the typed amount like Cancel', async () => {
+    const traffic = serve({ puts: [CONFLICT] });
+    const { user } = renderCell(FROM_PROFILE);
+
+    const dialog = await openConflictFromCell(user);
+    await user.click(within(dialog).getByRole('button', { name: tCommon('close') }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(cellInput()).toHaveFocus());
+    expect(cellInput()).toHaveValue('150');
+    expect(traffic.puts).toHaveLength(1);
+  });
+
+  it('a click outside the conflict dialog keeps the typed amount like Cancel', async () => {
+    const traffic = serve({ puts: [CONFLICT] });
+    const { user } = renderCell(FROM_PROFILE);
+
+    await openConflictFromCell(user);
+    // The modal sets pointer-events: none on the page, so this click skips user-event's
+    // pointer-events check. Radix reads the pointerdown on the body as an outside click.
+    await userEvent
+      .setup({ pointerEventsCheck: PointerEventsCheckLevel.Never })
+      .click(document.body);
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(cellInput()).toHaveFocus());
+    expect(cellInput()).toHaveValue('150');
+    expect(traffic.puts).toHaveLength(1);
+  });
+
+  it('Enter after Cancel resends the same write and reopens the dialog', async () => {
+    const traffic = serve({ puts: [CONFLICT] });
+    const { user } = renderCell(FROM_PROFILE);
+
+    const dialog = await openConflictFromCell(user);
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+    await waitFor(() => expect(cellInput()).toHaveFocus());
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(traffic.puts).toHaveLength(2));
+    const write = { target: VARIANT_TARGET, amountGross: '150.00', detachPurchaseProfiles: false };
+    expect(traffic.puts).toEqual([write, write]);
+    expect(
+      await screen.findByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
+    ).toBeVisible();
+  });
+
+  it('Escape in the conflict dialog keeps the draft like Cancel; a second Escape in the field discards it', async () => {
+    const traffic = serve({ puts: [CONFLICT] });
+    const { user } = renderCell(FROM_PROFILE);
+
+    await openConflictFromCell(user);
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(cellInput()).toHaveFocus());
+    expect(cellInput()).toHaveValue('150');
+
+    await user.keyboard('{Escape}');
+
+    expect(queryCellInput()).toBeNull();
+    expect(amountButton()).toHaveFocus();
+    expect(traffic.puts).toHaveLength(1);
+  });
+
+  it('a profile update from the conflict dialog leaves edit mode and focuses the amount button', async () => {
+    serve({ puts: [CONFLICT] });
+    const patches: unknown[] = [];
+    server.use(
+      http.patch(PROFILE_URL, async ({ request }) => {
+        patches.push(await request.json());
+        return HttpResponse.json(PURCHASE_PROFILE);
+      }),
+    );
+    const { user } = renderCell(FROM_PROFILE);
+
+    const dialog = await openConflictFromCell(user);
+    // The cell is still editing under the dialog: the update is what ends the edit.
+    expect(
+      screen.getByRole('textbox', { name: tCostCell('purchaseInput'), hidden: true }),
+    ).toHaveValue('150');
+    // The update waits for the profile and the today's-impact preview (the default handler).
+    const update = await within(dialog).findByRole('button', { name: tConflict('updateProfile') });
+    await waitFor(() => expect(update).toBeEnabled());
+    await user.click(update);
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(patches).toEqual([{ amountGross: '150.00' }]);
+    await waitFor(() => expect(queryCellInput()).toBeNull());
     await waitFor(() => expect(amountButton()).toHaveFocus());
+    expect(amountButton()).not.toHaveAttribute('aria-busy');
+  });
+
+  it('a failed profile update keeps the dialog and the typed amount', async () => {
+    serve({ puts: [CONFLICT] });
+    const patches: unknown[] = [];
+    server.use(
+      http.patch(PROFILE_URL, async ({ request }) => {
+        patches.push(await request.json());
+        return HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 });
+      }),
+    );
+    const { user } = renderCell(FROM_PROFILE);
+
+    const dialog = await openConflictFromCell(user);
+    const update = await within(dialog).findByRole('button', { name: tConflict('updateProfile') });
+    await waitFor(() => expect(update).toBeEnabled());
+    await user.click(update);
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    // The write settled: the dialog's buttons are enabled again.
+    await waitFor(() => expect(update).toBeEnabled());
+    expect(screen.getByRole('dialog', { name: tConflict('single.title', { count: 1 }) })).toBe(
+      dialog,
+    );
+    expect(
+      screen.getByRole('textbox', { name: tCostCell('purchaseInput'), hidden: true }),
+    ).toHaveValue('150');
+  });
+
+  it('after only this product the cell is busy until the row changes', async () => {
+    serve({ puts: [CONFLICT, saved(1)] });
+    const { user, rerender } = renderCell(FROM_PROFILE);
+
+    const dialog = await openConflictFromCell(user);
+    await user.click(within(dialog).getByRole('button', { name: tConflict('onlyThis') }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(amountButton()).toHaveAttribute('aria-busy', 'true'));
+    expect(queryCellInput()).toBeNull();
+    expect(amountButton()).toHaveTextContent(formatCurrency('25.00'));
+
+    rerender(
+      cellTree({ quickAmount: { amountGross: '150.00', vatRate: 20 }, currentCostTry: '150.00' }),
+    );
+
+    expect(amountButton()).not.toHaveAttribute('aria-busy');
   });
 
   it('after "only this product" saves on a missing row the focus is on the add-cost button', async () => {

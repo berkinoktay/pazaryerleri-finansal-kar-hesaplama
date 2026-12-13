@@ -343,6 +343,30 @@ function WritableParentCost({
     },
   };
 
+  // The conflict dialog resolves through this entry: a resolution ends the cell's edit, with the
+  // focus on the amount button. Cancel and Escape only drop the conflict, so the field keeps the
+  // typed amount. A conflict raised from the popover (the cell not editing) leaves the cell as it is.
+  const conflictEntry: QuickCostEntry = {
+    ...entry,
+    resolveWithOnlyTheseProducts: async () => {
+      // The variants of the render that resolved, as in send().
+      const fromVariants = variants;
+      const result = await entry.resolveWithOnlyTheseProducts();
+      if (result.status === 'SAVED') {
+        // Like every other save, the cell stays busy until the row's variants change.
+        if (result.changedVariantCount > 0) setAwaitingFrom(fromVariants);
+        if (editing) leaveEditingToAmount();
+      }
+      return result;
+    },
+    resolveWithProfileUpdate: async () => {
+      const updated = await entry.resolveWithProfileUpdate();
+      // No busy mark: the profile update is not a quick amount write.
+      if (updated && editing) leaveEditingToAmount();
+      return updated;
+    },
+  };
+
   function startEditing(): void {
     setAwaitingFrom(null);
     setDirty(false);
@@ -368,9 +392,11 @@ function WritableParentCost({
   }
 
   /**
-   * The conflict dialog closed. The field it opened from is gone, so the amount button
-   * takes the focus; a focus that already moved on (the popover a VAT answer opened)
-   * stays where it went.
+   * The conflict dialog closed; it has no trigger of its own, so Radix would leave the focus on
+   * the body. After Cancel or Escape the cell is still editing and the field takes the focus
+   * back. After a resolution, or for a conflict raised from the popover, the amount button
+   * takes it. A focus that already moved on (the popover a VAT answer opened) stays where it
+   * went.
    */
   function handleConflictCloseAutoFocus(event: Event): void {
     returnFocusOnClose(event, amountButtonNodeRef.current, inputRef.current);
@@ -422,8 +448,9 @@ function WritableParentCost({
         return;
       }
       case 'CONFLICT':
-        // The conflict dialog is open and takes the focus; it hands it back on close.
-        leaveEditing();
+        // The conflict dialog opens over the field and takes the focus. The field keeps the
+        // typed amount: Cancel or Escape hand the focus back to it (handleConflictCloseAutoFocus);
+        // a resolution ends the edit (conflictEntry).
         return;
       case 'VAT_REQUIRED':
         leaveEditing();
@@ -491,6 +518,9 @@ function WritableParentCost({
     input: QuickCostSubmitInput,
     detachedProfileIds: string[],
   ): void {
+    // The typed amount moves into the popover's form, so the cell's field (same accessible
+    // name) must not stay mounted next to it.
+    leaveEditing();
     openPopoverWithDraft({ amountGross: input.amountGross, vatRequired: true, detachedProfileIds });
   }
 
@@ -730,7 +760,7 @@ function WritableParentCost({
         <QuickCostConflictDialog
           orgId={orgId}
           storeId={storeId}
-          entry={entry}
+          entry={conflictEntry}
           mode="PRODUCT"
           {...(originVariantId === undefined ? {} : { originVariantId })}
           onVatRequired={handleConflictVatRequired}

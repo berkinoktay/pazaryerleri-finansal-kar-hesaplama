@@ -76,6 +76,7 @@ const tDetach = createTranslator({
 });
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCopy = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common.copy' });
+const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
 
 // The identifier copy buttons of the product cell read data; they are the only
 // buttons a member who cannot write may still see in a row.
@@ -825,10 +826,11 @@ describe('LiveTodayProducts', () => {
         await screen.findByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
       ).toBeVisible();
       expect(traffic.puts).toEqual([singleRowPut('v-low2', '15.00')]);
-      // The field is gone (hidden: the modal hides the table from the accessibility tree).
+      // The field stays with the typed amount (hidden: the modal hides the table from the
+      // accessibility tree), so a Cancel returns to it.
       expect(
-        within(row).queryByRole('textbox', { name: tCostCell('purchaseInput'), hidden: true }),
-      ).toBeNull();
+        within(row).getByRole('textbox', { name: tCostCell('purchaseInput'), hidden: true }),
+      ).toHaveValue('15');
     });
 
     it('a row that flips from missing to costed in a refetch keeps its open conflict dialog', async () => {
@@ -863,15 +865,27 @@ describe('LiveTodayProducts', () => {
         await queryClient.invalidateQueries({ queryKey: liveKeys.all });
       });
 
-      // The refetch landed: the row is costed now and shows its amount.
+      // The refetch landed; the cell is still editing under the dialog, with the typed amount.
       expect(traffic.getCalls()).toBeGreaterThan(readsBeforeRefetch);
-      await waitFor(() =>
-        expect(
-          within(costCell).getByRole('button', { name: editName('v-mid'), hidden: true }),
-        ).toHaveTextContent(/12,00/),
-      );
+      expect(
+        within(costCell).getByRole('textbox', { name: tCostCell('purchaseInput'), hidden: true }),
+      ).toHaveValue('15');
       expect(screen.getByRole('dialog', { name: tConflict('single.title', { count: 1 }) })).toBe(
         dialog,
+      );
+
+      // Cancel returns to the field; Escape there discards the draft and shows the row's
+      // refetched face: costed now, with its amount.
+      await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() =>
+        expect(
+          within(costCell).getByRole('textbox', { name: tCostCell('purchaseInput') }),
+        ).toHaveFocus(),
+      );
+      await user.keyboard('{Escape}');
+      expect(within(costCell).getByRole('button', { name: editName('v-mid') })).toHaveTextContent(
+        /12,00/,
       );
     });
 

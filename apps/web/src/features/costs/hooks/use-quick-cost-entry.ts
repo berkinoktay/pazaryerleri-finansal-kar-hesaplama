@@ -80,8 +80,12 @@ export interface QuickCostEntry {
   conflictState: QuickCostConflictState | null;
   /** Retries the stored input on the stored target with detachPurchaseProfiles true. */
   resolveWithOnlyTheseProducts: () => Promise<QuickCostSubmitResult>;
-  /** PATCHes the single profile with { amountGross } only, then onChanged. */
-  resolveWithProfileUpdate: () => Promise<void>;
+  /**
+   * PATCHes the single profile with { amountGross } only, then onChanged. True once the
+   * profile is updated and the conflict closed; false when nothing was sent or the update
+   * failed (the global toast has fired and the conflict stays).
+   */
+  resolveWithProfileUpdate: () => Promise<boolean>;
   dismissConflict: () => void;
   clearGate: TodayImpactGate;
 }
@@ -233,11 +237,11 @@ export function useQuickCostEntry(args: QuickCostEntryArgs): QuickCostEntry {
     return result;
   }
 
-  async function resolveWithProfileUpdate(): Promise<void> {
+  async function resolveWithProfileUpdate(): Promise<boolean> {
     const state = conflictState;
-    if (state === null || !state.canUpdateProfile || isBusy || writingRef.current) return;
+    if (state === null || !state.canUpdateProfile || isBusy || writingRef.current) return false;
     const profileId = state.conflict.profileIds[0];
-    if (profileId === undefined) return;
+    if (profileId === undefined) return false;
     writingRef.current = true;
     try {
       // Amount only: the profile keeps its VAT rate, and the dialog says so.
@@ -249,12 +253,13 @@ export function useQuickCostEntry(args: QuickCostEntryArgs): QuickCostEntry {
     } catch {
       // The global MutationCache onError has toasted the failure; the dialog
       // stays open for another try.
-      return;
+      return false;
     } finally {
       writingRef.current = false;
     }
     setConflictState(null);
     onChanged?.();
+    return true;
   }
 
   async function clear(): Promise<void> {

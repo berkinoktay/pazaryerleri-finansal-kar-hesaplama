@@ -1,4 +1,5 @@
 import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
+import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { type JsonBodyType } from 'msw';
 import { createTranslator } from 'next-intl';
 import * as React from 'react';
@@ -626,6 +627,80 @@ describe('ParentRowCostCell conflict and VAT', () => {
     const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
     expect(within(dialog).getByRole('button', { name: tConflict('writeToAll') })).toBeVisible();
     expect(within(dialog).queryByRole('button', { name: tConflict('updateProfile') })).toBeNull();
+  });
+
+  it('Cancel in the conflict dialog keeps the typed amount and focuses the field', async () => {
+    const traffic = serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+    ]);
+    const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+    await user.click(amountButton());
+    await user.keyboard('150{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(amountField()).toHaveFocus());
+    expect(amountField()).toHaveValue('150');
+    expect(traffic.puts).toHaveLength(1);
+  });
+
+  it.each<{
+    path: string;
+    dismiss: (user: ReturnType<typeof render>['user'], dialog: HTMLElement) => Promise<void>;
+  }>([
+    { path: 'Escape', dismiss: (user) => user.keyboard('{Escape}') },
+    {
+      path: 'the close button',
+      dismiss: (user, dialog) =>
+        user.click(within(dialog).getByRole('button', { name: tCommon('close') })),
+    },
+    {
+      path: 'a click outside',
+      // The modal sets pointer-events: none on the page, so this click skips user-event's
+      // pointer-events check. Radix reads the pointerdown on the body as an outside click.
+      dismiss: () =>
+        userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never }).click(document.body),
+    },
+  ])(
+    '$path closes the conflict dialog and keeps the typed amount like Cancel',
+    async ({ dismiss }) => {
+      const traffic = serve([
+        conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+      ]);
+      const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+      await user.click(amountButton());
+      await user.keyboard('150{Enter}');
+      const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+      await dismiss(user, dialog);
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(amountField()).toHaveFocus());
+      expect(amountField()).toHaveValue('150');
+      expect(traffic.puts).toHaveLength(1);
+    },
+  );
+
+  it('write to all leaves edit mode with the focus on the amount button', async () => {
+    const traffic = serve([
+      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+      saved(2),
+    ]);
+    const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
+
+    await user.click(amountButton());
+    await user.keyboard('150{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: tConflict('product.title') });
+    await user.click(within(dialog).getByRole('button', { name: tConflict('writeToAll') }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(queryAmountField()).toBeNull());
+    await waitFor(() => expect(amountButton()).toHaveFocus());
+    // Like every other save, the cell is busy until the row's variants change.
+    expect(amountButton()).toHaveAttribute('aria-busy', 'true');
+    expect(traffic.puts).toHaveLength(2);
   });
 
   it('422 VAT opens the popover with the amount and the VAT select marked; a picked rate is sent', async () => {
