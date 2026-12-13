@@ -206,6 +206,18 @@ describe('PlusCustomPriceCell', () => {
     });
   });
 
+  it('typing "12.5" estimates price "12.50" under the ceiling', async () => {
+    const bodies: unknown[] = [];
+    mockEstimate({ onRequest: (body) => bodies.push(body) });
+    const { user } = renderCell({ row, isSelected: false, onSelect: vi.fn(), onDeselect: vi.fn() });
+
+    // A dot followed by one or two digits is the decimal separator, not a thousands group.
+    await user.type(screen.getByPlaceholderText(ENTER_PRICE), '12.5');
+
+    await waitFor(() => expect(bodies).toContainEqual({ price: '12.50' }));
+    expect(bodies).not.toContainEqual({ price: '125.00' });
+  });
+
   it('caps the input at the ceiling when it is known', async () => {
     mockEstimate();
     const { user } = renderCell({ row, isSelected: false, onSelect: vi.fn(), onDeselect: vi.fn() });

@@ -13,7 +13,7 @@ import { type CampaignAccess, UPLOAD_GATES } from '@/features/campaigns/lib/camp
 import { CampaignAccessProvider } from '@/features/campaigns/lib/campaign-access-context';
 import { TariffScopeProvider } from '@/features/campaigns/lib/tariff-scope';
 
-import { render, screen } from '../helpers/render';
+import { render, screen, waitFor } from '../helpers/render';
 import { HttpResponse, http, server } from '../helpers/msw';
 import trMessages from '../../messages/tr.json';
 
@@ -258,6 +258,34 @@ describe('FlashCustomPriceCell — estimate skeleton', () => {
     renderCell({ row, isSelected: false, onSelect: vi.fn(), onDeselect: vi.fn() });
     expect(screen.queryByText(/hesaplanan kâr/i)).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
+  });
+});
+
+describe('FlashCustomPriceCell - reading a typed price', () => {
+  it('typing "12.5" estimates price "12.50" under the ceiling', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(ESTIMATE_ENDPOINT, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({
+          itemId: 'r1',
+          price: '12.50',
+          commissionPct: '13.10',
+          commissionSource: 'band',
+          calculable: true,
+          reason: null,
+          breakdown: { netProfit: '1.00', saleMarginPct: '8.00' },
+        });
+      }),
+    );
+    const { user } = renderCell({ row, isSelected: false, onSelect: vi.fn(), onDeselect: vi.fn() });
+
+    // The offers sit at 800, so 12.50 is under the ceiling. A dot followed by one or two
+    // digits is the decimal separator, not a thousands group.
+    await user.type(screen.getByPlaceholderText(TABLE.enterPrice), '12.5');
+
+    await waitFor(() => expect(bodies).toContainEqual({ price: '12.50' }));
+    expect(bodies).not.toContainEqual({ price: '125.00' });
   });
 });
 

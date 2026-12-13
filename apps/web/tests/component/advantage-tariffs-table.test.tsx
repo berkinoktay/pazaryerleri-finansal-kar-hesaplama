@@ -396,6 +396,33 @@ describe('AdvantageTariffsTable — live what-if estimate', () => {
   });
 });
 
+describe('AdvantageTariffsTable - reading a typed custom price', () => {
+  it('typing "12.5" estimates price "12.50"', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(ESTIMATE_ENDPOINT, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({
+          itemId: 'r1',
+          price: '12.50',
+          commissionPct: '13.10',
+          commissionSource: 'band',
+          calculable: true,
+          reason: null,
+          breakdown: { netProfit: '1.00', saleMarginPct: '8.00' },
+        });
+      }),
+    );
+    const { user } = render(<TableHarness />);
+
+    // A dot followed by one or two digits is the decimal separator, not a thousands group.
+    await user.type(screen.getByPlaceholderText(TABLE_MESSAGES.enterPrice), '12.5');
+
+    await waitFor(() => expect(bodies).toContainEqual({ price: '12.50' }));
+    expect(bodies).not.toContainEqual({ price: '125.00' });
+  });
+});
+
 describe("AdvantageTariffsTable — the 'En kârlı' mark follows the live estimate", () => {
   it('moves the mark to the custom card once the live estimate wins the row', async () => {
     mockEstimate('345.00');

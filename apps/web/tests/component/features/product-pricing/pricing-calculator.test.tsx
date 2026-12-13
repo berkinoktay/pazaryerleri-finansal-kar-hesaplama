@@ -3,8 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { PricingCalculator } from '@/features/product-pricing/components/pricing-calculator';
 import type { ProductPricingItem } from '@/features/product-pricing/api/list-product-pricing.api';
 
+import trMessages from '../../../../messages/tr.json';
 import { render, screen, waitFor } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
+
+const PANEL = trMessages.features.productPricing.panel;
 
 // ─── Sonner mock ─────────────────────────────────────────────────────────────
 // PricingCalculator calls toast.info for the "Tüm Varyantlar" stub and
@@ -280,5 +283,61 @@ describe('PricingCalculator', () => {
 
     await user.click(screen.getByRole('button', { name: /İptal/i }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('PricingCalculator - reading a typed target', () => {
+  /** Records every quote request body and answers with a calculable quote. */
+  function trackQuotes(): unknown[] {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(QUOTE_ENDPOINT, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({
+          variantId: VARIANT_ID,
+          calculable: true,
+          price: '1000.00',
+          priceDelta: '254.90',
+          breakdown: calculableBreakdown,
+        });
+      }),
+    );
+    return bodies;
+  }
+
+  function renderCalculator() {
+    return render(
+      <PricingCalculator
+        item={calculableItem}
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        onClose={vi.fn()}
+      />,
+    );
+  }
+
+  it('a margin of "12.5" quotes the value "12.5"', async () => {
+    const bodies = trackQuotes();
+    const { user } = renderCalculator();
+
+    // The margin target is active by default. A dot followed by one or two digits is the
+    // decimal separator, not a thousands group.
+    await user.type(screen.getByRole('textbox', { name: PANEL.valuePlaceholder }), '12.5');
+    await user.click(screen.getByRole('button', { name: PANEL.calculate }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({ variantId: VARIANT_ID, target: { type: 'margin', value: '12.5' } });
+  });
+
+  it('a profit of "12.50" quotes the value "12.5"', async () => {
+    const bodies = trackQuotes();
+    const { user } = renderCalculator();
+
+    await user.click(screen.getByRole('radio', { name: PANEL.target.profit }));
+    await user.type(screen.getByRole('textbox', { name: PANEL.valuePlaceholder }), '12.50');
+    await user.click(screen.getByRole('button', { name: PANEL.calculate }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({ variantId: VARIANT_ID, target: { type: 'profit', value: '12.5' } });
   });
 });

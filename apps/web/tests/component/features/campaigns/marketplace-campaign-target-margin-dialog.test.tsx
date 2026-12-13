@@ -57,6 +57,33 @@ describe('MarketplaceCampaignTargetMarginDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  /** Types `text` as the target, submits, and returns the request body once it is sent. */
+  async function submittedBody(text: string): Promise<unknown> {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(TARGET_MARGIN_URL, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ suggestions: SUGGESTIONS });
+      }),
+    );
+    const { user, onApply } = renderDialog();
+
+    await user.type(screen.getByRole('textbox', { name: COPY.label }), text);
+    await user.click(screen.getByRole('button', { name: COPY.submit }));
+
+    await waitFor(() => expect(onApply).toHaveBeenCalledWith(SUGGESTIONS));
+    expect(bodies).toHaveLength(1);
+    return bodies[0];
+  }
+
+  it('"12.5" asks for targetMarginPct "12.50"', async () => {
+    expect(await submittedBody('12.5')).toEqual({ targetMarginPct: '12.50' });
+  });
+
+  it('"1.5" asks for "1.50", not "15.00"', async () => {
+    expect(await submittedBody('1.5')).toEqual({ targetMarginPct: '1.50' });
+  });
+
   it('refuses a margin of 100% or more — no price can ever reach it', async () => {
     let requests = 0;
     server.use(

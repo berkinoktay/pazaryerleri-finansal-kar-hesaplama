@@ -1,3 +1,4 @@
+import { Decimal } from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -97,14 +98,24 @@ describe('bulk-actions', () => {
 
   it('selectByTargetMargin (max-profit) picks the most profitable band meeting the target', () => {
     // target 20%: r1 → band2 (margin 20, profit 30) & band3 (margin 25, profit 20) qualify → max-profit = band2.
-    const next = selectByTargetMargin([r1], emptyState(), 20, 'max-profit');
+    const next = selectByTargetMargin([r1], emptyState(), new Decimal(20), 'max-profit');
     expect(next.selection.r1).toBe('band2');
   });
 
   it('selectByTargetMargin (least-drop) picks the highest-price qualifying band', () => {
     // target 20%: band2 (price 120) & band3 (price 90) qualify → least-drop = band2 (higher price).
-    const next = selectByTargetMargin([r1], emptyState(), 20, 'least-drop');
+    const next = selectByTargetMargin([r1], emptyState(), new Decimal(20), 'least-drop');
     expect(next.selection.r1).toBe('band2');
+  });
+
+  it('selectByTargetMargin counts a band exactly at the target as qualifying', () => {
+    // '12.50' equals the 12.5 target, so band1 qualifies; band2 sits just below it.
+    const atTarget = row('t1', null, [
+      band('band1', '100', '12', '12.50'),
+      band('band2', '120', '14', '12.49'),
+    ]);
+    const next = selectByTargetMargin([atTarget], emptyState(), new Decimal('12.5'), 'least-drop');
+    expect(next.selection.t1).toBe('band1');
   });
 
   it('selectByTargetMargin never picks a band whose price is unknown', () => {
@@ -137,7 +148,7 @@ describe('bulk-actions', () => {
       const next = selectByTargetMargin(
         [unknownFirst, unknownLater, unknownOnly],
         emptyState(),
-        20,
+        new Decimal(20),
         strategy,
       );
       expect(next.selection).toEqual({ u1: 'band2', u2: 'band2' });

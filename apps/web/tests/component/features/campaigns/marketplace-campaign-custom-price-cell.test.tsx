@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { formatCurrency } from '@pazarsync/utils';
 
@@ -121,9 +121,12 @@ function trackEstimates(result: Record<string, unknown> = estimateResult()): unk
 function Harness({
   row,
   presentation,
+  onPriceChange,
 }: {
   row: MarketplaceCampaignRow;
   presentation: CampaignScenarioPresentation;
+  /** Observes every price the cell hands to the buffer. */
+  onPriceChange?: React.ComponentProps<typeof MarketplaceCampaignCustomPriceCell>['onPriceChange'];
 }): React.ReactElement {
   const [state, setState] = React.useState<CampaignChoiceState>(() => seedCampaignChoices([row]));
   return (
@@ -133,7 +136,10 @@ function Harness({
         presentation={presentation}
         price={state.customPrices[row.id] ?? null}
         selected={state.selection[row.id] === 'CUSTOM'}
-        onPriceChange={(target, price) => setState((prev) => applyCustomPrice(prev, target, price))}
+        onPriceChange={(target, price) => {
+          onPriceChange?.(target, price);
+          setState((prev) => applyCustomPrice(prev, target, price));
+        }}
         onToggle={() => setState((prev) => toggleCampaignChoice(prev, row, 'CUSTOM'))}
       />
     </TariffScopeProvider>
@@ -196,6 +202,24 @@ describe('MarketplaceCampaignCustomPriceCell', () => {
     // The keystrokes before "150" were debounced away — no second request follows.
     await wait(PAST_DEBOUNCE_MS);
     expect(estimates).toHaveLength(1);
+  });
+
+  it('typing "12.5" hands "12.50" to onPriceChange', async () => {
+    trackEstimates();
+    const onPriceChange =
+      vi.fn<React.ComponentProps<typeof MarketplaceCampaignCustomPriceCell>['onPriceChange']>();
+    const row = makeRow();
+    const { user } = render(
+      <Harness row={row} presentation="UNIT" onPriceChange={onPriceChange} />,
+    );
+
+    // A dot followed by one or two digits is the decimal separator, not a thousands group.
+    await user.type(priceInput(row), '12.5');
+
+    expect(onPriceChange.mock.lastCall?.[1]).toBe('12.50');
+    expect(onPriceChange).not.toHaveBeenCalledWith(row, '125.00');
+    // The controlled field keeps the typed text instead of rewriting it.
+    expect(priceInput(row)).toHaveValue('12.5');
   });
 
   it('choosing the price only updates the local buffer — no request goes out', async () => {

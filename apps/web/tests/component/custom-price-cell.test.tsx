@@ -7,6 +7,9 @@ import type { CommissionTariffRow, PriceBand } from '@/features/campaigns/types'
 
 import { render, screen, waitFor } from '../helpers/render';
 import { HttpResponse, http, server } from '../helpers/msw';
+import trMessages from '../../messages/tr.json';
+
+const ENTER_PRICE = trMessages.commissionTariffsPage.table.enterPrice;
 
 const SCOPE = {
   orgId: '00000000-0000-0000-0000-000000000001',
@@ -257,6 +260,31 @@ describe('CustomPriceCell', () => {
     // The cell reports its own rowId alongside the figure so the parent's one stable
     // handler can be passed directly (no per-row inline arrow).
     await waitFor(() => expect(onEstimate).toHaveBeenCalledWith('r1', '34.00'));
+  });
+
+  it('typing "12.5" estimates price "12.50"', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(ESTIMATE_ENDPOINT, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({
+          itemId: 'r1',
+          price: '12.50',
+          bandKey: 'band2',
+          commissionPct: '13.1',
+          calculable: true,
+          reason: null,
+          breakdown: BREAKDOWN,
+        });
+      }),
+    );
+    const { user } = renderCell({ row, isSelected: false, onSelect: vi.fn(), onDeselect: vi.fn() });
+
+    // A dot followed by one or two digits is the decimal separator, not a thousands group.
+    await user.type(screen.getByPlaceholderText(ENTER_PRICE), '12.5');
+
+    await waitFor(() => expect(bodies).toContainEqual({ price: '12.50' }));
+    expect(bodies).not.toContainEqual({ price: '125.00' });
   });
 
   it('neither estimates nor offers a price that rounds to 0 at two decimals', async () => {
