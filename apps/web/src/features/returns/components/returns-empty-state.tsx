@@ -2,11 +2,10 @@
 
 import { ReturnRequestIcon, StoreLocation01Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
-import { Link } from '@/i18n/navigation';
 import * as React from 'react';
 
+import { NoStoreEmptyState } from '@/components/common/no-store-empty-state';
 import { EmptyState } from '@/components/patterns/empty-state';
-import { Button } from '@/components/ui/button';
 
 interface ReturnsEmptyStateProps {
   variant: 'no-store' | 'no-returns';
@@ -17,15 +16,11 @@ export function ReturnsEmptyState({ variant }: ReturnsEmptyStateProps): React.Re
 
   if (variant === 'no-store') {
     return (
-      <EmptyState
+      <NoStoreEmptyState
         icon={StoreLocation01Icon}
         title={t('noStore.title')}
         description={t('noStore.description')}
-        action={
-          <Button asChild>
-            <Link href="/settings/stores">{t('noStore.cta')}</Link>
-          </Button>
-        }
+        ctaLabel={t('noStore.cta')}
       />
     );
   }

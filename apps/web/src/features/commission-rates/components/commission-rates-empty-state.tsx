@@ -4,9 +4,9 @@ import { Layers01Icon, PercentCircleIcon, StoreLocation01Icon } from 'hugeicons-
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
+import { NoStoreEmptyState } from '@/components/common/no-store-empty-state';
 import { EmptyState } from '@/components/patterns/empty-state';
 import { Button } from '@/components/ui/button';
-import { Link } from '@/i18n/navigation';
 
 export type CommissionRatesEmptyVariant = 'no-store' | 'no-rates' | 'no-matches';
 
@@ -24,16 +24,12 @@ export function CommissionRatesEmptyState({
 
   if (variant === 'no-store') {
     return (
-      <EmptyState
+      <NoStoreEmptyState
         embedded
         icon={StoreLocation01Icon}
         title={t('noStore.title')}
         description={t('noStore.description')}
-        action={
-          <Button asChild>
-            <Link href="/settings/stores">{t('noStore.cta')}</Link>
-          </Button>
-        }
+        ctaLabel={t('noStore.cta')}
       />
     );
   }

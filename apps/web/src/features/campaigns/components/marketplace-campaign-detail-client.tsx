@@ -8,13 +8,14 @@ import { toast } from 'sonner';
 
 import { WORKBOOK_PAGES } from '@pazarsync/utils';
 
+import { NoStoreEmptyState } from '@/components/common/no-store-empty-state';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { EmptyState } from '@/components/patterns/empty-state';
 import { PageHeader } from '@/components/patterns/page-header';
 import { PageSkeleton } from '@/components/patterns/page-skeleton';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { Link, useRouter } from '@/i18n/navigation';
+import { useRouter } from '@/i18n/navigation';
 import { ApiError } from '@/lib/api-error';
 import { normalizeSearchTerm } from '@/lib/search-term';
 
@@ -211,14 +212,12 @@ export function MarketplaceCampaignDetailClient({
   // store-selection state instead of a misleading "not found".
   if (orgId === null || storeId === null) {
     return (
-      <EmptyState
+      <NoStoreEmptyState
         title={tPage('noStore.title')}
         description={tPage('noStore.description')}
-        action={
-          <Button asChild variant="outline" size="sm">
-            <Link href="/settings/stores">{tPage('noStore.cta')}</Link>
-          </Button>
-        }
+        ctaLabel={tPage('noStore.cta')}
+        ctaVariant="outline"
+        ctaSize="sm"
       />
     );
   }

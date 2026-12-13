@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { Link } from '@/i18n/navigation';
 import * as React from 'react';
 
+import { NoStoreEmptyState } from '@/components/common/no-store-empty-state';
 import { EmptyState } from '@/components/patterns/empty-state';
 import { Button } from '@/components/ui/button';
 import { LIVE_PERFORMANCE_PATH } from '@/lib/live-performance-links';
@@ -34,15 +35,11 @@ export function OrdersEmptyState({
 
   if (variant === 'no-store') {
     return (
-      <EmptyState
+      <NoStoreEmptyState
         icon={StoreLocation01Icon}
         title={t('noStore.title')}
         description={t('noStore.description')}
-        action={
-          <Button asChild>
-            <Link href="/settings/stores">{t('noStore.cta')}</Link>
-          </Button>
-        }
+        ctaLabel={t('noStore.cta')}
       />
     );
   }

@@ -5,9 +5,10 @@ import * as React from 'react';
 
 import { WORKBOOK_PAGES } from '@pazarsync/utils';
 
+import { NoStoreEmptyState } from '@/components/common/no-store-empty-state';
 import { EmptyState } from '@/components/patterns/empty-state';
 import { Button } from '@/components/ui/button';
-import { Link, useRouter } from '@/i18n/navigation';
+import { useRouter } from '@/i18n/navigation';
 
 import type { WorkbookImportInput } from '../api/workbook-endpoints';
 import { useDeleteDiscountList } from '../hooks/use-delete-discount-list';
@@ -88,14 +89,12 @@ export function DiscountsListClient({
   // empty scope). Mirrors the detail screen's scope guard.
   if (orgId === null || storeId === null) {
     return (
-      <EmptyState
+      <NoStoreEmptyState
         title={tPage('noStore.title')}
         description={tPage('noStore.description')}
-        action={
-          <Button asChild variant="outline" size="sm">
-            <Link href="/settings/stores">{tPage('noStore.cta')}</Link>
-          </Button>
-        }
+        ctaLabel={tPage('noStore.cta')}
+        ctaVariant="outline"
+        ctaSize="sm"
       />
     );
   }

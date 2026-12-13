@@ -12,6 +12,7 @@ import { Kbd, KbdGroup } from '@/components/ui/kbd';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Link } from '@/i18n/navigation';
 import { getOrgAvatarPalette, PALETTE_BG } from '@/lib/org-avatar-color';
+import { STORE_SETTINGS_HREF } from '@/lib/store-settings-links';
 import { cn } from '@/lib/utils';
 
 import type { Organization, Store, UsePreviewStores } from './org-store-switcher';
@@ -598,7 +599,7 @@ function PanelFooter({ className, withShortcut = false }: PanelFooterProps): Rea
         showChevron={!withShortcut}
       />
       <ManageRow
-        href="/settings/stores"
+        href={STORE_SETTINGS_HREF}
         icon={ShoppingBag01Icon}
         label={t('footerStoreManagement')}
         showChevron={!withShortcut}

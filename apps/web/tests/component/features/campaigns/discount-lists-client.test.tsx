@@ -220,3 +220,38 @@ describe('<DiscountsListClient> import', () => {
     expect(toastError).not.toHaveBeenCalled();
   });
 });
+
+describe('<DiscountsListClient> without a store', () => {
+  const NO_STORE = trMessages.discountsPage.noStore;
+  const NO_ACCESS = trMessages.dashboard.noStoreAccess;
+
+  function renderWithoutStore(role: 'OWNER' | 'VIEWER'): ReturnType<typeof render> {
+    return render(
+      <NuqsTestHarness>
+        <QueryProvider>
+          <TestScope role={role} orgId={ORG_ID}>
+            <DiscountsListClient orgId={ORG_ID} storeId={null} />
+          </TestScope>
+        </QueryProvider>
+      </NuqsTestHarness>,
+    );
+  }
+
+  it('offers an owner the link to the store settings', () => {
+    renderWithoutStore('OWNER');
+
+    expect(screen.getByText(NO_STORE.title)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: NO_STORE.cta })).toHaveAttribute(
+      'href',
+      '/settings/stores',
+    );
+  });
+
+  it('shows a viewer the no-store-access copy without a link', () => {
+    renderWithoutStore('VIEWER');
+
+    expect(screen.getByText(NO_ACCESS.title)).toBeInTheDocument();
+    expect(screen.queryByText(NO_STORE.title)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+});

@@ -13,6 +13,7 @@ import {
 } from 'hugeicons-react';
 
 import { SHIPPING_SETTINGS_HREF } from '@/lib/shipping-settings-links';
+import { STORE_SETTINGS_HREF } from '@/lib/store-settings-links';
 
 /**
  * Settings nav — secondary sidebar inside /settings/* routes.
@@ -137,7 +138,7 @@ export const SETTINGS_NAV_SECTIONS = [
       {
         key: 'connections',
         labelKey: 'settings.nav.connections',
-        href: '/settings/stores',
+        href: STORE_SETTINGS_HREF,
         icon: Store01Icon,
         status: 'draft',
       },
