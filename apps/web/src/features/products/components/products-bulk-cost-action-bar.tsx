@@ -41,6 +41,7 @@ import {
 } from '@/lib/today-order-impact/use-today-impact-gate';
 import { useIsOnline } from '@/lib/use-is-online';
 
+import { useBulkUpdateVariantDimensionalWeight } from '../hooks/use-bulk-update-variant-dimensional-weight';
 import { announceBulkWrite } from '../lib/bulk-write-toast';
 
 import { BulkDesiDialog } from './bulk-desi-dialog';
@@ -121,6 +122,10 @@ const PHONE_INLINE_ACTIONS = 1;
  * Parent rows are automatically expanded to their child variant IDs via
  * `resolveVariantIds` — the seller's selection of a parent product row
  * implies intent to operate on all its variants.
+ *
+ * The bar also owns the bulk desi save (BulkDesiDialog only renders it) and
+ * counts it as busy, so a save dismissed mid-flight still blocks every action
+ * and the clear until it lands.
  */
 export function ProductsBulkCostActionBar({
   orgId,
@@ -167,6 +172,9 @@ export function ProductsBulkCostActionBar({
   const attachMutation = useAttachCostProfiles();
   const detachMutation = useDetachCostProfiles();
   const replaceMutation = useReplaceCostProfiles();
+  // Owned here, not in the dialog: the bar stays mounted for the whole save, so a dismissed
+  // save keeps it busy. Not reset in openDialog: the desi form shows its own inline errors.
+  const desiMutation = useBulkUpdateVariantDimensionalWeight();
   // A write the API refused as invalid (422 VALIDATION_ERROR): the global toast leaves that code
   // to the surface that sent it. Read from the mutation: the next write of the same kind clears it
   // as it starts (mutate resets error), openDialog resets all three.
@@ -190,13 +198,14 @@ export function ProductsBulkCostActionBar({
   const isMobile = useIsMobile();
   const overflowAfter = isMobile ? PHONE_INLINE_ACTIONS : undefined;
 
-  // Any cost mutation in flight (or a detach preview still checking) drives the
-  // bar's busy state — disables every action + the clear button so a seller
-  // can't double-fire or deselect mid-op.
+  // Any cost mutation in flight, a bulk desi save (its dialog open or dismissed) or a
+  // detach preview still checking drives the bar's busy state — disables every action +
+  // the clear button so a seller can't double-fire or deselect mid-op.
   const busy =
     attachMutation.isPending ||
     detachMutation.isPending ||
     replaceMutation.isPending ||
+    desiMutation.isPending ||
     detachGate.isChecking;
 
   // Build combobox options from the non-archived profiles list.
@@ -223,9 +232,10 @@ export function ProductsBulkCostActionBar({
     setActiveDialog(dialog);
   }
 
-  // Closes `dialog` only while it is still the open one. The bulk desi save
-  // can be dismissed mid-flight and closes its dialog when it lands; by then
-  // the seller may have opened another dialog, which must stay open.
+  // Closes `dialog` only while it is still the open one. A bulk desi save
+  // dismissed mid-flight closes its dialog when it lands; the bar stays busy
+  // for the whole save, so no other dialog can be open by then, and the guard
+  // only keeps a late close from ever reaching another dialog.
   function closeDialog(dialog: BulkDialog): void {
     setActiveDialog((current) => (current === dialog ? null : current));
   }
@@ -568,6 +578,7 @@ export function ProductsBulkCostActionBar({
         orgId={orgId}
         storeId={storeId}
         variantIds={dialogVariantIds}
+        mutation={desiMutation}
         onClearSelection={onClearSelection}
         onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('desi', event)}
       />

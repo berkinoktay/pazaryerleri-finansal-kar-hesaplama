@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
-import { useBulkUpdateVariantDimensionalWeight } from '../hooks/use-bulk-update-variant-dimensional-weight';
+import type { BulkDesiMutation } from '../hooks/use-bulk-update-variant-dimensional-weight';
 
 import { BulkDesiForm } from './bulk-desi-form';
 
@@ -21,6 +21,8 @@ export interface BulkDesiDialogProps {
   orgId: string;
   storeId: string;
   variantIds: string[];
+  /** The bulk desi save, owned by the host bar (see the component doc). */
+  mutation: BulkDesiMutation;
   /** Closes the host bulk-action selection (table.rowSelection) on success. */
   onClearSelection: () => void;
   /**
@@ -41,9 +43,10 @@ export interface BulkDesiDialogProps {
  * The parent opens this dialog through `open` (there is no DialogTrigger).
  * The form's draft lives inside DialogContent, which unmounts on close, so a
  * typed value or an inline error never survives into the next opening. The
- * mutation lives here instead, in the always-mounted host: dismissing the
- * dialog mid-save still ends with the toast and the cleared selection, and a
- * reopened dialog shows the save as still pending.
+ * mutation is owned by the bulk bar, which stays mounted for the whole save
+ * and counts it as busy: dismissing the dialog mid-save still ends with the
+ * toast and the cleared selection, and no bar action can reopen a dialog or
+ * clear the selection until the save settles.
  */
 export function BulkDesiDialog({
   open,
@@ -51,11 +54,11 @@ export function BulkDesiDialog({
   orgId,
   storeId,
   variantIds,
+  mutation,
   onClearSelection,
   onCloseAutoFocus,
 }: BulkDesiDialogProps): React.ReactElement {
   const t = useTranslations('products.bulkDesi');
-  const mutation = useBulkUpdateVariantDimensionalWeight();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -6,7 +6,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
-import { BulkDesiDialog } from '@/features/products/components/bulk-desi-dialog';
+import {
+  BulkDesiDialog,
+  type BulkDesiDialogProps,
+} from '@/features/products/components/bulk-desi-dialog';
+import { useBulkUpdateVariantDimensionalWeight } from '@/features/products/hooks/use-bulk-update-variant-dimensional-weight';
 
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
@@ -106,11 +110,20 @@ function captureBulkPatches(): unknown[] {
   return bodies;
 }
 
+/**
+ * Owns the bulk desi mutation the way the bulk bar does: the harness stays mounted while
+ * `open` toggles, so a save outlives a dismissed dialog.
+ */
+function DialogHarness(props: Omit<BulkDesiDialogProps, 'mutation'>): React.ReactElement {
+  const mutation = useBulkUpdateVariantDimensionalWeight();
+  return <BulkDesiDialog {...props} mutation={mutation} />;
+}
+
 function renderDialog(variantIds: string[] = VARIANT_IDS, queryClient?: QueryClient) {
   const onOpenChange = vi.fn();
   const onClearSelection = vi.fn();
   const result = render(
-    <BulkDesiDialog
+    <DialogHarness
       open
       onOpenChange={onOpenChange}
       orgId={ORG_ID}
@@ -148,7 +161,7 @@ describe('BulkDesiDialog', () => {
       variantIds: VARIANT_IDS,
       onClearSelection: vi.fn(),
     };
-    const { user, rerender } = render(<BulkDesiDialog open {...props} />);
+    const { user, rerender } = render(<DialogHarness open {...props} />);
 
     await user.type(screen.getByLabelText(bulkDesi.fieldLabel), '1.500');
     await user.click(screen.getByRole('button', { name: applyButtonName }));
@@ -156,8 +169,8 @@ describe('BulkDesiDialog', () => {
 
     await user.click(screen.getByRole('button', { name: bulkDesi.cancel }));
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
-    rerender(<BulkDesiDialog open={false} {...props} />);
-    rerender(<BulkDesiDialog open {...props} />);
+    rerender(<DialogHarness open={false} {...props} />);
+    rerender(<DialogHarness open {...props} />);
 
     expect(screen.getByLabelText(bulkDesi.fieldLabel)).toHaveValue('');
     expect(screen.queryByText(bulkDesi.errors.INVALID_DIMENSIONAL_WEIGHT_FORMAT)).toBeNull();
@@ -181,13 +194,13 @@ describe('BulkDesiDialog', () => {
       variantIds: VARIANT_IDS,
       onClearSelection: vi.fn(),
     };
-    const { user, rerender } = render(<BulkDesiDialog open {...props} />);
+    const { user, rerender } = render(<DialogHarness open {...props} />);
 
     await user.type(screen.getByLabelText(bulkDesi.fieldLabel), '2,5');
     await user.click(screen.getByRole('button', { name: applyButtonName }));
     await user.keyboard('{Escape}');
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
-    rerender(<BulkDesiDialog open={false} {...props} />);
+    rerender(<DialogHarness open={false} {...props} />);
 
     await waitFor(() => expect(props.onClearSelection).toHaveBeenCalledTimes(1));
     expect(toastSuccess).toHaveBeenCalledWith(
@@ -332,7 +345,7 @@ describe('BulkDesiDialog', () => {
       function OpenHarness(): React.ReactElement {
         const [open, setOpen] = React.useState(true);
         return (
-          <BulkDesiDialog
+          <DialogHarness
             open={open}
             onOpenChange={setOpen}
             orgId={ORG_ID}

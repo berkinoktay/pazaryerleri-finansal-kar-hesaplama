@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
+import { toast } from 'sonner';
 
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -609,6 +610,111 @@ describe('<ProductsBulkCostActionBar>', () => {
       await waitFor(() => expect(onClear).toHaveBeenCalledOnce());
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       await waitFor(() => expect(selectAll()).toHaveFocus());
+    });
+  });
+
+  describe('bulk desi save', () => {
+    // The bar owns the bulk desi save, so a dialog dismissed mid-save leaves the bar busy:
+    // no action can reopen a dialog and the selection cannot be cleared until it lands.
+    const DESI_URL =
+      'http://localhost:3001/v1/organizations/org-1/stores/store-1/products/variants/dimensional-weight';
+    const tBulkDesi = createTranslator({
+      locale: 'tr',
+      messages: trMessages,
+      namespace: 'products.bulkDesi',
+    });
+    const selectAllLabel = trMessages.products.a11y.selectAll;
+
+    /** Holds every bulk desi PATCH until `release` runs; `sent` counts the ones that arrived. */
+    function holdDesiSaves(): { sent: () => number; release: () => void } {
+      let sent = 0;
+      const gate: { open?: () => void } = {};
+      const released = new Promise<void>((resolve) => {
+        gate.open = resolve;
+      });
+      server.use(
+        http.patch(DESI_URL, async () => {
+          sent += 1;
+          await released;
+          return HttpResponse.json({ updated: 2 });
+        }),
+      );
+      return { sent: () => sent, release: () => gate.open?.() };
+    }
+
+    /** The bar with the table's select-all beside it; the selection stays as given. */
+    function SelectAllHarness({
+      rows,
+      onClear,
+    }: {
+      rows: ProductRow[];
+      onClear: () => void;
+    }): React.ReactElement {
+      const selectAllRef = React.useRef<HTMLButtonElement>(null);
+      return (
+        <NextIntlClientProvider locale="tr" messages={messages}>
+          <Checkbox ref={selectAllRef} aria-label={selectAllLabel} />
+          <ProductsBulkCostActionBar
+            orgId="org-1"
+            storeId="store-1"
+            selectedRows={rows}
+            onClearSelection={onClear}
+            selectAllRef={selectAllRef}
+          />
+        </NextIntlClientProvider>
+      );
+    }
+
+    it('a bulk desi save dismissed mid-flight keeps the bar busy until it lands', async () => {
+      const save = holdDesiSaves();
+      const toastSuccess = vi.spyOn(toast, 'success');
+      try {
+        const onClear = vi.fn();
+        const rows = [makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])];
+        const { user } = render(<SelectAllHarness rows={rows} onClear={onClear} />);
+        const desiAction = screen.getByRole('button', { name: tBulkDesi('actionLabel') });
+
+        await user.click(desiAction);
+        const dialog = await screen.findByRole('dialog', { name: tBulkDesi('title') });
+        await user.type(within(dialog).getByLabelText(tBulkDesi('fieldLabel')), '2,5');
+        await user.click(
+          within(dialog).getByRole('button', { name: tBulkDesi('apply', { count: 2 }) }),
+        );
+        await waitFor(() => expect(save.sent()).toBe(1));
+        await user.keyboard('{Escape}');
+
+        // A busy bar names no opener, so the dismissed dialog hands the focus to select-all.
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        await waitFor(() =>
+          expect(screen.getByRole('checkbox', { name: selectAllLabel })).toHaveFocus(),
+        );
+        const buttons = barButtons();
+        expect(buttons).toContain(desiAction);
+        expect(buttons).toContain(screen.getByRole('button', { name: bulkCopy.clearSelection }));
+        for (const button of buttons) expect(button).toBeDisabled();
+
+        await user.keyboard('{Escape}');
+        expect(onClear).not.toHaveBeenCalled();
+        await user.click(desiAction);
+        expect(screen.queryByRole('dialog')).toBeNull();
+
+        save.release();
+
+        await waitFor(() =>
+          expect(toastSuccess).toHaveBeenCalledWith(
+            tBulkDesi('toast.applied', { count: 2, value: '2,5' }),
+          ),
+        );
+        await waitFor(() => expect(onClear).toHaveBeenCalledOnce());
+        await waitFor(() => {
+          for (const button of barButtons()) expect(button).toBeEnabled();
+        });
+        expect(onClear).toHaveBeenCalledOnce();
+        expect(screen.queryByRole('dialog')).toBeNull();
+      } finally {
+        save.release();
+        toastSuccess.mockRestore();
+      }
     });
   });
 

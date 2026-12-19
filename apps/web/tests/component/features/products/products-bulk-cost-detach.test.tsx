@@ -529,7 +529,7 @@ describe('ProductsBulkCostActionBar toasts what the server changed', () => {
 });
 
 describe('ProductsBulkCostActionBar bulk desi', () => {
-  it('a desi save that lands after its dialog was dismissed leaves a dialog opened meanwhile open', async () => {
+  it('a desi save dismissed mid-flight opens no other dialog until it lands, then attach opens and writes', async () => {
     // Holds the bulk desi PATCH until the test releases it.
     let release = (): void => {};
     const held = new Promise<void>((resolve) => {
@@ -563,19 +563,24 @@ describe('ProductsBulkCostActionBar bulk desi', () => {
     await waitFor(() => expect(desiBodies).toHaveLength(1));
 
     try {
-      // Dismissed while the save is in flight, then another dialog is opened.
+      // Dismissed while the save is in flight: the bar stays busy and opens no other dialog.
       await user.keyboard('{Escape}');
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      await user.click(screen.getByRole('button', { name: tBulk('attach') }));
-      await screen.findByRole('dialog', { name: tBulk('attachDialog.title') });
+      const busyAttachAction = screen.getByRole('button', { name: tBulk('attach') });
+      expect(busyAttachAction).toBeDisabled();
+      await user.click(busyAttachAction);
+      expect(screen.queryByRole('dialog')).toBeNull();
     } finally {
       release();
     }
 
     // The late save runs its dialog's close path (it clears the selection)...
     await waitFor(() => expect(onClearSelection).toHaveBeenCalledTimes(1));
-    // ...which closes only the desi dialog: the attach dialog stays and still writes.
-    const attachDialog = screen.getByRole('dialog', { name: tBulk('attachDialog.title') });
+    // ...and frees the bar: the attach dialog opens and still writes.
+    const attachAction = screen.getByRole('button', { name: tBulk('attach') });
+    await waitFor(() => expect(attachAction).toBeEnabled());
+    await user.click(attachAction);
+    const attachDialog = await screen.findByRole('dialog', { name: tBulk('attachDialog.title') });
     await user.click(
       within(attachDialog).getByRole('button', {
         name: new RegExp(tBulk('attachDialog.placeholder')),
