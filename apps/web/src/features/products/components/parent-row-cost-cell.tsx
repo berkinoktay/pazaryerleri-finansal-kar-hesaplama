@@ -85,8 +85,6 @@ export interface CostAggregate {
   sameValue: string | null;
   /** Count of variants whose backend cost status is OK. */
   withProfiles: number;
-  /** Count of the other variants. */
-  withoutProfiles: number;
 }
 
 /**
@@ -117,7 +115,6 @@ export function computeCostAggregate(variants: readonly VariantSummary[]): CostA
     isSame,
     sameValue: isSame ? min : null,
     withProfiles,
-    withoutProfiles: variants.length - withProfiles,
   };
 }
 
@@ -139,6 +136,8 @@ export interface ParentRowCostCellProps {
  *   - No costs anywhere → "+ add cost"
  *   - All same          → the amount alone
  *   - Range             → a variant-count chip + "₺120 – ₺180"
+ *   - Some uncosted     → a missing chip ("3 variants missing") in place of the variant-count
+ *                         chip, with the amount alone or the range; the backend counts them
  *
  * The column is end-aligned, so the chip sits before the amount and the digits end next to
  * the details button (a viewer gets a spacer of the button's size in its place).
@@ -159,7 +158,7 @@ export function ParentRowCostCell(props: ParentRowCostCellProps): React.ReactEle
       {props.canWrite ? (
         <WritableParentCost {...props} />
       ) : (
-        <ReadOnlyParentCost variants={props.product.variants} />
+        <ReadOnlyParentCost product={props.product} />
       )}
     </span>
   );
@@ -196,12 +195,57 @@ function VariantCountChip({ count }: { count: number }): React.ReactElement {
   );
 }
 
-function ReadOnlyParentCost({
-  variants,
+/** How many listed variants still have no cost; the text names its count and noun. */
+function MissingCostChip({
+  count,
+  id,
 }: {
-  variants: readonly VariantSummary[];
+  count: number;
+  id?: string | undefined;
 }): React.ReactElement {
+  const t = useTranslations('products.parentCostCell');
+  return (
+    <Badge
+      id={id}
+      tone="warning"
+      size="sm"
+      radius="full"
+      className="text-2xs font-medium whitespace-nowrap tabular-nums"
+    >
+      {t('missingChip', { count })}
+    </Badge>
+  );
+}
+
+/** Whether a costed parent row shows the missing chip; the one place this is decided. */
+function showsMissingCostChip(product: ProductWithVariants): boolean {
+  return product.missingCostVariantCount > 0;
+}
+
+/**
+ * The one chip before a costed amount. The missing count wins: a range with gaps would
+ * otherwise read as fully costed. Without gaps, a range gets the variant count and one
+ * shared amount gets no chip. The backend counts the missing variants, the web does not.
+ */
+function ParentCostChip({
+  aggregate,
+  product,
+  missingChipId,
+}: {
+  aggregate: CostAggregate;
+  product: ProductWithVariants;
+  missingChipId?: string | undefined;
+}): React.ReactElement | null {
+  if (showsMissingCostChip(product)) {
+    return <MissingCostChip id={missingChipId} count={product.missingCostVariantCount} />;
+  }
+  if (aggregate.isSame) return null;
+  return <VariantCountChip count={product.variants.length} />;
+}
+
+function ReadOnlyParentCost({ product }: { product: ProductWithVariants }): React.ReactElement {
   const t = useTranslations('products.costCell');
+  const variants = product.variants;
   const aggregate = React.useMemo(() => computeCostAggregate(variants), [variants]);
   if (aggregate === null) {
     return (
@@ -212,7 +256,7 @@ function ReadOnlyParentCost({
   }
   return (
     <>
-      {aggregate.isSame ? null : <VariantCountChip count={variants.length} />}
+      <ParentCostChip aggregate={aggregate} product={product} />
       <ParentCostAmount aggregate={aggregate} />
       {/* Stands in for the details button a viewer's variant rows keep, so the parent's digits
           end on the same line as theirs. */}
@@ -266,6 +310,7 @@ function WritableParentCost({
   const tErrors = useTranslations('costs.quickCost.errors');
   const queryClient = useQueryClient();
   const errorId = React.useId();
+  const missingChipId = React.useId();
   const popoverTitleId = React.useId();
 
   const variants = product.variants;
@@ -633,6 +678,15 @@ function WritableParentCost({
       </span>
     );
 
+  // A keyboard user on the amount hears the refusal and how many variants still lack a
+  // cost. Only ids of mounted elements, so the reference never dangles.
+  // `ParentCostChip` renders only for a costed row (`aggregate !== null`).
+  const showsMissingChip = aggregate !== null && showsMissingCostChip(product);
+  const amountDescribedBy =
+    [error !== null ? errorId : null, showsMissingChip ? missingChipId : null]
+      .filter(Boolean)
+      .join(' ') || undefined;
+
   return (
     <>
       {editing ? (
@@ -681,8 +735,12 @@ function WritableParentCost({
           <span className="gap-3xs flex items-center">
             {/* The column is end-aligned: the chip goes before the amount, so the digits meet
                 the details button. */}
-            {aggregate !== null && !aggregate.isSame ? (
-              <VariantCountChip count={variants.length} />
+            {aggregate !== null ? (
+              <ParentCostChip
+                aggregate={aggregate}
+                product={product}
+                missingChipId={missingChipId}
+              />
             ) : null}
             <Button
               // The field's save button sits at this place in the edit face; the key keeps
@@ -699,7 +757,7 @@ function WritableParentCost({
                   : t('editAria', { product: product.title })
               }
               aria-busy={isAwaiting || undefined}
-              aria-describedby={error !== null ? errorId : undefined}
+              aria-describedby={amountDescribedBy}
               onClick={startEditing}
               className={cn(
                 aggregate === null ? AMOUNT_BUTTON_CLASS.MISSING : AMOUNT_BUTTON_CLASS.COSTED,
