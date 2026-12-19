@@ -52,6 +52,7 @@ supabase/.branches/
 !.claude/skills/orchestrate/
 !.claude/skills/frontend-pr-review/
 !.claude/skills/ui-design-system/
+!.claude/skills/add-api-route/
 .agents/
 skills-lock.json
 .mcp.json
