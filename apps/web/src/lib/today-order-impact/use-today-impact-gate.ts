@@ -3,6 +3,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
+import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
+
 import {
   previewTodayOrderImpact,
   type TodayOrderImpact,
@@ -130,6 +132,10 @@ export function useTodayImpactGate(scope: { orgId: string; storeId: string }): T
           queryKey: todayImpactKeys.preview(orgId, storeId, change),
           queryFn: () => previewTodayOrderImpact({ orgId, storeId, change }),
           staleTime: 0,
+          // The preview stands in front of a write and follows its network mode: offline it
+          // fails at once and the dialog asks with the load-error line, instead of pausing
+          // until the connection is back and then running the write behind the seller.
+          networkMode: WRITE_NETWORK_MODE,
           meta: TODAY_IMPACT_QUERY_META,
         });
         return { status: 'ready', impact };

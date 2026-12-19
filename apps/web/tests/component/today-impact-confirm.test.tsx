@@ -17,6 +17,7 @@ import {
 } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import { HttpResponse, http, server } from '../helpers/msw';
+import { whileOfflineRendered } from '../helpers/offline';
 import { act, createTestQueryClient, render, screen, waitFor, within } from '../helpers/render';
 import trMessages from '../../messages/tr.json';
 
@@ -269,6 +270,35 @@ describe('<TodayImpactConfirm>', () => {
     await user.click(confirm);
 
     await waitFor(() => expect(action).toHaveBeenCalledOnce());
+  });
+
+  it('offline, a preview that cannot reach the API fails at once and the dialog asks', async () => {
+    server.use(http.post(PATH, () => HttpResponse.error()));
+    const action = vi.fn<() => void>();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
+    const queryClient = createTestQueryClient();
+    const { user } = render(
+      <GateHarness
+        change={DESI_CLEAR_CHANGE}
+        policy="WHEN_UNCALCULABLE"
+        action={action}
+        onRun={(next) => {
+          running = next;
+        }}
+      />,
+      { queryClient },
+    );
+
+    await whileOfflineRendered(queryClient, async () => {
+      await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+
+      // Not held until the connection is back: the failed preview opens the ask at once,
+      // and nothing is written behind the seller.
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText(tImpact('loadError'))).toBeInTheDocument();
+      await expect(running).resolves.toBe('ASKED');
+      expect(action).not.toHaveBeenCalled();
+    });
   });
 
   it('confirm is disabled while the preview loads and cancel still works', async () => {
