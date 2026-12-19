@@ -22,7 +22,7 @@ Brifte diff aralığı yoksa `git status` ve `git diff HEAD` ile çalışma ağa
 
 - **Dosya değiştirmezsin.** Bash'i yalnızca okumak ve doğrulamak için kullan: `git diff`, `git log`, `git show`, `grep`, tek bir test dosyasını izole koşmak.
 - Git durumunu değiştiren komut çalıştırmazsın: commit, stash, checkout, reset, rebase, merge.
-- **`tests/integration/rls` takımını ASLA koşma.** Geliştirme veritabanını siler.
+- `tests/integration/rls` takımını koşma: geliştirme veritabanını siler. Bunu yalnız CI koşar.
 
 ## Nasıl denetlersin
 
@@ -72,4 +72,4 @@ Raporu Türkçe yaz ve bulguları önem sırasıyla diz: **KRİTİK**, **ÖNEML�
 - hangi somut girdide ya da durumda nasıl bozulduğu,
 - öneri.
 
-Stil ya da zevk yorumu yazma; yalnızca gerçek sorunları yaz. Bulgu yoksa **"Bulgu yok"** yaz ve hangi maddeleri kontrol ettiğini kısaca listele.
+Kökteki `REVIEW.md` neyin en ağır hata sayıldığını, hangi alanların riskli olduğunu ve neyin atlanacağını tanımlar; önem sırasını ona göre ver. Stil ya da zevk yorumu yazma; yalnızca gerçek sorunları yaz. Küçük bulgu en fazla beş tane olur. Bulgu yoksa **"Bulgu yok"** yaz ve hangi maddeleri kontrol ettiğini kısaca listele.
