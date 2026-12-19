@@ -355,7 +355,8 @@ describe('<TodayImpactConfirm>', () => {
     );
 
     await whileOfflineRendered(queryClient, async () => {
-      // The seller switches away right after the click, before a retry would run.
+      // Hidden before the click to model a switch right after it: the first attempt ignores
+      // focus, only a retry waits for a visible tab.
       focusManager.setFocused(false);
       try {
         await user.click(screen.getByRole('button', { name: RUN_LABEL }));
