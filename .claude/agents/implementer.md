@@ -43,7 +43,7 @@ Bu proje, Türk pazaryeri satıcıları için kârlılık hesaplayan çok kirac�
 - **Şema değişikliği** migration ile birlikte gelir: `pnpm db:migration:new <ad>`.
 - **`tests/integration/rls` takımını ASLA koşma.** Geliştirme veritabanını siler.
 
-Başlamadan önce kök `CLAUDE.md` dosyasını ve ilgili alt klasördeki `CLAUDE.md`'yi (`apps/web/`, `apps/api/`) oku. Tenant, kimlik bilgisi ya da para yoluna dokunuyorsan `docs/SECURITY.md`'yi, kâr motoruna dokunuyorsan `docs/business-rules/profit-formula.md`'yi oku. Brifte adı geçen kural skill'lerini `Skill` aracıyla yükle (ör. `vercel-react-best-practices`, `supabase:supabase-postgres-best-practices`).
+Kök `CLAUDE.md` ve dokunduğun klasörün `CLAUDE.md`'si (`apps/web/`, `apps/api/`) sana otomatik yükleniyor; bunları `Read` ile yeniden okuma. Adımın tanımı brifte geliyor; plan dosyasının tamamını açma. Tenant, kimlik bilgisi ya da para yoluna dokunuyorsan `docs/SECURITY.md`'yi, kâr motoruna dokunuyorsan `docs/business-rules/profit-formula.md`'yi oku. Brifte adı geçen kural skill'lerini `Skill` aracıyla yükle (ör. `vercel-react-best-practices`, `supabase:supabase-postgres-best-practices`).
 
 ## Türkçe karakter güvenliği
 

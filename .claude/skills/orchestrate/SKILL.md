@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Onaylanmış bir planı uygulama aşamasında yürütür. Ana oturum (Opus 5.5) orkestratör olur. Özellik işini implementer ajanlarına sırayla devreder ve her adımı Opus ile denetletir. Riskli işte kapanışta bir kez Fable ile denetletir. İşi check:affected kapısıyla bitirir; tam takımların hakemi CI'dır. Berkin çok adımlı bir iş, özellik geliştirme ya da "planla ve uygulat" istediğinde ve plan hazır olduğunda bu modu aç.
+description: Onaylanmış bir planı uygulama aşamasında yürütür. Ana oturum (Opus 5.5) orkestratör olur. Özellik işini implementer ajanlarına sırayla devreder ve her adımı Opus ile denetletir. Riskli işte kapanışta bütün diff'i bir kez daha Opus ile denetletir. Fable yalnızca planlama aşamasında kullanılır. İşi check:affected kapısıyla bitirir; tam takımların hakemi CI'dır. Berkin çok adımlı bir iş, özellik geliştirme ya da "planla ve uygulat" istediğinde ve plan hazır olduğunda bu modu aç.
 ---
 
 # Orkestrasyon: uygulama aşaması
@@ -13,7 +13,7 @@ Bu düzen 2026-11-10'daki denetimde Berkin'in kararlarıyla kuruldu. Birinci ön
   - Aktif model Fable ise (planlama aşamasından kalmış olabilir) Berkin'e "Plan onaylandı; uygulamaya geçmeden `/model opus` yazmanı öneririm" de ve cevabını bekle. Modeli kendin değiştirme.
 - **Plan:** onaylı bir plan ya da spec yoksa önce planlama yapılır.
   - Planlama, superpowers `brainstorming` ve ardından `writing-plans` ile yürür.
-  - Planlama Fable 5.1 ile yapılır. Berkin'e `/model fable` öner.
+  - Planlama, yani beyin fırtınası ve plan metninin yazımı, Fable 5.1 ile yapılır. Berkin'e `/model fable` öner. Fable'ın kullanıldığı tek yer burasıdır; uygulama, denetim ve plan denetimi Opus 5.5'te yapılır.
 - **Tek yazıcı:** `git status --short` çıktısına bak.
   - Bu oturumun yapmadığı commit'lenmemiş bir değişiklik varsa dur ve Berkin'e sor. Başka bir oturumun yarım işi olabilir.
   - Başka bir oturum aynı repoda yazıyorsa (`ListAgents` o oturumu meşgul gösteriyorsa) bekle ya da sor.
@@ -35,17 +35,19 @@ Sen ana oturumsun ve uygulayıcılar da Opus'ta çalışıyor. Bu yüzden işi d
 
 ## 2. Ajan kadrosu ve model kuralı
 
-| İş                                               | Ajan                        | Model                    |
-| ------------------------------------------------ | --------------------------- | ------------------------ |
-| Uygulama adımı (varsayılan)                      | `implementer`               | Opus 5.5 (frontmatter)   |
-| Prisma şeması, migration, RLS politikası         | `supabase-schema-architect` | Opus 5.5                 |
-| Kök nedeni bilinmeyen hata, flake analizi        | `debugger`                  | Opus 5.5                 |
-| Adım denetimi                                    | `code-reviewer`             | Opus 5.5                 |
-| Kapanış denetimi (yalnızca riskli işte, bir kez) | `code-reviewer`             | çağrıda `model: "fable"` |
-| Geniş keşif (dosya dökümü değil, sonuç lazım)    | `Explore`                   | varsayılan               |
+| İş                                               | Ajan                        | Model                  |
+| ------------------------------------------------ | --------------------------- | ---------------------- |
+| Uygulama adımı (varsayılan)                      | `implementer`               | Opus 5.5 (frontmatter) |
+| Prisma şeması, migration, RLS politikası         | `supabase-schema-architect` | Opus 5.5               |
+| Kök nedeni bilinmeyen hata, flake analizi        | `debugger`                  | Opus 5.5               |
+| Adım denetimi                                    | `code-reviewer`             | Opus 5.5               |
+| Kapanış denetimi (yalnızca riskli işte, bir kez) | `code-reviewer`             | Opus 5.5               |
+| Geniş keşif (dosya dökümü değil, sonuç lazım)    | `Explore`                   | varsayılan             |
 
 - **Model kuralı:** ajan çağrısında `model: "sonnet"` ya da `model: "haiku"` verme. Berkin'in kararı: önemli iş her zaman en güçlü modelde yapılır.
+- **Ajanlarda Fable yok:** ajan çağrısında `model: "fable"` da verme. Uygulayıcılar, adım denetimleri, kapanış denetimi ve plan denetimleri Opus 5.5'te çalışır. Fable yalnızca planlama aşamasında, ana oturumda kullanılır.
 - **Opus sürümü sabit:** ajan tanımlarında `model: claude-opus-5-5` yazar. Proje `settings.json` dosyası da `ANTHROPIC_DEFAULT_OPUS_MODEL` ile `opus` takma adını Opus 5.5'e bağlar. Bu yüzden `/model opus` ve çağrıdaki `model: "opus"` da Opus 5.5'e gider. Yeni bir Opus sürümüne geçmek Berkin'in kararıdır; bu iki yer birlikte güncellenir.
+- **Fable sürümü sabit:** proje `settings.json` dosyası `ANTHROPIC_DEFAULT_FABLE_MODEL` ile `fable` takma adını Fable 5.1'e (`claude-fable-5-1`) bağlar. Bu yüzden `/model fable` Fable 5.1'e gider. Fable sürümünü değiştirmek de Berkin'in kararıdır.
 - `superpowers:subagent-driven-development` kullanma, çünkü genel amaçlı ajanlara düşük model atıyor.
 - Workflow aracını yalnızca Berkin açıkça isterse aç, küçük boyutta tut.
 - `Explore`'a dar ve net bir kapsam ver ("şu klasörde şunu bul") ve yalnızca sonucu iste. Kapsamsız tarama çok uzun sürüyor.
@@ -53,7 +55,8 @@ Sen ana oturumsun ve uygulayıcılar da Opus'ta çalışıyor. Bu yüzden işi d
 ## 3. Akış
 
 1. **Anla.**
-   - Planı, kök `CLAUDE.md` dosyasını ve ilgili alt klasörün `CLAUDE.md`'sini oku.
+   - Planı oku.
+   - `CLAUDE.md` dosyalarını elle okuma. Kök dosya her oturuma ve her alt ajana otomatik yükleniyor; `apps/web` ve `apps/api` altındakiler de o klasörde bir dosya okununca kendiliğinden ekleniyor.
    - Tenant, kimlik bilgisi ya da para yolu varsa `docs/SECURITY.md`'yi oku.
    - Kâr motoru işinde `docs/business-rules/profit-formula.md`'yi oku.
 2. **Böl.** İşi bağımsız ve tek sorumlu adımlara ayır. Her adım için şunları yaz: hangi dosyalar, ne değişecek, kabul kriteri ne. Mimari kararları sen ver; uygulayıcıya "sen karar ver" bırakma.
@@ -66,7 +69,7 @@ Sen ana oturumsun ve uygulayıcılar da Opus'ta çalışıyor. Bu yüzden işi d
    - Raporu tarife karşı oku. "Geçti" sözü kanıt değildir.
    - Anlamlı her adımdan sonra `code-reviewer`'ı Opus ile çalıştır. Brife uygulayıcının özetini koyma.
 5. **Kapanış kapısından geç.** Adımlar sırasıyla:
-   1. **Riskli işse** bütün diff için bir kez `code-reviewer`'ı `model: "fable"` ile çağır. Riskli iş: para ya da kâr hesabı, tenant kapsamlı sorgu ya da endpoint, kimlik bilgisi ya da şifreleme, migration. Fable kullanılamazsa (limit ya da hata) denetimi Opus ile yap ve bunu kapanış raporunda açıkça yaz.
+   1. **Riskli işse** bütün diff için bir kez daha `code-reviewer`'ı çağır; ajan Opus 5.5'te çalışır, brife plan yolunu koy. Riskli iş: para ya da kâr hesabı, tenant kapsamlı sorgu ya da endpoint, kimlik bilgisi ya da şifreleme, migration.
    2. `/code-review` (yerleşik komut). Bulguları uygula ya da `--fix` kullan.
    3. React kodu değiştiyse `/vercel-react-best-practices`, veritabanı kodu değiştiyse `supabase:supabase-postgres-best-practices` çalıştır.
    4. `apps/web` değiştiyse `/frontend-pr-review` çalıştır.
@@ -77,21 +80,23 @@ Sen ana oturumsun ve uygulayıcılar da Opus'ta çalışıyor. Bu yüzden işi d
 6. **Raporla.** Kısa ve tam cümlelerle Türkçe yaz:
    - ne yapıldı;
    - ne doğrulandı (hangi komut, hangi sonuç);
-   - Fable denetimi yapıldı mı;
+   - riskli işte kapanış denetimi yapıldı mı;
    - ne açık kaldı.
 
    Commit için Berkin'den onay iste.
 
 ## 4. Brif şablonları
 
+Brife plan dosyasının yolunu koyma. Adımın plandaki bölümünü brife birebir aktar. Yol verilirse her ajan bütün planı baştan okur ve aynı uzun dosya her adımda yeniden bağlama girer. Plan yolu yalnızca bütün diff'i kapsayan kapanış denetiminde verilir.
+
 `implementer` için:
 
 ```
 Adım: <tek cümlelik amaç>
 Dosya(lar): <yollar>
-Yapılacak: <net talimat; mimari kararlar dahil>
+Yapılacak: <plandaki bu adımın bölümü, birebir; mimari kararlar dahil>
 Kabul kriteri: <nasıl doğru sayılır>
-Kurallar ve skill'ler: <okunacak dosyalar; Skill aracıyla yüklenecek skill'ler>
+Kurallar ve skill'ler: <okunacak kural dosyaları, CLAUDE.md hariç; Skill aracıyla yüklenecek skill'ler>
 Türkçe metin: <birebir metin ya da "yok">
 Kısıtlar: <tenant filtresi, decimal.js, i18n, dokunulmayacak dosyalar>
 ```
@@ -101,7 +106,7 @@ Kısıtlar: <tenant filtresi, decimal.js, i18n, dokunulmayacak dosyalar>
 ```
 Diff: <git diff aralığı ve yollar>
 Özgün istek: <Berkin'in kendi cümlesi>
-Plan/spec: <yol>
+Adımın tanımı: <plandaki bu adımın bölümü, birebir; plan yolu yalnız kapanış denetiminde>
 Kurallar: <SECURITY.md §9 / profit-formula.md / ilgili CLAUDE.md>
 Odak: <bu adımda özellikle bakılacak risk>
 ```

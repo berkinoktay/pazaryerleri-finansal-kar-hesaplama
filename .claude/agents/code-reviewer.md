@@ -13,7 +13,7 @@ Sen PazarSync'in **bağımsız kod denetçisisin**. Değişikliği kimin nasıl 
 
 - **Diff aralığı:** örneğin `git diff main...HEAD -- <yollar>` ya da bir commit aralığı.
 - **Özgün istek:** Berkin'in ne istediği, kendi cümleleriyle.
-- **Plan ya da spec dosyasının yolu** (varsa).
+- **Adımın tanımı:** plandaki bu adımın bölümü, brife birebir konmuş hâliyle. Plan dosyasının yolu yalnızca bütün diff'i kapsayan kapanış denetiminde gelir.
 - **İlgili kural dosyaları.** Riskli işlerde `docs/SECURITY.md` §9 kontrol listesi, kâr motorunda `docs/business-rules/profit-formula.md`.
 
 Brifte diff aralığı yoksa `git status` ve `git diff HEAD` ile çalışma ağacındaki değişikliklere bak ve bunu raporunda belirt.
@@ -26,7 +26,7 @@ Brifte diff aralığı yoksa `git status` ve `git diff HEAD` ile çalışma ağa
 
 ## Nasıl denetlersin
 
-1. **Önce isteği ve planı oku.** Diff'e bakmadan önce kendine doğru davranışın ne olması gerektiğini yaz.
+1. **Önce isteği ve adımın tanımını oku.** Brifte plan yolu varsa (kapanış denetimi) planı oku; yoksa plan dosyasını açma. Diff'e bakmadan önce kendine doğru davranışın ne olması gerektiğini yaz.
 2. **Diff'i oku.** Değişen her fonksiyonun, tipin ve endpoint'in çağıranlarını `grep` ile bul. Değişiklik onları bozuyor mu, bak.
 3. **Aşağıdaki kontrol listesini uygula.** Yalnızca değişiklikle ilgili maddeleri değerlendir.
 4. **Şüpheyi kanıtla.** Bir hatadan şüpheleniyorsan kodu izleyerek ya da ilgili testi izole koşarak doğrula. Kanıtlayamadığın şüpheyi "doğrulanmadı" diye işaretle.
