@@ -43,6 +43,11 @@ export interface TodayImpactConfirmProps {
   /** Passed to ConfirmDialog: where the focus goes when the dialog closes. */
   onCloseAutoFocus?: (event: Event) => void;
   /**
+   * The caller renders the preview itself from `gate.pending`, for example inside a
+   * choice; Confirm is still disabled while it loads. Defaults to `false`.
+   */
+  hidePreview?: boolean;
+  /**
    * Rendered under the preview, e.g. the line of an action the API refused (a rejected
    * confirm keeps the dialog open).
    */
@@ -70,6 +75,7 @@ export function TodayImpactConfirm({
   tone = 'destructive',
   confirmDisabled = false,
   onCloseAutoFocus,
+  hidePreview = false,
   children,
 }: TodayImpactConfirmProps): React.ReactElement {
   const { pending } = gate;
@@ -87,7 +93,7 @@ export function TodayImpactConfirm({
       confirmDisabled={confirmDisabled || pending?.preview.status === 'loading'}
       onCloseAutoFocus={onCloseAutoFocus}
     >
-      {pending !== null ? <TodayImpactBody pending={pending} /> : null}
+      {pending !== null && !hidePreview ? <TodayImpactBody pending={pending} /> : null}
       {children}
     </ConfirmDialog>
   );
