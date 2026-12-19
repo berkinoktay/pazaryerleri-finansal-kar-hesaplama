@@ -301,6 +301,38 @@ describe('<TodayImpactConfirm>', () => {
     });
   });
 
+  it('offline, a note already reading the same change does not hold the preview', async () => {
+    server.use(http.post(PATH, () => HttpResponse.error()));
+    const action = vi.fn<() => void>();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
+    const queryClient = createTestQueryClient();
+
+    await whileOfflineRendered(queryClient, async () => {
+      // The edit form's note mounts while offline and reads the preview the save then asks for.
+      const { user } = render(
+        <>
+          <TodayImpactNote orgId={ORG} storeId={STORE} change={EDIT_CHANGE} />
+          <GateHarness
+            change={EDIT_CHANGE}
+            policy="WHEN_SHARED"
+            action={action}
+            onRun={(next) => {
+              running = next;
+            }}
+          />
+        </>,
+        { queryClient },
+      );
+
+      await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText(tImpact('loadError'))).toBeInTheDocument();
+      await expect(running).resolves.toBe('ASKED');
+    });
+    expect(action).not.toHaveBeenCalled();
+  });
+
   it('confirm is disabled while the preview loads and cancel still works', async () => {
     const release = deferred();
     server.use(

@@ -133,8 +133,9 @@ export function useTodayImpactGate(scope: { orgId: string; storeId: string }): T
           queryFn: () => previewTodayOrderImpact({ orgId, storeId, change }),
           staleTime: 0,
           // The preview stands in front of a write and follows its network mode: offline it
-          // fails at once and the dialog asks with the load-error line, instead of pausing
-          // until the connection is back and then running the write behind the seller.
+          // fails after its one retry (about a second) and the dialog asks with the load-error
+          // line, instead of pausing until the connection is back and then running the write
+          // behind the seller. The note's query on this entry uses the same mode.
           networkMode: WRITE_NETWORK_MODE,
           meta: TODAY_IMPACT_QUERY_META,
         });

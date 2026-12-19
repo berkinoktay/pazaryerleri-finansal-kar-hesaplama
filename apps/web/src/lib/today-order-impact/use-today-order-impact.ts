@@ -2,6 +2,8 @@
 
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 
+import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
+
 import {
   previewTodayOrderImpact,
   type PreviewTodayOrderImpactArgs,
@@ -26,6 +28,10 @@ export function useTodayOrderImpact(
       return previewTodayOrderImpact(args);
     },
     enabled: args !== null,
+    // The same mode as the gate's preview, which shares this entry: a fetch paused offline
+    // here would otherwise hold the gate's save until the connection is back. Offline the
+    // note fails and renders nothing; the reconnect invalidation loads it again.
+    networkMode: WRITE_NETWORK_MODE,
     meta: TODAY_IMPACT_QUERY_META,
   });
 }
