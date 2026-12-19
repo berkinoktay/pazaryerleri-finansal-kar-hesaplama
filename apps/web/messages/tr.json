@@ -3374,7 +3374,7 @@
       "options": {
         "keep": {
           "label": "Bağlı varyantlarıyla birlikte geri yükle",
-          "recovers": "{count, plural, other {Maliyetsiz kalan bugünkü # siparişin kârı yeniden hesaplanır.}}"
+          "recovers": "{count, plural, other {Maliyetsiz kalan bugünkü # siparişe bu profilin maliyeti yeniden uygulanır.}}"
         },
         "remove": {
           "label": "Yalnız profili geri yükle, bağlantıları kaldır",

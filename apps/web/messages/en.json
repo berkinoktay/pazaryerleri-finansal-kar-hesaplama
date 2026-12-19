@@ -3374,7 +3374,7 @@
       "options": {
         "keep": {
           "label": "Restore with its linked variants",
-          "recovers": "{count, plural, one {# order of today without a cost gets its profit calculated again.} other {# orders of today without a cost get their profit calculated again.}}"
+          "recovers": "{count, plural, one {This profile's cost applies again to # order of today without a cost.} other {This profile's cost applies again to # orders of today without a cost.}}"
         },
         "remove": {
           "label": "Restore only the profile and remove its links",
