@@ -1,20 +1,26 @@
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import * as React from 'react';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { describe, expect, it, vi } from 'vitest';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
   usePathname: () => '/',
 }));
 
+// The page sends the seller back to the list when the profile turns out to be gone.
+const routerReplace = vi.hoisted(() => vi.fn());
 vi.mock('@/i18n/navigation', () => ({
   Link: ({ href, children, ...props }: { href: string; children: React.ReactNode }) => (
     <a href={href} {...props}>
       {children}
     </a>
   ),
+  useRouter: () => ({ push: vi.fn(), replace: routerReplace, refresh: vi.fn() }),
 }));
+
+const toastSuccess = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { success: toastSuccess, info: vi.fn(), error: vi.fn() } }));
 // CostProfileDetail reads `useCan`, so its renders mount `TestScope` (the real
 // `CurrentScopeProvider`), which imports the router (mocked above) and two server actions.
 vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
@@ -32,15 +38,17 @@ import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { pickFormVatRate } from '../../../helpers/cost-profile-form';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
+import { hold } from '../../../helpers/hold';
+import { whileOfflineRendered } from '../../../helpers/offline';
 import { render, screen, waitFor, within, createTestQueryClient } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
 type Role = NonNullable<TestScopeProps['role']>;
 
-function makeWrapper(role: Role = 'OWNER') {
+function makeWrapper(role: Role = 'OWNER', queryClient?: QueryClient) {
   return function Wrapper({ children }: { children: React.ReactNode }): React.ReactElement {
     return (
-      <QueryClientProvider client={createTestQueryClient()}>
+      <QueryClientProvider client={queryClient ?? createTestQueryClient()}>
         <NextIntlClientProvider
           locale="tr"
           messages={trMessages}
@@ -54,8 +62,8 @@ function makeWrapper(role: Role = 'OWNER') {
   };
 }
 
-function renderWithIntl(ui: React.ReactElement, role: Role = 'OWNER') {
-  return render(ui, { wrapper: makeWrapper(role) });
+function renderWithIntl(ui: React.ReactElement, role: Role = 'OWNER', queryClient?: QueryClient) {
+  return render(ui, { wrapper: makeWrapper(role, queryClient) });
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -76,6 +84,16 @@ const tEditConfirm = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'costs.editConfirm',
+});
+const tRestore = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.restore',
+});
+const tNetwork = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.networkStatus',
 });
 // The form shows the quick cost entry's message for an amount above the stored ceiling.
 const tQuickCostErrors = createTranslator({
@@ -297,6 +315,131 @@ async function openArchiveDialog(): Promise<{
   await user.click(await screen.findByRole('button', { name: tDetail('actions.archive') }));
   const dialog = await screen.findByRole('alertdialog');
   return { dialog, user };
+}
+
+// ─── Restore ─────────────────────────────────────────────────────────────────
+
+const PROFILE_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`;
+const RESTORE_URL = `${PROFILE_URL}/restore`;
+const ARCHIVED_AT = '2026-05-01T12:00:00Z';
+
+// The restore preview counts 12 linked variants (2 not on sale); each write below reports
+// its own count, as links can change between the preview and the confirm.
+const RESTORE_PREVIEW: TodayOrderImpact = {
+  ...ZERO_IMPACT,
+  changedOrderCount: 4,
+  linkedProductCount: 3,
+  linkedVariantCount: 12,
+  linkedNotOnSaleVariantCount: 2,
+};
+
+/** How the restore endpoint answers, and whether the profile is active afterwards. */
+type RestoreAnswer = () => { response: Response; active: boolean };
+
+/** The write went through: the profile is active again. */
+function restoredWith(changedVariantCount: number): RestoreAnswer {
+  return () => ({
+    active: true,
+    response: HttpResponse.json({ ...MOCK_PROFILE, archivedAt: null, changedVariantCount }),
+  });
+}
+
+/**
+ * A refused restore. `active` is true when another tab restored the profile first, so the
+ * profile reads as active from then on.
+ */
+function refusedRestore(status: number, code: string, active = false): RestoreAnswer {
+  return () => ({
+    active,
+    response: HttpResponse.json(problemApiError(status, code).problem, {
+      status,
+      headers: { 'content-type': 'application/problem+json' },
+    }),
+  });
+}
+
+/** The request got no answer at all. */
+function unansweredRestore(): RestoreAnswer {
+  return () => ({ active: false, response: HttpResponse.error() });
+}
+
+/** Answers the first restore with `first` and every later one with `then`. */
+function onceThen(first: RestoreAnswer, then: RestoreAnswer): RestoreAnswer {
+  let calls = 0;
+  return () => {
+    calls += 1;
+    return calls === 1 ? first() : then();
+  };
+}
+
+interface RestoreRequests {
+  /** Bodies of the restore requests, in order. */
+  restoreBodies: unknown[];
+  /** Bodies of the impact preview requests, in order. */
+  impactBodies: unknown[];
+  /** How many times the attached variants tab was read. */
+  attachedVariantReads: () => number;
+}
+
+// Serves an archived profile, its restore preview and the restore. The profile reads as
+// active once a restore made it so.
+function serveArchivedProfile(answer: RestoreAnswer = restoredWith(7)): RestoreRequests {
+  let active = false;
+  let attachedVariantReads = 0;
+  const served: RestoreRequests = {
+    restoreBodies: [],
+    impactBodies: [],
+    attachedVariantReads: () => attachedVariantReads,
+  };
+  server.use(
+    http.get(PROFILE_URL, () =>
+      HttpResponse.json({ ...MOCK_PROFILE, archivedAt: active ? null : ARCHIVED_AT }),
+    ),
+    http.get(`${PROFILE_URL}/versions`, () => HttpResponse.json(MOCK_VERSIONS_RESPONSE)),
+    http.get(`${PROFILE_URL}/attached-variants`, () => {
+      attachedVariantReads += 1;
+      return HttpResponse.json(MOCK_VARIANTS_RESPONSE);
+    }),
+    http.post(IMPACT_URL, async ({ request }) => {
+      served.impactBodies.push(await request.json());
+      return HttpResponse.json(RESTORE_PREVIEW);
+    }),
+    http.post(RESTORE_URL, async ({ request }) => {
+      served.restoreBodies.push(await request.json());
+      const answered = answer();
+      if (answered.active) active = true;
+      return answered.response;
+    }),
+  );
+  return served;
+}
+
+// Opens the restore confirm from the header, once its preview has landed with the choice.
+async function openRestoreDialog(queryClient?: QueryClient): Promise<{
+  dialog: HTMLElement;
+  user: ReturnType<typeof renderWithIntl>['user'];
+}> {
+  const { user } = renderWithIntl(
+    <CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />,
+    'OWNER',
+    queryClient,
+  );
+  await user.click(await screen.findByRole('button', { name: tDetail('actions.restore') }));
+  const dialog = await screen.findByRole('alertdialog');
+  await within(dialog).findByRole('radiogroup');
+  return { dialog, user };
+}
+
+function keepRadio(dialog: HTMLElement): HTMLElement {
+  return within(dialog).getByRole('radio', { name: tRestore('options.keep.label') });
+}
+
+function removeRadio(dialog: HTMLElement): HTMLElement {
+  return within(dialog).getByRole('radio', { name: tRestore('options.remove.label') });
+}
+
+async function dialogClosed(): Promise<void> {
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 }
 
 // The tabs mount only after the profile query resolves (loading shows a
@@ -893,6 +1036,222 @@ describe('CostProfileDetail', () => {
     });
   });
 
+  describe('restoring an archived profile', () => {
+    beforeEach(() => {
+      toastSuccess.mockClear();
+      routerReplace.mockClear();
+    });
+
+    it('the restore button opens the restore confirm with the restore preview and no restore request yet', async () => {
+      const served = serveArchivedProfile();
+      const { dialog } = await openRestoreDialog();
+
+      expect(within(dialog).getByRole('heading', { name: tRestore('confirmTitle') })).toBeVisible();
+      expect(
+        within(dialog).getByText(tRestore('linkedLine', { count: 12, notOnSale: 2 })),
+      ).toBeInTheDocument();
+      expect(keepRadio(dialog)).toBeChecked();
+      expect(served.impactBodies).toEqual([
+        { kind: 'COST_PROFILE_RESTORE', profileId: PROFILE_ID },
+      ]);
+      expect(served.restoreBodies).toEqual([]);
+    });
+
+    it('confirm restores with the links kept, toasts the server count and the header offers the archive', async () => {
+      const served = serveArchivedProfile(restoredWith(7));
+      const { dialog, user } = await openRestoreDialog();
+
+      await user.click(within(dialog).getByRole('button', { name: tRestore('confirmKeep') }));
+
+      await dialogClosed();
+      expect(served.restoreBodies).toEqual([{ links: 'KEEP' }]);
+      // The write's count (7), not the preview's (12).
+      expect(toastSuccess).toHaveBeenCalledTimes(1);
+      expect(toastSuccess).toHaveBeenCalledWith(tRestore('toastKeep', { count: 7 }));
+      expect(
+        await screen.findByRole('button', { name: tDetail('actions.archive') }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(tDetail('header.archivedBadge'))).toBeNull();
+    });
+
+    it('the remove-links choice sends REMOVE, toasts the removed count and reads the attached variants again', async () => {
+      const served = serveArchivedProfile(restoredWith(3));
+      const { dialog, user } = await openRestoreDialog();
+      const readsBefore = served.attachedVariantReads();
+
+      await user.click(removeRadio(dialog));
+      await user.click(within(dialog).getByRole('button', { name: tRestore('confirmRemove') }));
+
+      await dialogClosed();
+      expect(served.restoreBodies).toEqual([{ links: 'REMOVE' }]);
+      expect(toastSuccess).toHaveBeenCalledTimes(1);
+      expect(toastSuccess).toHaveBeenCalledWith(tRestore('toastRemove', { count: 3 }));
+      await waitFor(() => expect(served.attachedVariantReads()).toBeGreaterThan(readsBefore));
+    });
+
+    it('cancel sends no restore request', async () => {
+      const served = serveArchivedProfile();
+      const { dialog, user } = await openRestoreDialog();
+
+      await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+      await dialogClosed();
+      expect(served.restoreBodies).toEqual([]);
+      expect(toastSuccess).not.toHaveBeenCalled();
+    });
+
+    it('a remove chosen and then cancelled does not carry over: the next restore keeps the links', async () => {
+      const served = serveArchivedProfile();
+      const { dialog: first, user } = await openRestoreDialog();
+      await user.click(removeRadio(first));
+      await user.click(within(first).getByRole('button', { name: tCommon('cancel') }));
+      await dialogClosed();
+
+      await user.click(screen.getByRole('button', { name: tDetail('actions.restore') }));
+      const second = await screen.findByRole('alertdialog');
+      await within(second).findByRole('radiogroup');
+
+      expect(keepRadio(second)).toBeChecked();
+      expect(removeRadio(second)).not.toBeChecked();
+      await user.click(within(second).getByRole('button', { name: tRestore('confirmKeep') }));
+      await dialogClosed();
+      expect(served.restoreBodies).toEqual([{ links: 'KEEP' }]);
+    });
+
+    it('while the restore confirm is open the form cannot be saved', async () => {
+      serveArchivedProfile();
+      const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+      const submit = await screen.findByRole('button', { name: tForm('submit') });
+      expect(submit).toBeEnabled();
+
+      await user.click(screen.getByRole('button', { name: tDetail('actions.restore') }));
+      const dialog = await screen.findByRole('alertdialog');
+
+      expect(submit).toBeDisabled();
+      await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+      await dialogClosed();
+      await waitFor(() => expect(submit).toBeEnabled());
+    });
+
+    it('while a priced edit is being checked the restore button is disabled', async () => {
+      serveArchivedProfile();
+      const preview = hold();
+      server.use(
+        http.post(IMPACT_URL, async () => {
+          await preview.promise;
+          return HttpResponse.json(SHARED_IMPACT);
+        }),
+      );
+      const { user } = await submitNewAmount('30,00');
+      const restoreButton = screen.getByRole('button', { name: tDetail('actions.restore') });
+
+      await waitFor(() => expect(restoreButton).toBeDisabled());
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+
+      preview.release();
+      const dialog = await screen.findByRole('alertdialog');
+      await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+      await dialogClosed();
+      await waitFor(() => expect(restoreButton).toBeEnabled());
+    });
+
+    it('offline: the restore confirm disables confirm, shows the note and cancel closes', async () => {
+      const served = serveArchivedProfile();
+      const queryClient = createTestQueryClient();
+      const { dialog, user } = await openRestoreDialog(queryClient);
+      expect(within(dialog).queryByText(tNetwork('sendDisabled'))).toBeNull();
+
+      await whileOfflineRendered(queryClient, async () => {
+        expect(
+          within(dialog).getByRole('button', { name: tRestore('confirmKeep') }),
+        ).toBeDisabled();
+        expect(within(dialog).getByText(tNetwork('sendDisabled'))).toBeInTheDocument();
+        const cancel = within(dialog).getByRole('button', { name: tCommon('cancel') });
+        expect(cancel).toBeEnabled();
+
+        await user.click(cancel);
+
+        await dialogClosed();
+      });
+      expect(served.restoreBodies).toEqual([]);
+    });
+
+    describe('a refused restore', () => {
+      it('an already active profile (409) closes the confirm with no success toast and the header offers the archive', async () => {
+        const served = serveArchivedProfile(refusedRestore(409, 'COST_PROFILE_NOT_ARCHIVED', true));
+        const { dialog, user } = await openRestoreDialog();
+
+        await user.click(within(dialog).getByRole('button', { name: tRestore('confirmKeep') }));
+
+        await dialogClosed();
+        expect(served.restoreBodies).toEqual([{ links: 'KEEP' }]);
+        expect(toastSuccess).not.toHaveBeenCalled();
+        // Another tab restored it: the profile is read again and the header offers the archive.
+        expect(
+          await screen.findByRole('button', { name: tDetail('actions.archive') }),
+        ).toBeInTheDocument();
+        expect(routerReplace).not.toHaveBeenCalled();
+      });
+
+      it('a deleted profile (404) closes the confirm with no success toast and sends the seller back to the list', async () => {
+        const served = serveArchivedProfile(refusedRestore(404, 'COST_PROFILE_NOT_FOUND'));
+        const { dialog, user } = await openRestoreDialog();
+
+        await user.click(within(dialog).getByRole('button', { name: tRestore('confirmKeep') }));
+
+        await dialogClosed();
+        expect(served.restoreBodies).toEqual([{ links: 'KEEP' }]);
+        expect(toastSuccess).not.toHaveBeenCalled();
+        expect(routerReplace).toHaveBeenCalledTimes(1);
+        expect(routerReplace).toHaveBeenCalledWith('/costs');
+      });
+
+      it('a lost write permission (403) closes the confirm and stays on the archived profile', async () => {
+        const served = serveArchivedProfile(refusedRestore(403, 'FORBIDDEN'));
+        const { dialog, user } = await openRestoreDialog();
+
+        await user.click(within(dialog).getByRole('button', { name: tRestore('confirmKeep') }));
+
+        await dialogClosed();
+        expect(served.restoreBodies).toEqual([{ links: 'KEEP' }]);
+        expect(toastSuccess).not.toHaveBeenCalled();
+        expect(routerReplace).not.toHaveBeenCalled();
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: tDetail('actions.restore') })).toHaveFocus(),
+        );
+      });
+
+      const RETRYABLE_CASES: ReadonlyArray<{ label: string; answer: RestoreAnswer }> = [
+        { label: 'busy write (503)', answer: refusedRestore(503, 'COST_WRITE_BUSY') },
+        { label: 'rate limit (429)', answer: refusedRestore(429, 'RATE_LIMITED') },
+        { label: 'request with no answer', answer: unansweredRestore() },
+      ];
+
+      it.each(RETRYABLE_CASES)(
+        'a $label keeps the confirm open, and a retry restores',
+        async ({ answer }) => {
+          const served = serveArchivedProfile(onceThen(answer, restoredWith(5)));
+          const { dialog, user } = await openRestoreDialog();
+          const confirm = within(dialog).getByRole('button', { name: tRestore('confirmKeep') });
+
+          await user.click(confirm);
+
+          await waitFor(() => expect(served.restoreBodies).toHaveLength(1));
+          await waitFor(() => expect(confirm).toBeEnabled());
+          expect(screen.getByRole('alertdialog')).toBe(dialog);
+          expect(toastSuccess).not.toHaveBeenCalled();
+
+          await user.click(confirm);
+
+          await dialogClosed();
+          expect(served.restoreBodies).toEqual([{ links: 'KEEP' }, { links: 'KEEP' }]);
+          expect(toastSuccess).toHaveBeenCalledWith(tRestore('toastKeep', { count: 5 }));
+          expect(routerReplace).not.toHaveBeenCalled();
+        },
+      );
+    });
+  });
+
   describe('focus after a confirm closes', () => {
     // The profile read answers archived once the archive request has run.
     function serveArchivingProfile(): void {
@@ -928,6 +1287,24 @@ describe('CostProfileDetail', () => {
         await user.click(within(dialog).getByRole('button', { name: label() }));
 
         await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: focusedLabel() })).toHaveFocus(),
+        );
+      },
+    );
+
+    it.each([
+      ['cancelled', () => tCommon('cancel'), () => tDetail('actions.restore')],
+      ['confirmed', () => tRestore('confirmKeep'), () => tDetail('actions.archive')],
+    ])(
+      'a restore confirm %s hands the focus to the header action',
+      async (_how, label, focusedLabel) => {
+        serveArchivedProfile();
+        const { dialog, user } = await openRestoreDialog();
+
+        await user.click(within(dialog).getByRole('button', { name: label() }));
+
+        await dialogClosed();
         await waitFor(() =>
           expect(screen.getByRole('button', { name: focusedLabel() })).toHaveFocus(),
         );
