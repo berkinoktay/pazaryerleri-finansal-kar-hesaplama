@@ -33,10 +33,10 @@ TR_KEYWORDS='\b(ekran|sayfa|tasarım|tasarim|bileşen|bilesen|arayüz|arayuz|but
 if printf '%s' "$PROMPT" | grep -qiE "$EN_KEYWORDS|$TR_KEYWORDS"; then
   cat <<'EOF'
 UI workflow — before writing any UI, follow this cascade:
-  1. Scan apps/web/src/components/patterns/   (PazarSync composites — KpiTile, DataTable, PageHeader, Currency, TrendDelta, SyncBadge, EmptyState, StatGroup, DateRangePicker, DataTableToolbar)
-  2. Scan apps/web/src/components/ui/         (41 shadcn primitives already installed)
-  3. Check shadcn registry — pnpm dlx shadcn@latest add <name>
-  4. Custom only if 1–3 all miss. Compose from ui/ + patterns/. Never fork a primitive.
+  1. Scan apps/web/src/components/patterns/ (PazarSync composites)
+  2. Scan apps/web/src/components/ui/ (installed shadcn primitives)
+  3. Check the shadcn registry: pnpm dlx shadcn@latest add <name>
+  4. Build custom only if 1-3 all miss, composed from ui/ + patterns/. Do not fork a primitive: a fork drifts from the design tokens.
 
 Dashboard aesthetic is locked in tokens: OKLCH palette, Host Grotesk, --space-*, shadow-* depth.
 No new palettes or one-off colors — extend tokens instead.
