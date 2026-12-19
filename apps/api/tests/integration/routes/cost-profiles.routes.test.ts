@@ -1059,7 +1059,7 @@ describe('Cost profile routes', () => {
       await createOrderItem(order.id, fixture.orgId, { productVariantId: fixture.variantId });
       const path = `/stores/${fixture.storeId}/live-performance/today-order-impact`;
 
-      for (const kind of ['COST_PROFILE_EDIT', 'COST_PROFILE_ARCHIVE']) {
+      for (const kind of ['COST_PROFILE_EDIT', 'COST_PROFILE_ARCHIVE', 'COST_PROFILE_RESTORE']) {
         await expectProfileNotFound(
           await call(fixture, path, {
             method: 'POST',

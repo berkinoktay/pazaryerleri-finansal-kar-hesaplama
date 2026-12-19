@@ -5,7 +5,11 @@ import { CostProfileScope, OrderStatus } from '@pazarsync/db/enums';
 import type { ProductVariantStatus } from '@pazarsync/db/enums';
 
 import { completedDaysScope } from '../lib/completed-days';
-import { CostProfileNotFoundError, NotFoundError } from '../lib/errors';
+import {
+  CostProfileNotArchivedError,
+  CostProfileNotFoundError,
+  NotFoundError,
+} from '../lib/errors';
 import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { MISSING_DESI_VARIANT_WHERE } from '../validators/product.validator';
 import { readLineBarcodes } from './live-performance-buffer-flip.service';
@@ -41,6 +45,7 @@ export const TODAY_IMPACT_PRODUCT_SAMPLE_LIMIT = 5;
 export const TODAY_ORDER_IMPACT_KINDS = [
   'COST_PROFILE_EDIT',
   'COST_PROFILE_ARCHIVE',
+  'COST_PROFILE_RESTORE',
   'COST_DETACH',
   'DESI_CLEAR',
   'QUICK_COST_SET',
@@ -52,6 +57,7 @@ export type TodayOrderImpactKind = (typeof TODAY_ORDER_IMPACT_KINDS)[number];
 export type TodayOrderImpactChange =
   | { kind: 'COST_PROFILE_EDIT'; profileId: string; originVariantId?: string }
   | { kind: 'COST_PROFILE_ARCHIVE'; profileId: string }
+  | { kind: 'COST_PROFILE_RESTORE'; profileId: string }
   | { kind: 'COST_DETACH'; profileIds: readonly string[]; variantIds: readonly string[] }
   | { kind: 'DESI_CLEAR'; variantIds: readonly string[] }
   | { kind: 'QUICK_COST_SET'; variantIds: readonly string[] }
@@ -71,20 +77,22 @@ export interface TodayOrderImpact {
   /**
    * Today's orders that carry a line left without a cost or a desi by the change: stored
    * orders plus buffered orders still waiting to graduate (can exceed changedOrderCount).
+   * For a restore it is the reverse, an upper bound of the orders without a cost today
+   * that a restore keeping the links can make calculable (see resolveProfileRestore).
    */
   uncalculableOrderCount: number;
-  /** Distinct products of the variants the change reaches (cost edit only, else 0). */
+  /** Distinct products of the variants the change reaches (cost edit and restore only, else 0). */
   linkedProductCount: number;
   /**
    * Distinct variants of the store the change reaches; the origin variant is counted when
-   * it is linked to the changed profile (cost edit only, else 0). Sizes of one product
-   * count one each.
+   * it is linked to the changed profile (cost edit and restore only, else 0). Sizes of one
+   * product count one each.
    */
   linkedVariantCount: number;
   /**
    * Of linkedVariantCount, the variants that are not on sale on the products page
    * (isOnSaleVariant false: a status other than ON_SALE, or no longer in the marketplace
-   * feed). Cost edit only, else 0.
+   * feed). Cost edit and restore only, else 0.
    */
   linkedNotOnSaleVariantCount: number;
   /** Those products except the product the edit was started from (cost edit only, else 0). */
@@ -334,6 +342,21 @@ async function variantsLeftWithoutCost(
   return rows.map((row) => row.id);
 }
 
+type LinkedCounts = Pick<
+  ProductImpact,
+  'linkedProductCount' | 'linkedVariantCount' | 'linkedNotOnSaleVariantCount'
+>;
+
+/** The linked product and variant counts of the store's linked variants (no read). */
+function linkedCounts(changed: readonly Omit<LinkedStoreVariant, 'id'>[]): LinkedCounts {
+  return {
+    linkedProductCount: new Set(changed.map((variant) => variant.productId)).size,
+    // linkedStoreVariants returns each linked variant once, so every entry is distinct.
+    linkedVariantCount: changed.length,
+    linkedNotOnSaleVariantCount: changed.filter((variant) => !isOnSaleVariant(variant)).length,
+  };
+}
+
 /**
  * The products a cost edit reaches. The product of `originProductId` is the one the
  * seller is editing from; every other product is "another product" (sizes of one
@@ -365,10 +388,7 @@ async function productImpact(
         });
 
   return {
-    linkedProductCount: linkedProductIds.size,
-    // linkedStoreVariants returns each linked variant once, so every entry is distinct.
-    linkedVariantCount: changed.length,
-    linkedNotOnSaleVariantCount: changed.filter((variant) => !isOnSaleVariant(variant)).length,
+    ...linkedCounts(changed),
     otherProductCount: otherProductIds.length,
     sharedAcrossProducts,
     otherProducts: otherProducts.map((product) => ({
@@ -411,6 +431,40 @@ async function resolveProfileArchive(
     changed,
     bare: await variantsLeftWithoutCost(scope, changed, [change.profileId]),
     products: noProductImpact(),
+  };
+}
+
+/**
+ * What a restore of an archived profile does to today's orders, counted for the KEEP
+ * mode (the REMOVE mode changes none). `changed`: every linked variant of the store,
+ * whose today's orders get the profile's cost back (counted as archive counts its own).
+ * `bare`: those with no other active cost profile, so they have no cost today. Their
+ * orders are an upper bound: a KEEP restore gives those lines their cost back (an order
+ * that also misses another cost or a desi stays uncalculable), and a REMOVE leaves them
+ * without a cost.
+ * A profile that is not archived cannot be restored, so it is refused like the write.
+ */
+async function resolveProfileRestore(
+  scope: StoreScope,
+  change: ChangeOfKind<'COST_PROFILE_RESTORE'>,
+): Promise<ResolvedChange> {
+  const profile = await findStoreProfile(scope, change.profileId);
+  if (profile.archivedAt === null) {
+    throw new CostProfileNotArchivedError(change.profileId);
+  }
+  const linked = await linkedStoreVariants(scope, change.profileId);
+  const changed = linked.map((variant) => variant.id);
+  return {
+    changed,
+    bare: await variantsLeftWithoutCost(scope, changed, [change.profileId]),
+    // A restore has no origin product, so nothing is "another product": the confirm
+    // shows the linked counts only and lists no product.
+    products: {
+      ...linkedCounts(linked),
+      otherProductCount: 0,
+      sharedAcrossProducts: false,
+      otherProducts: [],
+    },
   };
 }
 
@@ -553,6 +607,8 @@ function resolveChange(scope: StoreScope, change: TodayOrderImpactChange): Promi
       return resolveProfileEdit(scope, change);
     case 'COST_PROFILE_ARCHIVE':
       return resolveProfileArchive(scope, change);
+    case 'COST_PROFILE_RESTORE':
+      return resolveProfileRestore(scope, change);
     case 'COST_DETACH':
       return resolveDetach(scope, change);
     case 'DESI_CLEAR':
@@ -573,7 +629,8 @@ function resolveChange(scope: StoreScope, change: TodayOrderImpactChange): Promi
  * leaves without a cost or a desi. Every read is filtered by the organization and the
  * store. A profile id outside the store is a 404 (CostProfileNotFoundError), as is an
  * origin variant outside it (NotFoundError); in the list kinds, ids outside the store
- * are dropped.
+ * are dropped. COST_PROFILE_RESTORE describes restoring an archived profile with its
+ * links kept; a profile that is not archived answers 409 (CostProfileNotArchivedError).
  */
 export async function getTodayOrderImpact(args: {
   organizationId: string;

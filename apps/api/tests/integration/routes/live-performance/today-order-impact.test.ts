@@ -147,6 +147,47 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/live-performance/today-o
     expect(body.uncalculableOrderCount).toBe(1);
   });
 
+  it('returns the restore impact of an archived profile for a member with store access', async () => {
+    const caller = await callerWithStore('MEMBER');
+    const profile = await createCostProfile(caller.orgId, { storeId: caller.storeId });
+    await linkedProductSoldToday(caller.orgId, caller.storeId, profile.id, 'First');
+    await linkedProductSoldToday(caller.orgId, caller.storeId, profile.id, 'Second');
+    await prisma.costProfile.update({
+      where: { id: profile.id },
+      data: { archivedAt: new Date() },
+    });
+
+    const res = await post(caller, { kind: 'COST_PROFILE_RESTORE', profileId: profile.id });
+
+    expect(res.status).toBe(200);
+    const body: ImpactBody = await res.json();
+    expect(body).toEqual({
+      businessDate: completedDaysScope().openBusinessDate,
+      changedOrderCount: 2,
+      // The profile is the only cost of both variants.
+      uncalculableOrderCount: 2,
+      linkedProductCount: 2,
+      linkedVariantCount: 2,
+      linkedNotOnSaleVariantCount: 0,
+      otherProductCount: 0,
+      sharedAcrossProducts: false,
+      otherProducts: [],
+    });
+  });
+
+  it('answers 409 COST_PROFILE_NOT_ARCHIVED for the restore impact of an active profile', async () => {
+    const caller = await callerWithStore();
+    const profile = await createCostProfile(caller.orgId, { storeId: caller.storeId });
+    await linkedProductSoldToday(caller.orgId, caller.storeId, profile.id, 'Own');
+
+    const res = await post(caller, { kind: 'COST_PROFILE_RESTORE', profileId: profile.id });
+
+    expect(res.status).toBe(409);
+    const body: ProblemBody & Partial<ImpactBody> = await res.json();
+    expect(body.code).toBe('COST_PROFILE_NOT_ARCHIVED');
+    expect(body.changedOrderCount).toBeUndefined();
+  });
+
   it('lists the other products of a shared profile', async () => {
     const caller = await callerWithStore();
     const profile = await createCostProfile(caller.orgId, { storeId: caller.storeId });

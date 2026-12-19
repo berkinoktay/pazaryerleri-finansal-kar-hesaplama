@@ -9,8 +9,12 @@ import {
 import { drainProfitRecomputeQueue, recomputeParcelProfit } from '@pazarsync/profit';
 import { getBusinessDateAnchor } from '@pazarsync/utils';
 
-import { CostProfileNotFoundError, NotFoundError } from '@/lib/errors';
-import { updateCostProfile } from '@/services/cost-profile.service';
+import { CostProfileNotArchivedError, CostProfileNotFoundError, NotFoundError } from '@/lib/errors';
+import {
+  archiveCostProfile,
+  restoreCostProfile,
+  updateCostProfile,
+} from '@/services/cost-profile.service';
 import {
   getTodayOrderImpact,
   TODAY_IMPACT_PRODUCT_SAMPLE_LIMIT,
@@ -84,6 +88,11 @@ interface ListingState {
 /** Sets the catalog listing state of a variant (createProductVariant has no override for it). */
 async function setListingState(variantId: string, state: ListingState): Promise<void> {
   await prisma.productVariant.update({ where: { id: variantId }, data: state });
+}
+
+/** Archives a profile row directly (no version, nothing queued): the preview reads archivedAt. */
+async function archiveProfile(profileId: string): Promise<void> {
+  await prisma.costProfile.update({ where: { id: profileId }, data: { archivedAt: new Date() } });
 }
 
 /** One of today's orders of the store with one item of `variantId`. */
@@ -203,6 +212,104 @@ async function bufferAroundBareVariant(shop: StoreFixture, bareBarcode: string):
   });
   await bufferOrder(otherStore, [bareBarcode]);
   await bufferOrder(shop, [SHARED_BARCODE]);
+}
+
+interface OrdersOnOneProfile {
+  userId: string;
+  orgId: string;
+  storeId: string;
+  profileId: string;
+  firstOrderId: string;
+  secondOrderId: string;
+  yesterdayOrderId: string;
+  unrelatedOrderId: string;
+  orderIds: string[];
+}
+
+/**
+ * Four calculable orders of one store, each recomputed once. The first, the second and
+ * yesterday's order (a completed day, seller inputs not final yet) carry a variant
+ * linked to one profile only; the unrelated order keeps its own profile. Each link is
+ * in force since the fixture epoch, so it was in force at yesterday's day end too (a
+ * link stamped now would make the yesterday control vacuous).
+ */
+async function seedOrdersOnOneProfile(): Promise<OrdersOnOneProfile> {
+  const user = await createUserProfile();
+  const org = await createOrganization();
+  await createMembership(org.id, user.id);
+  const store = await createStore(org.id);
+
+  const firstOrderId = await seedCalculableTrendyolOrder(org.id, store.id);
+  const secondOrderId = await seedCalculableTrendyolOrder(org.id, store.id);
+  const yesterdayOrderId = await seedCalculableTrendyolOrder(org.id, store.id);
+  const unrelatedOrderId = await seedCalculableTrendyolOrder(org.id, store.id);
+
+  const variantOf = async (orderId: string): Promise<string> => {
+    const item = await prisma.orderItem.findFirstOrThrow({
+      where: { organizationId: org.id, orderId },
+    });
+    if (item.productVariantId === null) throw new Error('expected the item to carry a variant');
+    return item.productVariantId;
+  };
+  const sharedLink = await prisma.productVariantCostProfile.findFirstOrThrow({
+    where: { organizationId: org.id, productVariantId: await variantOf(firstOrderId) },
+  });
+  const profileId = sharedLink.profileId;
+
+  // The second and yesterday's orders move onto the first order's profile.
+  for (const orderId of [secondOrderId, yesterdayOrderId]) {
+    const variantId = await variantOf(orderId);
+    await prisma.productVariantCostProfile.deleteMany({
+      where: { organizationId: org.id, productVariantId: variantId },
+    });
+    await link(org.id, profileId, variantId);
+  }
+  // Yesterday's order: a completed day, seller inputs not final yet (marker null).
+  await prisma.order.update({
+    where: { id: yesterdayOrderId },
+    data: { orderDate: completedBusinessDayInstant(1) },
+  });
+
+  const orderIds = [firstOrderId, secondOrderId, yesterdayOrderId, unrelatedOrderId];
+  for (const orderId of orderIds) {
+    await prisma.$transaction(
+      (tx) => recomputeParcelProfit(tx, { organizationId: org.id, orderId }),
+      { maxWait: 15_000, timeout: 30_000 },
+    );
+  }
+
+  return {
+    userId: user.id,
+    orgId: org.id,
+    storeId: store.id,
+    profileId,
+    firstOrderId,
+    secondOrderId,
+    yesterdayOrderId,
+    unrelatedOrderId,
+    orderIds,
+  };
+}
+
+/** The cost versions pinned on each seeded order's items. */
+async function pinnedByOrder(seeded: OrdersOnOneProfile): Promise<Map<string, string[]>> {
+  const items = await prisma.orderItem.findMany({
+    where: { organizationId: seeded.orgId, orderId: { in: seeded.orderIds } },
+    select: { orderId: true, snapshotCostProfileVersionIds: true },
+  });
+  return new Map(items.map((item) => [item.orderId, item.snapshotCostProfileVersionIds]));
+}
+
+/** The orders whose pinned cost versions differ between two reads. */
+function ordersWithChangedPins(
+  before: ReadonlyMap<string, string[]>,
+  after: ReadonlyMap<string, string[]>,
+): Set<string> {
+  return new Set(
+    [...after]
+      .filter(([orderId, ids]) => ids.join(',') !== (before.get(orderId) ?? []).join(','))
+      .map(([orderId]) => orderId),
+  );
 }
 
 describe('today-order impact service', () => {
@@ -1086,6 +1193,115 @@ describe('today-order impact service', () => {
     expect(mixedClear.uncalculableOrderCount).toBe(1);
   });
 
+  // --- restore of an archived profile ----------------------------------------
+
+  it("restore: counts today's orders of the variants still linked to an archived profile, with the linked counts", async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const kept = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const a = await productWithVariant(shop, 'Product A');
+    const secondSizeOfA = await addSize(shop, a.productId);
+    const b = await productWithVariant(shop, 'Product B');
+    await setListingState(secondSizeOfA, {
+      status: ProductVariantStatus.NOT_ON_SALE,
+      delistedAt: null,
+    });
+    for (const variantId of [a.variantId, secondSizeOfA, b.variantId]) {
+      await link(shop.orgId, profile.id, variantId);
+      await sellVariantToday(shop, variantId);
+    }
+    // Product B keeps another active profile, so it has a cost today without this one.
+    await link(shop.orgId, kept.id, b.variantId);
+    await archiveProfile(profile.id);
+
+    const impact = await impactOf(shop, { kind: 'COST_PROFILE_RESTORE', profileId: profile.id });
+
+    expect(impact.changedOrderCount).toBe(3);
+    // The two sizes of product A have no cost without the profile; product B has one.
+    expect(impact.uncalculableOrderCount).toBe(2);
+    expect(impact.linkedVariantCount).toBe(3);
+    expect(impact.linkedProductCount).toBe(2);
+    expect(impact.linkedNotOnSaleVariantCount).toBe(1);
+    // No origin product: two linked products are not "shared", and none is listed.
+    expect(impact.otherProductCount).toBe(0);
+    expect(impact.sharedAcrossProducts).toBe(false);
+    expect(impact.otherProducts).toEqual([]);
+  });
+
+  it('restore: a profile that is not archived is refused with CostProfileNotArchivedError', async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const a = await productWithVariant(shop);
+    await link(shop.orgId, profile.id, a.variantId);
+    await sellVariantToday(shop, a.variantId);
+    const change: TodayOrderImpactChange = { kind: 'COST_PROFILE_RESTORE', profileId: profile.id };
+
+    await expect(impactOf(shop, change)).rejects.toBeInstanceOf(CostProfileNotArchivedError);
+
+    // Positive control: once archived, the same change is answered with its counts.
+    await archiveProfile(profile.id);
+    await expect(impactOf(shop, change)).resolves.toMatchObject({
+      changedOrderCount: 1,
+      uncalculableOrderCount: 1,
+      linkedVariantCount: 1,
+    });
+  });
+
+  it("restore: a link row to another store's or organization's variant adds nothing", async () => {
+    const shop = await newStore();
+    const foreignShop = await newStore();
+    const otherStore = await newStore(shop.orgId);
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const own = await productWithVariant(shop, 'Own product');
+    await link(shop.orgId, profile.id, own.variantId);
+    await sellVariantToday(shop, own.variantId);
+
+    // A variant filed under org B but in org A's store, so the store predicate cannot
+    // hide a missing organization predicate, and a variant of another store of org A.
+    // Both are linked by org A rows, not on sale, without another cost and sold today.
+    const foreignProduct = await createProduct(foreignShop.orgId, foreignShop.storeId, {
+      title: 'Foreign product',
+    });
+    const foreignVariant = await createProductVariant(
+      foreignShop.orgId,
+      shop.storeId,
+      foreignProduct.id,
+    );
+    const otherStoreVariant = await productWithVariant(otherStore, 'Other store product');
+    for (const variantId of [foreignVariant.id, otherStoreVariant.variantId]) {
+      await setListingState(variantId, { status: ProductVariantStatus.LOCKED, delistedAt: null });
+      await link(shop.orgId, profile.id, variantId);
+    }
+    await sellVariantToday(foreignShop, foreignVariant.id);
+    await sellVariantToday(otherStore, otherStoreVariant.variantId);
+    await archiveProfile(profile.id);
+
+    const impact = await impactOf(shop, { kind: 'COST_PROFILE_RESTORE', profileId: profile.id });
+
+    expect(impact.linkedVariantCount).toBe(1); // the own variant
+    expect(impact.linkedProductCount).toBe(1);
+    expect(impact.linkedNotOnSaleVariantCount).toBe(0);
+    expect(impact.changedOrderCount).toBe(1);
+    expect(impact.uncalculableOrderCount).toBe(1);
+  });
+
+  it("restore: today's waiting buffer entries on a variant without a cost count as uncalculable, never as changed", async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const bare = await productWithVariant(shop);
+    const shared = await variantsSharingBarcode(shop);
+    await link(shop.orgId, profile.id, bare.variantId);
+    await link(shop.orgId, profile.id, shared.highId);
+    await sellVariantToday(shop, bare.variantId);
+    await bufferAroundBareVariant(shop, await barcodeOf(bare.variantId));
+    await archiveProfile(profile.id);
+
+    const impact = await impactOf(shop, { kind: 'COST_PROFILE_RESTORE', profileId: profile.id });
+
+    expect(impact.changedOrderCount).toBe(1); // stored orders only
+    expect(impact.uncalculableOrderCount).toBe(4); // 1 stored order + 3 waiting entries
+  });
+
   // --- not found -------------------------------------------------------------
 
   it('a profile of another store of the same organization is not found', async () => {
@@ -1124,85 +1340,70 @@ describe('today-order impact service', () => {
   // --- the count is the number that changes ----------------------------------
 
   it('the count equals the orders whose pinned cost versions changed after the queue drains', async () => {
-    const user = await createUserProfile();
-    const org = await createOrganization();
-    await createMembership(org.id, user.id);
-    const store = await createStore(org.id);
-
-    const firstOrderId = await seedCalculableTrendyolOrder(org.id, store.id);
-    const secondOrderId = await seedCalculableTrendyolOrder(org.id, store.id);
-    const yesterdayOrderId = await seedCalculableTrendyolOrder(org.id, store.id);
-    const unrelatedOrderId = await seedCalculableTrendyolOrder(org.id, store.id);
-
-    const variantOf = async (orderId: string): Promise<string> => {
-      const item = await prisma.orderItem.findFirstOrThrow({
-        where: { organizationId: org.id, orderId },
-      });
-      if (item.productVariantId === null) throw new Error('expected the item to carry a variant');
-      return item.productVariantId;
-    };
-    const sharedLink = await prisma.productVariantCostProfile.findFirstOrThrow({
-      where: { organizationId: org.id, productVariantId: await variantOf(firstOrderId) },
-    });
-    const profileId = sharedLink.profileId;
-
-    // The second and yesterday's orders move onto the first order's profile. Each
-    // link is in force since the fixture epoch, so it was in force at yesterday's
-    // day end too (a link stamped now would make the yesterday control vacuous).
-    for (const orderId of [secondOrderId, yesterdayOrderId]) {
-      const variantId = await variantOf(orderId);
-      await prisma.productVariantCostProfile.deleteMany({
-        where: { organizationId: org.id, productVariantId: variantId },
-      });
-      await link(org.id, profileId, variantId);
-    }
-    // Yesterday's order: a completed day, seller inputs not final yet (marker null).
-    await prisma.order.update({
-      where: { id: yesterdayOrderId },
-      data: { orderDate: completedBusinessDayInstant(1) },
-    });
-
-    const orderIds = [firstOrderId, secondOrderId, yesterdayOrderId, unrelatedOrderId];
-    for (const orderId of orderIds) {
-      await prisma.$transaction(
-        (tx) => recomputeParcelProfit(tx, { organizationId: org.id, orderId }),
-        { maxWait: 15_000, timeout: 30_000 },
-      );
-    }
-
-    const pinnedByOrder = async (): Promise<Map<string, string[]>> => {
-      const items = await prisma.orderItem.findMany({
-        where: { organizationId: org.id, orderId: { in: orderIds } },
-        select: { orderId: true, snapshotCostProfileVersionIds: true },
-      });
-      return new Map(items.map((item) => [item.orderId, item.snapshotCostProfileVersionIds]));
-    };
-    const pinnedBefore = await pinnedByOrder();
-    expect(pinnedBefore.get(yesterdayOrderId)?.length).toBeGreaterThan(0);
+    const seeded = await seedOrdersOnOneProfile();
+    const pinnedBefore = await pinnedByOrder(seeded);
+    expect(pinnedBefore.get(seeded.yesterdayOrderId)?.length).toBeGreaterThan(0);
 
     const impact = await getTodayOrderImpact({
-      organizationId: org.id,
-      storeId: store.id,
-      change: { kind: 'COST_PROFILE_EDIT', profileId },
+      organizationId: seeded.orgId,
+      storeId: seeded.storeId,
+      change: { kind: 'COST_PROFILE_EDIT', profileId: seeded.profileId },
     });
 
-    await updateCostProfile(org.id, profileId, { amountGross: '75.00' }, user.id);
+    await updateCostProfile(
+      seeded.orgId,
+      seeded.profileId,
+      { amountGross: '75.00' },
+      seeded.userId,
+    );
     // Yesterday's order is queued by the edit (non-final), so the control is real.
     expect(
-      await prisma.profitRecomputeRequest.findUnique({ where: { orderId: yesterdayOrderId } }),
+      await prisma.profitRecomputeRequest.findUnique({
+        where: { orderId: seeded.yesterdayOrderId },
+      }),
     ).not.toBeNull();
     await drainProfitRecomputeQueue(prisma, { batchSize: 10 });
 
-    const pinnedAfter = await pinnedByOrder();
-    const changedOrderIds = new Set(
-      [...pinnedAfter]
-        .filter(([orderId, ids]) => ids.join(',') !== (pinnedBefore.get(orderId) ?? []).join(','))
-        .map(([orderId]) => orderId),
-    );
+    const changedOrderIds = ordersWithChangedPins(pinnedBefore, await pinnedByOrder(seeded));
 
     expect(impact.changedOrderCount).toBe(2);
     expect(changedOrderIds.size).toBe(impact.changedOrderCount);
-    expect(changedOrderIds.has(yesterdayOrderId)).toBe(false); // queued, not re-pinned
-    expect(changedOrderIds.has(unrelatedOrderId)).toBe(false);
+    expect(changedOrderIds.has(seeded.yesterdayOrderId)).toBe(false); // queued, not re-pinned
+    expect(changedOrderIds.has(seeded.unrelatedOrderId)).toBe(false);
+  });
+
+  it('restore: after the queue drains, changedOrderCount equals the orders whose pinned costs changed', async () => {
+    const seeded = await seedOrdersOnOneProfile();
+    await archiveCostProfile(seeded.orgId, seeded.profileId, seeded.userId);
+    await drainProfitRecomputeQueue(prisma, { batchSize: 10 });
+    const pinnedBefore = await pinnedByOrder(seeded);
+    // The archive happened today: yesterday's order keeps the cost it had at its day end.
+    expect(pinnedBefore.get(seeded.yesterdayOrderId)?.length).toBeGreaterThan(0);
+
+    const impact = await getTodayOrderImpact({
+      organizationId: seeded.orgId,
+      storeId: seeded.storeId,
+      change: { kind: 'COST_PROFILE_RESTORE', profileId: seeded.profileId },
+    });
+
+    await restoreCostProfile(seeded.orgId, seeded.profileId, seeded.userId, 'KEEP');
+    // Yesterday's order is queued by the restore (non-final), so the control is real.
+    expect(
+      await prisma.profitRecomputeRequest.findUnique({
+        where: { orderId: seeded.yesterdayOrderId },
+      }),
+    ).not.toBeNull();
+    await drainProfitRecomputeQueue(prisma, { batchSize: 10 });
+
+    const changedOrderIds = ordersWithChangedPins(pinnedBefore, await pinnedByOrder(seeded));
+
+    expect(impact.changedOrderCount).toBe(2);
+    // The profile was the only cost of its variants, so both of today's orders were bare.
+    expect(impact.uncalculableOrderCount).toBe(2);
+    expect(changedOrderIds.size).toBe(impact.changedOrderCount);
+    expect(changedOrderIds.has(seeded.firstOrderId)).toBe(true);
+    expect(changedOrderIds.has(seeded.secondOrderId)).toBe(true);
+    expect(changedOrderIds.has(seeded.yesterdayOrderId)).toBe(false); // queued, not re-pinned
+    expect(changedOrderIds.has(seeded.unrelatedOrderId)).toBe(false);
   });
 });

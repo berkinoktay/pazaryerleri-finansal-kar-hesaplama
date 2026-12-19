@@ -65,6 +65,11 @@ const todayOrderImpactRoute = createRoute({
         'Store not found or not accessible, cost profile not found in the store ' +
         '(COST_PROFILE_NOT_FOUND), or origin variant not found in the store',
     },
+    409: {
+      content: { 'application/json': { schema: ProblemDetailsSchema } },
+      description:
+        'COST_PROFILE_RESTORE of a profile that is not archived (COST_PROFILE_NOT_ARCHIVED)',
+    },
     422: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },
       description: 'Validation failed',

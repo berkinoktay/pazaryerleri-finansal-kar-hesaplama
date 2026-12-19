@@ -64,8 +64,9 @@ section "Versioning" for details.
   response gains a required `linkedVariantCount` (integer), next to `linkedProductCount`: for
   `COST_PROFILE_EDIT`, the distinct variants of the store the profile is linked to, so each size of
   a product counts once (two sizes of one product plus one other product count 3); the variant of
-  `originVariantId` is counted when it is linked to the changed profile. 0 for an archived profile
-  and for every other kind. The other fields are unchanged.
+  `originVariantId` is counted when it is linked to the changed profile. 0 for an edit of an archived
+  profile and for every kind other than `COST_PROFILE_EDIT` and `COST_PROFILE_RESTORE` (see the
+  restore kind entry below). The other fields are unchanged.
 - **Not-on-sale linked variant count on the today-impact preview (additive)**
   (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`). The
   response gains a required `linkedNotOnSaleVariantCount` (integer), next to `linkedVariantCount`:
@@ -73,7 +74,8 @@ section "Versioning" for details.
   page, that is every linked variant except one whose `status` is `ON_SALE` and that is still in the
   marketplace feed (`delistedAt` null), the same definition as the products list `status=ON_SALE`
   filter. Out of stock, closed, locked, blacklisted, archived and delisted variants count. 0 for an
-  archived profile and for every other kind. The other fields are unchanged.
+  edit of an archived profile and for every kind other than `COST_PROFILE_EDIT` and
+  `COST_PROFILE_RESTORE` (see the restore kind entry below). The other fields are unchanged.
 - **Conflict counts on the quick-cost 409 (additive)** (`PUT /v1/organizations/{orgId}/quick-costs`).
   The `QUICK_COST_PURCHASE_PROFILE_CONFLICT` body gains two numbers next to `meta.profileIds`:
   `meta.conflictingVariantCount`, the distinct target variants with at least one link to an active
@@ -106,6 +108,19 @@ section "Versioning" for details.
   - 409 `COST_PROFILE_NOT_ARCHIVED` when the profile is not archived (a second restore from a stale
     tab), in both modes; nothing is written. Before, such a restore answered 200 and appended a
     spurious version.
+- **Restore kind on the today-impact preview (additive)**
+  (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`). A new
+  change kind `{ kind: 'COST_PROFILE_RESTORE', profileId }` describes restoring an archived profile
+  with its links kept. `changedOrderCount` counts today's stored orders of the store's variants
+  linked to the profile, which that restore recalculates. `uncalculableOrderCount` is an upper
+  bound: today's stored and buffered (waiting) orders that carry a line of a linked variant with no
+  other active cost profile. Keeping the links gives those lines their cost back (an order that also
+  misses another cost or a desi stays uncalculable); removing the links leaves them without a cost.
+  `linkedProductCount`, `linkedVariantCount` and `linkedNotOnSaleVariantCount` are
+  filled for this kind as for `COST_PROFILE_EDIT`; `otherProductCount` is 0, `sharedAcrossProducts`
+  false and `otherProducts` empty (a restore has no origin product). A profile outside the store
+  answers 404 `COST_PROFILE_NOT_FOUND`; a profile that is not archived answers 409
+  `COST_PROFILE_NOT_ARCHIVED` (newly documented on this route). The other kinds are unchanged.
 
 ### Removed
 
