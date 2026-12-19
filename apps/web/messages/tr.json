@@ -3362,7 +3362,7 @@
     },
     "archive": {
       "confirmTitle": "Profili arşivle",
-      "confirmDescription": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır. Daha sonra geri yükleyebilirsin; bağlantılarını koruyarak geri yüklersen hâlâ bağlı varyantların bugünkü siparişleri yeniden hesaplanır, önceki günler olduğu gibi kalır.",
+      "confirmDescription": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır. Daha sonra geri yükleyebilirsin; bağlantılarını koruyarak geri yüklersen hâlâ bağlı varyantların yalnız geri yüklediğin günkü siparişleri yeniden hesaplanır, önceki günler olduğu gibi kalır.",
       "confirm": "Arşivle",
       "cancel": "Vazgeç"
     },
@@ -3416,7 +3416,7 @@
       },
       "archiveConfirm": {
         "title": "Profili arşivle",
-        "description": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır. Daha sonra geri yükleyebilirsin; bağlantılarını koruyarak geri yüklersen hâlâ bağlı varyantların bugünkü siparişleri yeniden hesaplanır, önceki günler olduğu gibi kalır.",
+        "description": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır. Daha sonra geri yükleyebilirsin; bağlantılarını koruyarak geri yüklersen hâlâ bağlı varyantların yalnız geri yüklediğin günkü siparişleri yeniden hesaplanır, önceki günler olduğu gibi kalır.",
         "confirm": "Arşivle",
         "cancel": "Vazgeç"
       },

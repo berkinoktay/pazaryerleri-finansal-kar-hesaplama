@@ -3362,7 +3362,7 @@
     },
     "archive": {
       "confirmTitle": "Archive profile",
-      "confirmDescription": "This cost profile will be archived and can no longer be added to new variants. An order whose day ends without a cost stays out of profit. You can restore it later: restoring it with its links prices today's orders of the variants still linked to it again; earlier days stay as they ended.",
+      "confirmDescription": "This cost profile will be archived and can no longer be added to new variants. An order whose day ends without a cost stays out of profit. You can restore it later: restoring it with its links prices again only the orders of the restore day for the variants still linked to it; earlier days stay as they ended.",
       "confirm": "Archive",
       "cancel": "Cancel"
     },
@@ -3416,7 +3416,7 @@
       },
       "archiveConfirm": {
         "title": "Archive profile",
-        "description": "This cost profile will be archived and can no longer be added to new variants. An order whose day ends without a cost stays out of profit. You can restore it later: restoring it with its links prices today's orders of the variants still linked to it again; earlier days stay as they ended.",
+        "description": "This cost profile will be archived and can no longer be added to new variants. An order whose day ends without a cost stays out of profit. You can restore it later: restoring it with its links prices again only the orders of the restore day for the variants still linked to it; earlier days stay as they ended.",
         "confirm": "Archive",
         "cancel": "Cancel"
       },

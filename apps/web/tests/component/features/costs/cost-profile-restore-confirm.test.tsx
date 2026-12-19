@@ -182,6 +182,18 @@ describe('<CostProfileRestoreConfirm>', () => {
     expect(action).not.toHaveBeenCalled();
   });
 
+  it('names no variant as not on sale when every linked variant is on sale', async () => {
+    serveImpact(impact({ linkedVariantCount: 4, linkedNotOnSaleVariantCount: 0 }));
+    const { user } = render(<RestoreHost action={vi.fn()} />);
+    const dialog = await openDialog(user);
+
+    expect(
+      await within(dialog).findByText(tRestore('linkedLine', { count: 4, notOnSale: 0 })),
+    ).toBeInTheDocument();
+    // Read from the rendered text, not from the catalog, so a broken empty branch fails here.
+    expect(within(dialog).queryByText(/satışta değil/)).toBeNull();
+  });
+
   it('choosing remove changes the confirm label and tone and shows what removing does', async () => {
     serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2, uncalculableOrderCount: 3 }));
     const { user } = render(<RestoreHost action={vi.fn()} />);

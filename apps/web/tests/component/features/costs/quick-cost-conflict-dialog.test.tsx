@@ -238,6 +238,17 @@ describe('QuickCostConflictDialog with one profile', () => {
     expect(screen.queryByText(/ürün kullanıyor/)).not.toBeInTheDocument();
   });
 
+  it('hides the not-on-sale clause when every linked variant is on sale', async () => {
+    serve({ impact: makeImpact({ linkedVariantCount: 3, linkedNotOnSaleVariantCount: 0 }) });
+    await openDialog();
+
+    expect(
+      await screen.findByText(tConflict('updateProfileImpact', { count: 3, notOnSale: 0 })),
+    ).toBeInTheDocument();
+    // Read from the rendered text, not from the catalog, so a broken empty branch fails here.
+    expect(screen.queryByText(/satışta değil/)).not.toBeInTheDocument();
+  });
+
   it('one linked variant reads as only this product', async () => {
     serve({ impact: makeImpact({ linkedVariantCount: 1 }) });
     await openDialog();
