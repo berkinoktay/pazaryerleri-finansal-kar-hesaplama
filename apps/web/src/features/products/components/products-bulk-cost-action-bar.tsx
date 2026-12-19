@@ -19,6 +19,7 @@ import {
 } from '@/components/patterns/bulk-action-bar';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Combobox, type ComboboxOption } from '@/components/patterns/combobox';
+import { OfflineSendNote } from '@/components/patterns/offline-send-note';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -38,6 +39,7 @@ import {
   type TodayImpactRunResult,
   useTodayImpactGate,
 } from '@/lib/today-order-impact/use-today-impact-gate';
+import { useIsOnline } from '@/lib/use-is-online';
 
 import { announceBulkWrite } from '../lib/bulk-write-toast';
 
@@ -175,6 +177,9 @@ export function ProductsBulkCostActionBar({
   const detachGate = useTodayImpactGate({ orgId, storeId });
   const detachGateBusy = detachGate.isChecking || detachGate.pending !== null;
   const barRef = React.useRef<BulkActionBarHandle>(null);
+  // Offline the pickers and the confirms' Confirm are disabled (the note says why); every
+  // dialog still closes.
+  const isOnline = useIsOnline();
 
   const variantIds = React.useMemo(() => resolveVariantIds(selectedRows), [selectedRows]);
 
@@ -248,7 +253,7 @@ export function ProductsBulkCostActionBar({
   }
 
   function handleAttach(profileId: string | null) {
-    if (profileId === null || costOverLimit) return;
+    if (profileId === null || costOverLimit || !isOnline) return;
     const profile = profilesQuery.data?.data.find((p) => p.id === profileId);
     attachMutation.mutate(
       {
@@ -271,8 +276,16 @@ export function ProductsBulkCostActionBar({
   }
 
   async function handleDetach(profileId: string | null): Promise<void> {
-    // Before the gate: over the cap no preview is sent either.
-    if (profileId === null || detachGateBusy || detachMutation.isPending || costOverLimit) return;
+    // Before the gate: over the cap or offline no preview is sent either.
+    if (
+      profileId === null ||
+      detachGateBusy ||
+      detachMutation.isPending ||
+      costOverLimit ||
+      !isOnline
+    ) {
+      return;
+    }
     // The preview runs before the write, so the line of an earlier refused detach would stay
     // on screen while it loads; clear it now. Never pending here (the guard above).
     detachMutation.reset();
@@ -314,8 +327,8 @@ export function ProductsBulkCostActionBar({
   }
 
   function handleReplacePick(profileId: string | null) {
-    // Over the cap the replace confirm never opens.
-    if (profileId === null || costOverLimit) return;
+    // Over the cap or offline the replace confirm never opens.
+    if (profileId === null || costOverLimit || !isOnline) return;
     setReplaceProfileId(profileId);
     setActiveDialog(null);
     setReplaceConfirmOpen(true);
@@ -431,7 +444,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'attachDialog.search',
       emptyKey: 'attachDialog.empty',
       loading: attachMutation.isPending || profilesLoading,
-      disabled: attachMutation.isPending || costOverLimit,
+      disabled: attachMutation.isPending || costOverLimit || !isOnline,
       refused: attachRefused,
     },
     {
@@ -441,7 +454,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'detachDialog.search',
       emptyKey: 'detachDialog.empty',
       loading: detachMutation.isPending || detachGate.isChecking || profilesLoading,
-      disabled: detachMutation.isPending || detachGateBusy || costOverLimit,
+      disabled: detachMutation.isPending || detachGateBusy || costOverLimit || !isOnline,
       // A detach run at once fails in the picker; one run from the impact confirm fails there.
       refused: detachRefused,
     },
@@ -452,7 +465,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'replaceDialog.search',
       emptyKey: 'replaceDialog.empty',
       loading: profilesLoading,
-      disabled: costOverLimit,
+      disabled: costOverLimit || !isOnline,
       // The replace writes from its confirm, which shows its own refusal.
       refused: false,
     },
@@ -512,6 +525,7 @@ export function ProductsBulkCostActionBar({
               loading={dialog.loading}
               disabled={dialog.disabled}
             />
+            <OfflineSendNote />
             {dialog.refused ? <BulkWriteRefusedLine /> : null}
             {profilesFailed ? (
               <CostProfilePickerLoadError onRetry={() => void profilesQuery.refetch()} />
@@ -529,8 +543,10 @@ export function ProductsBulkCostActionBar({
         tone="destructive"
         onConfirm={handleReplaceConfirm}
         loading={replaceMutation.isPending}
+        confirmDisabled={!isOnline}
         onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('replace', event)}
       >
+        <OfflineSendNote />
         {replaceRefused ? <BulkWriteRefusedLine /> : null}
       </ConfirmDialog>
 
@@ -538,8 +554,10 @@ export function ProductsBulkCostActionBar({
         gate={detachGate}
         title={tDetachConfirm('title')}
         confirmLabel={tDetachConfirm('confirm')}
+        confirmDisabled={!isOnline}
         onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('detach', event)}
       >
+        <OfflineSendNote />
         {/* The picker is already closed on this path, so the line never shows twice. */}
         {detachRefused ? <BulkWriteRefusedLine /> : null}
       </TodayImpactConfirm>

@@ -38,6 +38,8 @@ export interface TodayImpactConfirmProps {
   confirmLabel: string;
   /** Defaults to `'destructive'`. */
   tone?: 'destructive' | 'default';
+  /** Disables Confirm from outside (for example while offline); Cancel stays enabled. */
+  confirmDisabled?: boolean;
   /** Passed to ConfirmDialog: where the focus goes when the dialog closes. */
   onCloseAutoFocus?: (event: Event) => void;
   /**
@@ -65,6 +67,7 @@ export function TodayImpactConfirm({
   description,
   confirmLabel,
   tone = 'destructive',
+  confirmDisabled = false,
   onCloseAutoFocus,
   children,
 }: TodayImpactConfirmProps): React.ReactElement {
@@ -80,7 +83,7 @@ export function TodayImpactConfirm({
       confirmLabel={confirmLabel}
       tone={tone}
       onConfirm={gate.confirm}
-      confirmDisabled={pending?.preview.status === 'loading'}
+      confirmDisabled={confirmDisabled || pending?.preview.status === 'loading'}
       onCloseAutoFocus={onCloseAutoFocus}
     >
       {pending !== null ? <TodayImpactBody pending={pending} /> : null}

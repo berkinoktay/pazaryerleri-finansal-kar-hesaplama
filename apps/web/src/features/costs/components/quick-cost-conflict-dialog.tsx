@@ -5,6 +5,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
+import { OfflineSendNote } from '@/components/patterns/offline-send-note';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -27,6 +28,7 @@ import type {
   TodayOrderImpactChange,
 } from '@/lib/today-order-impact/today-order-impact.api';
 import { useTodayOrderImpact } from '@/lib/today-order-impact/use-today-order-impact';
+import { useIsOnline } from '@/lib/use-is-online';
 
 export interface QuickCostConflictDialogProps {
   orgId: string;
@@ -90,6 +92,8 @@ export function QuickCostConflictDialog({
   const impactQuery = useTodayOrderImpact(change === null ? null : { orgId, storeId, change });
 
   const busy = entry.isBusy;
+  // Offline both write buttons are disabled (the note says why); Cancel stays enabled.
+  const isOnline = useIsOnline();
   // A profile that could not be read is not offered for an update: the dialog could not
   // name it or show its amount. A failed background refetch keeps the profile already read.
   const profileReadFailed = profileQuery.isError && profileQuery.data === undefined;
@@ -218,6 +222,8 @@ export function QuickCostConflictDialog({
           </p>
         ) : null}
 
+        <OfflineSendNote />
+
         <DialogFooter>
           <Button
             ref={cancelRef}
@@ -234,7 +240,9 @@ export function QuickCostConflictDialog({
               variant="outline"
               // The dialog is this update's only confirmation: it waits until the profile's
               // name and amount, and the preview's answer (lines or unknown text), are on screen.
-              disabled={busy || profileQuery.data === undefined || impactQuery.isPending}
+              disabled={
+                busy || !isOnline || profileQuery.data === undefined || impactQuery.isPending
+              }
               loading={pendingAction === 'UPDATE'}
               onClick={() => void handleUpdateProfile()}
             >
@@ -243,7 +251,7 @@ export function QuickCostConflictDialog({
           ) : null}
           <Button
             type="button"
-            disabled={busy}
+            disabled={busy || !isOnline}
             loading={pendingAction === 'DETACH'}
             onClick={() => void handleOnlyThese()}
           >

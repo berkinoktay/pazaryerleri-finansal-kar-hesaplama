@@ -21,6 +21,7 @@ import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpe
 import { hold } from '../../../helpers/hold';
 import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
+import { whileOfflineRendered } from '../../../helpers/offline';
 import { spyOnScrollIntoView } from '../../../helpers/scroll-into-view';
 
 // Turkish copy comes from the catalog so the tests stay ASCII.
@@ -50,6 +51,11 @@ const tQuickErrors = createTranslator({
   namespace: 'costs.quickCost.errors',
 });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tNetwork = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.networkStatus',
+});
 const tClearConfirm = createTranslator({
   locale: 'tr',
   messages: trMessages,
@@ -891,6 +897,42 @@ describe('CostEntryCell popover and dialogs', () => {
     expect(queryCellInput()).toBeNull();
     expect(amountButton()).toHaveFocus();
     expect(traffic.puts).toHaveLength(1);
+  });
+
+  it('a drop with the conflict dialog open disables only this and the profile update; Cancel stays enabled and closes it', async () => {
+    const traffic = serve({ puts: [CONFLICT] });
+    const patches: unknown[] = [];
+    server.use(
+      http.patch(PROFILE_URL, async ({ request }) => {
+        patches.push(await request.json());
+        return HttpResponse.json(PURCHASE_PROFILE);
+      }),
+    );
+    const queryClient = createTestQueryClient();
+    const { user } = render(cellTree(FROM_PROFILE), { queryClient });
+
+    const dialog = await openConflictFromCell(user);
+    const onlyThis = within(dialog).getByRole('button', { name: tConflict('onlyThis') });
+    const update = await within(dialog).findByRole('button', { name: tConflict('updateProfile') });
+    // Online both write buttons are usable once the profile and its preview are on screen.
+    await waitFor(() => expect(update).toBeEnabled());
+    expect(onlyThis).toBeEnabled();
+
+    await whileOfflineRendered(queryClient, async () => {
+      expect(onlyThis).toBeDisabled();
+      expect(update).toBeDisabled();
+      expect(within(dialog).getByText(tNetwork('sendDisabled'))).toBeInTheDocument();
+      const cancel = within(dialog).getByRole('button', { name: tCommon('cancel') });
+      expect(cancel).toBeEnabled();
+
+      await user.click(cancel);
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(cellInput()).toHaveFocus());
+      expect(cellInput()).toHaveValue('150');
+    });
+    expect(traffic.puts).toHaveLength(1);
+    expect(patches).toEqual([]);
   });
 
   it('a profile update from the conflict dialog leaves edit mode and focuses the amount button', async () => {

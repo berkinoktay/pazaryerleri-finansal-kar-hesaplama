@@ -19,21 +19,36 @@ import trMessages from '../../../../messages/tr.json';
 import { problemApiError } from '../../../helpers/api-error';
 import { makeCostProfile } from '../../../helpers/cost-fixtures';
 import { server, http, HttpResponse } from '../../../helpers/msw';
+import { setOnlineInAct, whileOfflineRendered } from '../../../helpers/offline';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
-import { act, render, screen, waitFor, within } from '../../../helpers/render';
+import {
+  act,
+  createTestQueryClient,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '../../../helpers/render';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
 // The profile list is served over MSW (see PROFILES_URL); the mutations stay mocked. Opening
-// a dialog resets all three (it clears the line of an earlier refused write).
+// a dialog resets all three (it clears the line of an earlier refused write). The write calls
+// are shared spies, so a test can check that no write was sent.
+const writes = vi.hoisted(() => ({ attach: vi.fn(), detach: vi.fn(), replace: vi.fn() }));
 vi.mock('@/features/costs/hooks/use-attach-cost-profiles', () => ({
-  useAttachCostProfiles: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
+  useAttachCostProfiles: () => ({ mutate: writes.attach, reset: vi.fn(), isPending: false }),
 }));
 vi.mock('@/features/costs/hooks/use-detach-cost-profiles', () => ({
-  useDetachCostProfiles: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
+  useDetachCostProfiles: () => ({
+    mutate: vi.fn(),
+    mutateAsync: writes.detach,
+    reset: vi.fn(),
+    isPending: false,
+  }),
 }));
 vi.mock('@/features/costs/hooks/use-replace-cost-profiles', () => ({
-  useReplaceCostProfiles: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
+  useReplaceCostProfiles: () => ({ mutate: writes.replace, reset: vi.fn(), isPending: false }),
 }));
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
@@ -594,6 +609,185 @@ describe('<ProductsBulkCostActionBar>', () => {
       await waitFor(() => expect(onClear).toHaveBeenCalledOnce());
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       await waitFor(() => expect(selectAll()).toHaveFocus());
+    });
+  });
+
+  describe('offline', () => {
+    const IMPACT_URL =
+      'http://localhost:3001/v1/organizations/org-1/stores/store-1/live-performance/today-order-impact';
+    const tNetwork = createTranslator({
+      locale: 'tr',
+      messages: trMessages,
+      namespace: 'common.networkStatus',
+    });
+    const tDetachConfirm = createTranslator({
+      locale: 'tr',
+      messages: trMessages,
+      namespace: 'costs.detachConfirm',
+    });
+    const twoRows = (): ProductRow[] => [makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])];
+
+    /** Counts the impact previews that reach the API; `uncalculable` above 0 makes them ask. */
+    function serveImpact(uncalculable: number): { count: number } {
+      const counter = { count: 0 };
+      server.use(
+        http.post(IMPACT_URL, () => {
+          counter.count += 1;
+          return HttpResponse.json({
+            businessDate: '2026-01-01',
+            changedOrderCount: uncalculable,
+            uncalculableOrderCount: uncalculable,
+            linkedProductCount: 0,
+            linkedVariantCount: 0,
+            otherProductCount: 0,
+            sharedAcrossProducts: false,
+            otherProducts: [],
+          });
+        }),
+      );
+      return counter;
+    }
+
+    const PICKERS = [
+      { id: 'attach', action: bulkCopy.attach, dialog: bulkCopy.attachDialog },
+      { id: 'detach', action: bulkCopy.detach, dialog: bulkCopy.detachDialog },
+      { id: 'replace', action: bulkCopy.replace, dialog: bulkCopy.replaceDialog },
+    ] as const;
+
+    beforeEach(() => {
+      writes.attach.mockClear();
+      writes.detach.mockClear();
+      writes.replace.mockClear();
+    });
+
+    /** Opens a picker online and its profile list; returns the trigger and the profile option. */
+    async function openPickerList(
+      user: ReturnType<typeof render>['user'],
+      picker: (typeof PICKERS)[number],
+    ): Promise<{ trigger: HTMLElement; option: HTMLElement }> {
+      await user.click(screen.getByRole('button', { name: picker.action }));
+      const dialog = await screen.findByRole('dialog', { name: picker.dialog.title });
+      const trigger = await within(dialog).findByRole('button', {
+        name: picker.dialog.placeholder,
+      });
+      await user.click(trigger);
+      const option = await screen.findByRole('option', {
+        name: new RegExp(PACKAGING_PROFILE.name),
+      });
+      return { trigger, option };
+    }
+
+    /** Opens a picker online and picks the profile; returns the confirm it hands over to. */
+    async function pickInPicker(
+      user: ReturnType<typeof render>['user'],
+      picker: (typeof PICKERS)[number],
+    ): Promise<HTMLElement> {
+      const { option } = await openPickerList(user, picker);
+      await user.click(option);
+      return screen.findByRole('alertdialog');
+    }
+
+    it('offline: the attach, detach and replace pickers are disabled with the note, and Escape closes them', async () => {
+      const queryClient = createTestQueryClient();
+
+      await whileOfflineRendered(queryClient, async () => {
+        const { user } = renderBar(twoRows(), vi.fn(), queryClient);
+
+        for (const picker of PICKERS) {
+          await user.click(screen.getByRole('button', { name: picker.action }));
+          const dialog = await screen.findByRole('dialog', { name: picker.dialog.title });
+          // Offline the paused profile list keeps the trigger's spinner in its name.
+          const trigger = within(dialog).getByRole('button', {
+            name: (name) => name.includes(picker.dialog.placeholder),
+          });
+          expect(trigger).toBeDisabled();
+          // The spinner is a second status here: the note is found by its text.
+          expect(within(dialog).getByText(tNetwork('sendDisabled'))).toBeInTheDocument();
+
+          await user.keyboard('{Escape}');
+
+          await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        }
+      });
+    });
+
+    it.each(PICKERS)(
+      'a profile picked in the $id list left open when the connection drops sends nothing, also after reconnect',
+      async (picker) => {
+        serveProfiles([PACKAGING_PROFILE]);
+        // A preview that reached the API would ask, so a detach run from it would open the confirm.
+        const impact = serveImpact(2);
+        const queryClient = createTestQueryClient();
+        const { user } = renderBar(twoRows(), vi.fn(), queryClient);
+        const { trigger, option } = await openPickerList(user, picker);
+
+        setOnlineInAct(false);
+        try {
+          expect(trigger).toBeDisabled();
+          // The list stays open after the trigger is disabled, so the option still answers.
+          await user.click(option);
+        } finally {
+          // Back online without clearing the cache: a preview the click paused would resume now.
+          setOnlineInAct(true);
+        }
+
+        // A detach started offline would keep the trigger busy until its confirm replaced the picker.
+        await waitFor(() => expect(trigger).toBeEnabled());
+        expect(screen.getByRole('dialog', { name: picker.dialog.title })).toBeInTheDocument();
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+        expect(impact.count).toBe(0);
+        expect(writes[picker.id]).not.toHaveBeenCalled();
+      },
+    );
+
+    it('offline: the replace confirm disables Confirm and keeps Cancel enabled', async () => {
+      serveProfiles([PACKAGING_PROFILE]);
+      const queryClient = createTestQueryClient();
+      const { user } = renderBar(twoRows(), vi.fn(), queryClient);
+      const replacePicker = PICKERS[2];
+
+      const confirm = await pickInPicker(user, replacePicker);
+      const confirmButton = within(confirm).getByRole('button', {
+        name: bulkCopy.replaceConfirm.confirm,
+      });
+      expect(confirmButton).toBeEnabled();
+
+      await whileOfflineRendered(queryClient, async () => {
+        expect(confirmButton).toBeDisabled();
+        expect(within(confirm).getByText(tNetwork('sendDisabled'))).toBeInTheDocument();
+        const cancel = within(confirm).getByRole('button', { name: messages.common.cancel });
+        expect(cancel).toBeEnabled();
+
+        await user.click(cancel);
+
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      });
+    });
+
+    it('offline: the detach impact confirm disables Confirm and keeps Cancel enabled', async () => {
+      serveProfiles([PACKAGING_PROFILE]);
+      const impact = serveImpact(2);
+      const queryClient = createTestQueryClient();
+      const { user } = renderBar(twoRows(), vi.fn(), queryClient);
+      const detachPicker = PICKERS[1];
+
+      const confirm = await pickInPicker(user, detachPicker);
+      expect(impact.count).toBe(1);
+      const confirmButton = within(confirm).getByRole('button', {
+        name: tDetachConfirm('confirm'),
+      });
+      await waitFor(() => expect(confirmButton).toBeEnabled());
+
+      await whileOfflineRendered(queryClient, async () => {
+        expect(confirmButton).toBeDisabled();
+        expect(within(confirm).getByText(tNetwork('sendDisabled'))).toBeInTheDocument();
+        const cancel = within(confirm).getByRole('button', { name: messages.common.cancel });
+        expect(cancel).toBeEnabled();
+
+        await user.click(cancel);
+
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      });
     });
   });
 

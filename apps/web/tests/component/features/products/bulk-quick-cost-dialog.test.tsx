@@ -10,7 +10,8 @@ import { BulkQuickCostDialog } from '@/features/products/components/bulk-quick-c
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { server, http, HttpResponse } from '../../../helpers/msw';
-import { render, screen, waitFor, within } from '../../../helpers/render';
+import { setOnlineInAct, whileOfflineRendered } from '../../../helpers/offline';
+import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastInfo = vi.hoisted(() => vi.fn());
@@ -48,6 +49,11 @@ const tVatRates = createTranslator({
   namespace: 'costs.vatRates',
 });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tNetwork = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.networkStatus',
+});
 
 // --- Constants ---
 
@@ -637,5 +643,98 @@ describe('BulkQuickCostDialog', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(onDone).not.toHaveBeenCalled();
+  });
+});
+
+describe('BulkQuickCostDialog offline', () => {
+  // Offline, the spinner of a paused read can be a second status: the note is found by its text.
+  const offlineNote = (): HTMLElement => screen.getByText(tNetwork('sendDisabled'));
+
+  it('offline: submit is disabled with the offline note, and Escape closes the dialog', async () => {
+    const traffic = serve();
+    const queryClient = createTestQueryClient();
+    const onOpenChange = vi.fn();
+
+    await whileOfflineRendered(queryClient, async () => {
+      const { user, unmount } = render(
+        <BulkQuickCostDialog
+          orgId={ORG_ID}
+          storeId={STORE_ID}
+          open
+          onOpenChange={onOpenChange}
+          variantIds={SELECTED_IDS}
+          onDone={vi.fn()}
+        />,
+        { queryClient },
+      );
+      await bulkDialog();
+
+      expect(submitButton()).toBeDisabled();
+      expect(offlineNote()).toHaveAttribute('role', 'status');
+
+      // An Enter in the field sends nothing either.
+      await user.type(amountField(), '150{Enter}');
+      await user.keyboard('{Escape}');
+
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(traffic.puts).toEqual([]);
+      // This host never closes: unmounted before the connection comes back, so the paused
+      // preview does not start again and outlive the test.
+      unmount();
+    });
+  });
+
+  it('back online: submit is enabled again and the note is gone', async () => {
+    const traffic = serve();
+    const queryClient = createTestQueryClient();
+
+    await whileOfflineRendered(queryClient, async () => {
+      const { user } = render(<Harness variantIds={SELECTED_IDS} onDone={vi.fn()} />, {
+        queryClient,
+      });
+      await bulkDialog();
+      expect(submitButton()).toBeDisabled();
+      const note = offlineNote();
+
+      setOnlineInAct(true);
+
+      expect(submitButton()).toBeEnabled();
+      expect(screen.queryByText(tNetwork('sendDisabled'))).toBeNull();
+      // The status region stays mounted and empty, so the next drop is announced.
+      expect(note).toBeInTheDocument();
+      expect(note).toBeEmptyDOMElement();
+
+      await user.type(amountField(), '150{Enter}');
+      await waitFor(() => expect(traffic.puts).toHaveLength(1));
+    });
+  });
+
+  it('a drop with the conflict dialog open disables write to all; Cancel and then Escape close both dialogs', async () => {
+    const traffic = serve([CONFLICT, saved()]);
+    const queryClient = createTestQueryClient();
+    const { user } = render(<Harness variantIds={SELECTED_IDS} onDone={vi.fn()} />, {
+      queryClient,
+    });
+    await bulkDialog();
+    await user.type(amountField(), '150{Enter}');
+    const dialog = await conflictDialog();
+    const writeToAll = within(dialog).getByRole('button', { name: tConflict('writeToAll') });
+    expect(writeToAll).toBeEnabled();
+
+    await whileOfflineRendered(queryClient, async () => {
+      expect(writeToAll).toBeDisabled();
+      expect(within(dialog).getByText(tNetwork('sendDisabled'))).toBeInTheDocument();
+      const cancel = within(dialog).getByRole('button', { name: tCommon('cancel') });
+      expect(cancel).toBeEnabled();
+
+      await user.click(cancel);
+
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: tConflict('bulk.title') })).toBeNull(),
+      );
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+    expect(traffic.puts).toHaveLength(1);
   });
 });

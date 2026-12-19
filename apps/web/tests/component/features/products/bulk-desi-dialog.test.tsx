@@ -11,6 +11,7 @@ import { BulkDesiDialog } from '@/features/products/components/bulk-desi-dialog'
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { http, HttpResponse, server } from '../../../helpers/msw';
+import { whileOfflineRendered } from '../../../helpers/offline';
 import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 
 const toastSuccess = vi.hoisted(() => vi.fn());
@@ -37,6 +38,11 @@ const tClear = createTranslator({
 });
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tNetwork = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.networkStatus',
+});
 const tBulkDesi = createTranslator({
   locale: 'tr',
   messages: trMessages,
@@ -426,6 +432,57 @@ describe('BulkDesiDialog', () => {
       await user.type(input, '5');
       expect(screen.getByText(bulkDesi.errors.INVALID_VARIANT_IDS_TOO_MANY)).toBeInTheDocument();
       expect(input).not.toBeInvalid();
+    });
+  });
+
+  describe('offline', () => {
+    it('offline: apply and reset all are disabled, cancel is enabled, the note shows and nothing is sent', async () => {
+      const bodies = captureBulkPatches();
+      const impact = countImpactPosts();
+      const queryClient = createTestQueryClient();
+
+      await whileOfflineRendered(queryClient, async () => {
+        const { user, onOpenChange } = renderDialog(VARIANT_IDS, queryClient);
+
+        expect(screen.getByRole('button', { name: applyButtonName })).toBeDisabled();
+        expect(screen.getByRole('button', { name: bulkDesi.clearAll })).toBeDisabled();
+        expect(screen.getByText(tNetwork('sendDisabled'))).toHaveAttribute('role', 'status');
+
+        // An Enter in the field sends nothing either.
+        await user.type(screen.getByLabelText(bulkDesi.fieldLabel), '2{Enter}');
+        await requestsSettled(queryClient);
+        expect(bodies).toEqual([]);
+        expect(impact.count).toBe(0);
+
+        const cancel = screen.getByRole('button', { name: bulkDesi.cancel });
+        expect(cancel).toBeEnabled();
+        await user.click(cancel);
+        expect(onOpenChange).toHaveBeenCalledWith(false);
+      });
+    });
+
+    it('a drop with the clear-all confirm open disables Confirm with the note and keeps Cancel enabled', async () => {
+      const bodies = captureBulkPatches();
+      serveBareDesiImpact();
+      const queryClient = createTestQueryClient();
+      const { user } = renderDialog(VARIANT_IDS, queryClient);
+
+      await user.click(screen.getByRole('button', { name: bulkDesi.clearAll }));
+      const confirm = await screen.findByRole('alertdialog');
+      const confirmButton = within(confirm).getByRole('button', { name: tClear('confirm') });
+      await waitFor(() => expect(confirmButton).toBeEnabled());
+
+      await whileOfflineRendered(queryClient, async () => {
+        expect(confirmButton).toBeDisabled();
+        expect(within(confirm).getByText(tNetwork('sendDisabled'))).toBeInTheDocument();
+        const cancel = within(confirm).getByRole('button', { name: tCommon('cancel') });
+        expect(cancel).toBeEnabled();
+
+        await user.click(cancel);
+
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      });
+      expect(bodies).toEqual([]);
     });
   });
 });

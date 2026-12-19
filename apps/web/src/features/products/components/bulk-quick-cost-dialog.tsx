@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
 import { MoneyInput } from '@/components/patterns/money-input';
+import { OfflineSendNote } from '@/components/patterns/offline-send-note';
 import { TodayImpactNote } from '@/components/patterns/today-impact-note';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -41,6 +42,7 @@ import {
   type AmountRefusal,
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
+import { useIsOnline } from '@/lib/use-is-online';
 
 import { announceBulkWrite } from '../lib/bulk-write-toast';
 
@@ -201,6 +203,8 @@ function BulkQuickCostForm({
   // the next opening mounts a new form. Written and read in handlers only.
   const doneRef = React.useRef(false);
   const vatOptions = quickVatRateOptions(null);
+  // Offline the submit is disabled (the note says why); closing stays allowed.
+  const isOnline = useIsOnline();
 
   const [vatValue, setVatValue] = React.useState<string>(EACH_OWN_VAT);
   const [amountRefusal, setAmountRefusal] = React.useState<AmountRefusal | null>(null);
@@ -213,7 +217,7 @@ function BulkQuickCostForm({
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (doneRef.current || entry.isBusy || overLimit) return;
+    if (doneRef.current || entry.isBusy || overLimit || !isOnline) return;
     const amount = readAmountDraft(inputRef.current?.value ?? '');
     const vat = readVatChoice(vatValue, vatOptions);
     setAmountRefusal(amount.ok ? null : amount.reason);
@@ -391,8 +395,10 @@ function BulkQuickCostForm({
           />
         ) : null}
 
+        <OfflineSendNote />
+
         <DialogFooter>
-          <Button type="submit" disabled={overLimit} loading={entry.isBusy}>
+          <Button type="submit" disabled={overLimit || !isOnline} loading={entry.isBusy}>
             {t('submit')}
           </Button>
         </DialogFooter>

@@ -7,12 +7,14 @@ import { toast } from 'sonner';
 
 import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
+import { OfflineSendNote } from '@/components/patterns/offline-send-note';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { focusIfLost } from '@/lib/is-focus-lost';
 import { formatTrDecimal } from '@/lib/parse-tr-decimal';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
+import { useIsOnline } from '@/lib/use-is-online';
 import { cn } from '@/lib/utils';
 
 import type { BulkDesiMutation } from '../hooks/use-bulk-update-variant-dimensional-weight';
@@ -98,6 +100,8 @@ export function BulkDesiForm({
   const clearGate = useTodayImpactGate({ orgId, storeId });
   const busy = mutation.isPending || clearGate.isChecking || clearGate.pending !== null;
   const clearAllRef = React.useRef<HTMLButtonElement>(null);
+  // Offline apply and reset are disabled (the note says why); Cancel stays as it is.
+  const isOnline = useIsOnline();
   // Set by a successful save: the host is closing the form, and places the focus itself.
   // Written and read in handlers only.
   const doneRef = React.useRef(false);
@@ -141,6 +145,8 @@ export function BulkDesiForm({
   function requestClearAll(): void {
     // Before the gate runs: over the limit no DESI_CLEAR preview is sent either.
     if (overLimit) return;
+    // Offline no DESI_CLEAR preview is sent either.
+    if (!isOnline) return;
     if (busy) return;
     void clearGate.run({
       change: { kind: 'DESI_CLEAR', variantIds },
@@ -162,6 +168,7 @@ export function BulkDesiForm({
   function handleApply(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (overLimit) return;
+    if (!isOnline) return;
     const parsed = parseDesiInput(value);
     switch (parsed.kind) {
       case 'empty':
@@ -232,6 +239,8 @@ export function BulkDesiForm({
           ) : null}
         </div>
 
+        <OfflineSendNote />
+
         {/* flex-wrap: a longer label (another locale, a bigger count) wraps the
           actions to a second row instead of overflowing the dialog. */}
         <div className="gap-xs flex flex-wrap items-center justify-end">
@@ -242,7 +251,7 @@ export function BulkDesiForm({
               variant="ghost"
               size="sm"
               onClick={requestClearAll}
-              disabled={busy || overLimit}
+              disabled={busy || overLimit || !isOnline}
               className="gap-2xs text-muted-foreground hover:text-foreground mr-auto"
             >
               <Refresh01Icon className="size-icon-xs" />
@@ -259,7 +268,7 @@ export function BulkDesiForm({
             >
               {t('cancel')}
             </Button>
-            <Button type="submit" size="sm" disabled={busy || overLimit}>
+            <Button type="submit" size="sm" disabled={busy || overLimit || !isOnline}>
               {t('apply', { count })}
             </Button>
           </div>
@@ -269,8 +278,11 @@ export function BulkDesiForm({
         gate={clearGate}
         title={tClearConfirm('title')}
         confirmLabel={tClearConfirm('confirm')}
+        confirmDisabled={!isOnline}
         onCloseAutoFocus={handleClearConfirmCloseAutoFocus}
-      />
+      >
+        <OfflineSendNote />
+      </TodayImpactConfirm>
     </>
   );
 }

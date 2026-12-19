@@ -1,4 +1,5 @@
 import { onlineManager, type QueryClient } from '@tanstack/react-query';
+import { act } from '@testing-library/react';
 
 /**
  * Runs `body` while the online manager reports offline. Afterwards the cache is cleared
@@ -15,6 +16,33 @@ export async function whileOffline(
   } finally {
     queryClient.clear();
     onlineManager.setOnline(true);
+  }
+}
+
+/**
+ * Flips the online manager inside `act`: a mounted component that reads the connection
+ * (`useIsOnline`) re-renders before the next assertion.
+ */
+export function setOnlineInAct(online: boolean): void {
+  act(() => {
+    onlineManager.setOnline(online);
+  });
+}
+
+/**
+ * `whileOffline` for rendered components: the connection drops and comes back inside `act`.
+ * Called with a surface already open, it models a drop while the seller is on it.
+ */
+export async function whileOfflineRendered(
+  queryClient: QueryClient,
+  body: () => Promise<void>,
+): Promise<void> {
+  setOnlineInAct(false);
+  try {
+    await body();
+  } finally {
+    queryClient.clear();
+    setOnlineInAct(true);
   }
 }
 

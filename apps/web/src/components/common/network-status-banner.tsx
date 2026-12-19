@@ -2,7 +2,9 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef } from 'react';
+
+import { useIsOnline } from '@/lib/use-is-online';
 
 /**
  * Top-fixed banner that surfaces when the browser loses network
@@ -13,39 +15,14 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
  * On reconnect, invalidates every query so the UI pulls fresh data
  * rather than showing stale cached values from the offline window.
  *
- * State read via `useSyncExternalStore` — correct pattern for
- * browser-owned state (no `setState` in an effect, no hydration
- * mismatch). Server snapshot assumes online; the first client render
- * reconciles to the real value via `onLine`.
+ * State read via `useIsOnline` (hydration-safe: the server snapshot
+ * assumes online, which renders nothing here; the first client render
+ * reconciles to the real value).
  */
-function subscribeOnlineStatus(onChange: () => void): () => void {
-  window.addEventListener('online', onChange);
-  window.addEventListener('offline', onChange);
-  return () => {
-    window.removeEventListener('online', onChange);
-    window.removeEventListener('offline', onChange);
-  };
-}
-
-function getOnlineSnapshot(): boolean {
-  return navigator.onLine;
-}
-
-function getOnlineServerSnapshot(): boolean {
-  // Server can't observe the client's connection — assume online.
-  // First client render will flip if offline, which is acceptable
-  // because this component renders nothing in the online state.
-  return true;
-}
-
 export function NetworkStatusBanner(): React.ReactElement | null {
   const t = useTranslations('common.networkStatus');
   const queryClient = useQueryClient();
-  const isOnline = useSyncExternalStore(
-    subscribeOnlineStatus,
-    getOnlineSnapshot,
-    getOnlineServerSnapshot,
-  );
+  const isOnline = useIsOnline();
   const previousOnlineRef = useRef(isOnline);
 
   useEffect(() => {
