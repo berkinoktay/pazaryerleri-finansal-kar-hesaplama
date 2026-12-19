@@ -245,6 +245,13 @@ async function pickVatRate(
 const eachOwnOption = (): HTMLElement | null =>
   screen.queryByRole('option', { name: tParent('vatEachOwn') });
 
+/** The element's parent; the cell's order checks walk up from a found node. */
+function parentOf(element: Element): HTMLElement {
+  const parent = element.parentElement;
+  if (parent === null) throw new Error('The element has no parent');
+  return parent;
+}
+
 // A product whose row lists one variant more than one write accepts, all without a cost.
 function overCapProduct(): ProductWithVariants {
   const variants = Array.from({ length: COST_WRITE_MAX_VARIANT_IDS + 1 }, (_, index) =>
@@ -291,6 +298,46 @@ describe('ParentRowCostCell display', () => {
     renderCell(makeProduct(MISSING, MISSING), { canWrite: false });
     expect(screen.getByText(tCostCell('missingReadOnly'))).toBeInTheDocument();
     expect(screen.getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('a range puts the variant-count chip before the amount and nothing between the amount and the details button', () => {
+    renderCell(makeProduct(quick('120.00'), quick('180.00')));
+
+    const chip = parentOf(screen.getByText('2'));
+    const row = parentOf(amountButton());
+    expect(row.firstElementChild).toBe(chip);
+    expect(row.lastElementChild).toBe(amountButton());
+    // The row's column (the amount, then an error line when there is one) meets the details button.
+    expect(parentOf(row).nextElementSibling).toBe(detailsButton());
+  });
+
+  it('a member who cannot write gets a trailing aria-hidden spacer the size of the details button', () => {
+    const { unmount } = renderCell(makeProduct(quick('120.00'), quick('180.00')), {
+      canWrite: false,
+    });
+
+    const chip = parentOf(screen.getByText('2'));
+    const cell = parentOf(chip);
+    expect(cell.firstElementChild).toBe(chip);
+    const spacer = cell.lastElementChild;
+    expect(spacer).toHaveClass('size-7', 'pointer-coarse:size-11');
+    expect(spacer).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getAllByRole('button')).toHaveLength(1); // the harness's Outside button
+
+    // The no-cost text has no button beside it on any row, so it gets no spacer.
+    unmount();
+    renderCell(makeProduct(MISSING, MISSING), { canWrite: false });
+    expect(parentOf(screen.getByText(tCostCell('missingReadOnly'))).children).toHaveLength(1);
+  });
+
+  it('the chip names its count for screen readers', () => {
+    renderCell(makeProduct(quick('120.00'), quick('180.00')));
+
+    const label = screen.getByText(tParent('variantCount', { count: 2 }));
+    expect(label).toHaveClass('sr-only');
+    const digit = screen.getByText('2');
+    expect(digit).toHaveAttribute('aria-hidden', 'true');
+    expect(parentOf(label)).toContainElement(digit);
   });
 
   it('carries the touch target classes, and the popover caps its width and height', async () => {

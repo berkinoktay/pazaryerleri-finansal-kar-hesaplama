@@ -138,7 +138,10 @@ export interface ParentRowCostCellProps {
  * Display (the backend totals of the listed variants):
  *   - No costs anywhere → "+ add cost"
  *   - All same          → the amount alone
- *   - Range             → "₺120 – ₺180" + a variant-count chip
+ *   - Range             → a variant-count chip + "₺120 – ₺180"
+ *
+ * The column is end-aligned, so the chip sits before the amount and the digits end next to
+ * the details button (a viewer gets a spacer of the button's size in its place).
  *
  * A member who can write gets two sibling buttons. The amount button opens a purchase
  * cost field that writes one quick amount to every variant the row lists (hidden,
@@ -177,7 +180,9 @@ function ParentCostAmount({ aggregate }: { aggregate: CostAggregate }): React.Re
   );
 }
 
+/** A screen reader hears the count with its noun, since the chip precedes the amount. */
 function VariantCountChip({ count }: { count: number }): React.ReactElement {
+  const t = useTranslations('products.parentCostCell');
   return (
     <Badge
       tone="neutral"
@@ -185,7 +190,8 @@ function VariantCountChip({ count }: { count: number }): React.ReactElement {
       radius="full"
       className="text-2xs px-1.5 font-medium tabular-nums"
     >
-      {count}
+      <span aria-hidden>{count}</span>
+      <span className="sr-only">{t('variantCount', { count })}</span>
     </Badge>
   );
 }
@@ -206,8 +212,11 @@ function ReadOnlyParentCost({
   }
   return (
     <>
-      <ParentCostAmount aggregate={aggregate} />
       {aggregate.isSame ? null : <VariantCountChip count={variants.length} />}
+      <ParentCostAmount aggregate={aggregate} />
+      {/* Stands in for the details button a viewer's variant rows keep, so the parent's digits
+          end on the same line as theirs. */}
+      <span aria-hidden className="size-7 min-w-7 shrink-0 pointer-coarse:size-11" />
     </>
   );
 }
@@ -670,7 +679,15 @@ function WritableParentCost({
         // Same column as the field: a refused profile attach shows its message here.
         <span className="gap-3xs flex flex-col items-end">
           <span className="gap-3xs flex items-center">
+            {/* The column is end-aligned: the chip goes before the amount, so the digits meet
+                the details button. */}
+            {aggregate !== null && !aggregate.isSame ? (
+              <VariantCountChip count={variants.length} />
+            ) : null}
             <Button
+              // The field's save button sits at this place in the edit face; the key keeps
+              // React from reusing this button as that one.
+              key="amount"
               ref={amountButtonRef}
               type="button"
               variant="ghost"
@@ -698,9 +715,6 @@ function WritableParentCost({
                 <ParentCostAmount aggregate={aggregate} />
               )}
             </Button>
-            {aggregate !== null && !aggregate.isSame ? (
-              <VariantCountChip count={variants.length} />
-            ) : null}
           </span>
           {errorAlert}
         </span>

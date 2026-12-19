@@ -642,6 +642,57 @@ describe('ProductsTable cost entry cell', () => {
     expect(missingButton).not.toHaveTextContent(formatCurrency('80.00'));
   });
 
+  it('both cost call sites align their digits to the details button', async () => {
+    // Two shared profiles and no quick amount: the cell shows a count chip of 2.
+    const twoProfiles = {
+      costStatus: 'OK',
+      currentCostTry: '80.00',
+      profileCount: 2,
+      quickAmount: null,
+    } as const;
+    const { user } = renderTable([
+      makeProduct({
+        id: 'p-solo',
+        title: 'Solo Shirt',
+        variantCount: 1,
+        variants: [makeVariant({ id: 'v-solo', stockCode: 'STK-SOLO', ...twoProfiles })],
+      }),
+      // Equal totals, so the parent row itself shows no chip.
+      makeProduct({
+        id: 'p-multi',
+        title: 'Multi Shirt',
+        variantCount: 2,
+        variants: [
+          makeVariant({ id: 'v-two', size: 'S', stockCode: 'STK-TWO', ...twoProfiles }),
+          makeVariant({
+            id: 'v-one',
+            size: 'M',
+            stockCode: 'STK-ONE',
+            costStatus: 'OK',
+            currentCostTry: '80.00',
+            profileCount: 1,
+            quickAmount: { amountGross: '80.00', vatRate: 20 },
+          }),
+        ],
+      }),
+    ]);
+    await user.click(screen.getByRole('button', { name: messages.products.a11y.expandRow }));
+
+    const sizeS = tCostCell('variantLabel', { product: 'Multi Shirt', size: 'S' });
+    const rows: ReadonlyArray<readonly [string, string]> = [
+      ['STK-SOLO', 'Solo Shirt'],
+      ['STK-TWO', sizeS],
+    ];
+    for (const [stockCode, label] of rows) {
+      const row = rowOf(stockCode);
+      expect(within(row).getByText(tCostCell('profileCount', { count: 2 }))).toBeInTheDocument();
+      const amount = within(row).getByRole('button', { name: editButtonName(label) });
+      expect(amount.nextElementSibling).toBe(
+        within(row).getByRole('button', { name: detailsButtonName(label) }),
+      );
+    }
+  });
+
   it('a refetch with new row data keeps a typed, unsaved draft', async () => {
     const { user, rerender } = renderTable([
       costedSolo('a', 'Product A', '150.00'),

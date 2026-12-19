@@ -298,6 +298,43 @@ describe('CostEntryCell display', () => {
     expect(screen.queryByText('3')).toBeNull();
   });
 
+  it('with align end the profile count chip comes before the amount and the details button follows the amount', () => {
+    renderCell({ profileCount: 3, align: 'end' });
+    const amountRelativeToChip = screen.getByText('2').compareDocumentPosition(amountButton());
+    expect(amountRelativeToChip & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(amountButton().nextElementSibling).toBe(detailsButton());
+  });
+
+  it('with align end a member who cannot write sees the chip before the amount', () => {
+    renderCell({ canWrite: false, profileCount: 3, align: 'end' });
+    const amount = screen.getByText(formatCurrency('150.00'));
+    const amountRelativeToChip = screen.getByText('2').compareDocumentPosition(amount);
+    expect(amountRelativeToChip & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The amount is one span, so the details button is its next element.
+    expect(amount.nextElementSibling).toBe(detailsButton());
+  });
+
+  it('without align the chip still follows the amount', () => {
+    const { unmount } = renderCell({ profileCount: 3 });
+    const amountRelativeToChip = screen.getByText('2').compareDocumentPosition(amountButton());
+    expect(amountRelativeToChip & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    unmount();
+
+    renderCell({ canWrite: false, profileCount: 3 });
+    const amount = screen.getByText(formatCurrency('150.00'));
+    const readOnlyAmountRelativeToChip = screen.getByText('2').compareDocumentPosition(amount);
+    expect(readOnlyAmountRelativeToChip & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+
+  it('the profile count chip names its count for screen readers', () => {
+    renderCell({ profileCount: 3 });
+    const label = screen.getByText(tCostCell('profileCount', { count: 2 }));
+    expect(label).toHaveClass('sr-only');
+    const digit = screen.getByText('2');
+    expect(digit).toHaveAttribute('aria-hidden', 'true');
+    expect(label.parentElement).toContainElement(digit);
+  });
+
   it('mounts no dialog while there is no conflict', () => {
     renderCell();
     expect(screen.queryByRole('dialog')).toBeNull();
