@@ -214,6 +214,7 @@
       "COST_PROFILE_NAME_TAKEN": "A cost profile with this name already exists. Choose a different name.",
       "COST_PROFILE_NOT_FOUND": "Cost profile not found.",
       "COST_PROFILE_ARCHIVED_CANNOT_ATTACH": "Cannot attach an archived cost profile. Restore it first.",
+      "COST_PROFILE_NOT_ARCHIVED": "This cost profile is already active. The page was refreshed.",
       "COST_PROFILE_VARIANT_ORG_MISMATCH": "The product variant does not belong to this cost profile's organization.",
       "SHIPPING_CARRIER_REQUIRED_FOR_TRENDYOL_CONTRACT": "A carrier is required when Trendyol Anlaşmalı is selected.",
       "SHIPPING_CARRIER_PLATFORM_MISMATCH": "The selected carrier does not match this store's marketplace.",
@@ -3361,9 +3362,30 @@
     },
     "archive": {
       "confirmTitle": "Archive profile",
-      "confirmDescription": "This cost profile will be archived and can no longer be added to new variants. You can restore it later, but an order whose day ended without a cost stays out of profit.",
+      "confirmDescription": "This cost profile will be archived and can no longer be added to new variants. An order whose day ends without a cost stays out of profit. You can restore it later: restoring it with its links prices today's orders of the variants still linked to it again; earlier days stay as they ended.",
       "confirm": "Archive",
       "cancel": "Cancel"
+    },
+    "restore": {
+      "confirmTitle": "Restore profile",
+      "confirmDescription": "The profile becomes active again and can be added to products.",
+      "linkedLine": "{count, plural, =0 {No variant is linked to this profile; today's orders do not change.} one {This profile is linked to # variant{notOnSale, plural, =0 {} other {, which is not on sale}}.} other {This profile is linked to # variants{notOnSale, plural, =0 {} other {, # of them not on sale}}.}}",
+      "choiceLabel": "How to restore",
+      "options": {
+        "keep": {
+          "label": "Restore with its linked variants",
+          "recovers": "{count, plural, one {# order of today without a cost gets its profit calculated again.} other {# orders of today without a cost get their profit calculated again.}}"
+        },
+        "remove": {
+          "label": "Restore only the profile and remove its links",
+          "description": "The links are removed for good; you can add the profile to products again later.",
+          "unchanged": "Today's orders do not change."
+        }
+      },
+      "confirmKeep": "Restore",
+      "confirmRemove": "Remove links and restore",
+      "toastKeep": "{count, plural, =0 {Profile restored.} one {Profile restored and applied again to # linked variant.} other {Profile restored and applied again to # linked variants.}}",
+      "toastRemove": "{count, plural, =0 {Profile restored.} one {Profile restored; its link to # variant was removed.} other {Profile restored; its links to # variants were removed.}}"
     },
     "detail": {
       "tabs": {
@@ -3394,7 +3416,7 @@
       },
       "archiveConfirm": {
         "title": "Archive profile",
-        "description": "This cost profile will be archived and can no longer be added to new variants. You can restore it later, but an order whose day ended without a cost stays out of profit.",
+        "description": "This cost profile will be archived and can no longer be added to new variants. An order whose day ends without a cost stays out of profit. You can restore it later: restoring it with its links prices today's orders of the variants still linked to it again; earlier days stay as they ended.",
         "confirm": "Archive",
         "cancel": "Cancel"
       },
@@ -3462,7 +3484,7 @@
       },
       "bulk": {
         "title": "Some selected products take their purchase cost from a profile",
-        "description": "{count, plural, one {# of the selected products takes its purchase cost from a profile. Writing the amount detaches it from the profile.} other {# of the selected products take their purchase cost from a profile. Writing the amount detaches them from it.}}"
+        "description": "{count, plural, one {# of the selected variants takes its purchase cost from a profile. Writing the amount detaches it from the profile.} other {# of the selected variants take their purchase cost from a profile. Writing the amount detaches them from it.}}"
       },
       "descriptionNoCount": "Some of these products take their purchase cost from a profile. Writing the amount detaches them from it.",
       "onlyThis": "Only this product",
