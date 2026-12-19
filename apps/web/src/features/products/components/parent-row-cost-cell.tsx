@@ -35,6 +35,7 @@ import {
   COST_POPOVER_CONTENT_CLASS,
   CostPopoverSection,
 } from '@/features/costs/components/cost-cell-popover';
+import { COST_CELL_ICON_BUTTON_SIZE } from '@/features/costs/components/cost-entry-cell';
 import {
   CostProfilePickerLoadError,
   CostProfilePickerStatus,
@@ -260,7 +261,7 @@ function ReadOnlyParentCost({ product }: { product: ProductWithVariants }): Reac
       <ParentCostAmount aggregate={aggregate} />
       {/* Stands in for the details button a viewer's variant rows keep, so the parent's digits
           end on the same line as theirs. */}
-      <span aria-hidden className="size-7 min-w-7 shrink-0 pointer-coarse:size-11" />
+      <span aria-hidden className={cn('shrink-0', COST_CELL_ICON_BUTTON_SIZE)} />
     </>
   );
 }
@@ -722,7 +723,7 @@ function WritableParentCost({
               // Keeps the focus in the field, so a pointer save is not a blur first.
               onPointerDown={(event) => event.preventDefault()}
               onClick={() => void commit()}
-              className="text-primary size-7 min-w-7 pointer-coarse:size-11"
+              className={cn('text-primary', COST_CELL_ICON_BUTTON_SIZE)}
             >
               <Tick02Icon />
             </Button>
@@ -785,7 +786,7 @@ function WritableParentCost({
             variant="ghost"
             size="icon-sm"
             aria-label={t('detailsAria', { product: product.title })}
-            className="text-muted-foreground size-7 min-w-7 pointer-coarse:size-11"
+            className={cn('text-muted-foreground', COST_CELL_ICON_BUTTON_SIZE)}
           >
             <MoreHorizontalIcon />
           </Button>

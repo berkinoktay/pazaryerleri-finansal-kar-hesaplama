@@ -172,6 +172,12 @@ interface CostDetailsButtonProps extends React.ComponentProps<typeof Button> {
 }
 
 /**
+ * Size of the icon buttons at the end of a cost cell. One copy: a read-only row keeps an empty
+ * slot of this size, so its digits end on the same line as a row that has the button.
+ */
+export const COST_CELL_ICON_BUTTON_SIZE = 'size-7 min-w-7 pointer-coarse:size-11';
+
+/**
  * The details button of both faces. It is a popover trigger (`asChild`), so the props and the
  * ref the trigger passes are spread onto the button.
  */
@@ -183,7 +189,7 @@ function CostDetailsButton({ productLabel, ...props }: CostDetailsButtonProps): 
       variant="ghost"
       size="icon-sm"
       aria-label={t('detailsAria', { product: productLabel })}
-      className="text-muted-foreground size-7 min-w-7 pointer-coarse:size-11"
+      className={cn('text-muted-foreground', COST_CELL_ICON_BUTTON_SIZE)}
       {...props}
     >
       <MoreHorizontalIcon />
@@ -580,7 +586,7 @@ function WritableCostEntry({
               // Keeps the focus in the field, so a pointer save is not a blur first.
               onPointerDown={(event) => event.preventDefault()}
               onClick={() => void commit()}
-              className="text-primary size-7 min-w-7 pointer-coarse:size-11"
+              className={cn('text-primary', COST_CELL_ICON_BUTTON_SIZE)}
             >
               <Tick02Icon />
             </Button>
