@@ -83,6 +83,21 @@ section "Versioning" for details.
   variant hidden by `status`, `overrideMissing` or `vatRateIn` is not counted: 0 when every listed
   variant is costed, and normally equal to `variantCount` on the `overrideMissing=cost` list (a cost
   written while the list is read can make it smaller).
+- **Restore takes a links mode and refuses an active profile (additive)**
+  (`POST /v1/organizations/{orgId}/cost-profiles/{id}/restore`). The route gains an optional JSON
+  body `{ links?: 'KEEP' | 'REMOVE' }` (component `RestoreCostProfileInput`). `KEEP`, also used for a
+  request without a body or without `links`, restores the profile with its surviving links exactly as
+  before: today's orders of the linked variants are priced again, earlier days stay as they ended.
+  `REMOVE` restores the profile and removes every link it still has in the same transaction (each
+  removal is logged in the link removal history). From the archive on the profile is in force at no
+  day end, and earlier day ends keep its cost through that history, so no order of any day changes.
+  An unknown `links` value answers 422 `VALIDATION_ERROR` on
+  `links`. The 200 response (now `RestoreCostProfileResponse`) is the cost profile plus a required
+  `changedVariantCount`: for `KEEP` the variants whose links were restored, for `REMOVE` the
+  distinct variants that lost a link, counted inside the write's transaction.
+  - 409 `COST_PROFILE_NOT_ARCHIVED` when the profile is not archived (a second restore from a stale
+    tab), in both modes; nothing is written. Before, such a restore answered 200 and appended a
+    spurious version.
 
 ### Removed
 

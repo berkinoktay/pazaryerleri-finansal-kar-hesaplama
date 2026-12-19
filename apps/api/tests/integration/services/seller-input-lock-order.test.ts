@@ -233,10 +233,10 @@ describe('seller-input writers never wait on an order_items row lock (D11, G6)',
       expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
       await clearQueue(org.id, order.id);
 
-      const costRestore = restoreCostProfile(org.id, profile.id, user.id);
+      const costRestore = restoreCostProfile(org.id, profile.id, user.id, 'KEEP');
       writers.push(costRestore);
       expect(await settlesWithin(costRestore, WRITER_DEADLINE_MS)).toBe(true);
-      expect((await costRestore).archivedAt).toBeNull();
+      expect((await costRestore).profile.archivedAt).toBeNull();
       expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
       await clearQueue(org.id, order.id);
 
@@ -267,6 +267,23 @@ describe('seller-input writers never wait on an order_items row lock (D11, G6)',
       writers.push(costReplace);
       expect(await settlesWithin(costReplace, WRITER_DEADLINE_MS)).toBe(true);
       expect((await costReplace).finalProfilesPerVariant).toBe(1);
+      expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
+      await clearQueue(org.id, order.id);
+
+      // A second archive, then a restore that removes the links: the removal reaches the
+      // order through the queue, as a detach does.
+      const secondArchive = archiveCostProfile(org.id, profile.id, user.id);
+      writers.push(secondArchive);
+      expect(await settlesWithin(secondArchive, WRITER_DEADLINE_MS)).toBe(true);
+      expect((await secondArchive).archivedAt).not.toBeNull();
+      await clearQueue(org.id, order.id);
+
+      const costRestoreRemove = restoreCostProfile(org.id, profile.id, user.id, 'REMOVE');
+      writers.push(costRestoreRemove);
+      expect(await settlesWithin(costRestoreRemove, WRITER_DEADLINE_MS)).toBe(true);
+      const restoredWithoutLinks = await costRestoreRemove;
+      expect(restoredWithoutLinks.profile.archivedAt).toBeNull();
+      expect(restoredWithoutLinks.changedVariantCount).toBe(1);
       expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
 
       // Every writer committed while the row lock was still held.

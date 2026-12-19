@@ -179,8 +179,11 @@ describe('Store-access isolation — by-id cost-profile routes', () => {
     expect(row?.archivedAt).toBeNull();
   });
 
-  it('MEMBER granted store A gets 404 restoring a store B profile', async () => {
-    const { member, org, profileB } = await setupMemberGrantedStoreA();
+  it('MEMBER granted store A gets 404 restoring a store B profile and its links survive a REMOVE', async () => {
+    const { member, org, profileB, variantB } = await setupMemberGrantedStoreA();
+    await prisma.productVariantCostProfile.create({
+      data: { organizationId: org.id, profileId: profileB.id, productVariantId: variantB.id },
+    });
 
     // Archive it first (as if an OWNER had), then confirm the MEMBER can't
     // un-archive an ungranted store's profile.
@@ -191,13 +194,21 @@ describe('Store-access isolation — by-id cost-profile routes', () => {
 
     const res = await app.request(
       `/v1/organizations/${org.id}/cost-profiles/${profileB.id}/restore`,
-      { method: 'POST', headers: { Authorization: bearer(member.accessToken) } },
+      {
+        method: 'POST',
+        headers: { Authorization: bearer(member.accessToken), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ links: 'REMOVE' }),
+      },
     );
     expect(res.status).toBe(404);
 
-    // Still archived — nothing changed.
+    // Still archived: nothing changed, and the store B link is still there.
     const row = await prisma.costProfile.findUnique({ where: { id: profileB.id } });
     expect(row?.archivedAt).not.toBeNull();
+    expect(
+      await prisma.productVariantCostProfile.count({ where: { profileId: profileB.id } }),
+    ).toBe(1);
+    expect(await prisma.costLinkRemoval.count({ where: { profileId: profileB.id } })).toBe(0);
   });
 
   // ─── Variant → cost-profiles read ──────────────────────────────────────────

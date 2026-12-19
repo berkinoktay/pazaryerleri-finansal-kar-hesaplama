@@ -10,6 +10,7 @@ import {
 } from '@pazarsync/utils';
 
 import { CursorMetaSchema } from '../openapi';
+import { RESTORE_LINKS_MODES } from '../services/cost-profile.service';
 
 // ─── Shared field schemas ───────────────────────────────────────────────────
 
@@ -171,27 +172,74 @@ export type ListCostProfilesQuery = z.infer<typeof listCostProfilesQuerySchema>;
 
 // ─── Response schemas ────────────────────────────────────────────────────────
 
-export const CostProfileSchema = z
-  .object({
-    id: z.string().uuid().openapi({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' }),
-    organizationId: z.string().uuid().openapi({ example: 'b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b' }),
-    storeId: z.string().uuid().openapi({ example: 'c5f3d2b1-0e4a-58f6-9b2c-7d6e5f4a3b2c' }),
-    name: z.string().openapi({ example: 'Hammadde COGS' }),
-    type: CostProfileTypeSchema,
-    amountGross: z
-      .string()
-      .openapi({ description: 'KDV-dahil tutar (decimal string)', example: '25.50' }),
-    vatRate: z.number().openapi({ example: 18 }),
-    note: z.string().nullable().openapi({ example: null }),
-    archivedAt: z.string().datetime().nullable().openapi({ example: null }),
-    createdBy: z.string().uuid().nullable().openapi({ example: null }),
-    updatedBy: z.string().uuid().nullable().openapi({ example: null }),
-    createdAt: z.string().datetime().openapi({ example: '2026-05-09T12:00:00Z' }),
-    updatedAt: z.string().datetime().openapi({ example: '2026-05-09T12:00:00Z' }),
-  })
-  .openapi('CostProfile');
+// The bare response object, so a response that extends it (restore) does not inherit
+// the `CostProfile` registry name.
+const costProfileResponseObject = z.object({
+  id: z.string().uuid().openapi({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' }),
+  organizationId: z.string().uuid().openapi({ example: 'b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b' }),
+  storeId: z.string().uuid().openapi({ example: 'c5f3d2b1-0e4a-58f6-9b2c-7d6e5f4a3b2c' }),
+  name: z.string().openapi({ example: 'Hammadde COGS' }),
+  type: CostProfileTypeSchema,
+  amountGross: z
+    .string()
+    .openapi({ description: 'KDV-dahil tutar (decimal string)', example: '25.50' }),
+  vatRate: z.number().openapi({ example: 18 }),
+  note: z.string().nullable().openapi({ example: null }),
+  archivedAt: z.string().datetime().nullable().openapi({ example: null }),
+  createdBy: z.string().uuid().nullable().openapi({ example: null }),
+  updatedBy: z.string().uuid().nullable().openapi({ example: null }),
+  createdAt: z.string().datetime().openapi({ example: '2026-05-09T12:00:00Z' }),
+  updatedAt: z.string().datetime().openapi({ example: '2026-05-09T12:00:00Z' }),
+});
+
+export const CostProfileSchema = costProfileResponseObject.openapi('CostProfile');
 
 export type CostProfileResponse = z.infer<typeof CostProfileSchema>;
+
+// ─── Restore payload and response ────────────────────────────────────────────
+
+/**
+ * Optional body of POST /v1/organizations/:orgId/cost-profiles/:id/restore. The body
+ * and its `links` field are both optional: a request without a body (or without
+ * `links`) restores with the links kept, as the endpoint did before the field existed.
+ * The handler applies that default itself (`links ?? 'KEEP'`): with an optional body the
+ * route validates only a request that carries a JSON Content-Type, so a Zod default
+ * would never run for a bodiless call.
+ */
+export const restoreCostProfileSchema = z
+  .object({
+    links: z
+      .enum(RESTORE_LINKS_MODES)
+      .optional()
+      .openapi({
+        description:
+          "What the restore does with the profile's links. Omitted (or no body): KEEP. " +
+          "KEEP: the profile is restored with its surviving links; today's orders of the " +
+          'linked variants are priced again, earlier days stay as they ended. ' +
+          'REMOVE: the profile is restored and every link it still has is removed ' +
+          '(logged in cost_link_removals); no order of any day changes.',
+        example: 'KEEP',
+      }),
+  })
+  .openapi('RestoreCostProfileInput');
+
+export type RestoreCostProfileInput = z.infer<typeof restoreCostProfileSchema>;
+
+export const RestoreCostProfileResponseSchema = costProfileResponseObject
+  .extend({
+    changedVariantCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .openapi({
+        description:
+          "KEEP: the variants whose links were restored (their today's orders are priced " +
+          'again). REMOVE: the distinct variants that lost a link. Counted inside the ' +
+          "write's transaction.",
+        example: 3,
+      }),
+  })
+  .openapi('RestoreCostProfileResponse');
 
 export const ListCostProfilesResponseSchema = z
   .object({

@@ -67,6 +67,17 @@ export class CostProfileArchivedCannotAttachError extends Error {
   }
 }
 
+/** Thrown by a restore when the profile is not archived (a second restore from a stale tab). */
+export class CostProfileNotArchivedError extends Error {
+  readonly status = 409 as const;
+  readonly code = 'COST_PROFILE_NOT_ARCHIVED' as const;
+
+  constructor(profileId: string) {
+    super(`Cost profile ${profileId} is not archived`);
+    this.name = 'CostProfileNotArchivedError';
+  }
+}
+
 /**
  * Used in PR 3 (variant attachment): thrown when the variant being attached
  * belongs to a different organization than the cost profile.

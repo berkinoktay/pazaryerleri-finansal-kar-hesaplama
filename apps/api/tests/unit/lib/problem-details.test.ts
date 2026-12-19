@@ -9,6 +9,7 @@ import {
   AdminAccessError,
   AuthUnavailableError,
   ConflictError,
+  CostProfileNotArchivedError,
   CostProfileRoleImmutableError,
   CostWriteBusyError,
   ForbiddenError,
@@ -96,6 +97,21 @@ describe('problemDetailsForError — extended error classes', () => {
       detail: err.message,
     });
     expect(body.detail).toContain('profile-123');
+  });
+
+  it('maps CostProfileNotArchivedError to 409 COST_PROFILE_NOT_ARCHIVED', () => {
+    const err = new CostProfileNotArchivedError('profile-456');
+    const { body, status, headers } = problemDetailsForError(err);
+    expect(status).toBe(409);
+    expect(headers).toBeUndefined();
+    expect(body).toEqual({
+      type: 'https://api.pazarsync.com/errors/cost-profile-not-archived',
+      title: 'Cost profile is not archived',
+      status: 409,
+      code: 'COST_PROFILE_NOT_ARCHIVED',
+      detail: err.message,
+    });
+    expect(body.detail).toContain('profile-456');
   });
 
   it('maps QuickCostPurchaseProfileConflictError to 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT with distinct, sorted profile ids and the two counts', () => {

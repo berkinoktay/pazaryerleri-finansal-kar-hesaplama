@@ -168,9 +168,14 @@ describe('Tenant isolation — cost-profile routes', () => {
 
   // ─── POST /cost-profiles/:id/restore — 404 for cross-org ───────────────────
 
-  it("Org A user gets 404 when restoring Org B's profile", async () => {
+  it("Org A user gets 404 when restoring Org B's profile and Org B's links survive a REMOVE", async () => {
     const { userA, orgA } = await setupOrgAUser();
     const { orgB, profile: profileB } = await seedOrgBProfile();
+    const productB = await createProduct(orgB.id, profileB.storeId);
+    const variantB = await createProductVariant(orgB.id, profileB.storeId, productB.id);
+    await prisma.productVariantCostProfile.create({
+      data: { organizationId: orgB.id, profileId: profileB.id, productVariantId: variantB.id },
+    });
 
     // First archive Org B's profile (as Prisma, bypassing RLS)
     await prisma.costProfile.update({
@@ -180,9 +185,23 @@ describe('Tenant isolation — cost-profile routes', () => {
 
     const res = await app.request(
       `/v1/organizations/${orgA.id}/cost-profiles/${profileB.id}/restore`,
-      { method: 'POST', headers: { Authorization: bearer(userA.accessToken) } },
+      {
+        method: 'POST',
+        headers: { Authorization: bearer(userA.accessToken), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ links: 'REMOVE' }),
+      },
     );
     expect(res.status).toBe(404);
+    const err: { code?: string } = await res.json();
+    expect(err.code).toBe('COST_PROFILE_NOT_FOUND');
+
+    // Org B's profile stays archived and keeps its link.
+    const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: profileB.id } });
+    expect(stored.archivedAt).not.toBeNull();
+    expect(
+      await prisma.productVariantCostProfile.count({ where: { profileId: profileB.id } }),
+    ).toBe(1);
+    expect(await prisma.costLinkRemoval.count({ where: { profileId: profileB.id } })).toBe(0);
   });
 
   // ─── GET /cost-profiles/:id/versions — 404 for cross-org ─────────────────────
