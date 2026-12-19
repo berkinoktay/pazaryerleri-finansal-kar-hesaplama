@@ -64,7 +64,9 @@ export interface DesiCellProps extends React.ComponentPropsWithRef<'button'> {
  *   - A desi, no user override: the number in Turkish format ("1,5") with
  *       `tabular-nums`. A stored desi of 0 is still a value and renders "0".
  *   - A desi, user override: the number tinted in `text-primary` with a
- *       small trailing dot. The override is the load-bearing UX signal, so
+ *       small leading dot. The dot sits before the number, away from the
+ *       right-aligned column edge, so overridden and plain digits end on
+ *       one line. The override is the load-bearing UX signal, so
  *       it gets a semantic color, not an alpha shortcut. A seller desi is at
  *       least 1, but a stored override of 0 still renders "0" here, not the
  *       call to action.
@@ -100,12 +102,12 @@ export function DesiCell({ variant, className, ...props }: DesiCellProps): React
         className,
       )}
     >
-      {formatTrDecimal(variant.dimensionalWeight)}
       {overridden ? (
         <span aria-hidden className="text-primary text-2xs">
           ●
         </span>
       ) : null}
+      {formatTrDecimal(variant.dimensionalWeight)}
     </button>
   );
 }
@@ -115,7 +117,7 @@ export function DesiCell({ variant, className, ...props }: DesiCellProps): React
  * like the cost cell's read-only face.
  *   - Missing desi (the backend's `isDimensionalWeightMissing`): one muted "no desi" line.
  *   - An empty desi the backend does not flag (a digital variant needs none): a dash.
- *   - A desi: the number in Turkish format, tinted with the trailing dot when overridden.
+ *   - A desi: the number in Turkish format, tinted with the leading dot when overridden.
  *     A stored 0 is a value and renders "0".
  *
  * The writer's override label says "you set this", which is wrong for a viewer, so the
@@ -144,7 +146,6 @@ export function ReadOnlyDesi({ variant }: { variant: VariantSummary }): React.Re
         overridden ? 'text-primary font-medium' : 'text-foreground',
       )}
     >
-      {formatTrDecimal(variant.dimensionalWeight)}
       {overridden ? (
         <>
           <span aria-hidden className="text-primary text-2xs">
@@ -153,6 +154,7 @@ export function ReadOnlyDesi({ variant }: { variant: VariantSummary }): React.Re
           <span className="sr-only">{t('overrideReadOnly')}</span>
         </>
       ) : null}
+      {formatTrDecimal(variant.dimensionalWeight)}
     </span>
   );
 }

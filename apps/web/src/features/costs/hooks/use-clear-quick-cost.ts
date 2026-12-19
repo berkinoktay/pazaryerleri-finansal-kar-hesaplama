@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import {
   clearQuickCost,
@@ -38,6 +39,8 @@ interface MutationContext {
  *
  * `options.onSuccess` runs from the mutation's own options, so it fires even if
  * the calling component unmounts before the request settles.
+ *
+ * Never pauses offline (`WRITE_NETWORK_MODE`).
  */
 export function useClearQuickCost(options?: {
   onSuccess?: () => void;
@@ -46,6 +49,7 @@ export function useClearQuickCost(options?: {
 
   return useMutation<ClearQuickCostResponse, Error, ClearQuickCostArgs, MutationContext>({
     mutationFn: clearQuickCost,
+    networkMode: WRITE_NETWORK_MODE,
     onMutate: async (variables) => {
       const snapshots: SnapshotEntry[] = [];
       for (const variantId of variables.variantIds) {

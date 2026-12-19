@@ -6,11 +6,16 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { DESI_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
 
-import { BulkDesiDialog } from '@/features/products/components/bulk-desi-dialog';
+import {
+  BulkDesiDialog,
+  type BulkDesiDialogProps,
+} from '@/features/products/components/bulk-desi-dialog';
+import { useBulkUpdateVariantDimensionalWeight } from '@/features/products/hooks/use-bulk-update-variant-dimensional-weight';
 
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { http, HttpResponse, server } from '../../../helpers/msw';
+import { whileOfflineRendered } from '../../../helpers/offline';
 import { createTestQueryClient, render, screen, waitFor, within } from '../../../helpers/render';
 
 const toastSuccess = vi.hoisted(() => vi.fn());
@@ -37,6 +42,11 @@ const tClear = createTranslator({
 });
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tNetwork = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'common.networkStatus',
+});
 const tBulkDesi = createTranslator({
   locale: 'tr',
   messages: trMessages,
@@ -100,11 +110,20 @@ function captureBulkPatches(): unknown[] {
   return bodies;
 }
 
+/**
+ * Owns the bulk desi mutation the way the bulk bar does: the harness stays mounted while
+ * `open` toggles, so a save outlives a dismissed dialog.
+ */
+function DialogHarness(props: Omit<BulkDesiDialogProps, 'mutation'>): React.ReactElement {
+  const mutation = useBulkUpdateVariantDimensionalWeight();
+  return <BulkDesiDialog {...props} mutation={mutation} />;
+}
+
 function renderDialog(variantIds: string[] = VARIANT_IDS, queryClient?: QueryClient) {
   const onOpenChange = vi.fn();
   const onClearSelection = vi.fn();
   const result = render(
-    <BulkDesiDialog
+    <DialogHarness
       open
       onOpenChange={onOpenChange}
       orgId={ORG_ID}
@@ -142,7 +161,7 @@ describe('BulkDesiDialog', () => {
       variantIds: VARIANT_IDS,
       onClearSelection: vi.fn(),
     };
-    const { user, rerender } = render(<BulkDesiDialog open {...props} />);
+    const { user, rerender } = render(<DialogHarness open {...props} />);
 
     await user.type(screen.getByLabelText(bulkDesi.fieldLabel), '1.500');
     await user.click(screen.getByRole('button', { name: applyButtonName }));
@@ -150,8 +169,8 @@ describe('BulkDesiDialog', () => {
 
     await user.click(screen.getByRole('button', { name: bulkDesi.cancel }));
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
-    rerender(<BulkDesiDialog open={false} {...props} />);
-    rerender(<BulkDesiDialog open {...props} />);
+    rerender(<DialogHarness open={false} {...props} />);
+    rerender(<DialogHarness open {...props} />);
 
     expect(screen.getByLabelText(bulkDesi.fieldLabel)).toHaveValue('');
     expect(screen.queryByText(bulkDesi.errors.INVALID_DIMENSIONAL_WEIGHT_FORMAT)).toBeNull();
@@ -175,13 +194,13 @@ describe('BulkDesiDialog', () => {
       variantIds: VARIANT_IDS,
       onClearSelection: vi.fn(),
     };
-    const { user, rerender } = render(<BulkDesiDialog open {...props} />);
+    const { user, rerender } = render(<DialogHarness open {...props} />);
 
     await user.type(screen.getByLabelText(bulkDesi.fieldLabel), '2,5');
     await user.click(screen.getByRole('button', { name: applyButtonName }));
     await user.keyboard('{Escape}');
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
-    rerender(<BulkDesiDialog open={false} {...props} />);
+    rerender(<DialogHarness open={false} {...props} />);
 
     await waitFor(() => expect(props.onClearSelection).toHaveBeenCalledTimes(1));
     expect(toastSuccess).toHaveBeenCalledWith(
@@ -326,7 +345,7 @@ describe('BulkDesiDialog', () => {
       function OpenHarness(): React.ReactElement {
         const [open, setOpen] = React.useState(true);
         return (
-          <BulkDesiDialog
+          <DialogHarness
             open={open}
             onOpenChange={setOpen}
             orgId={ORG_ID}
@@ -426,6 +445,57 @@ describe('BulkDesiDialog', () => {
       await user.type(input, '5');
       expect(screen.getByText(bulkDesi.errors.INVALID_VARIANT_IDS_TOO_MANY)).toBeInTheDocument();
       expect(input).not.toBeInvalid();
+    });
+  });
+
+  describe('offline', () => {
+    it('offline: apply and reset all are disabled, cancel is enabled, the note shows and nothing is sent', async () => {
+      const bodies = captureBulkPatches();
+      const impact = countImpactPosts();
+      const queryClient = createTestQueryClient();
+
+      await whileOfflineRendered(queryClient, async () => {
+        const { user, onOpenChange } = renderDialog(VARIANT_IDS, queryClient);
+
+        expect(screen.getByRole('button', { name: applyButtonName })).toBeDisabled();
+        expect(screen.getByRole('button', { name: bulkDesi.clearAll })).toBeDisabled();
+        expect(screen.getByText(tNetwork('sendDisabled'))).toHaveAttribute('role', 'status');
+
+        // An Enter in the field sends nothing either.
+        await user.type(screen.getByLabelText(bulkDesi.fieldLabel), '2{Enter}');
+        await requestsSettled(queryClient);
+        expect(bodies).toEqual([]);
+        expect(impact.count).toBe(0);
+
+        const cancel = screen.getByRole('button', { name: bulkDesi.cancel });
+        expect(cancel).toBeEnabled();
+        await user.click(cancel);
+        expect(onOpenChange).toHaveBeenCalledWith(false);
+      });
+    });
+
+    it('a drop with the clear-all confirm open disables Confirm with the note and keeps Cancel enabled', async () => {
+      const bodies = captureBulkPatches();
+      serveBareDesiImpact();
+      const queryClient = createTestQueryClient();
+      const { user } = renderDialog(VARIANT_IDS, queryClient);
+
+      await user.click(screen.getByRole('button', { name: bulkDesi.clearAll }));
+      const confirm = await screen.findByRole('alertdialog');
+      const confirmButton = within(confirm).getByRole('button', { name: tClear('confirm') });
+      await waitFor(() => expect(confirmButton).toBeEnabled());
+
+      await whileOfflineRendered(queryClient, async () => {
+        expect(confirmButton).toBeDisabled();
+        expect(within(confirm).getByText(tNetwork('sendDisabled'))).toBeInTheDocument();
+        const cancel = within(confirm).getByRole('button', { name: tCommon('cancel') });
+        expect(cancel).toBeEnabled();
+
+        await user.click(cancel);
+
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      });
+      expect(bodies).toEqual([]);
     });
   });
 });

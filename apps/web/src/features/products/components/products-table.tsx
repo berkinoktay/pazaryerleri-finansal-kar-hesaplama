@@ -574,6 +574,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
                     rowQueryKey={productKeys.lists(props.orgId, props.storeId)}
                     productLabel={p.title}
                     canWrite={canWrite}
+                    align="end"
                   />
                 </span>
               );
@@ -607,6 +608,7 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
                 rowQueryKey={productKeys.lists(props.orgId, props.storeId)}
                 productLabel={variantLabel}
                 canWrite={canWrite}
+                align="end"
               />
             </span>
           );

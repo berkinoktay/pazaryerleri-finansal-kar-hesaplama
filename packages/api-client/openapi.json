@@ -3483,6 +3483,11 @@
             "minimum": 0,
             "description": "Number of variants in the `variants[]` array on this response: the variants that match the variant-level filters (`status`, or the default listing scope when it is omitted, so archived and delisted variants count only when asked for; narrowed further by `overrideMissing` and `vatRateIn`). The contract is intentionally \"what you see is what you count\" — UI can use this for the variant count chip, the multi-variant expand affordance, and the Beden chip overflow with no separate length lookup."
           },
+          "missingCostVariantCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Variants in `variants[]` whose costStatus is NO_PROFILES (no active cost profile and no quick amount). Same scope as `variantCount`: what you see is what you count, so variants hidden by `status`, `overrideMissing` or `vatRateIn` are not counted. 0 when every listed variant is costed; on the overrideMissing=cost list it normally equals `variantCount`, but a cost written while the list is read can make it smaller, so a client never assumes the two are equal."
+          },
           "variants": {
             "type": "array",
             "items": {
@@ -3512,6 +3517,7 @@
           "color",
           "imageUrls",
           "variantCount",
+          "missingCostVariantCount",
           "variants",
           "lastSyncedAt",
           "platformModifiedAt"

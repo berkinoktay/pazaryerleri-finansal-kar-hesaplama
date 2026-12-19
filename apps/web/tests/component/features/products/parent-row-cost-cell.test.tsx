@@ -245,6 +245,13 @@ async function pickVatRate(
 const eachOwnOption = (): HTMLElement | null =>
   screen.queryByRole('option', { name: tParent('vatEachOwn') });
 
+/** The element's parent; the cell's order checks walk up from a found node. */
+function parentOf(element: Element): HTMLElement {
+  const parent = element.parentElement;
+  if (parent === null) throw new Error('The element has no parent');
+  return parent;
+}
+
 // A product whose row lists one variant more than one write accepts, all without a cost.
 function overCapProduct(): ProductWithVariants {
   const variants = Array.from({ length: COST_WRITE_MAX_VARIANT_IDS + 1 }, (_, index) =>
@@ -291,6 +298,133 @@ describe('ParentRowCostCell display', () => {
     renderCell(makeProduct(MISSING, MISSING), { canWrite: false });
     expect(screen.getByText(tCostCell('missingReadOnly'))).toBeInTheDocument();
     expect(screen.getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('a range puts the variant-count chip before the amount and nothing between the amount and the details button', () => {
+    renderCell(makeProduct(quick('120.00'), quick('180.00')));
+
+    const chip = parentOf(screen.getByText('2'));
+    const row = parentOf(amountButton());
+    expect(row.firstElementChild).toBe(chip);
+    expect(row.lastElementChild).toBe(amountButton());
+    // The row's column (the amount, then an error line when there is one) meets the details button.
+    expect(parentOf(row).nextElementSibling).toBe(detailsButton());
+  });
+
+  it('a member who cannot write gets a trailing aria-hidden spacer the size of the details button', () => {
+    const { unmount } = renderCell(makeProduct(quick('120.00'), quick('180.00')), {
+      canWrite: false,
+    });
+
+    const chip = parentOf(screen.getByText('2'));
+    const cell = parentOf(chip);
+    expect(cell.firstElementChild).toBe(chip);
+    const spacer = cell.lastElementChild;
+    expect(spacer).toHaveClass('size-7', 'pointer-coarse:size-11');
+    expect(spacer).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getAllByRole('button')).toHaveLength(1); // the harness's Outside button
+
+    // The no-cost text has no button beside it on any row, so it gets no spacer.
+    unmount();
+    renderCell(makeProduct(MISSING, MISSING), { canWrite: false });
+    expect(parentOf(screen.getByText(tCostCell('missingReadOnly'))).children).toHaveLength(1);
+  });
+
+  it('the chip names its count for screen readers', () => {
+    renderCell(makeProduct(quick('120.00'), quick('180.00')));
+
+    const label = screen.getByText(tParent('variantCount', { count: 2 }));
+    expect(label).toHaveClass('sr-only');
+    const digit = screen.getByText('2');
+    expect(digit).toHaveAttribute('aria-hidden', 'true');
+    expect(parentOf(label)).toContainElement(digit);
+  });
+
+  it('one shared cost with missing variants shows the missing chip before the amount', () => {
+    renderCell({ ...makeProduct(quick('90.00'), MISSING), missingCostVariantCount: 1 });
+
+    const chip = screen.getByText(tParent('missingChip', { count: 1 }));
+    const row = parentOf(amountButton());
+    expect(row.firstElementChild).toBe(chip);
+    expect(row.lastElementChild).toBe(amountButton());
+    expect(amountButton()).toHaveTextContent(formatCurrency('90.00'));
+    expect(chip.id).not.toBe('');
+    expect(amountButton().getAttribute('aria-describedby')?.split(' ')).toContain(chip.id);
+    expect(amountButton()).toHaveAccessibleDescription(tParent('missingChip', { count: 1 }));
+  });
+
+  it('a range with missing variants shows the missing chip and not the variant-count chip', () => {
+    renderCell(
+      makeProductWithVariants({
+        id: 'product-uuid-001',
+        title: PRODUCT_TITLE,
+        variants: [
+          makeVariantSummary({ id: VARIANT_A, size: 'S', ...quick('120.00') }),
+          makeVariantSummary({ id: VARIANT_B, size: 'M', ...quick('180.00') }),
+          makeVariantSummary({ id: 'bbbbbbbb-0000-0000-0000-000000000003', size: 'L', ...MISSING }),
+        ],
+        missingCostVariantCount: 1,
+      }),
+    );
+
+    const chip = screen.getByText(tParent('missingChip', { count: 1 }));
+    expect(parentOf(amountButton()).firstElementChild).toBe(chip);
+    expect(within(amountButton()).getByText(formatCurrency('120.00'))).toBeInTheDocument();
+    expect(within(amountButton()).getByText(formatCurrency('180.00'))).toBeInTheDocument();
+    expect(screen.queryByText(tParent('variantCount', { count: 3 }))).toBeNull();
+    expect(screen.queryByText('3')).toBeNull();
+  });
+
+  it('the missing count is the one the product carries, not one counted from the variants', () => {
+    renderCell({ ...makeProduct(quick('90.00'), MISSING), missingCostVariantCount: 4 });
+
+    expect(screen.getByText(tParent('missingChip', { count: 4 }))).toBeInTheDocument();
+    expect(screen.queryByText(tParent('missingChip', { count: 1 }))).toBeNull();
+  });
+
+  it('nothing costed shows add-cost and no chip', () => {
+    renderCell({ ...makeProduct(MISSING, MISSING), missingCostVariantCount: 2 });
+
+    expect(addCostButton()).toHaveTextContent(tCostCell('addCost'));
+    expect(screen.queryByText(tParent('missingChip', { count: 2 }))).toBeNull();
+    expect(parentOf(addCostButton()).children).toHaveLength(1);
+    expect(addCostButton()).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('a viewer with nothing costed sees missingReadOnly and no chip', () => {
+    renderCell(
+      { ...makeProduct(MISSING, MISSING), missingCostVariantCount: 2 },
+      { canWrite: false },
+    );
+
+    expect(screen.getByText(tCostCell('missingReadOnly'))).toBeInTheDocument();
+    expect(screen.queryByText(tParent('missingChip', { count: 2 }))).toBeNull();
+    expect(parentOf(screen.getByText(tCostCell('missingReadOnly'))).children).toHaveLength(1);
+  });
+
+  it('no missing variant shows no missing chip', () => {
+    renderCell({ ...makeProduct(quick('100.00'), quick('100.00')), missingCostVariantCount: 0 });
+
+    const row = parentOf(amountButton());
+    expect(row.children).toHaveLength(1);
+    expect(row.firstElementChild).toBe(amountButton());
+    expect(amountButton()).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('a viewer sees the missing chip too', () => {
+    renderCell(
+      { ...makeProduct(quick('90.00'), MISSING), missingCostVariantCount: 1 },
+      { canWrite: false },
+    );
+
+    const chip = screen.getByText(tParent('missingChip', { count: 1 }));
+    const cell = parentOf(chip);
+    expect(cell.firstElementChild).toBe(chip);
+    expect(screen.getByText(formatCurrency('90.00'))).toBeInTheDocument();
+    // The details-button spacer still closes the row, so the digits keep their line.
+    expect(cell.lastElementChild).toHaveAttribute('aria-hidden', 'true');
+    expect(cell.lastElementChild).toHaveClass('size-7', 'pointer-coarse:size-11');
+    expect(screen.getAllByRole('button')).toHaveLength(1); // the harness's Outside button
   });
 
   it('carries the touch target classes, and the popover caps its width and height', async () => {
@@ -740,6 +874,31 @@ describe('ParentRowCostCell direct entry', () => {
     // Lets a request fired by the pick reach the handler before the check.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(attachBodies).toEqual([]);
+  });
+
+  it('a refused pick on a partly costed row describes the amount by the refusal and the missing chip', async () => {
+    serve();
+    server.use(
+      http.get(ALL_PROFILES_URL, () =>
+        HttpResponse.json({ data: [PROFILE], meta: { nextCursor: null, hasMore: false } }),
+      ),
+    );
+    const costed = makeVariantSummary({ id: 'variant-costed', ...quick('90.00') });
+    const big = overCapProduct();
+    const missingCount = big.variants.length - 1;
+    const { user } = renderCell({
+      ...big,
+      variants: [costed, ...big.variants.slice(1)],
+      missingCostVariantCount: missingCount,
+    });
+
+    await user.click(detailsButton());
+    await user.click(await screen.findByRole('option', { name: /Supplier price/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(tooManyVariantsText);
+    expect(amountButton()).toHaveAccessibleDescription(
+      `${tooManyVariantsText} ${tParent('missingChip', { count: missingCount })}`,
+    );
   });
 
   // On a phone the opened field, its confirm and the details button can sit off-screen.

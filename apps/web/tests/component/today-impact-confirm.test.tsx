@@ -1,3 +1,4 @@
+import { focusManager, QueryClient } from '@tanstack/react-query';
 import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,6 +18,7 @@ import {
 } from '@/lib/today-order-impact/use-today-impact-gate';
 
 import { HttpResponse, http, server } from '../helpers/msw';
+import { whileOfflineRendered } from '../helpers/offline';
 import { act, createTestQueryClient, render, screen, waitFor, within } from '../helpers/render';
 import trMessages from '../../messages/tr.json';
 
@@ -269,6 +271,104 @@ describe('<TodayImpactConfirm>', () => {
     await user.click(confirm);
 
     await waitFor(() => expect(action).toHaveBeenCalledOnce());
+  });
+
+  it('offline, a preview that cannot reach the API fails at once and the dialog asks', async () => {
+    server.use(http.post(PATH, () => HttpResponse.error()));
+    const action = vi.fn<() => void>();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
+    const queryClient = createTestQueryClient();
+    const { user } = render(
+      <GateHarness
+        change={DESI_CLEAR_CHANGE}
+        policy="WHEN_UNCALCULABLE"
+        action={action}
+        onRun={(next) => {
+          running = next;
+        }}
+      />,
+      { queryClient },
+    );
+
+    await whileOfflineRendered(queryClient, async () => {
+      await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+
+      // Not held until the connection is back: the failed preview opens the ask at once,
+      // and nothing is written behind the seller.
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText(tImpact('loadError'))).toBeInTheDocument();
+      await expect(running).resolves.toBe('ASKED');
+      expect(action).not.toHaveBeenCalled();
+    });
+  });
+
+  it('offline, a note already reading the same change does not hold the preview', async () => {
+    server.use(http.post(PATH, () => HttpResponse.error()));
+    const action = vi.fn<() => void>();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
+    const queryClient = createTestQueryClient();
+
+    await whileOfflineRendered(queryClient, async () => {
+      // The edit form's note mounts while offline and reads the preview the save then asks for.
+      const { user } = render(
+        <>
+          <TodayImpactNote orgId={ORG} storeId={STORE} change={EDIT_CHANGE} />
+          <GateHarness
+            change={EDIT_CHANGE}
+            policy="WHEN_SHARED"
+            action={action}
+            onRun={(next) => {
+              running = next;
+            }}
+          />
+        </>,
+        { queryClient },
+      );
+
+      await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText(tImpact('loadError'))).toBeInTheDocument();
+      await expect(running).resolves.toBe('ASKED');
+    });
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('offline, a hidden tab does not hold the preview behind a retry', async () => {
+    server.use(http.post(PATH, () => HttpResponse.error()));
+    const action = vi.fn<() => void>();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
+    // The app's queries retry a network failure once; a retry waits for a visible tab.
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 1, gcTime: 0, staleTime: 0 } },
+    });
+    const { user } = render(
+      <GateHarness
+        change={DESI_CLEAR_CHANGE}
+        policy="WHEN_UNCALCULABLE"
+        action={action}
+        onRun={(next) => {
+          running = next;
+        }}
+      />,
+      { queryClient },
+    );
+
+    await whileOfflineRendered(queryClient, async () => {
+      // Hidden before the click to model a switch right after it: the first attempt ignores
+      // focus, only a retry waits for a visible tab.
+      focusManager.setFocused(false);
+      try {
+        await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+
+        const dialog = await screen.findByRole('alertdialog');
+        expect(within(dialog).getByText(tImpact('loadError'))).toBeInTheDocument();
+        await expect(running).resolves.toBe('ASKED');
+      } finally {
+        focusManager.setFocused(undefined);
+      }
+    });
+    expect(action).not.toHaveBeenCalled();
   });
 
   it('confirm is disabled while the preview loads and cancel still works', async () => {

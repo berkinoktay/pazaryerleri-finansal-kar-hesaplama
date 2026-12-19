@@ -12,6 +12,7 @@ import { useUpdateVariantDimensionalWeight } from '@/features/products/hooks/use
 import { productKeys } from '@/features/products/query-keys';
 
 import { http, HttpResponse, server } from '../../helpers/msw';
+import { hasPausedMutation, reconnect, rejectionOf, whileOffline } from '../../helpers/offline';
 import {
   MISSING_DESI_FIELDS,
   makeProductWithVariants,
@@ -412,5 +413,43 @@ describe('useUpdateVariantDimensionalWeight', () => {
     // pre-mutation snapshot. onSettled invalidates but doesn't refetch
     // (no useQuery observer in this test), so the snapshot survives.
     expect(readVariant(client, cacheKey)?.dimensionalWeight).toBe('1.20');
+  });
+
+  // Offline the write is sent at once and fails, so the desi popover never waits on a
+  // paused write that would run later, after the seller closed it.
+  it('fails at once offline instead of pausing, restores the desi and never resends on reconnect', async () => {
+    let calls = 0;
+    server.use(
+      http.patch(PATCH_URL, () => {
+        calls += 1;
+        return HttpResponse.error();
+      }),
+    );
+    const client = makeClient();
+    const cacheKey = seedListCache(client);
+    const { result } = renderHook(() => useUpdateVariantDimensionalWeight(), {
+      wrapper: wrap(client),
+    });
+
+    await whileOffline(client, async () => {
+      const rejection = rejectionOf(
+        result.current.mutateAsync({
+          orgId: ORG_ID,
+          storeId: STORE_ID,
+          variantId: VARIANT_ID,
+          dimensionalWeight: '5',
+        }),
+      );
+      // A paused write would stay pending: waitFor then fails instead of the test hanging.
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
+      expect(result.current.isPending).toBe(false);
+      expect(hasPausedMutation(client)).toBe(false);
+      expect(readVariant(client, cacheKey)?.dimensionalWeight).toBe('1.20');
+
+      await reconnect(client);
+      expect(calls).toBe(1);
+    });
   });
 });

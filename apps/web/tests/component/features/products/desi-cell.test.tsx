@@ -54,6 +54,24 @@ describe('DesiCell', () => {
     expect(btn).not.toHaveTextContent('5.00');
   });
 
+  it('an overridden desi puts its dot before the number', () => {
+    render(
+      <DesiCell
+        variant={makeVariant({
+          dimensionalWeight: '5.00',
+          syncedDimensionalWeight: '1.20',
+          isDimensionalWeightOverridden: true,
+        })}
+      />,
+    );
+    const btn = screen.getByRole('button', { name: desiCell.overrideAria });
+    // The column is right-aligned, so the number must be the cell's last node:
+    // overridden and plain digits then end on the same line.
+    expect(btn.firstElementChild).toBe(within(btn).getByText('●'));
+    expect(btn.lastChild?.nodeType).toBe(Node.TEXT_NODE);
+    expect(btn.lastChild?.textContent).toBe('5');
+  });
+
   it('treats an explicit override of 0 as a real value, not as missing desi', () => {
     render(
       <DesiCell
@@ -176,12 +194,31 @@ describe('ReadOnlyDesi', () => {
     );
     const value = screen.getByText('5');
     expect(value).toHaveClass('text-primary');
-    // The trailing filled dot (U+25CF) marks the override; it is decorative.
+    // The leading filled dot (U+25CF) marks the override; it is decorative.
     expect(within(value).getByText('●')).toHaveAttribute('aria-hidden');
     // A screen reader hears a neutral "set manually", not the writer's "you set this".
     expect(within(value).getByText(desiCell.overrideReadOnly)).toHaveClass('sr-only');
     expect(screen.queryByText(desiCell.overrideAria)).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('an overridden desi puts its dot before the number', () => {
+    render(
+      <ReadOnlyDesi
+        variant={makeVariant({
+          dimensionalWeight: '5.00',
+          syncedDimensionalWeight: '1.20',
+          isDimensionalWeightOverridden: true,
+          isDimensionalWeightMissing: false,
+        })}
+      />,
+    );
+    const value = screen.getByText('5');
+    // The dot and its screen-reader line both come first, so the number stays
+    // the last node and the digits end where a plain desi's digits end.
+    expect(value.firstElementChild).toBe(within(value).getByText('●'));
+    expect(value.lastChild?.nodeType).toBe(Node.TEXT_NODE);
+    expect(value.lastChild?.textContent).toBe('5');
   });
 
   it('a stored 0 is a value', () => {

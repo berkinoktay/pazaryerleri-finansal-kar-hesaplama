@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import {
   updateVariantDimensionalWeight,
@@ -43,6 +44,8 @@ interface MutationContext {
  * `options.onSaved` runs after a successful save, from the mutation's own
  * options, so it fires even if the calling component unmounts before the
  * request settles (a per-call `mutate(vars, { onSuccess })` would not).
+ *
+ * Never pauses offline (`WRITE_NETWORK_MODE`).
  */
 export function useUpdateVariantDimensionalWeight(options?: {
   onSaved?: () => void;
@@ -61,6 +64,7 @@ export function useUpdateVariantDimensionalWeight(options?: {
     MutationContext
   >({
     mutationFn: updateVariantDimensionalWeight,
+    networkMode: WRITE_NETWORK_MODE,
     onMutate: async ({ orgId, storeId, variantId, dimensionalWeight }) => {
       await queryClient.cancelQueries({ queryKey: productKeys.lists(orgId, storeId) });
       const snapshots = patchCachedListVariants(queryClient, orgId, storeId, (v) =>

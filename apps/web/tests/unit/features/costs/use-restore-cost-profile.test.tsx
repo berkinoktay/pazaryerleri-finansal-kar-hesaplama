@@ -7,6 +7,7 @@ import { useRestoreCostProfile } from '@/features/costs/hooks/use-restore-cost-p
 import { costsKeys } from '@/features/costs/hooks/costs-keys';
 
 import { HttpResponse, http, server } from '../../../helpers/msw';
+import { hasPausedMutation, reconnect, rejectionOf, whileOffline } from '../../../helpers/offline';
 
 const ORG_ID = '00000000-0000-0000-0000-000000000099';
 const PROFILE_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
@@ -81,5 +82,37 @@ describe('useRestoreCostProfile', () => {
     expect(queryClient.getQueryState(costsKeys.missingCostStats(ORG_ID))?.isInvalidated).toBe(true);
     // Today's orders on the live page gain or lose this cost.
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['live-performance'] });
+  });
+
+  it('fails at once offline instead of pausing and never resends on reconnect', async () => {
+    let calls = 0;
+    server.use(
+      http.post(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}/restore`,
+        () => {
+          calls += 1;
+          return HttpResponse.error();
+        },
+      ),
+    );
+    const queryClient = makeQueryClient();
+    const { result } = renderHook(() => useRestoreCostProfile(), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    await whileOffline(queryClient, async () => {
+      const rejection = rejectionOf(
+        result.current.mutateAsync({ orgId: ORG_ID, profileId: PROFILE_ID }),
+      );
+      // A paused write would stay pending: waitFor then fails instead of the test hanging.
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
+      expect(result.current.isPending).toBe(false);
+      expect(hasPausedMutation(queryClient)).toBe(false);
+
+      await reconnect(queryClient);
+      expect(calls).toBe(1);
+    });
   });
 });

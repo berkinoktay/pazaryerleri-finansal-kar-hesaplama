@@ -685,6 +685,19 @@ export const ProductWithVariantsSchema = z
           'count chip, the multi-variant expand affordance, and the Beden chip overflow with no ' +
           'separate length lookup.',
       }),
+    missingCostVariantCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .openapi({
+        description:
+          'Variants in `variants[]` whose costStatus is NO_PROFILES (no active cost profile and ' +
+          'no quick amount). Same scope as `variantCount`: what you see is what you count, so ' +
+          'variants hidden by `status`, `overrideMissing` or `vatRateIn` are not counted. 0 ' +
+          'when every listed variant is costed; on the overrideMissing=cost list it normally ' +
+          'equals `variantCount`, but a cost written while the list is read can make it smaller, ' +
+          'so a client never assumes the two are equal.',
+      }),
     variants: z.array(VariantSummarySchema).openapi({
       description:
         'Only the variants matching the variant-level filters: the `status` value when one ' +
@@ -869,6 +882,13 @@ export function toProductWithVariantsResponse(
     shippingTariffApplied: null,
     shippingEstimateStatus: 'NO_DESI',
   };
+  const variants = product.variants.map((v) =>
+    toVariantSummary(
+      v,
+      costByVariantId.get(v.id) ?? defaultCost,
+      shippingByVariantId.get(v.id) ?? defaultShipping,
+    ),
+  );
   return {
     id: product.id,
     productMainId: product.productMainId,
@@ -887,14 +907,11 @@ export function toProductWithVariantsResponse(
     // Mirrors variants[].length on purpose — see the schema description.
     // Same source ⇒ count chip + Beden chips + expanded sub-rows can never
     // disagree.
-    variantCount: product.variants.length,
-    variants: product.variants.map((v) =>
-      toVariantSummary(
-        v,
-        costByVariantId.get(v.id) ?? defaultCost,
-        shippingByVariantId.get(v.id) ?? defaultShipping,
-      ),
-    ),
+    variantCount: variants.length,
+    // Read off the mapped summaries, so the count always equals the per-variant
+    // costStatus (default cost included) with no extra query.
+    missingCostVariantCount: variants.filter((v) => v.costStatus === 'NO_PROFILES').length,
+    variants,
     lastSyncedAt: product.lastSyncedAt.toISOString(),
     platformModifiedAt: product.platformModifiedAt?.toISOString() ?? null,
   };

@@ -15,6 +15,7 @@ import {
 
 import { makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { HttpResponse, http, server } from '../../../helpers/msw';
+import { hasPausedMutation, reconnect, rejectionOf, whileOffline } from '../../../helpers/offline';
 
 // Attaching, detaching or replacing cost profiles changes which variants miss
 // cost. The products list's cost tab and the missing-cost banner count the same
@@ -374,5 +375,104 @@ describe('a failed attachment write restores the variant cache', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
 
     expect(readCache(client)).toEqual(seed);
+  });
+});
+
+// Offline the write is sent at once and fails, so no dialog waits on a paused write
+// that would run later, after the seller closed it.
+describe('attachment writes never pause offline', () => {
+  // Counts the calls to `path`, each answered with a network failure.
+  function failAtNetwork(path: 'attach' | 'detach' | 'replace'): { calls: number } {
+    const counter = { calls: 0 };
+    server.use(
+      http.post(`${ATTACHMENTS_URL}/${path}`, () => {
+        counter.calls += 1;
+        return HttpResponse.error();
+      }),
+    );
+    return counter;
+  }
+
+  it('an attach fails at once offline, rolls the optimistic profile back and never resends on reconnect', async () => {
+    const seed = seededEntry();
+    const client = makeSeededClient(seed);
+    const cogs = makeProfile(CostProfileType.COGS);
+    // Each call records the cache it met: onMutate has patched it by then.
+    const seenAtRequest: (ListVariantCostProfilesResponse | undefined)[] = [];
+    server.use(
+      http.post(`${ATTACHMENTS_URL}/attach`, () => {
+        seenAtRequest.push(readCache(client));
+        return HttpResponse.error();
+      }),
+    );
+    const { result } = renderHook(() => useAttachCostProfiles(), {
+      wrapper: makeWrapper(client),
+    });
+
+    await whileOffline(client, async () => {
+      const rejection = rejectionOf(
+        result.current.mutateAsync({ ...ARGS, optimisticProfiles: [cogs] }),
+      );
+      // A paused write would stay pending: waitFor then fails instead of the test hanging.
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
+      expect(result.current.isPending).toBe(false);
+      expect(hasPausedMutation(client)).toBe(false);
+      expect(seenAtRequest[0]).toEqual({ ...seed, data: [cogs], quickAmount: null });
+      expect(readCache(client)).toEqual(seed);
+
+      await reconnect(client);
+      expect(seenAtRequest).toHaveLength(1);
+    });
+  });
+
+  it('a detach fails at once offline, restores the profile and never resends on reconnect', async () => {
+    const counter = failAtNetwork('detach');
+    const seed = seededEntry([makeProfile(CostProfileType.PACKAGING)]);
+    const client = makeSeededClient(seed);
+    const { result } = renderHook(() => useDetachCostProfiles(), {
+      wrapper: makeWrapper(client),
+    });
+
+    await whileOffline(client, async () => {
+      const rejection = rejectionOf(result.current.mutateAsync(ARGS));
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
+      expect(result.current.isPending).toBe(false);
+      expect(hasPausedMutation(client)).toBe(false);
+      expect(readCache(client)).toEqual(seed);
+
+      await reconnect(client);
+      expect(counter.calls).toBe(1);
+    });
+  });
+
+  it('a replace fails at once offline, restores the profiles and never resends on reconnect', async () => {
+    const counter = failAtNetwork('replace');
+    const seed = seededEntry([makeProfile(CostProfileType.PACKAGING)]);
+    const client = makeSeededClient(seed);
+    const { result } = renderHook(() => useReplaceCostProfiles(), {
+      wrapper: makeWrapper(client),
+    });
+
+    await whileOffline(client, async () => {
+      const rejection = rejectionOf(
+        result.current.mutateAsync({
+          ...ARGS,
+          optimisticProfiles: [makeProfile(CostProfileType.COGS)],
+        }),
+      );
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
+      expect(result.current.isPending).toBe(false);
+      expect(hasPausedMutation(client)).toBe(false);
+      expect(readCache(client)).toEqual(seed);
+
+      await reconnect(client);
+      expect(counter.calls).toBe(1);
+    });
   });
 });

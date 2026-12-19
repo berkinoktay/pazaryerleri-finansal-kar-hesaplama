@@ -8,7 +8,7 @@ import {
   type TodayOrderImpact,
   type TodayOrderImpactChange,
 } from './today-order-impact.api';
-import { TODAY_IMPACT_QUERY_META, todayImpactKeys } from './today-order-impact-keys';
+import { TODAY_IMPACT_QUERY_OPTIONS, todayImpactKeys } from './today-order-impact-keys';
 
 /**
  * When the gate asks before running the action:
@@ -130,7 +130,9 @@ export function useTodayImpactGate(scope: { orgId: string; storeId: string }): T
           queryKey: todayImpactKeys.preview(orgId, storeId, change),
           queryFn: () => previewTodayOrderImpact({ orgId, storeId, change }),
           staleTime: 0,
-          meta: TODAY_IMPACT_QUERY_META,
+          // Offline this fails at once and the dialog asks with the load-error line,
+          // instead of pausing and running the write after the connection is back.
+          ...TODAY_IMPACT_QUERY_OPTIONS,
         });
         return { status: 'ready', impact };
       } catch {

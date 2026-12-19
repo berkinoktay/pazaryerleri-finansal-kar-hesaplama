@@ -19,6 +19,7 @@ import {
 } from '@/components/patterns/bulk-action-bar';
 import { ConfirmDialog } from '@/components/patterns/confirm-dialog';
 import { Combobox, type ComboboxOption } from '@/components/patterns/combobox';
+import { OfflineSendNote } from '@/components/patterns/offline-send-note';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -38,7 +39,9 @@ import {
   type TodayImpactRunResult,
   useTodayImpactGate,
 } from '@/lib/today-order-impact/use-today-impact-gate';
+import { useIsOnline } from '@/lib/use-is-online';
 
+import { useBulkUpdateVariantDimensionalWeight } from '../hooks/use-bulk-update-variant-dimensional-weight';
 import { announceBulkWrite } from '../lib/bulk-write-toast';
 
 import { BulkDesiDialog } from './bulk-desi-dialog';
@@ -119,6 +122,10 @@ const PHONE_INLINE_ACTIONS = 1;
  * Parent rows are automatically expanded to their child variant IDs via
  * `resolveVariantIds` — the seller's selection of a parent product row
  * implies intent to operate on all its variants.
+ *
+ * The bar also owns the bulk desi save (BulkDesiDialog only renders it) and
+ * counts it as busy, so a save dismissed mid-flight still blocks every action
+ * and the clear until it lands.
  */
 export function ProductsBulkCostActionBar({
   orgId,
@@ -165,6 +172,9 @@ export function ProductsBulkCostActionBar({
   const attachMutation = useAttachCostProfiles();
   const detachMutation = useDetachCostProfiles();
   const replaceMutation = useReplaceCostProfiles();
+  // Owned here, not in the dialog: the bar stays mounted for the whole save, so a dismissed
+  // save keeps it busy. Not reset in openDialog: the desi form shows its own inline errors.
+  const desiMutation = useBulkUpdateVariantDimensionalWeight();
   // A write the API refused as invalid (422 VALIDATION_ERROR): the global toast leaves that code
   // to the surface that sent it. Read from the mutation: the next write of the same kind clears it
   // as it starts (mutate resets error), openDialog resets all three.
@@ -175,6 +185,9 @@ export function ProductsBulkCostActionBar({
   const detachGate = useTodayImpactGate({ orgId, storeId });
   const detachGateBusy = detachGate.isChecking || detachGate.pending !== null;
   const barRef = React.useRef<BulkActionBarHandle>(null);
+  // Offline the pickers and the confirms' Confirm are disabled (the note says why); every
+  // dialog still closes.
+  const isOnline = useIsOnline();
 
   const variantIds = React.useMemo(() => resolveVariantIds(selectedRows), [selectedRows]);
 
@@ -185,13 +198,14 @@ export function ProductsBulkCostActionBar({
   const isMobile = useIsMobile();
   const overflowAfter = isMobile ? PHONE_INLINE_ACTIONS : undefined;
 
-  // Any cost mutation in flight (or a detach preview still checking) drives the
-  // bar's busy state — disables every action + the clear button so a seller
-  // can't double-fire or deselect mid-op.
+  // Any cost mutation in flight, a bulk desi save (its dialog open or dismissed) or a
+  // detach preview still checking drives the bar's busy state — disables every action +
+  // the clear button so a seller can't double-fire or deselect mid-op.
   const busy =
     attachMutation.isPending ||
     detachMutation.isPending ||
     replaceMutation.isPending ||
+    desiMutation.isPending ||
     detachGate.isChecking;
 
   // Build combobox options from the non-archived profiles list.
@@ -218,9 +232,10 @@ export function ProductsBulkCostActionBar({
     setActiveDialog(dialog);
   }
 
-  // Closes `dialog` only while it is still the open one. The bulk desi save
-  // can be dismissed mid-flight and closes its dialog when it lands; by then
-  // the seller may have opened another dialog, which must stay open.
+  // Closes `dialog` only while it is still the open one. A bulk desi save
+  // dismissed mid-flight closes its dialog when it lands; the bar stays busy
+  // for the whole save, so no other dialog can be open by then, and the guard
+  // only keeps a late close from ever reaching another dialog.
   function closeDialog(dialog: BulkDialog): void {
     setActiveDialog((current) => (current === dialog ? null : current));
   }
@@ -248,7 +263,7 @@ export function ProductsBulkCostActionBar({
   }
 
   function handleAttach(profileId: string | null) {
-    if (profileId === null || costOverLimit) return;
+    if (profileId === null || costOverLimit || !isOnline) return;
     const profile = profilesQuery.data?.data.find((p) => p.id === profileId);
     attachMutation.mutate(
       {
@@ -271,8 +286,16 @@ export function ProductsBulkCostActionBar({
   }
 
   async function handleDetach(profileId: string | null): Promise<void> {
-    // Before the gate: over the cap no preview is sent either.
-    if (profileId === null || detachGateBusy || detachMutation.isPending || costOverLimit) return;
+    // Before the gate: over the cap or offline no preview is sent either.
+    if (
+      profileId === null ||
+      detachGateBusy ||
+      detachMutation.isPending ||
+      costOverLimit ||
+      !isOnline
+    ) {
+      return;
+    }
     // The preview runs before the write, so the line of an earlier refused detach would stay
     // on screen while it loads; clear it now. Never pending here (the guard above).
     detachMutation.reset();
@@ -314,8 +337,8 @@ export function ProductsBulkCostActionBar({
   }
 
   function handleReplacePick(profileId: string | null) {
-    // Over the cap the replace confirm never opens.
-    if (profileId === null || costOverLimit) return;
+    // Over the cap or offline the replace confirm never opens.
+    if (profileId === null || costOverLimit || !isOnline) return;
     setReplaceProfileId(profileId);
     setActiveDialog(null);
     setReplaceConfirmOpen(true);
@@ -431,7 +454,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'attachDialog.search',
       emptyKey: 'attachDialog.empty',
       loading: attachMutation.isPending || profilesLoading,
-      disabled: attachMutation.isPending || costOverLimit,
+      disabled: attachMutation.isPending || costOverLimit || !isOnline,
       refused: attachRefused,
     },
     {
@@ -441,7 +464,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'detachDialog.search',
       emptyKey: 'detachDialog.empty',
       loading: detachMutation.isPending || detachGate.isChecking || profilesLoading,
-      disabled: detachMutation.isPending || detachGateBusy || costOverLimit,
+      disabled: detachMutation.isPending || detachGateBusy || costOverLimit || !isOnline,
       // A detach run at once fails in the picker; one run from the impact confirm fails there.
       refused: detachRefused,
     },
@@ -452,7 +475,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'replaceDialog.search',
       emptyKey: 'replaceDialog.empty',
       loading: profilesLoading,
-      disabled: costOverLimit,
+      disabled: costOverLimit || !isOnline,
       // The replace writes from its confirm, which shows its own refusal.
       refused: false,
     },
@@ -512,6 +535,7 @@ export function ProductsBulkCostActionBar({
               loading={dialog.loading}
               disabled={dialog.disabled}
             />
+            <OfflineSendNote />
             {dialog.refused ? <BulkWriteRefusedLine /> : null}
             {profilesFailed ? (
               <CostProfilePickerLoadError onRetry={() => void profilesQuery.refetch()} />
@@ -529,8 +553,10 @@ export function ProductsBulkCostActionBar({
         tone="destructive"
         onConfirm={handleReplaceConfirm}
         loading={replaceMutation.isPending}
+        confirmDisabled={!isOnline}
         onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('replace', event)}
       >
+        <OfflineSendNote />
         {replaceRefused ? <BulkWriteRefusedLine /> : null}
       </ConfirmDialog>
 
@@ -538,8 +564,10 @@ export function ProductsBulkCostActionBar({
         gate={detachGate}
         title={tDetachConfirm('title')}
         confirmLabel={tDetachConfirm('confirm')}
+        confirmDisabled={!isOnline}
         onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('detach', event)}
       >
+        <OfflineSendNote />
         {/* The picker is already closed on this path, so the line never shows twice. */}
         {detachRefused ? <BulkWriteRefusedLine /> : null}
       </TodayImpactConfirm>
@@ -550,6 +578,7 @@ export function ProductsBulkCostActionBar({
         orgId={orgId}
         storeId={storeId}
         variantIds={dialogVariantIds}
+        mutation={desiMutation}
         onClearSelection={onClearSelection}
         onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('desi', event)}
       />

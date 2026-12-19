@@ -54,6 +54,11 @@ export interface CostEntryCellProps {
   productLabel: string;
   /** 'alert' = the outline warning button live performance uses for a missing row. Default 'quiet'. */
   missingTone?: 'quiet' | 'alert';
+  /**
+   * The column edge the cell aligns to; the count chip goes on the opposite side so the digits
+   * always sit next to the details button. Default 'start'.
+   */
+  align?: 'start' | 'end';
   onChanged?: () => void;
 }
 
@@ -140,11 +145,13 @@ interface ProfileCountChipProps {
 /**
  * How many profiles the popover lists, shown when more than one: the quick amount's hidden
  * own profile (counted in profileCount) is left out, so the chip matches "{count} attached".
+ * A screen reader hears the count with its noun, since the chip may precede the amount.
  */
 function ProfileCountChip({
   profileCount,
   quickAmount,
 }: ProfileCountChipProps): React.ReactElement | null {
+  const t = useTranslations('products.costCell');
   const listedProfileCount = quickAmount === null ? profileCount : profileCount - 1;
   if (listedProfileCount <= 1) return null;
   return (
@@ -154,7 +161,8 @@ function ProfileCountChip({
       radius="full"
       className="text-2xs px-1.5 font-medium tabular-nums"
     >
-      {listedProfileCount}
+      <span aria-hidden>{listedProfileCount}</span>
+      <span className="sr-only">{t('profileCount', { count: listedProfileCount })}</span>
     </Badge>
   );
 }
@@ -162,6 +170,12 @@ function ProfileCountChip({
 interface CostDetailsButtonProps extends React.ComponentProps<typeof Button> {
   productLabel: string;
 }
+
+/**
+ * Size of the icon buttons at the end of a cost cell. One copy: a read-only row keeps an empty
+ * slot of this size, so its digits end on the same line as a row that has the button.
+ */
+export const COST_CELL_ICON_BUTTON_SIZE = 'size-7 min-w-7 pointer-coarse:size-11';
 
 /**
  * The details button of both faces. It is a popover trigger (`asChild`), so the props and the
@@ -175,7 +189,7 @@ function CostDetailsButton({ productLabel, ...props }: CostDetailsButtonProps): 
       variant="ghost"
       size="icon-sm"
       aria-label={t('detailsAria', { product: productLabel })}
-      className="text-muted-foreground size-7 min-w-7 pointer-coarse:size-11"
+      className={cn('text-muted-foreground', COST_CELL_ICON_BUTTON_SIZE)}
       {...props}
     >
       <MoreHorizontalIcon />
@@ -196,6 +210,7 @@ function ReadOnlyCost({
   profileCount,
   quickAmount,
   productLabel,
+  align = 'start',
 }: CostEntryCellProps): React.ReactElement {
   const t = useTranslations('products.costCell');
   if (isMissing) {
@@ -205,10 +220,14 @@ function ReadOnlyCost({
       </span>
     );
   }
+  // On an end-aligned column the chip goes before the amount, so the digits meet the button.
+  const chipFirst = align === 'end';
+  const chip = <ProfileCountChip profileCount={profileCount} quickAmount={quickAmount} />;
   return (
     <>
+      {chipFirst ? chip : null}
       <CostAmount currentCostTry={currentCostTry} />
-      <ProfileCountChip profileCount={profileCount} quickAmount={quickAmount} />
+      {chipFirst ? null : chip}
       <CostBreakdownPopover orgId={orgId} variantId={variantId} title={productLabel}>
         <CostDetailsButton productLabel={productLabel} />
       </CostBreakdownPopover>
@@ -227,6 +246,7 @@ function WritableCostEntry({
   rowQueryKey,
   productLabel,
   missingTone = 'quiet',
+  align = 'start',
   onChanged,
 }: CostEntryCellProps): React.ReactElement {
   const t = useTranslations('products.costCell');
@@ -527,6 +547,10 @@ function WritableCostEntry({
     }
   }
 
+  // On an end-aligned column the chip goes before the amount, so the digits meet the button.
+  const chipFirst = align === 'end';
+  const chip = <ProfileCountChip profileCount={profileCount} quickAmount={quickAmount} />;
+
   return (
     <>
       {editing ? (
@@ -562,7 +586,7 @@ function WritableCostEntry({
               // Keeps the focus in the field, so a pointer save is not a blur first.
               onPointerDown={(event) => event.preventDefault()}
               onClick={() => void commit()}
-              className="text-primary size-7 min-w-7 pointer-coarse:size-11"
+              className={cn('text-primary', COST_CELL_ICON_BUTTON_SIZE)}
             >
               <Tick02Icon />
             </Button>
@@ -579,6 +603,7 @@ function WritableCostEntry({
         </span>
       ) : (
         <>
+          {chipFirst ? chip : null}
           <Button
             ref={amountButtonRef}
             type="button"
@@ -599,7 +624,7 @@ function WritableCostEntry({
             {face === 'MISSING_ALERT' ? <Alert02Icon className="text-warning" /> : null}
             {face === 'COSTED' ? null : t('addCost')}
           </Button>
-          <ProfileCountChip profileCount={profileCount} quickAmount={quickAmount} />
+          {chipFirst ? null : chip}
         </>
       )}
 

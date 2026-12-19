@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/react-query';
 import { NextIntlClientProvider } from 'next-intl';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +35,11 @@ describe('<NetworkStatusBanner>', () => {
     // override we set in beforeEach stays writable, so resetting to `true`
     // is enough.
     setOnLine(true);
+    // A dispatched `offline` event also flips React Query's online manager, which the
+    // banner reads too.
+    act(() => {
+      onlineManager.setOnline(true);
+    });
     vi.restoreAllMocks();
   });
 

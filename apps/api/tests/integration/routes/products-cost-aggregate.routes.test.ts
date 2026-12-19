@@ -10,15 +10,19 @@
  *   1. Variant with 0 profiles → NO_PROFILES, currentCostTry null
  *   2. 1 profile               → OK, currentCostTry = profile.amount
  *   3. 2 profiles              → OK, currentCostTry = sum
+ *
+ * Each product carries missingCostVariantCount: its listed variants whose
+ * costStatus is NO_PROFILES, in the same scope as variantCount.
  */
 
 import { randomUUID } from 'node:crypto';
 
+import { z } from '@hono/zod-openapi';
 import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
-import { CostProfileType } from '@pazarsync/db/enums';
+import { CostProfileType, ProductVariantStatus } from '@pazarsync/db/enums';
 
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
@@ -39,13 +43,14 @@ async function seedVariant(
   organizationId: string,
   storeId: string,
   productId: string,
-  opts: { platformVariantId?: number } = {},
+  opts: { platformVariantId?: number; status?: ProductVariantStatus } = {},
 ) {
   return prisma.productVariant.create({
     data: {
       organizationId,
       storeId,
       productId,
+      status: opts.status,
       platformVariantId: BigInt(opts.platformVariantId ?? Math.floor(Math.random() * 1_000_000)),
       barcode: `BC-${randomUUID().slice(0, 8)}`,
       stockCode: `STK-${randomUUID().slice(0, 8)}`,
@@ -124,6 +129,32 @@ async function getVariants(ctx: TestCtx): Promise<VariantBody[]> {
   expect(res.status).toBe(200);
   const body = (await res.json()) as { data: { variants: VariantBody[] }[] };
   return body.data.flatMap((p) => p.variants);
+}
+
+const ProductCostCountsSchema = z.object({
+  id: z.string(),
+  variantCount: z.number(),
+  missingCostVariantCount: z.number(),
+  variants: z.array(z.object({ id: z.string(), costStatus: z.string() })),
+});
+
+const ProductCostCountsBodySchema = z.object({ data: z.array(ProductCostCountsSchema) });
+
+type ProductCostCounts = z.infer<typeof ProductCostCountsSchema>;
+
+async function getProducts(ctx: TestCtx, query = ''): Promise<ProductCostCounts[]> {
+  const url = `/v1/organizations/${ctx.orgId}/stores/${ctx.storeId}/products${query}`;
+  const res = await app.request(url, {
+    headers: { Authorization: bearer(ctx.accessToken) },
+  });
+  expect(res.status).toBe(200);
+  return ProductCostCountsBodySchema.parse(await res.json()).data;
+}
+
+async function getProduct(ctx: TestCtx, productId: string, query = ''): Promise<ProductCostCounts> {
+  const product = (await getProducts(ctx, query)).find((p) => p.id === productId);
+  if (product === undefined) throw new Error(`product ${productId} is missing from the list`);
+  return product;
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -230,5 +261,110 @@ describe('GET /products — cost aggregate fields', () => {
     const variants = await getVariants(ctx);
     expect(variants[0]?.costStatus).toBe('OK');
     expect(variants[0]?.currentCostTry).toBe('100.00');
+  });
+
+  it('missingCostVariantCount counts the listed variants with no active profile', async () => {
+    const ctx = await setup();
+    const product = await seedProduct(ctx.orgId, ctx.storeId);
+    const costed = await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    const profile = await seedProfile(ctx.orgId, ctx.storeId, { amount: '30.00' });
+    await attachProfile(ctx.orgId, profile.id, costed.id);
+
+    const listed = await getProduct(ctx, product.id);
+    expect(listed.variantCount).toBe(3);
+    expect(listed.missingCostVariantCount).toBe(2);
+  });
+
+  it('missingCostVariantCount is 0 when every variant is costed and variantCount when none is', async () => {
+    const ctx = await setup();
+    const costedProduct = await seedProduct(ctx.orgId, ctx.storeId);
+    const first = await seedVariant(ctx.orgId, ctx.storeId, costedProduct.id);
+    const second = await seedVariant(ctx.orgId, ctx.storeId, costedProduct.id);
+    const profile = await seedProfile(ctx.orgId, ctx.storeId, { amount: '12.00' });
+    await attachProfile(ctx.orgId, profile.id, first.id);
+    await attachProfile(ctx.orgId, profile.id, second.id);
+    const uncostedProduct = await seedProduct(ctx.orgId, ctx.storeId);
+    await seedVariant(ctx.orgId, ctx.storeId, uncostedProduct.id);
+    await seedVariant(ctx.orgId, ctx.storeId, uncostedProduct.id);
+
+    const costed = await getProduct(ctx, costedProduct.id);
+    expect(costed.variantCount).toBe(2);
+    expect(costed.missingCostVariantCount).toBe(0);
+
+    const uncosted = await getProduct(ctx, uncostedProduct.id);
+    expect(uncosted.variantCount).toBe(2);
+    expect(uncosted.missingCostVariantCount).toBe(2);
+  });
+
+  it('a variant whose only profile is archived counts as missing', async () => {
+    const ctx = await setup();
+    const product = await seedProduct(ctx.orgId, ctx.storeId);
+    const archivedOnly = await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    const active = await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    const archivedProfile = await seedProfile(ctx.orgId, ctx.storeId, { amount: '40.00' });
+    const activeProfile = await seedProfile(ctx.orgId, ctx.storeId, { amount: '20.00' });
+    await attachProfile(ctx.orgId, archivedProfile.id, archivedOnly.id);
+    await attachProfile(ctx.orgId, activeProfile.id, active.id);
+    await prisma.costProfile.update({
+      where: { id: archivedProfile.id },
+      data: { archivedAt: new Date() },
+    });
+
+    const listed = await getProduct(ctx, product.id);
+    expect(listed.variants.find((v) => v.id === archivedOnly.id)?.costStatus).toBe('NO_PROFILES');
+    expect(listed.missingCostVariantCount).toBe(1);
+  });
+
+  it('a quick amount alone counts as costed', async () => {
+    const ctx = await setup();
+    const product = await seedProduct(ctx.orgId, ctx.storeId);
+    const quick = await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    await createQuickCost(ctx.orgId, ctx.storeId, quick.id, { amountGross: '45.00', vatRate: 20 });
+
+    const listed = await getProduct(ctx, product.id);
+    expect(listed.variants.find((v) => v.id === quick.id)?.costStatus).toBe('OK');
+    expect(listed.variantCount).toBe(2);
+    expect(listed.missingCostVariantCount).toBe(1);
+  });
+
+  it('follows the overrideMissing=cost scope', async () => {
+    const ctx = await setup();
+    const product = await seedProduct(ctx.orgId, ctx.storeId);
+    const costed = await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    const profile = await seedProfile(ctx.orgId, ctx.storeId, { amount: '18.00' });
+    await attachProfile(ctx.orgId, profile.id, costed.id);
+
+    const listed = await getProduct(ctx, product.id, '?overrideMissing=cost');
+    expect(listed.variantCount).toBe(2);
+    expect(listed.missingCostVariantCount).toBe(listed.variantCount);
+  });
+
+  it('follows the status scope: a missing variant hidden by status is not counted', async () => {
+    const ctx = await setup();
+    const product = await seedProduct(ctx.orgId, ctx.storeId);
+    const costed = await seedVariant(ctx.orgId, ctx.storeId, product.id, {
+      status: ProductVariantStatus.ON_SALE,
+    });
+    await seedVariant(ctx.orgId, ctx.storeId, product.id, {
+      status: ProductVariantStatus.ON_SALE,
+    });
+    await seedVariant(ctx.orgId, ctx.storeId, product.id, {
+      status: ProductVariantStatus.NOT_ON_SALE,
+    });
+    const profile = await seedProfile(ctx.orgId, ctx.storeId, { amount: '22.00' });
+    await attachProfile(ctx.orgId, profile.id, costed.id);
+
+    const unfiltered = await getProduct(ctx, product.id);
+    expect(unfiltered.variantCount).toBe(3);
+    expect(unfiltered.missingCostVariantCount).toBe(2);
+
+    const onSale = await getProduct(ctx, product.id, `?status=${ProductVariantStatus.ON_SALE}`);
+    expect(onSale.variantCount).toBe(2);
+    expect(onSale.missingCostVariantCount).toBe(1);
   });
 });

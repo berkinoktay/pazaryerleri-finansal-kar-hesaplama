@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import { archiveCostProfile } from '../api/archive-cost-profile.api';
 import type { CostProfile } from '../types/cost-profile.types';
@@ -24,12 +25,15 @@ interface ArchiveArgs {
  *   - live performance root: today's orders lose this cost (refreshLivePerformance)
  *
  * No custom onError — the global QueryProvider error pipeline handles toasting.
+ *
+ * Never pauses offline (`WRITE_NETWORK_MODE`).
  */
 export function useArchiveCostProfile() {
   const queryClient = useQueryClient();
 
   return useMutation<CostProfile, Error, ArchiveArgs>({
     mutationFn: ({ orgId, profileId }) => archiveCostProfile(orgId, profileId),
+    networkMode: WRITE_NETWORK_MODE,
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: costsKeys.profile(variables.profileId) });
       void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });

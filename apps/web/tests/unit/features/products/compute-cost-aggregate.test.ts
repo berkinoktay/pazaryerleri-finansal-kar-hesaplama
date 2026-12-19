@@ -78,7 +78,7 @@ describe('computeCostAggregate', () => {
     expect(computeCostAggregate(digits)).toMatchObject({ min: '9.50', max: '10.00' });
   });
 
-  it('counts variants with and without profiles correctly', () => {
+  it('counts the variants with profiles correctly', () => {
     const variants = [
       makeVariant({ profileCount: 1, currentCostTry: '50.00', costStatus: 'OK' }),
       makeVariant({ profileCount: 0, currentCostTry: null, costStatus: 'NO_PROFILES' }),
@@ -87,7 +87,6 @@ describe('computeCostAggregate', () => {
     const result = computeCostAggregate(variants);
     expect(result).not.toBeNull();
     expect(result!.withProfiles).toBe(2);
-    expect(result!.withoutProfiles).toBe(1);
   });
 
   it('follows the cost status field, not the profile count', () => {
@@ -99,7 +98,6 @@ describe('computeCostAggregate', () => {
     const result = computeCostAggregate(variants);
     expect(result).not.toBeNull();
     expect(result!.withProfiles).toBe(1);
-    expect(result!.withoutProfiles).toBe(1);
     expect(result!.isSame).toBe(true);
     expect(result!.max).toBe('50.00');
   });

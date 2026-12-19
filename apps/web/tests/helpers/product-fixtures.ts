@@ -62,7 +62,11 @@ export function makeVariantSummary(overrides: Partial<VariantSummary> = {}): Var
   };
 }
 
-/** `variantCount` follows `variants` unless the caller overrides it explicitly. */
+/**
+ * `variantCount` and `missingCostVariantCount` follow `variants` (the latter
+ * counts the NO_PROFILES variants, as the backend does) unless the caller
+ * overrides them explicitly.
+ */
 export function makeProductWithVariants(
   overrides: Partial<ProductWithVariants> = {},
 ): ProductWithVariants {
@@ -77,6 +81,7 @@ export function makeProductWithVariants(
     color: null,
     imageUrls: [],
     variantCount: variants.length,
+    missingCostVariantCount: variants.filter((v) => v.costStatus === 'NO_PROFILES').length,
     variants,
     lastSyncedAt: '2026-04-27T12:00:00Z',
     platformModifiedAt: '2026-04-26T12:00:00Z',

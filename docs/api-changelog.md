@@ -76,6 +76,13 @@ section "Versioning" for details.
   (`POST .../cost-profile-attachments/attach`, `.../detach`, `.../replace`). Each answers
   `changedVariantCount`: the listed variants whose cost links actually changed, 0 when the write
   changed nothing. `attached` and `detached` still count link rows. Additive.
+- **`missingCostVariantCount` on each product of
+  `GET /v1/organizations/{orgId}/stores/{storeId}/products` (additive).** A required integer next to
+  `variantCount`: the variants in that product's `variants[]` whose `costStatus` is `NO_PROFILES`
+  (no active cost profile and no quick amount). It has the same scope as `variantCount`, so a
+  variant hidden by `status`, `overrideMissing` or `vatRateIn` is not counted: 0 when every listed
+  variant is costed, and normally equal to `variantCount` on the `overrideMissing=cost` list (a cost
+  written while the list is read can make it smaller).
 
 ### Removed
 

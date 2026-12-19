@@ -18,6 +18,7 @@ import {
 import { problemApiError } from '../../../helpers/api-error';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { HttpResponse, http, server } from '../../../helpers/msw';
+import { hasPausedMutation, reconnect, rejectionOf, whileOffline } from '../../../helpers/offline';
 
 // A quick-cost set writes the purchase cost of the target variants. The hook
 // patches each known attachment entry before the response (never the server's
@@ -451,5 +452,47 @@ describe('useSetQuickCost settle', () => {
     });
     expect(invalidateSpy).not.toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
     expect(onSuccess).not.toHaveBeenCalled();
+  });
+});
+
+// Offline the write is sent at once and fails, so no dialog waits on a paused write
+// that would run later, after the seller closed it.
+describe('useSetQuickCost offline', () => {
+  it('fails at once offline instead of pausing, rolls the optimistic amount back and never resends on reconnect', async () => {
+    const entry = makeVariantCostProfilesResponse({
+      data: [PACKAGING_PROFILE],
+      quickAmount: PREVIOUS_QUICK_AMOUNT,
+      currentCostTry: SEEDED_TOTAL,
+      defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
+    });
+    const client = makeClient();
+    seed(client, entry);
+    // Each call records the cache it met: onMutate has patched it by then.
+    const seenAtRequest: (ListVariantCostProfilesResponse | undefined)[] = [];
+    server.use(
+      http.put(QUICK_COSTS_URL, () => {
+        seenAtRequest.push(readCache(client));
+        return HttpResponse.error();
+      }),
+    );
+    const { result } = renderHook(() => useSetQuickCost(), { wrapper: makeWrapper(client) });
+
+    await whileOffline(client, async () => {
+      const rejection = rejectionOf(result.current.mutateAsync(setVariables()));
+      // A paused write would stay pending: waitFor then fails instead of the test hanging.
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
+      expect(result.current.isPending).toBe(false);
+      expect(hasPausedMutation(client)).toBe(false);
+      expect(seenAtRequest[0]?.quickAmount).toEqual({
+        amountGross: AMOUNT,
+        vatRate: PREVIOUS_QUICK_AMOUNT.vatRate,
+      });
+      expect(readCache(client)).toEqual(entry);
+
+      await reconnect(client);
+      expect(seenAtRequest).toHaveLength(1);
+    });
   });
 });

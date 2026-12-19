@@ -44,6 +44,10 @@ export const ACTIVE_COST_PROFILE_WHERE = {
 // A variant "misses cost" when no ACTIVE (non-archived) cost profile is
 // attached. One predicate for the overrideMissing=cost list, the facets
 // missingCost badge and the missing-cost stats, so the three always agree.
+// The fourth reader is the per-product missingCostVariantCount on the list:
+// it counts the listed variants whose costStatus is NO_PROFILES, the per-row
+// reading of this rule (cost-aggregate.service.ts, active profiles of any
+// scope, the quick amount included).
 const MISSING_COST_VARIANT_WHERE = {
   costProfileLinks: { none: { profile: ACTIVE_COST_PROFILE_WHERE } },
 } satisfies Prisma.ProductVariantWhereInput;

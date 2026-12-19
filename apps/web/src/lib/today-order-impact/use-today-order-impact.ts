@@ -7,7 +7,7 @@ import {
   type PreviewTodayOrderImpactArgs,
   type TodayOrderImpact,
 } from './today-order-impact.api';
-import { TODAY_IMPACT_QUERY_META, todayImpactKeys } from './today-order-impact-keys';
+import { TODAY_IMPACT_QUERY_OPTIONS, todayImpactKeys } from './today-order-impact-keys';
 
 /**
  * The impact preview behind the one-line note of an edit form. `null` args
@@ -26,6 +26,7 @@ export function useTodayOrderImpact(
       return previewTodayOrderImpact(args);
     },
     enabled: args !== null,
-    meta: TODAY_IMPACT_QUERY_META,
+    // Offline the note fails and renders nothing; the reconnect invalidation loads it again.
+    ...TODAY_IMPACT_QUERY_OPTIONS,
   });
 }

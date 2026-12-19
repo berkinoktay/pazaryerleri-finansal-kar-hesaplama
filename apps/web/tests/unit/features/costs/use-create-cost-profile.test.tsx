@@ -7,6 +7,7 @@ import { useCreateCostProfile } from '@/features/costs/hooks/use-create-cost-pro
 import { costsKeys } from '@/features/costs/hooks/costs-keys';
 
 import { HttpResponse, http, server } from '../../../helpers/msw';
+import { hasPausedMutation, reconnect, rejectionOf, whileOffline } from '../../../helpers/offline';
 
 const ORG_ID = '00000000-0000-0000-0000-000000000099';
 const OTHER_ORG_ID = '00000000-0000-0000-0000-0000000000ff';
@@ -80,5 +81,43 @@ describe('useCreateCostProfile', () => {
     expect(queryClient.getQueryState(costsKeys.profiles(ORG_ID))?.isInvalidated).toBe(true);
     // ...and the other org's cached list is left untouched (tenant isolation).
     expect(queryClient.getQueryState(costsKeys.profiles(OTHER_ORG_ID))?.isInvalidated).toBe(false);
+  });
+
+  it('fails at once offline instead of pausing and never resends on reconnect', async () => {
+    let calls = 0;
+    server.use(
+      http.post(`http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles`, () => {
+        calls += 1;
+        return HttpResponse.error();
+      }),
+    );
+    const queryClient = makeQueryClient();
+    const { result } = renderHook(() => useCreateCostProfile(), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    await whileOffline(queryClient, async () => {
+      const rejection = rejectionOf(
+        result.current.mutateAsync({
+          orgId: ORG_ID,
+          body: {
+            storeId: STORE_ID,
+            name: 'Test COGS',
+            type: 'COGS',
+            amountGross: '10.00',
+            vatRate: 18,
+          },
+        }),
+      );
+      // A paused write would stay pending: waitFor then fails instead of the test hanging.
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
+      expect(result.current.isPending).toBe(false);
+      expect(hasPausedMutation(queryClient)).toBe(false);
+
+      await reconnect(queryClient);
+      expect(calls).toBe(1);
+    });
   });
 });

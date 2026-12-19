@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
+import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import {
   setQuickCost,
@@ -84,6 +85,8 @@ function patchAfterSet(
  * `options.onSuccess` runs from the mutation's own options, so it fires even if
  * the calling component unmounts before the request settles. It receives the
  * server's answer, whose `changedVariantCount` counts the targets that changed.
+ *
+ * Never pauses offline (`WRITE_NETWORK_MODE`).
  */
 export function useSetQuickCost(options?: {
   onSuccess?: (data: SetQuickCostResponse) => void;
@@ -92,6 +95,7 @@ export function useSetQuickCost(options?: {
 
   return useMutation<SetQuickCostResponse, Error, UseSetQuickCostVariables, MutationContext>({
     mutationFn: setQuickCost,
+    networkMode: WRITE_NETWORK_MODE,
     onMutate: async (variables) => {
       const snapshots: SnapshotEntry[] = [];
       for (const variantId of variables.cacheVariantIds) {
