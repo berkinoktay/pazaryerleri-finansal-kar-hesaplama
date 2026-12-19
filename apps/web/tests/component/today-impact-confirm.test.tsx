@@ -1,3 +1,4 @@
+import { focusManager, QueryClient } from '@tanstack/react-query';
 import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -329,6 +330,42 @@ describe('<TodayImpactConfirm>', () => {
       const dialog = await screen.findByRole('alertdialog');
       expect(within(dialog).getByText(tImpact('loadError'))).toBeInTheDocument();
       await expect(running).resolves.toBe('ASKED');
+    });
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('offline, a hidden tab does not hold the preview behind a retry', async () => {
+    server.use(http.post(PATH, () => HttpResponse.error()));
+    const action = vi.fn<() => void>();
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
+    // The app's queries retry a network failure once; a retry waits for a visible tab.
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 1, gcTime: 0, staleTime: 0 } },
+    });
+    const { user } = render(
+      <GateHarness
+        change={DESI_CLEAR_CHANGE}
+        policy="WHEN_UNCALCULABLE"
+        action={action}
+        onRun={(next) => {
+          running = next;
+        }}
+      />,
+      { queryClient },
+    );
+
+    await whileOfflineRendered(queryClient, async () => {
+      // The seller switches away right after the click, before a retry would run.
+      focusManager.setFocused(false);
+      try {
+        await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+
+        const dialog = await screen.findByRole('alertdialog');
+        expect(within(dialog).getByText(tImpact('loadError'))).toBeInTheDocument();
+        await expect(running).resolves.toBe('ASKED');
+      } finally {
+        focusManager.setFocused(undefined);
+      }
     });
     expect(action).not.toHaveBeenCalled();
   });

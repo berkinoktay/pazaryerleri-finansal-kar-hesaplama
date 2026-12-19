@@ -678,8 +678,8 @@ describe('BulkQuickCostDialog offline', () => {
 
       expect(onOpenChange).toHaveBeenCalledWith(false);
       expect(traffic.puts).toEqual([]);
-      // This host never closes: unmounted before the connection comes back, so the paused
-      // preview does not start again and outlive the test.
+      // This host never closes: unmounted inside the offline window, so its impact note
+      // cannot fetch again once the cache is cleared and outlive the test.
       unmount();
     });
   });

@@ -833,7 +833,8 @@ describe('<ProductsBulkCostActionBar>', () => {
           // The list stays open after the trigger is disabled, so the option still answers.
           await user.click(option);
         } finally {
-          // Back online without clearing the cache: a preview the click paused would resume now.
+          // Back online without clearing the cache: a preview the click started would show in
+          // the impact count or open the confirm below.
           setOnlineInAct(true);
         }
 

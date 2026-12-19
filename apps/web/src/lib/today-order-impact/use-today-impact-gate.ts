@@ -3,14 +3,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
-import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
-
 import {
   previewTodayOrderImpact,
   type TodayOrderImpact,
   type TodayOrderImpactChange,
 } from './today-order-impact.api';
-import { TODAY_IMPACT_QUERY_META, todayImpactKeys } from './today-order-impact-keys';
+import { TODAY_IMPACT_QUERY_OPTIONS, todayImpactKeys } from './today-order-impact-keys';
 
 /**
  * When the gate asks before running the action:
@@ -132,12 +130,9 @@ export function useTodayImpactGate(scope: { orgId: string; storeId: string }): T
           queryKey: todayImpactKeys.preview(orgId, storeId, change),
           queryFn: () => previewTodayOrderImpact({ orgId, storeId, change }),
           staleTime: 0,
-          // The preview stands in front of a write and follows its network mode: offline it
-          // fails after its one retry (about a second) and the dialog asks with the load-error
-          // line, instead of pausing until the connection is back and then running the write
-          // behind the seller. The note's query on this entry uses the same mode.
-          networkMode: WRITE_NETWORK_MODE,
-          meta: TODAY_IMPACT_QUERY_META,
+          // Offline this fails at once and the dialog asks with the load-error line,
+          // instead of pausing and running the write after the connection is back.
+          ...TODAY_IMPACT_QUERY_OPTIONS,
         });
         return { status: 'ready', impact };
       } catch {

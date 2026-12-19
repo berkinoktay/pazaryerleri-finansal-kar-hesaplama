@@ -2,14 +2,12 @@
 
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 
-import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
-
 import {
   previewTodayOrderImpact,
   type PreviewTodayOrderImpactArgs,
   type TodayOrderImpact,
 } from './today-order-impact.api';
-import { TODAY_IMPACT_QUERY_META, todayImpactKeys } from './today-order-impact-keys';
+import { TODAY_IMPACT_QUERY_OPTIONS, todayImpactKeys } from './today-order-impact-keys';
 
 /**
  * The impact preview behind the one-line note of an edit form. `null` args
@@ -28,10 +26,7 @@ export function useTodayOrderImpact(
       return previewTodayOrderImpact(args);
     },
     enabled: args !== null,
-    // The same mode as the gate's preview, which shares this entry: a fetch paused offline
-    // here would otherwise hold the gate's save until the connection is back. Offline the
-    // note fails and renders nothing; the reconnect invalidation loads it again.
-    networkMode: WRITE_NETWORK_MODE,
-    meta: TODAY_IMPACT_QUERY_META,
+    // Offline the note fails and renders nothing; the reconnect invalidation loads it again.
+    ...TODAY_IMPACT_QUERY_OPTIONS,
   });
 }
