@@ -5,6 +5,18 @@
     "ANTHROPIC_DEFAULT_FABLE_MODEL": "claude-fable-5-1"
   },
   "permissions": {
+    "deny": [
+      "Read(.env)",
+      "Read(.env.local)",
+      "Read(.env.*.local)",
+      "Read(.env.trendyol-research)",
+      "Edit(.env)",
+      "Edit(.env.local)",
+      "Edit(.env.*.local)",
+      "Bash(PAZARSYNC_ALLOW_DEV_DB_TRUNCATE*)",
+      "Bash(export PAZARSYNC_ALLOW_DEV_DB_TRUNCATE*)",
+      "Bash(env PAZARSYNC_ALLOW_DEV_DB_TRUNCATE*)"
+    ],
     "ask": [
       "Bash(git stash push *)",
       "Bash(git stash save *)",
@@ -14,7 +26,21 @@
       "Bash(git stash store *)",
       "Bash(git reset *)",
       "Bash(git restore *)",
-      "Bash(git clean *)"
+      "Bash(git clean *)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .)",
+      "Bash(git branch -D *)",
+      "Bash(npx prisma migrate reset*)",
+      "Bash(pnpm --filter @pazarsync/db exec prisma migrate reset*)",
+      "Bash(pnpm db:push*--accept-data-loss*)",
+      "Bash(pnpm db:push*--force-reset*)",
+      "Bash(pnpm --filter @pazarsync/db exec prisma db push*--accept-data-loss*)",
+      "Bash(pnpm --filter @pazarsync/db exec prisma db push*--force-reset*)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/scripts/**)",
+      "Edit(/.claude/agents/implementer.md)",
+      "Bash(pnpm db:reset*)",
+      "Bash(pnpm --filter @pazarsync/db reset-clean*)"
     ]
   },
   "skillOverrides": {
@@ -27,8 +53,7 @@
     "debugging-strategies": "user-invocable-only",
     "nextjs-app-router-patterns": "user-invocable-only",
     "typescript-advanced-types": "user-invocable-only",
-    "writing-guidelines": "user-invocable-only",
-    "ultra-think": "user-invocable-only"
+    "writing-guidelines": "user-invocable-only"
   },
   "hooks": {
     "UserPromptSubmit": [
