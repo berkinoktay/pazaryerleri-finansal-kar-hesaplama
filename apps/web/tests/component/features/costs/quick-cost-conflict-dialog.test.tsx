@@ -205,7 +205,7 @@ describe('QuickCostConflictDialog with one profile', () => {
       screen.getByText(tConflict('single.description', { name: PROFILE_NAME })),
     ).toBeInTheDocument();
     expect(
-      await screen.findByText(tConflict('updateProfileImpact', { count: 2 })),
+      await screen.findByText(tConflict('updateProfileImpact', { count: 2, notOnSale: 0 })),
     ).toBeInTheDocument();
     expect(screen.getByText(tImpact('note', { count: 4 }))).toBeInTheDocument();
     expect(traffic.previews).toEqual([
@@ -213,16 +213,29 @@ describe('QuickCostConflictDialog with one profile', () => {
     ]);
   });
 
-  it('counts sibling sizes on the profile: 3 linked variants read as 3 products', async () => {
+  it('counts sibling sizes on the profile: 3 linked variants read as 3 variants', async () => {
     serve({ impact: makeImpact({ linkedVariantCount: 3, otherProductCount: 0 }) });
     await openDialog();
 
     expect(
-      await screen.findByText(tConflict('updateProfileImpact', { count: 3 })),
+      await screen.findByText(tConflict('updateProfileImpact', { count: 3, notOnSale: 0 })),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(tConflict('updateProfileImpact', { count: 1 })),
+      screen.queryByText(tConflict('updateProfileImpact', { count: 1, notOnSale: 0 })),
     ).not.toBeInTheDocument();
+  });
+
+  it('states the variants not on sale: 12 linked, 2 not on sale', async () => {
+    serve({ impact: makeImpact({ linkedVariantCount: 12, linkedNotOnSaleVariantCount: 2 }) });
+    await openDialog();
+
+    expect(
+      await screen.findByText(tConflict('updateProfileImpact', { count: 12, notOnSale: 2 })),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(tConflict('updateProfileImpact', { count: 12, notOnSale: 0 })),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/ürün kullanıyor/)).not.toBeInTheDocument();
   });
 
   it('one linked variant reads as only this product', async () => {
@@ -230,7 +243,7 @@ describe('QuickCostConflictDialog with one profile', () => {
     await openDialog();
 
     expect(
-      await screen.findByText(tConflict('updateProfileImpact', { count: 1 })),
+      await screen.findByText(tConflict('updateProfileImpact', { count: 1, notOnSale: 0 })),
     ).toBeInTheDocument();
   });
 

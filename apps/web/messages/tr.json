@@ -3490,7 +3490,7 @@
       "onlyThis": "Yalnız bu ürün",
       "writeToAll": "Hepsine yaz",
       "updateProfile": "Profili güncelle",
-      "updateProfileImpact": "{count, plural, one {Bu profili yalnız bu ürün kullanıyor.} other {Bu profili # ürün kullanıyor; güncellersen hepsi etkilenir.}}",
+      "updateProfileImpact": "{count, plural, one {Bu profili yalnız bu ürün kullanıyor.} other {Bu profili # varyant kullanıyor{notOnSale, plural, =0 {} other {, # tanesi satışta değil}}; güncellersen hepsi etkilenir.}}",
       "profileCurrent": "{name}: şu an {amount}",
       "profileVatUnchanged": "Yalnız tutar güncellenir; profilin KDV oranı %{rate} olarak kalır."
     },

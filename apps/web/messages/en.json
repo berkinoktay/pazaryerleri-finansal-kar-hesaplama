@@ -3490,7 +3490,7 @@
       "onlyThis": "Only this product",
       "writeToAll": "Write to all of them",
       "updateProfile": "Update the profile",
-      "updateProfileImpact": "{count, plural, one {Only this product uses this profile.} other {# products use this profile; updating it changes all of them.}}",
+      "updateProfileImpact": "{count, plural, one {Only this product uses this profile.} other {# variants use this profile{notOnSale, plural, =0 {} other {, # of them not on sale}}; updating it changes all of them.}}",
       "profileCurrent": "{name}: currently {amount}",
       "profileVatUnchanged": "Only the amount is updated; the profile's VAT rate stays {rate}%."
     },
