@@ -145,6 +145,7 @@ function serveBareImpact(): void {
         otherProductCount: 0,
         sharedAcrossProducts: false,
         otherProducts: [],
+        linkedNotOnSaleVariantCount: 0,
       }),
     ),
   );
@@ -158,6 +159,7 @@ const ZERO_IMPACT: TodayOrderImpact = {
   uncalculableOrderCount: 0,
   linkedProductCount: 0,
   linkedVariantCount: 0,
+  linkedNotOnSaleVariantCount: 0,
   otherProductCount: 0,
   sharedAcrossProducts: false,
   otherProducts: [],

@@ -120,6 +120,7 @@ function serveBareImpact(): void {
         changedOrderCount: 3,
         uncalculableOrderCount: 3,
         linkedProductCount: 0,
+        linkedNotOnSaleVariantCount: 0,
         otherProductCount: 0,
         sharedAcrossProducts: false,
         otherProducts: [],

@@ -179,7 +179,7 @@ export function CostsPageClient({ orgId, storeId }: CostsPageClientProps): React
   const handleRestore = React.useCallback(
     (profile: CostProfile): void => {
       if (orgId === null) return;
-      restoreProfile({ orgId, profileId: profile.id });
+      restoreProfile({ orgId, profileId: profile.id, links: 'KEEP' });
     },
     [orgId, restoreProfile],
   );

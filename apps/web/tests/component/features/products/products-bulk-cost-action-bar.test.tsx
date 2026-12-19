@@ -745,6 +745,7 @@ describe('<ProductsBulkCostActionBar>', () => {
             uncalculableOrderCount: uncalculable,
             linkedProductCount: 0,
             linkedVariantCount: 0,
+            linkedNotOnSaleVariantCount: 0,
             otherProductCount: 0,
             sharedAcrossProducts: false,
             otherProducts: [],

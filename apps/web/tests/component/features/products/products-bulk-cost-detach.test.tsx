@@ -135,6 +135,7 @@ const BARE_IMPACT = {
   otherProductCount: 0,
   sharedAcrossProducts: false,
   otherProducts: [],
+  linkedNotOnSaleVariantCount: 0,
 };
 
 // Removing the cost leaves every one of today's orders calculable: the detach runs at once.
@@ -620,6 +621,7 @@ describe('ProductsBulkCostActionBar write purchase cost', () => {
           uncalculableOrderCount: 0,
           linkedProductCount: 0,
           linkedVariantCount: 0,
+          linkedNotOnSaleVariantCount: 0,
           otherProductCount: 0,
           sharedAcrossProducts: false,
           otherProducts: [],

@@ -55,6 +55,7 @@ type UncalculableMessageKey = 'uncalculableCost' | 'uncalculableDesi';
 const UNCALCULABLE_MESSAGE_KEY: Record<TodayOrderImpactChange['kind'], UncalculableMessageKey> = {
   COST_PROFILE_EDIT: 'uncalculableCost',
   COST_PROFILE_ARCHIVE: 'uncalculableCost',
+  COST_PROFILE_RESTORE: 'uncalculableCost',
   COST_DETACH: 'uncalculableCost',
   DESI_CLEAR: 'uncalculableDesi',
   QUICK_COST_SET: 'uncalculableCost',

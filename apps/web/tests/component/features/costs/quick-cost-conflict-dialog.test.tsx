@@ -71,6 +71,7 @@ function makeImpact(overrides: Partial<TodayOrderImpact> = {}): TodayOrderImpact
     uncalculableOrderCount: 0,
     linkedProductCount: 1,
     linkedVariantCount: 2,
+    linkedNotOnSaleVariantCount: 0,
     otherProductCount: 0,
     sharedAcrossProducts: false,
     otherProducts: [],

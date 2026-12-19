@@ -70,6 +70,7 @@ const SHARED_IMPACT: TodayOrderImpact = {
   uncalculableOrderCount: 0,
   linkedProductCount: 2,
   linkedVariantCount: 2,
+  linkedNotOnSaleVariantCount: 0,
   otherProductCount: 1,
   sharedAcrossProducts: true,
   otherProducts: [{ productId: 'product-b', title: 'Blue shirt', imageUrl: null }],

@@ -125,7 +125,7 @@ export function CostProfileDetail({
   }
 
   function handleRestore() {
-    restore.mutate({ orgId, profileId });
+    restore.mutate({ orgId, profileId, links: 'KEEP' });
   }
 
   // A priced edit asks first when another product uses the profile. A second
