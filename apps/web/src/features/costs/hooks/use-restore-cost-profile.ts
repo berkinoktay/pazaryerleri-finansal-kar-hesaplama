@@ -2,11 +2,11 @@
 
 import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
-import { ApiError } from '@/lib/api-error';
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
 import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import { restoreCostProfile } from '../api/restore-cost-profile.api';
+import { isStaleCostProfileRefusal } from '../lib/stale-cost-profile-refusal';
 import type { RestoreCostProfileResponse, RestoreLinksMode } from '../types/cost-profile.types';
 
 import { costsKeys } from './costs-keys';
@@ -32,8 +32,10 @@ export interface RestoreCostProfileArgs {
  *   - live performance root: today's orders regain this cost (refreshLivePerformance)
  *
  * No toast here — the global QueryProvider error pipeline handles toasting. A 409
- * COST_PROFILE_NOT_ARCHIVED means the row was stale (another tab restored it first), so
- * onError refreshes the profile and the list after that toast.
+ * COST_PROFILE_NOT_ARCHIVED or a 404 COST_PROFILE_NOT_FOUND means the row was stale
+ * (another tab restored or deleted the profile first), so onError refreshes the list after
+ * that toast, and on the 409 the profile too. A deleted profile is not read again: its reads
+ * (the profile and each of its tabs) would each answer 404 and toast the same error again.
  *
  * Never pauses offline (`WRITE_NETWORK_MODE`).
  */
@@ -59,8 +61,10 @@ export function useRestoreCostProfile(): UseMutationResult<
       refreshLivePerformance(queryClient);
     },
     onError: (error, variables) => {
-      if (!(error instanceof ApiError) || error.code !== 'COST_PROFILE_NOT_ARCHIVED') return;
-      void queryClient.invalidateQueries({ queryKey: costsKeys.profile(variables.profileId) });
+      if (!isStaleCostProfileRefusal(error)) return;
+      if (error.code === 'COST_PROFILE_NOT_ARCHIVED') {
+        void queryClient.invalidateQueries({ queryKey: costsKeys.profile(variables.profileId) });
+      }
       void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
     },
   });

@@ -46,6 +46,19 @@ const RESTORED_PROFILE = {
 
 const RESTORE_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}/restore`;
 const NOT_ARCHIVED_STATUS = 409;
+const NOT_FOUND_STATUS = 404;
+
+// A stale row: another tab restored the profile, or deleted it. The list is read again in
+// both cases; the profile (and its tabs) only while it still exists, since a deleted one
+// would answer 404 to each read.
+const STALE_ROW_CASES: ReadonlyArray<{
+  status: number;
+  code: string;
+  profileReadAgain: boolean;
+}> = [
+  { status: NOT_ARCHIVED_STATUS, code: 'COST_PROFILE_NOT_ARCHIVED', profileReadAgain: true },
+  { status: NOT_FOUND_STATUS, code: 'COST_PROFILE_NOT_FOUND', profileReadAgain: false },
+];
 
 const RESTORE_CASES: ReadonlyArray<{ links: RestoreLinksMode; changedVariantCount: number }> = [
   { links: 'KEEP', changedVariantCount: 3 },
@@ -115,42 +128,56 @@ describe('useRestoreCostProfile', () => {
     },
   );
 
-  it('a 409 COST_PROFILE_NOT_ARCHIVED invalidates the profile and the list', async () => {
-    server.use(
-      http.post(RESTORE_URL, () =>
-        HttpResponse.json(
-          problemApiError(NOT_ARCHIVED_STATUS, 'COST_PROFILE_NOT_ARCHIVED').problem,
-          { status: NOT_ARCHIVED_STATUS },
+  it.each(STALE_ROW_CASES)(
+    'a $status $code invalidates the list (profile and its tabs read again: $profileReadAgain)',
+    async ({ status, code, profileReadAgain }) => {
+      server.use(
+        http.post(RESTORE_URL, () =>
+          HttpResponse.json(problemApiError(status, code).problem, { status }),
         ),
-      ),
-    );
+      );
 
-    const queryClient = makeQueryClient();
-    // A stale tab still shows the profile as archived; another tab already restored it.
-    queryClient.setQueryData(costsKeys.profile(PROFILE_ID), {
-      ...RESTORED_PROFILE,
-      archivedAt: '2026-05-08T15:00:00Z',
-    });
-    queryClient.setQueryData(costsKeys.profiles(ORG_ID), {
-      data: [{ ...RESTORED_PROFILE, archivedAt: '2026-05-08T15:00:00Z' }],
-      meta: {},
-    });
-    const productsListKey = ['products', 'list', { storeId: 'store-1' }];
-    queryClient.setQueryData(productsListKey, { data: [] });
+      const queryClient = makeQueryClient();
+      // A stale tab still shows the profile as archived; another tab already restored or
+      // deleted it.
+      queryClient.setQueryData(costsKeys.profile(PROFILE_ID), {
+        ...RESTORED_PROFILE,
+        archivedAt: '2026-05-08T15:00:00Z',
+      });
+      queryClient.setQueryData(costsKeys.profiles(ORG_ID), {
+        data: [{ ...RESTORED_PROFILE, archivedAt: '2026-05-08T15:00:00Z' }],
+        meta: {},
+      });
+      queryClient.setQueryData(costsKeys.profileVersions(PROFILE_ID), { data: [], meta: {} });
+      queryClient.setQueryData(costsKeys.profileAttachedVariants(PROFILE_ID), {
+        data: [],
+        meta: {},
+      });
+      const productsListKey = ['products', 'list', { storeId: 'store-1' }];
+      queryClient.setQueryData(productsListKey, { data: [] });
 
-    const { result } = renderHook(() => useRestoreCostProfile(), {
-      wrapper: makeWrapper(queryClient),
-    });
+      const { result } = renderHook(() => useRestoreCostProfile(), {
+        wrapper: makeWrapper(queryClient),
+      });
 
-    result.current.mutate({ orgId: ORG_ID, profileId: PROFILE_ID, links: 'KEEP' });
-    await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(result.current.error).toMatchObject({ code: 'COST_PROFILE_NOT_ARCHIVED' });
+      result.current.mutate({ orgId: ORG_ID, profileId: PROFILE_ID, links: 'KEEP' });
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.error).toMatchObject({ code });
 
-    expect(queryClient.getQueryState(costsKeys.profile(PROFILE_ID))?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(costsKeys.profiles(ORG_ID))?.isInvalidated).toBe(true);
-    // Nothing was restored, so the products list keeps its data.
-    expect(queryClient.getQueryState(productsListKey)?.isInvalidated).toBe(false);
-  });
+      expect(queryClient.getQueryState(costsKeys.profiles(ORG_ID))?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(costsKeys.profile(PROFILE_ID))?.isInvalidated).toBe(
+        profileReadAgain,
+      );
+      expect(queryClient.getQueryState(costsKeys.profileVersions(PROFILE_ID))?.isInvalidated).toBe(
+        profileReadAgain,
+      );
+      expect(
+        queryClient.getQueryState(costsKeys.profileAttachedVariants(PROFILE_ID))?.isInvalidated,
+      ).toBe(profileReadAgain);
+      // Nothing was restored, so the products list keeps its data.
+      expect(queryClient.getQueryState(productsListKey)?.isInvalidated).toBe(false);
+    },
+  );
 
   it('fails at once offline instead of pausing and never resends on reconnect', async () => {
     let calls = 0;
