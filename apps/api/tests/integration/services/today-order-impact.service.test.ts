@@ -1,6 +1,11 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { BufferEntryStatus, CostProfileType, OrderStatus } from '@pazarsync/db/enums';
+import {
+  BufferEntryStatus,
+  CostProfileType,
+  OrderStatus,
+  ProductVariantStatus,
+} from '@pazarsync/db/enums';
 import { drainProfitRecomputeQueue, recomputeParcelProfit } from '@pazarsync/profit';
 import { getBusinessDateAnchor } from '@pazarsync/utils';
 
@@ -69,6 +74,16 @@ async function link(orgId: string, profileId: string, variantId: string): Promis
       attachedAt: COST_FIXTURE_EPOCH,
     },
   });
+}
+
+interface ListingState {
+  status: ProductVariantStatus;
+  delistedAt: Date | null;
+}
+
+/** Sets the catalog listing state of a variant (createProductVariant has no override for it). */
+async function setListingState(variantId: string, state: ListingState): Promise<void> {
+  await prisma.productVariant.update({ where: { id: variantId }, data: state });
 }
 
 /** One of today's orders of the store with one item of `variantId`. */
@@ -553,11 +568,15 @@ describe('today-order impact service', () => {
     expect(impact.otherProductCount).toBe(0);
   });
 
-  it('linkedVariantCount is 0 for an archived profile', async () => {
+  it('linkedVariantCount and linkedNotOnSaleVariantCount are 0 for an archived profile', async () => {
     const shop = await newStore();
     const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
     const a = await productWithVariant(shop, 'Product A');
     const secondSizeOfA = await addSize(shop, a.productId);
+    await setListingState(secondSizeOfA, {
+      status: ProductVariantStatus.NOT_ON_SALE,
+      delistedAt: null,
+    });
     await link(shop.orgId, profile.id, a.variantId);
     await link(shop.orgId, profile.id, secondSizeOfA);
     const change: TodayOrderImpactChange = {
@@ -566,8 +585,10 @@ describe('today-order impact service', () => {
       originVariantId: a.variantId,
     };
 
-    // Positive control: while active, both sizes are counted.
-    expect((await impactOf(shop, change)).linkedVariantCount).toBe(2);
+    // Positive control: while active, both sizes are counted, the closed one as not on sale.
+    const active = await impactOf(shop, change);
+    expect(active.linkedVariantCount).toBe(2);
+    expect(active.linkedNotOnSaleVariantCount).toBe(1);
 
     await prisma.costProfile.update({
       where: { id: profile.id },
@@ -576,13 +597,18 @@ describe('today-order impact service', () => {
     const impact = await impactOf(shop, change);
 
     expect(impact.linkedVariantCount).toBe(0);
+    expect(impact.linkedNotOnSaleVariantCount).toBe(0);
   });
 
-  it('linkedVariantCount is 0 for a kind without a product impact, though it reaches variants', async () => {
+  it('linkedVariantCount and linkedNotOnSaleVariantCount are 0 for a kind without a product impact, though it reaches variants', async () => {
     const shop = await newStore();
     const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
     const a = await productWithVariant(shop, 'Product A');
     const secondSizeOfA = await addSize(shop, a.productId);
+    await setListingState(secondSizeOfA, {
+      status: ProductVariantStatus.NOT_ON_SALE,
+      delistedAt: null,
+    });
     await link(shop.orgId, profile.id, a.variantId);
     await link(shop.orgId, profile.id, secondSizeOfA);
     await sellVariantToday(shop, a.variantId);
@@ -594,11 +620,106 @@ describe('today-order impact service', () => {
       variantIds: [a.variantId, secondSizeOfA],
     });
 
-    // Both kinds reach the two sold sizes, yet neither computes a product impact.
+    // Both kinds reach the two sold sizes (one of them not on sale), yet neither
+    // computes a product impact.
     expect(archive.changedOrderCount).toBe(2);
     expect(archive.linkedVariantCount).toBe(0);
+    expect(archive.linkedNotOnSaleVariantCount).toBe(0);
     expect(quickSet.changedOrderCount).toBe(2);
     expect(quickSet.linkedVariantCount).toBe(0);
+    expect(quickSet.linkedNotOnSaleVariantCount).toBe(0);
+  });
+
+  // --- not-on-sale variants of a cost edit ---------------------------------
+
+  it('linkedNotOnSaleVariantCount counts every linked variant that is not ON_SALE or is delisted', async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const states: readonly ListingState[] = [
+      { status: ProductVariantStatus.ON_SALE, delistedAt: null },
+      { status: ProductVariantStatus.NOT_ON_SALE, delistedAt: null },
+      { status: ProductVariantStatus.LOCKED, delistedAt: null },
+      { status: ProductVariantStatus.BLACKLISTED, delistedAt: null },
+      { status: ProductVariantStatus.ARCHIVED, delistedAt: null },
+      // Delisted: the status keeps its last value when the variant leaves the feed.
+      { status: ProductVariantStatus.ON_SALE, delistedAt: new Date() },
+      { status: ProductVariantStatus.ON_SALE, delistedAt: null },
+    ];
+    for (const [index, state] of states.entries()) {
+      const { variantId } = await productWithVariant(shop, `Product ${index + 1}`);
+      await setListingState(variantId, state);
+      await link(shop.orgId, profile.id, variantId);
+    }
+
+    const impact = await impactOf(shop, { kind: 'COST_PROFILE_EDIT', profileId: profile.id });
+
+    expect(impact.linkedVariantCount).toBe(7);
+    expect(impact.linkedNotOnSaleVariantCount).toBe(5);
+  });
+
+  it('linkedNotOnSaleVariantCount is 0 when every linked variant is on sale', async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const a = await productWithVariant(shop, 'Product A');
+    const secondSizeOfA = await addSize(shop, a.productId);
+    const b = await productWithVariant(shop, 'Product B');
+    for (const variantId of [a.variantId, secondSizeOfA, b.variantId]) {
+      await setListingState(variantId, { status: ProductVariantStatus.ON_SALE, delistedAt: null });
+      await link(shop.orgId, profile.id, variantId);
+    }
+
+    const impact = await impactOf(shop, {
+      kind: 'COST_PROFILE_EDIT',
+      profileId: profile.id,
+      originVariantId: a.variantId,
+    });
+
+    expect(impact.linkedVariantCount).toBe(3);
+    expect(impact.linkedNotOnSaleVariantCount).toBe(0);
+  });
+
+  it('a not-on-sale variant of another store or organization with a link row adds nothing to either count', async () => {
+    const shop = await newStore();
+    const foreignShop = await newStore();
+    const otherStore = await newStore(shop.orgId);
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const onSale = await productWithVariant(shop, 'On sale product');
+    const closed = await productWithVariant(shop, 'Closed product');
+    await setListingState(closed.variantId, {
+      status: ProductVariantStatus.NOT_ON_SALE,
+      delistedAt: null,
+    });
+    await link(shop.orgId, profile.id, onSale.variantId);
+    await link(shop.orgId, profile.id, closed.variantId);
+
+    // A variant filed under org B but in org A's store, so the store predicate cannot
+    // hide a missing organization predicate; the link row is org A's.
+    const foreignProduct = await createProduct(foreignShop.orgId, foreignShop.storeId, {
+      title: 'Foreign product',
+    });
+    const foreignVariant = await createProductVariant(
+      foreignShop.orgId,
+      shop.storeId,
+      foreignProduct.id,
+    );
+    await setListingState(foreignVariant.id, {
+      status: ProductVariantStatus.LOCKED,
+      delistedAt: null,
+    });
+    await link(shop.orgId, profile.id, foreignVariant.id);
+
+    // A delisted variant of another store of the same organization, linked by an org A row.
+    const otherStoreVariant = await productWithVariant(otherStore, 'Other store product');
+    await setListingState(otherStoreVariant.variantId, {
+      status: ProductVariantStatus.ON_SALE,
+      delistedAt: new Date(),
+    });
+    await link(shop.orgId, profile.id, otherStoreVariant.variantId);
+
+    const impact = await impactOf(shop, { kind: 'COST_PROFILE_EDIT', profileId: profile.id });
+
+    expect(impact.linkedVariantCount).toBe(2); // the two own variants
+    expect(impact.linkedNotOnSaleVariantCount).toBe(1); // the own closed variant
   });
 
   // --- archive and detach ----------------------------------------------------

@@ -38,6 +38,7 @@ interface ImpactBody {
   changedOrderCount: number;
   uncalculableOrderCount: number;
   linkedVariantCount: number;
+  linkedNotOnSaleVariantCount: number;
 }
 
 interface ProblemBody {
@@ -180,6 +181,7 @@ describe('Tenant isolation: today-order impact preview', () => {
     expect(foreignBody.code).toBe('COST_PROFILE_NOT_FOUND');
     expect(foreignBody.changedOrderCount).toBeUndefined();
     expect(foreignBody.linkedVariantCount).toBeUndefined();
+    expect(foreignBody.linkedNotOnSaleVariantCount).toBeUndefined();
 
     // Positive control: org A's own profile is answered with its count.
     const own = await post(userA.accessToken, orgA.id, storeA.id, {
@@ -190,6 +192,7 @@ describe('Tenant isolation: today-order impact preview', () => {
     const ownBody: ImpactBody = await own.json();
     expect(ownBody.changedOrderCount).toBe(1);
     expect(ownBody.linkedVariantCount).toBe(1);
+    expect(ownBody.linkedNotOnSaleVariantCount).toBe(0);
   });
 
   it('variant ids of another organization or another store contribute nothing', async () => {

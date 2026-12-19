@@ -66,6 +66,14 @@ section "Versioning" for details.
   a product counts once (two sizes of one product plus one other product count 3); the variant of
   `originVariantId` is counted when it is linked to the changed profile. 0 for an archived profile
   and for every other kind. The other fields are unchanged.
+- **Not-on-sale linked variant count on the today-impact preview (additive)**
+  (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`). The
+  response gains a required `linkedNotOnSaleVariantCount` (integer), next to `linkedVariantCount`:
+  for `COST_PROFILE_EDIT`, the variants of `linkedVariantCount` that are not on sale on the products
+  page, that is every linked variant except one whose `status` is `ON_SALE` and that is still in the
+  marketplace feed (`delistedAt` null), the same definition as the products list `status=ON_SALE`
+  filter. Out of stock, closed, locked, blacklisted, archived and delisted variants count. 0 for an
+  archived profile and for every other kind. The other fields are unchanged.
 - **Conflict counts on the quick-cost 409 (additive)** (`PUT /v1/organizations/{orgId}/quick-costs`).
   The `QUICK_COST_PURCHASE_PROFILE_CONFLICT` body gains two numbers next to `meta.profileIds`:
   `meta.conflictingVariantCount`, the distinct target variants with at least one link to an active

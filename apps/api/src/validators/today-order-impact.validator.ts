@@ -142,6 +142,13 @@ export const TodayOrderImpactSchema = z
         'profile. Each size (variant) of a product counts once. 0 for an archived profile.',
       example: 3,
     }),
+    linkedNotOnSaleVariantCount: countSchema.openapi({
+      description:
+        'COST_PROFILE_EDIT only (else 0): of linkedVariantCount, the variants that are not on ' +
+        'sale on the products page (status other than ON_SALE, or no longer in the marketplace ' +
+        'feed). 0 for an archived profile.',
+      example: 1,
+    }),
     otherProductCount: countSchema.openapi({
       description:
         'COST_PROFILE_EDIT only (else 0): those products except the product of ' +

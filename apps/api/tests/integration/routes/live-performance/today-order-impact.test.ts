@@ -28,6 +28,7 @@ interface ImpactBody {
   uncalculableOrderCount: number;
   linkedProductCount: number;
   linkedVariantCount: number;
+  linkedNotOnSaleVariantCount: number;
   otherProductCount: number;
   sharedAcrossProducts: boolean;
   otherProducts: { productId: string; title: string; imageUrl: string | null }[];
@@ -126,6 +127,7 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/live-performance/today-o
       uncalculableOrderCount: 0,
       linkedProductCount: 1,
       linkedVariantCount: 1,
+      linkedNotOnSaleVariantCount: 0,
       otherProductCount: 0,
       sharedAcrossProducts: false,
       otherProducts: [],

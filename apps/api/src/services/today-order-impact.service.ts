@@ -1,6 +1,8 @@
+import { isOnSaleVariant } from '@pazarsync/catalog-sync';
 import { prisma } from '@pazarsync/db';
 import type { Prisma } from '@pazarsync/db';
 import { CostProfileScope, OrderStatus } from '@pazarsync/db/enums';
+import type { ProductVariantStatus } from '@pazarsync/db/enums';
 
 import { completedDaysScope } from '../lib/completed-days';
 import { CostProfileNotFoundError, NotFoundError } from '../lib/errors';
@@ -79,6 +81,12 @@ export interface TodayOrderImpact {
    * count one each.
    */
   linkedVariantCount: number;
+  /**
+   * Of linkedVariantCount, the variants that are not on sale on the products page
+   * (isOnSaleVariant false: a status other than ON_SALE, or no longer in the marketplace
+   * feed). Cost edit only, else 0.
+   */
+  linkedNotOnSaleVariantCount: number;
   /** Those products except the product the edit was started from (cost edit only, else 0). */
   otherProductCount: number;
   /** True when the edit reaches another product than the one it was started from. */
@@ -95,6 +103,7 @@ interface StoreScope {
 interface ProductImpact {
   linkedProductCount: number;
   linkedVariantCount: number;
+  linkedNotOnSaleVariantCount: number;
   otherProductCount: number;
   sharedAcrossProducts: boolean;
   otherProducts: TodayOrderImpactProduct[];
@@ -116,6 +125,7 @@ function noProductImpact(): ProductImpact {
   return {
     linkedProductCount: 0,
     linkedVariantCount: 0,
+    linkedNotOnSaleVariantCount: 0,
     otherProductCount: 0,
     sharedAcrossProducts: false,
     otherProducts: [],
@@ -266,18 +276,26 @@ async function findOriginProductId(scope: StoreScope, originVariantId: string): 
   return origin.productId;
 }
 
+/** A variant of the store linked to a profile, with the listing state the preview counts. */
+interface LinkedStoreVariant {
+  id: string;
+  productId: string;
+  status: ProductVariantStatus;
+  delistedAt: Date | null;
+}
+
 /** The store's variants linked to the profile (a link to a variant outside the store adds nothing). */
 async function linkedStoreVariants(
   scope: StoreScope,
   profileId: string,
-): Promise<{ id: string; productId: string }[]> {
+): Promise<LinkedStoreVariant[]> {
   return prisma.productVariant.findMany({
     where: {
       organizationId: scope.organizationId,
       storeId: scope.storeId,
       costProfileLinks: { some: { organizationId: scope.organizationId, profileId } },
     },
-    select: { id: true, productId: true },
+    select: { id: true, productId: true, status: true, delistedAt: true },
   });
 }
 
@@ -323,7 +341,7 @@ async function variantsLeftWithoutCost(
  */
 async function productImpact(
   scope: StoreScope,
-  changed: readonly { productId: string }[],
+  changed: readonly Omit<LinkedStoreVariant, 'id'>[],
   originProductId: string | null,
 ): Promise<ProductImpact> {
   const linkedProductIds = new Set(changed.map((variant) => variant.productId));
@@ -350,6 +368,7 @@ async function productImpact(
     linkedProductCount: linkedProductIds.size,
     // linkedStoreVariants returns each linked variant once, so every entry is distinct.
     linkedVariantCount: changed.length,
+    linkedNotOnSaleVariantCount: changed.filter((variant) => !isOnSaleVariant(variant)).length,
     otherProductCount: otherProductIds.length,
     sharedAcrossProducts,
     otherProducts: otherProducts.map((product) => ({
@@ -584,6 +603,7 @@ export async function getTodayOrderImpact(args: {
     uncalculableOrderCount: uncalculableStoredCount + uncalculableWaitingCount,
     linkedProductCount: resolved.products.linkedProductCount,
     linkedVariantCount: resolved.products.linkedVariantCount,
+    linkedNotOnSaleVariantCount: resolved.products.linkedNotOnSaleVariantCount,
     otherProductCount: resolved.products.otherProductCount,
     sharedAcrossProducts: resolved.products.sharedAcrossProducts,
     otherProducts: resolved.products.otherProducts,

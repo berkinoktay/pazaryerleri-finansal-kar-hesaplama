@@ -12,3 +12,21 @@ export const LISTED_VARIANT_WHERE = {
   delistedAt: null,
   status: { not: ProductVariantStatus.ARCHIVED },
 } satisfies Prisma.ProductVariantWhereInput;
+
+/**
+ * The products page "on sale" state: still in the marketplace feed and ON_SALE (the
+ * ON_SALE status filter of the products list). The variant row shows no state chip
+ * exactly then; every other variant is "not on sale".
+ */
+export const ON_SALE_VARIANT_WHERE = {
+  status: ProductVariantStatus.ON_SALE,
+  delistedAt: null,
+} satisfies Prisma.ProductVariantWhereInput;
+
+/** ON_SALE_VARIANT_WHERE on a loaded row (keep the two equal). */
+export function isOnSaleVariant(variant: {
+  status: ProductVariantStatus;
+  delistedAt: Date | null;
+}): boolean {
+  return variant.status === ProductVariantStatus.ON_SALE && variant.delistedAt === null;
+}
