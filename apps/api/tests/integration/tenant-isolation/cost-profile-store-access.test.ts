@@ -211,6 +211,76 @@ describe('Store-access isolation — by-id cost-profile routes', () => {
     expect(await prisma.costLinkRemoval.count({ where: { profileId: profileB.id } })).toBe(0);
   });
 
+  it('MEMBER granted store A gets 404, never 409, for an active store B profile on the restore and its preview, and its links survive a REMOVE', async () => {
+    const { member, org, storeA, profileA, profileB, variantB } = await setupMemberGrantedStoreA();
+    await prisma.productVariantCostProfile.create({
+      data: { organizationId: org.id, profileId: profileB.id, productVariantId: variantB.id },
+    });
+    const headers = {
+      Authorization: bearer(member.accessToken),
+      'Content-Type': 'application/json',
+    };
+    const restoreRemove = (profileId: string): Promise<Response> =>
+      Promise.resolve(
+        app.request(`/v1/organizations/${org.id}/cost-profiles/${profileId}/restore`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ links: 'REMOVE' }),
+        }),
+      );
+    // The preview asked from the granted store, the only store this MEMBER can ask from.
+    const restorePreview = (profileId: string): Promise<Response> =>
+      Promise.resolve(
+        app.request(
+          `/v1/organizations/${org.id}/stores/${storeA.id}/live-performance/today-order-impact`,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ kind: 'COST_PROFILE_RESTORE', profileId }),
+          },
+        ),
+      );
+
+    // The store B profile was never archived: both answer the store-scope 404, not the 409.
+    const res = await restoreRemove(profileB.id);
+    expect(res.status).toBe(404);
+    const err: { code?: string; changedVariantCount?: number } = await res.json();
+    expect(err.code).toBe('COST_PROFILE_NOT_FOUND');
+    expect(err.changedVariantCount).toBeUndefined();
+
+    const preview = await restorePreview(profileB.id);
+    expect(preview.status).toBe(404);
+    const previewErr: {
+      code?: string;
+      changedOrderCount?: number;
+      uncalculableOrderCount?: number;
+      linkedVariantCount?: number;
+      linkedNotOnSaleVariantCount?: number;
+    } = await preview.json();
+    expect(previewErr.code).toBe('COST_PROFILE_NOT_FOUND');
+    expect(previewErr.changedOrderCount).toBeUndefined();
+    expect(previewErr.uncalculableOrderCount).toBeUndefined();
+    expect(previewErr.linkedVariantCount).toBeUndefined();
+    expect(previewErr.linkedNotOnSaleVariantCount).toBeUndefined();
+
+    // The store B profile stays active, unversioned and linked; nothing was removed.
+    const row = await prisma.costProfile.findUnique({ where: { id: profileB.id } });
+    expect(row?.archivedAt).toBeNull();
+    expect(await prisma.costProfileVersion.count({ where: { profileId: profileB.id } })).toBe(0);
+    expect(
+      await prisma.productVariantCostProfile.count({ where: { profileId: profileB.id } }),
+    ).toBe(1);
+    expect(await prisma.costLinkRemoval.count({ where: { profileId: profileB.id } })).toBe(0);
+
+    // Positive control: the granted store's own active profile is found by both and
+    // refused as not archived.
+    for (const own of [await restoreRemove(profileA.id), await restorePreview(profileA.id)]) {
+      expect(own.status).toBe(409);
+      const ownErr: { code?: string } = await own.json();
+      expect(ownErr.code).toBe('COST_PROFILE_NOT_ARCHIVED');
+    }
+  });
+
   // ─── Variant → cost-profiles read ──────────────────────────────────────────
 
   it('MEMBER granted store A gets 422 reading a store B variant cost-profiles', async () => {

@@ -31,6 +31,7 @@ import {
   createStore,
   createUserProfile,
 } from '../../helpers/factories';
+import { holdStoreCostLock, waitUntilWaitersOn } from '../../helpers/store-cost-lock-barrier';
 
 const BASE_INPUT = {
   name: 'Hammadde COGS',
@@ -46,6 +47,11 @@ const BASE_INPUT = {
 async function makeInput(orgId: string): Promise<Parameters<typeof createCostProfile>[1]> {
   const store = await createStore(orgId);
   return { ...BASE_INPUT, storeId: store.id };
+}
+
+/** The rejection reason of a settled promise, or undefined when it was fulfilled. */
+function rejectionOf(outcome: PromiseSettledResult<unknown>): unknown {
+  return outcome.status === 'rejected' ? outcome.reason : undefined;
 }
 
 describe('cost-profile service', () => {
@@ -409,6 +415,63 @@ describe('cost-profile service', () => {
         0,
       );
       expect(await requestReason(openOrderId)).toBeUndefined();
+    });
+
+    it('two concurrent restores of one archived profile, KEEP and REMOVE, let exactly one through', async () => {
+      const fixture = await seedArchivedProfile(2);
+      const versionsBefore = await prisma.costProfileVersion.count({
+        where: { profileId: fixture.profileId },
+      });
+      const holder = await holdStoreCostLock(fixture.storeId);
+
+      const keep = restoreCostProfile(fixture.orgId, fixture.profileId, fixture.userId, 'KEEP');
+      const remove = restoreCostProfile(fixture.orgId, fixture.profileId, fixture.userId, 'REMOVE');
+      const settled = Promise.allSettled([keep, remove]);
+      try {
+        // Barrier: both restores wait on the held store cost lock, and neither has read
+        // or written the profile yet, so both start from the archived profile.
+        await waitUntilWaitersOn(holder.pid, 2);
+        const waiting = await prisma.costProfile.findUniqueOrThrow({
+          where: { id: fixture.profileId },
+        });
+        expect(waiting.archivedAt).not.toBeNull();
+      } finally {
+        await holder.release();
+      }
+
+      const [keepOutcome, removeOutcome] = await settled;
+      const keepWon = keepOutcome.status === 'fulfilled';
+      // Exactly one went through; the other found the profile already active.
+      expect(removeOutcome.status).toBe(keepWon ? 'rejected' : 'fulfilled');
+      expect(rejectionOf(keepWon ? removeOutcome : keepOutcome)).toBeInstanceOf(
+        CostProfileNotArchivedError,
+      );
+      const winner = keepWon ? keepOutcome : removeOutcome;
+      expect(winner.status === 'fulfilled' ? winner.value.changedVariantCount : undefined).toBe(2);
+
+      // Exactly one restore version was added, and the profile is active.
+      const versions = await prisma.costProfileVersion.findMany({
+        where: { profileId: fixture.profileId },
+        orderBy: { version: 'desc' },
+      });
+      expect(versions).toHaveLength(versionsBefore + 1);
+      expect(versions[0]?.changedFields).toEqual(['archivedAt']);
+      expect(versions[0]?.archivedAt).toBeNull();
+      const stored = await prisma.costProfile.findUniqueOrThrow({
+        where: { id: fixture.profileId },
+      });
+      expect(stored.archivedAt).toBeNull();
+
+      // The links match the winner's mode: KEEP kept both, REMOVE removed and logged both.
+      const links = await prisma.productVariantCostProfile.count({
+        where: { profileId: fixture.profileId },
+      });
+      const removals = await prisma.costLinkRemoval.count({
+        where: { profileId: fixture.profileId },
+      });
+      expect({ links, removals }).toEqual(
+        keepWon ? { links: 2, removals: 0 } : { links: 0, removals: 2 },
+      );
     });
   });
 

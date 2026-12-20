@@ -312,6 +312,16 @@ function ordersWithChangedPins(
   );
 }
 
+/**
+ * Drains the recompute queue and fails on any failed recompute. A failed recompute rolls
+ * back, keeps the order's earlier pins and leaves its queue row, and the drain does not
+ * throw, so without this check an unchanged pin would prove nothing.
+ */
+async function drainWithoutFailures(): Promise<void> {
+  const drained = await drainProfitRecomputeQueue(prisma, { batchSize: 10 });
+  expect(drained.failedOrderIds).toEqual([]);
+}
+
 describe('today-order impact service', () => {
   beforeAll(async () => {
     await ensureDbReachable();
@@ -1362,7 +1372,13 @@ describe('today-order impact service', () => {
         where: { orderId: seeded.yesterdayOrderId },
       }),
     ).not.toBeNull();
-    await drainProfitRecomputeQueue(prisma, { batchSize: 10 });
+    await drainWithoutFailures();
+    // ...and it was recomputed: its request left the queue.
+    expect(
+      await prisma.profitRecomputeRequest.findUnique({
+        where: { orderId: seeded.yesterdayOrderId },
+      }),
+    ).toBeNull();
 
     const changedOrderIds = ordersWithChangedPins(pinnedBefore, await pinnedByOrder(seeded));
 
@@ -1375,7 +1391,7 @@ describe('today-order impact service', () => {
   it('restore: after the queue drains, changedOrderCount equals the orders whose pinned costs changed', async () => {
     const seeded = await seedOrdersOnOneProfile();
     await archiveCostProfile(seeded.orgId, seeded.profileId, seeded.userId);
-    await drainProfitRecomputeQueue(prisma, { batchSize: 10 });
+    await drainWithoutFailures();
     const pinnedBefore = await pinnedByOrder(seeded);
     // The archive happened today: yesterday's order keeps the cost it had at its day end.
     expect(pinnedBefore.get(seeded.yesterdayOrderId)?.length).toBeGreaterThan(0);
@@ -1393,7 +1409,13 @@ describe('today-order impact service', () => {
         where: { orderId: seeded.yesterdayOrderId },
       }),
     ).not.toBeNull();
-    await drainProfitRecomputeQueue(prisma, { batchSize: 10 });
+    await drainWithoutFailures();
+    // ...and it was recomputed: its request left the queue.
+    expect(
+      await prisma.profitRecomputeRequest.findUnique({
+        where: { orderId: seeded.yesterdayOrderId },
+      }),
+    ).toBeNull();
 
     const changedOrderIds = ordersWithChangedPins(pinnedBefore, await pinnedByOrder(seeded));
 
@@ -1405,5 +1427,59 @@ describe('today-order impact service', () => {
     expect(changedOrderIds.has(seeded.secondOrderId)).toBe(true);
     expect(changedOrderIds.has(seeded.yesterdayOrderId)).toBe(false); // queued, not re-pinned
     expect(changedOrderIds.has(seeded.unrelatedOrderId)).toBe(false);
+  });
+
+  it("restore with REMOVE: after the queue drains, no earlier day's pinned costs change and today's orders stay without the cost", async () => {
+    const seeded = await seedOrdersOnOneProfile();
+    await archiveCostProfile(seeded.orgId, seeded.profileId, seeded.userId);
+    await drainWithoutFailures();
+    const pinnedBefore = await pinnedByOrder(seeded);
+    // The archive happened today: yesterday's order keeps the cost it had at its day end.
+    expect(pinnedBefore.get(seeded.yesterdayOrderId)?.length).toBeGreaterThan(0);
+
+    const impact = await getTodayOrderImpact({
+      organizationId: seeded.orgId,
+      storeId: seeded.storeId,
+      change: { kind: 'COST_PROFILE_RESTORE', profileId: seeded.profileId },
+    });
+
+    const restored = await restoreCostProfile(
+      seeded.orgId,
+      seeded.profileId,
+      seeded.userId,
+      'REMOVE',
+    );
+    // The links of today's two orders and yesterday's order are gone.
+    expect(restored.changedVariantCount).toBe(3);
+    expect(
+      await prisma.productVariantCostProfile.count({ where: { profileId: seeded.profileId } }),
+    ).toBe(0);
+    // Yesterday's order is queued by the removal (non-final), so the control is real.
+    expect(
+      await prisma.profitRecomputeRequest.findUnique({
+        where: { orderId: seeded.yesterdayOrderId },
+      }),
+    ).not.toBeNull();
+    await drainWithoutFailures();
+    // ...and it was recomputed: its request left the queue.
+    expect(
+      await prisma.profitRecomputeRequest.findUnique({
+        where: { orderId: seeded.yesterdayOrderId },
+      }),
+    ).toBeNull();
+
+    const pinnedAfter = await pinnedByOrder(seeded);
+
+    // No order is re-pinned: yesterday's order keeps the version in force at its day end
+    // (its removed link is still in force there), and the unrelated order keeps its own.
+    expect(ordersWithChangedPins(pinnedBefore, pinnedAfter).size).toBe(0);
+    expect(pinnedAfter.get(seeded.yesterdayOrderId)).toEqual(
+      pinnedBefore.get(seeded.yesterdayOrderId),
+    );
+    // Today's orders stay as the archive left them, without the profile's cost: exactly
+    // the orders the preview reported as left without a cost.
+    expect(impact.uncalculableOrderCount).toBe(2);
+    expect(pinnedAfter.get(seeded.firstOrderId)).toEqual([]);
+    expect(pinnedAfter.get(seeded.secondOrderId)).toEqual([]);
   });
 });

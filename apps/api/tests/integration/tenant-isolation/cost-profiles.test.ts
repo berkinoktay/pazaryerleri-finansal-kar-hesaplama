@@ -18,6 +18,7 @@ import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
+  createCostProfile,
   createMembership,
   createOrganization,
   createProduct,
@@ -202,6 +203,52 @@ describe('Tenant isolation — cost-profile routes', () => {
       await prisma.productVariantCostProfile.count({ where: { profileId: profileB.id } }),
     ).toBe(1);
     expect(await prisma.costLinkRemoval.count({ where: { profileId: profileB.id } })).toBe(0);
+  });
+
+  it("Org A user gets 404, never 409, when restoring Org B's active profile and Org B's links survive a REMOVE", async () => {
+    const { userA, orgA } = await setupOrgAUser();
+    const { orgB, profile: profileB } = await seedOrgBProfile();
+    const productB = await createProduct(orgB.id, profileB.storeId);
+    const variantB = await createProductVariant(orgB.id, profileB.storeId, productB.id);
+    await prisma.productVariantCostProfile.create({
+      data: { organizationId: orgB.id, profileId: profileB.id, productVariantId: variantB.id },
+    });
+
+    const restoreRemove = (profileId: string): Promise<Response> =>
+      Promise.resolve(
+        app.request(`/v1/organizations/${orgA.id}/cost-profiles/${profileId}/restore`, {
+          method: 'POST',
+          headers: {
+            Authorization: bearer(userA.accessToken),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ links: 'REMOVE' }),
+        }),
+      );
+
+    // Org B's profile was never archived: the answer is the cross-org 404, not the 409.
+    const res = await restoreRemove(profileB.id);
+    expect(res.status).toBe(404);
+    const err: { code?: string; changedVariantCount?: number } = await res.json();
+    expect(err.code).toBe('COST_PROFILE_NOT_FOUND');
+    expect(err.changedVariantCount).toBeUndefined();
+
+    // Org B's profile stays active with its one version, and keeps its link.
+    const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: profileB.id } });
+    expect(stored.archivedAt).toBeNull();
+    expect(await prisma.costProfileVersion.count({ where: { profileId: profileB.id } })).toBe(1);
+    expect(
+      await prisma.productVariantCostProfile.count({ where: { profileId: profileB.id } }),
+    ).toBe(1);
+    expect(await prisma.costLinkRemoval.count({ where: { profileId: profileB.id } })).toBe(0);
+
+    // Positive control: Org A's own active profile is found and refused as not archived.
+    const storeA = await createStore(orgA.id);
+    const profileA = await createCostProfile(orgA.id, { storeId: storeA.id });
+    const own = await restoreRemove(profileA.id);
+    expect(own.status).toBe(409);
+    const ownErr: { code?: string } = await own.json();
+    expect(ownErr.code).toBe('COST_PROFILE_NOT_ARCHIVED');
   });
 
   // ─── GET /cost-profiles/:id/versions — 404 for cross-org ─────────────────────

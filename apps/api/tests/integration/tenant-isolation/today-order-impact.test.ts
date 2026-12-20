@@ -242,6 +242,49 @@ describe('Tenant isolation: today-order impact preview', () => {
     expect(ownBody.linkedVariantCount).toBe(1);
   });
 
+  it("the restore kind with another organization's or store's active profile id answers 404, never 409, and reveals no count", async () => {
+    const userA = await createAuthenticatedTestUser();
+    const orgA = await createOrganization();
+    await createMembership(orgA.id, userA.id);
+    const storeA = await createStore(orgA.id);
+    const otherStoreA = await createStore(orgA.id);
+    const orgB = await createOrganization();
+    const storeB = await createStore(orgB.id);
+
+    // Three profiles that stay active, each linked to a variant of its own store sold today.
+    const profileA = await createCostProfile(orgA.id, { storeId: storeA.id });
+    const profileOtherStore = await createCostProfile(orgA.id, { storeId: otherStoreA.id });
+    const profileB = await createCostProfile(orgB.id, { storeId: storeB.id });
+    await bareVariantSoldToday(orgA.id, storeA.id, profileA.id);
+    await bareVariantSoldToday(orgA.id, otherStoreA.id, profileOtherStore.id);
+    await bareVariantSoldToday(orgB.id, storeB.id, profileB.id);
+
+    for (const foreignProfileId of [profileB.id, profileOtherStore.id]) {
+      const foreign = await post(userA.accessToken, orgA.id, storeA.id, {
+        kind: 'COST_PROFILE_RESTORE',
+        profileId: foreignProfileId,
+      });
+      expect(foreign.status).toBe(404);
+      const foreignBody: ProblemBody & Partial<ImpactBody> = await foreign.json();
+      expect(foreignBody.code).toBe('COST_PROFILE_NOT_FOUND');
+      expect(foreignBody.changedOrderCount).toBeUndefined();
+      expect(foreignBody.uncalculableOrderCount).toBeUndefined();
+      expect(foreignBody.linkedVariantCount).toBeUndefined();
+      expect(foreignBody.linkedNotOnSaleVariantCount).toBeUndefined();
+    }
+
+    // Positive control: store A's own active profile is found and refused as not archived,
+    // so the 404 above comes from the scope check, never from the profile being active.
+    const own = await post(userA.accessToken, orgA.id, storeA.id, {
+      kind: 'COST_PROFILE_RESTORE',
+      profileId: profileA.id,
+    });
+    expect(own.status).toBe(409);
+    const ownBody: ProblemBody & Partial<ImpactBody> = await own.json();
+    expect(ownBody.code).toBe('COST_PROFILE_NOT_ARCHIVED');
+    expect(ownBody.changedOrderCount).toBeUndefined();
+  });
+
   it('a VIEWER with the store grant may read the restore impact', async () => {
     const viewer = await createAuthenticatedTestUser();
     const org = await createOrganization();
