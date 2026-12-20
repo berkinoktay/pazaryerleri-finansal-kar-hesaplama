@@ -219,7 +219,7 @@ function linkKey(profileId: string, productVariantId: string): string {
  * transaction, under its store cost lock. trg_log_cost_link_removal still writes one
  * cost_link_removals row per deleted link.
  */
-async function deleteLinks(
+export async function deleteLinks(
   tx: Prisma.TransactionClient,
   orgId: string,
   where: Prisma.ProductVariantCostProfileWhereInput,

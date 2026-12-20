@@ -4,6 +4,7 @@ import { CAPABILITIES } from '@pazarsync/utils';
 import { ArrowLeft01Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
+import { toast } from 'sonner';
 
 import { PageHeader } from '@/components/patterns/page-header';
 import { PageSkeleton } from '@/components/patterns/page-skeleton';
@@ -14,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Link } from '@/i18n/navigation';
+import { Link, useRouter } from '@/i18n/navigation';
 import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { useCan } from '@/providers/current-scope';
@@ -23,11 +24,14 @@ import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 import { isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { editedNote } from '../lib/edited-note';
+import { RESTORE_TOAST_KEY } from '../lib/restore-links';
+import { isStaleCostProfileRefusal } from '../lib/stale-cost-profile-refusal';
 import { useCostProfile } from '../hooks/use-cost-profile';
 import { useCostProfileVersions } from '../hooks/use-cost-profile-versions';
 import { useCostProfileAttachedVariants } from '../hooks/use-cost-profile-attached-variants';
 import { useArchiveCostProfile } from '../hooks/use-archive-cost-profile';
 import { useRestoreCostProfile } from '../hooks/use-restore-cost-profile';
+import { useRestoreLinksChoice } from '../hooks/use-restore-links-choice';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
 import { CostProfileTypeBadge } from './cost-profile-type-badge';
 import {
@@ -39,8 +43,12 @@ import {
 import { CostProfileHistoryList } from './cost-profile-history-list';
 import { CostProfileAttachedVariants } from './cost-profile-attached-variants';
 import { CostProfileReadOnlyFields } from './cost-profile-read-only-fields';
+import { CostProfileRestoreConfirm } from './cost-profile-restore-confirm';
 
-import type { UpdateCostProfileInput } from '../types/cost-profile.types';
+import type {
+  RestoreCostProfileResponse,
+  UpdateCostProfileInput,
+} from '../types/cost-profile.types';
 
 // ─── Tab values (stable strings used as Radix value) ─────────────────────────
 const TAB_DETAIL = 'detail' as const;
@@ -78,7 +86,9 @@ export function CostProfileDetail({
 }: CostProfileDetailProps): React.ReactElement {
   const tDetail = useTranslations('costs.detail');
   const tEditConfirm = useTranslations('costs.editConfirm');
+  const tRestore = useTranslations('costs.restore');
   const tCommon = useTranslations('common');
+  const router = useRouter();
   // DATA_WRITE: the archive or restore button, the editable form and each detach button. A
   // viewer sees no write control. UX only: the server refuses each of these writes on its own.
   const canWrite = useCan(CAPABILITIES.DATA_WRITE);
@@ -106,15 +116,18 @@ export function CostProfileDetail({
   const restore = useRestoreCostProfile();
   const update = useUpdateCostProfile();
   // Profiles are store-scoped: the preview reads the profile's own store. The
-  // empty fallback is never sent: the archive button renders only once the
-  // profile has loaded, and handleArchiveClick guards it.
+  // empty fallback is never sent: the archive and restore buttons render only once
+  // the profile has loaded, and their click handlers guard it.
   const archiveGate = useTodayImpactGate({ orgId, storeId: profile?.storeId ?? '' });
   const archiveGateBusy = archiveGate.isChecking || archiveGate.pending !== null;
+  const restoreGate = useTodayImpactGate({ orgId, storeId: profile?.storeId ?? '' });
+  const restoreGateBusy = restoreGate.isChecking || restoreGate.pending !== null;
+  const restoreChoice = useRestoreLinksChoice();
 
   // ALWAYS: the dialog opens at once and the archive runs only from its confirm,
   // so `run` never runs the action itself and cannot reject.
   function handleArchiveClick() {
-    if (profile === undefined || archiveGateBusy || editGateBusy) return;
+    if (profile === undefined || archiveGateBusy || editGateBusy || restoreGateBusy) return;
     void archiveGate.run({
       change: { kind: 'COST_PROFILE_ARCHIVE', profileId },
       policy: 'ALWAYS',
@@ -124,11 +137,41 @@ export function CostProfileDetail({
     });
   }
 
-  function handleRestore() {
-    restore.mutate({ orgId, profileId });
+  // ALWAYS, as the archive above. The restore asks how to treat the profile's links and
+  // toasts what the server did. The attached variants tab removes single links (through its
+  // own detach gate) before a restore; this confirm removes all of them or none.
+  // A refusal that a retry cannot change closes the confirm and the global toast names it.
+  // When the profile is already active (another tab restored it) the hook reads it again, so
+  // the header offers the archive; when it is gone (another tab deleted it) nothing is left
+  // to show here, so the seller goes back to the list. A busy, rate-limited or unanswered
+  // write rejects and the confirm stays open for a retry.
+  function handleRestoreClick() {
+    if (profile === undefined || restoreGateBusy || archiveGateBusy || editGateBusy) return;
+    // Before every run: a choice from an earlier dialog must never reach this one, where
+    // the choice may not even be offered.
+    restoreChoice.reset();
+    void restoreGate.run({
+      change: { kind: 'COST_PROFILE_RESTORE', profileId },
+      policy: 'ALWAYS',
+      action: async () => {
+        const links = restoreChoice.readLinks();
+        let restored: RestoreCostProfileResponse;
+        try {
+          restored = await restore.mutateAsync({ orgId, profileId, links });
+        } catch (error) {
+          if (!isFinalCostWriteRefusal(error)) throw error;
+          if (isStaleCostProfileRefusal(error) && error.code === 'COST_PROFILE_NOT_FOUND') {
+            router.replace('/costs');
+          }
+          return;
+        }
+        // The server's count, not the preview's: links can change between the two.
+        toast.success(tRestore(RESTORE_TOAST_KEY[links], { count: restored.changedVariantCount }));
+      },
+    });
   }
 
-  // A priced edit asks first when another product uses the profile. A second
+  // A priced edit asks first when another product uses the profile. Its own
   // gate: each impact dialog opens on its own gate's pending preview.
   const editGate = useTodayImpactGate({ orgId, storeId: profile?.storeId ?? '' });
   const editGateBusy = editGate.isChecking || editGate.pending !== null;
@@ -162,7 +205,7 @@ export function CostProfileDetail({
   }
 
   function handleFormSubmit(values: CostProfileFormValues, helpers: CostProfileFormSubmitHelpers) {
-    if (profile === undefined || editGateBusy || archiveGateBusy) return;
+    if (profile === undefined || editGateBusy || archiveGateBusy || restoreGateBusy) return;
     // An unchanged save is still sent: the cached profile may be stale, so only the API
     // judges it, and it answers an unchanged patch without a version or a recompute.
     const body: UpdateCostProfileInput = {
@@ -198,9 +241,9 @@ export function CostProfileDetail({
   // The attached variants tab: it takes the focus when the last variant is detached.
   const variantsTabRef = React.useRef<HTMLButtonElement | null>(null);
 
-  // The two confirms have no trigger of their own, so Radix would leave the focus on the
-  // body when they close: the control the flow started from takes it. A focus that already
-  // moved on stays where it went.
+  // The confirms have no trigger of their own, so Radix would leave the focus on the body
+  // when they close: the control the flow started from takes it (the header action for the
+  // archive and the restore). A focus that already moved on stays where it went.
   function handleArchiveConfirmCloseAutoFocus(event: Event): void {
     returnFocusOnClose(event, headerActionRef.current);
   }
@@ -255,8 +298,8 @@ export function CostProfileDetail({
           ref={headerActionRef}
           variant="outline"
           size="sm"
-          onClick={handleRestore}
-          disabled={restore.isPending}
+          onClick={handleRestoreClick}
+          disabled={restore.isPending || restoreGateBusy || archiveGateBusy || editGateBusy}
         >
           {tDetail('actions.restore')}
         </Button>
@@ -266,7 +309,7 @@ export function CostProfileDetail({
           variant="outline"
           size="sm"
           onClick={handleArchiveClick}
-          disabled={archive.isPending || archiveGateBusy || editGateBusy}
+          disabled={archive.isPending || archiveGateBusy || editGateBusy || restoreGateBusy}
           className="text-warning hover:text-warning hover:border-warning/40"
         >
           {tDetail('actions.archive')}
@@ -342,7 +385,9 @@ export function CostProfileDetail({
                       onCancel={() => {
                         // Reset to last saved — parent re-fetches after successful update
                       }}
-                      isSubmitting={update.isPending || editGateBusy || archiveGateBusy}
+                      isSubmitting={
+                        update.isPending || editGateBusy || archiveGateBusy || restoreGateBusy
+                      }
                       footerNote={<CostProfileEditImpactNote orgId={orgId} profile={profile} />}
                       savedType={profile.type}
                       submitRef={submitRef}
@@ -402,6 +447,15 @@ export function CostProfileDetail({
         description={tDetail('archiveConfirm.description')}
         tone="default"
         confirmLabel={tDetail('archiveConfirm.confirm')}
+        onCloseAutoFocus={handleArchiveConfirmCloseAutoFocus}
+      />
+
+      {/* Restore confirmation: keep the profile's links or remove them */}
+      <CostProfileRestoreConfirm
+        gate={restoreGate}
+        links={restoreChoice.links}
+        onLinksChange={restoreChoice.setLinks}
+        isPending={restore.isPending}
         onCloseAutoFocus={handleArchiveConfirmCloseAutoFocus}
       />
 

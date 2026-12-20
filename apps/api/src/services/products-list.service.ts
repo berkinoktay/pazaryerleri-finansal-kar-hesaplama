@@ -5,9 +5,10 @@
 // to matching variants — but the parent itself is included whenever
 // ≥1 of its variants matches.
 
-import { LISTED_VARIANT_WHERE } from '@pazarsync/catalog-sync';
+import { LISTED_VARIANT_WHERE, ON_SALE_VARIANT_WHERE } from '@pazarsync/catalog-sync';
 import { prisma } from '@pazarsync/db';
 import type { Prisma } from '@pazarsync/db';
+import { ProductVariantStatus } from '@pazarsync/db/enums';
 
 import { enumInWhere, rangeWhere } from '../lib/where-builders';
 import { fetchCostAggregates } from './cost-aggregate.service';
@@ -63,6 +64,11 @@ function variantStatusWhere(status: ProductListStatusFilter): Prisma.ProductVari
   // filter values never overlap.
   if (status === DELISTED_STATUS_FILTER) {
     return { delistedAt: { not: null } };
+  }
+  // The ON_SALE filter is the shared "on sale" predicate itself, so the today-impact
+  // preview's not-on-sale count reads the same definition as this filter.
+  if (status === ProductVariantStatus.ON_SALE) {
+    return ON_SALE_VARIANT_WHERE;
   }
   return { status, delistedAt: null };
 }

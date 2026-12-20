@@ -29,6 +29,13 @@ export type ListAttachedVariantsResponse = components['schemas']['ListAttachedVa
 export type AttachResponse = components['schemas']['AttachResponse'];
 export type DetachResponse = components['schemas']['DetachResponse'];
 export type ReplaceResponse = components['schemas']['ReplaceResponse'];
+export type RestoreCostProfileInput = components['schemas']['RestoreCostProfileInput'];
+/**
+ * What a restore does with the profile's links. The wire field is optional (the API
+ * reads an omitted one as KEEP), so the alias strips `undefined`: the web always sends it.
+ */
+export type RestoreLinksMode = NonNullable<RestoreCostProfileInput['links']>;
+export type RestoreCostProfileResponse = components['schemas']['RestoreCostProfileResponse'];
 export type ListVariantCostProfilesResponse =
   components['schemas']['ListVariantCostProfilesResponse'];
 export type SetQuickCostResponse = components['schemas']['SetQuickCostResponse'];

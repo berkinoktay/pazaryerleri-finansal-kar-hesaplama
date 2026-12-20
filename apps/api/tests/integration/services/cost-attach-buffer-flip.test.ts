@@ -377,9 +377,27 @@ describe('cost profile restore - Live Performance buffer flip', () => {
       mappedOrder: buildMappedOrder(['BC-RESTORE']),
     });
 
-    await restoreCostProfile(org.id, profileId, randomUUID());
+    await restoreCostProfile(org.id, profileId, randomUUID(), 'KEEP');
 
     expect(await bufferStatus(entry.id)).toBe('PROMOTING');
+  });
+
+  it("a restore that removes the links leaves today's waiting buffer entry PENDING", async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    const { profileId } = await seedArchivedCostVariant(org.id, store.id, 'BC-RESTORE-REMOVE');
+    const entry = await createBufferEntry(org.id, store.id, {
+      platformOrderId: 'pkg-restore-remove',
+      orderDate: getBusinessDateAnchor(),
+      status: 'PENDING',
+      mappedOrder: buildMappedOrder(['BC-RESTORE-REMOVE']),
+    });
+
+    const result = await restoreCostProfile(org.id, profileId, randomUUID(), 'REMOVE');
+
+    expect(result.changedVariantCount).toBe(1);
+    expect(await prisma.productVariantCostProfile.count({ where: { profileId } })).toBe(0);
+    expect(await bufferStatus(entry.id)).toBe('PENDING');
   });
 
   it('a past-day waiting entry stays PENDING on restore', async () => {
@@ -400,7 +418,7 @@ describe('cost profile restore - Live Performance buffer flip', () => {
       mappedOrder: buildMappedOrder(['BC-RESTORE-DAY']),
     });
 
-    await restoreCostProfile(org.id, profileId, randomUUID());
+    await restoreCostProfile(org.id, profileId, randomUUID(), 'KEEP');
 
     expect(await bufferStatus(today.id)).toBe('PROMOTING');
     expect(await bufferStatus(pastDay.id)).toBe('PENDING');
@@ -439,7 +457,7 @@ describe('cost profile restore - Live Performance buffer flip', () => {
       mappedOrder: buildMappedOrder(['BC-SHARED']),
     });
 
-    await restoreCostProfile(orgA.id, profileId, randomUUID());
+    await restoreCostProfile(orgA.id, profileId, randomUUID(), 'KEEP');
 
     expect(await bufferStatus(entryA.id)).toBe('PROMOTING');
     expect(await bufferStatus(entryB.id)).toBe('PENDING');
@@ -466,7 +484,7 @@ describe('cost profile restore - Live Performance buffer flip', () => {
       mappedOrder: buildMappedOrder(['BC-ML-A']),
     });
 
-    await restoreCostProfile(org.id, profileId, randomUUID());
+    await restoreCostProfile(org.id, profileId, randomUUID(), 'KEEP');
 
     expect(await bufferStatus(single.id)).toBe('PROMOTING');
     expect(await bufferStatus(multi.id)).toBe('PENDING');

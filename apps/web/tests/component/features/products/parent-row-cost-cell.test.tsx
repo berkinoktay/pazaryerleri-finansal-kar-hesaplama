@@ -176,6 +176,7 @@ function serve(puts: WriteReply[] = [saved()]): Traffic {
         uncalculableOrderCount: 0,
         linkedProductCount: 1,
         linkedVariantCount: 2,
+        linkedNotOnSaleVariantCount: 0,
         otherProductCount: 0,
         sharedAcrossProducts: false,
         otherProducts: [],

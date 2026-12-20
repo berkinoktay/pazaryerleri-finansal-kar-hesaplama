@@ -1,8 +1,12 @@
+import { randomUUID } from 'node:crypto';
+
 import { prisma } from '@pazarsync/db';
 import { ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { hadCostWithinOrderDay, stampCostWindowExclusions } from '@pazarsync/order-sync';
 import { getBusinessDayRange } from '@pazarsync/utils';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { archiveCostProfile, restoreCostProfile } from '@/services/cost-profile.service';
 
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
@@ -446,6 +450,84 @@ describe('hadCostWithinOrderDay', () => {
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(true);
+  });
+
+  // Through the services: a restore that keeps the links puts the cost back for today's
+  // order; one that removes them leaves today's order without the cost at its day end.
+  it("archive then restore on the same day: REMOVE leaves today's order without the cost at its day end, KEEP restores it", async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    const keptVariantId = await createVariant(org.id, store.id, 'EAN13-CW-RESTORE-KEEP');
+    const removedVariantId = await createVariant(org.id, store.id, 'EAN13-CW-RESTORE-REMOVE');
+    const keptProfileId = await attachCost({
+      orgId: org.id,
+      storeId: store.id,
+      variantId: keptVariantId,
+      attachedAt: COST_FIXTURE_EPOCH,
+      versionEffectiveFrom: COST_FIXTURE_EPOCH,
+    });
+    const removedProfileId = await attachCost({
+      orgId: org.id,
+      storeId: store.id,
+      variantId: removedVariantId,
+      attachedAt: COST_FIXTURE_EPOCH,
+      versionEffectiveFrom: COST_FIXTURE_EPOCH,
+    });
+    const actorId = randomUUID();
+    await archiveCostProfile(org.id, keptProfileId, actorId);
+    await archiveCostProfile(org.id, removedProfileId, actorId);
+
+    await restoreCostProfile(org.id, keptProfileId, actorId, 'KEEP');
+    await restoreCostProfile(org.id, removedProfileId, actorId, 'REMOVE');
+
+    const today = new Date();
+    const covered = (productVariantId: string): Promise<boolean> =>
+      hadCostWithinOrderDay(prisma, {
+        organizationId: org.id,
+        storeId: store.id,
+        orderDate: today,
+        items: [{ productVariantId, isCancelled: false }],
+      });
+    expect(await covered(keptVariantId)).toBe(true);
+    expect(await covered(removedVariantId)).toBe(false);
+  });
+
+  it('a closed day whose profile was archived before it ended stays without the cost after a restore in either mode', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    const actorId = randomUUID();
+    const cases = [
+      { links: 'KEEP', barcode: 'EAN13-CW-CLOSED-KEEP' },
+      { links: 'REMOVE', barcode: 'EAN13-CW-CLOSED-REMOVE' },
+    ] as const;
+
+    for (const { links, barcode } of cases) {
+      const variantId = await createVariant(org.id, store.id, barcode);
+      const profileId = await attachCost({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        attachedAt: COST_FIXTURE_EPOCH,
+        versionEffectiveFrom: COST_FIXTURE_EPOCH,
+      });
+      await appendArchiveVersion({
+        orgId: org.id,
+        profileId,
+        version: 2,
+        at: new Date(DAY_END.getTime() - ONE_MINUTE_MS),
+        archived: true,
+      });
+
+      await restoreCostProfile(org.id, profileId, actorId, links);
+
+      const result = await hadCostWithinOrderDay(prisma, {
+        organizationId: org.id,
+        storeId: store.id,
+        orderDate: ORDER_DATE,
+        items: [{ productVariantId: variantId, isCancelled: false }],
+      });
+      expect(result, links).toBe(false);
+    }
   });
 
   // Same-day edit window (plan PR-1, P1-08): the window reads the links in force at

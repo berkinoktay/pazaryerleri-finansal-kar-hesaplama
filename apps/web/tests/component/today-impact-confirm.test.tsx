@@ -69,6 +69,7 @@ function impact(overrides: Partial<TodayOrderImpact> = {}): TodayOrderImpact {
     uncalculableOrderCount: 0,
     linkedProductCount: 0,
     linkedVariantCount: 0,
+    linkedNotOnSaleVariantCount: 0,
     otherProductCount: 0,
     sharedAcrossProducts: false,
     otherProducts: [],
@@ -102,6 +103,7 @@ interface GateHarnessProps {
   action: TodayImpactAction;
   onRun?: (running: Promise<TodayImpactRunResult>) => void;
   onCloseAutoFocus?: (event: Event) => void;
+  hidePreview?: boolean;
   children?: React.ReactNode;
 }
 
@@ -111,6 +113,7 @@ function GateHarness({
   action,
   onRun,
   onCloseAutoFocus,
+  hidePreview,
   children,
 }: GateHarnessProps): React.ReactElement {
   const gate = useTodayImpactGate({ orgId: ORG, storeId: STORE });
@@ -130,6 +133,7 @@ function GateHarness({
         title={DIALOG_TITLE}
         confirmLabel={CONFIRM_LABEL}
         onCloseAutoFocus={onCloseAutoFocus}
+        hidePreview={hidePreview}
       >
         {children}
       </TodayImpactConfirm>
@@ -429,6 +433,54 @@ describe('<TodayImpactConfirm>', () => {
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
     expect(action).not.toHaveBeenCalled();
+  });
+
+  it('hidePreview renders no preview body and still disables confirm while it loads', async () => {
+    const release = deferred();
+    server.use(
+      http.post(PATH, async () => {
+        await release.promise;
+        return HttpResponse.json(impact({ changedOrderCount: 2, uncalculableOrderCount: 2 }));
+      }),
+    );
+    const childLine = 'Caller preview';
+    let running: Promise<TodayImpactRunResult | null> = Promise.resolve(null);
+    const { user } = render(
+      <GateHarness
+        change={ARCHIVE_CHANGE}
+        policy="ALWAYS"
+        action={vi.fn()}
+        hidePreview
+        onRun={(next) => {
+          running = next;
+        }}
+      >
+        <p>{childLine}</p>
+      </GateHarness>,
+    );
+
+    await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+    const dialog = await screen.findByRole('alertdialog');
+
+    expect(within(dialog).getByText(childLine)).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole('status', { name: tImpact('loading') }),
+    ).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: CONFIRM_LABEL })).toBeDisabled();
+
+    release.resolve();
+    await act(async () => {
+      await running;
+    });
+
+    expect(within(dialog).getByRole('button', { name: CONFIRM_LABEL })).toBeEnabled();
+    expect(
+      within(dialog).queryByText(tImpact('changedOrders', { count: 2 })),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(tImpact('uncalculableCost', { count: 2 })),
+    ).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(tImpact('pastDaysUnchanged'))).not.toBeInTheDocument();
   });
 });
 

@@ -21,6 +21,7 @@ import {
 const [
   COST_PROFILE_EDIT,
   COST_PROFILE_ARCHIVE,
+  COST_PROFILE_RESTORE,
   COST_DETACH,
   DESI_CLEAR,
   QUICK_COST_SET,
@@ -69,6 +70,10 @@ export const TodayOrderImpactChangeSchema = z
       profileId: profileIdSchema,
     }),
     z.object({
+      kind: z.literal(COST_PROFILE_RESTORE),
+      profileId: profileIdSchema,
+    }),
+    z.object({
       kind: z.literal(COST_DETACH),
       profileIds: z
         .array(z.string().uuid())
@@ -96,7 +101,10 @@ export const TodayOrderImpactChangeSchema = z
   .openapi('TodayOrderImpactChange', {
     description:
       'The change to preview: an amount, VAT or type edit of a cost profile ' +
-      '(COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), detaching cost ' +
+      '(COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), restoring an ' +
+      'archived cost profile (COST_PROFILE_RESTORE; the counts describe a restore that keeps ' +
+      "its links, so today's orders of the variants still linked to it are recalculated; a " +
+      'profile that is not archived answers 409 COST_PROFILE_NOT_ARCHIVED), detaching cost ' +
       'profiles from variants (COST_DETACH), clearing the seller desi of variants ' +
       '(DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of ' +
       'the store in the list is recalculated and none is left without a cost, also when its ' +
@@ -117,7 +125,10 @@ export const TodayOrderImpactSchema = z
     changedOrderCount: countSchema.openapi({
       description:
         "Today's stored orders of the store (not cancelled) whose profit the change " +
-        'recalculates. Buffered (waiting) orders are not counted.',
+        'recalculates. Buffered (waiting) orders are not counted. COST_PROFILE_RESTORE: ' +
+        "today's stored orders of the variants of the store linked to the profile, whose " +
+        'profit a restore that keeps the links recalculates (a restore that removes the links ' +
+        'changes none).',
       example: 3,
     }),
     uncalculableOrderCount: countSchema.openapi({
@@ -126,21 +137,33 @@ export const TodayOrderImpactSchema = z
         'desi: the stored orders of changedOrderCount that do, plus the buffered (waiting) ' +
         'orders of today still waiting to become orders (not permanently failed) that do, ' +
         'so it can exceed changedOrderCount. Unless fixed before the day ends (00:00 Istanbul) ' +
-        'they stay out of profit for good.',
+        'they stay out of profit for good. COST_PROFILE_RESTORE: an upper bound, the stored and ' +
+        'buffered orders of today that carry a line of a linked variant with no other active ' +
+        'cost profile, so without a cost today. A restore that keeps the links gives those ' +
+        'lines their cost back (an order that also misses another cost or a desi stays ' +
+        'uncalculable); a restore that removes the links leaves them without a cost.',
       example: 0,
     }),
     linkedProductCount: countSchema.openapi({
       description:
-        'COST_PROFILE_EDIT only (else 0): the distinct products of the store the profile is ' +
-        'linked to. Sizes (variants) of one product count once.',
+        'COST_PROFILE_EDIT and COST_PROFILE_RESTORE only (else 0): the distinct products of ' +
+        'the store the profile is linked to. Sizes (variants) of one product count once.',
       example: 2,
     }),
     linkedVariantCount: countSchema.openapi({
       description:
-        'COST_PROFILE_EDIT only (else 0): the distinct variants of the store the profile is ' +
-        'linked to; the variant of originVariantId is counted when it is linked to the changed ' +
-        'profile. Each size (variant) of a product counts once. 0 for an archived profile.',
+        'COST_PROFILE_EDIT and COST_PROFILE_RESTORE only (else 0): the distinct variants of ' +
+        'the store the profile is linked to; the variant of originVariantId is counted when it ' +
+        'is linked to the changed profile. Each size (variant) of a product counts once. 0 for ' +
+        'an edit of an archived profile.',
       example: 3,
+    }),
+    linkedNotOnSaleVariantCount: countSchema.openapi({
+      description:
+        'COST_PROFILE_EDIT and COST_PROFILE_RESTORE only (else 0): of linkedVariantCount, the ' +
+        'variants that are not on sale on the products page (status other than ON_SALE, or no ' +
+        'longer in the marketplace feed). 0 for an edit of an archived profile.',
+      example: 1,
     }),
     otherProductCount: countSchema.openapi({
       description:

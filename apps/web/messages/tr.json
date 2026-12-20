@@ -214,6 +214,7 @@
       "COST_PROFILE_NAME_TAKEN": "Bu ada sahip bir maliyet profili zaten mevcut. Farklı bir ad seç.",
       "COST_PROFILE_NOT_FOUND": "Maliyet profili bulunamadı.",
       "COST_PROFILE_ARCHIVED_CANNOT_ATTACH": "Arşivlenmiş bir maliyet profili ürüne eklenemez. Önce profili geri yükle.",
+      "COST_PROFILE_NOT_ARCHIVED": "Bu maliyet profili zaten etkin. Sayfa yenilendi.",
       "COST_PROFILE_VARIANT_ORG_MISMATCH": "Ürün varyantı bu maliyet profiline ait değil.",
       "SHIPPING_CARRIER_REQUIRED_FOR_TRENDYOL_CONTRACT": "Trendyol Anlaşmalı seçildiyse kargo firması zorunludur.",
       "SHIPPING_CARRIER_PLATFORM_MISMATCH": "Seçilen kargo firması bu mağazanın pazaryeriyle uyumlu değil.",
@@ -3361,9 +3362,30 @@
     },
     "archive": {
       "confirmTitle": "Profili arşivle",
-      "confirmDescription": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Daha sonra geri yükleyebilirsin, ama günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır.",
+      "confirmDescription": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır. Daha sonra geri yükleyebilirsin; bağlantılarını koruyarak geri yüklersen hâlâ bağlı varyantların yalnız geri yüklediğin günkü siparişleri yeniden hesaplanır, önceki günler olduğu gibi kalır.",
       "confirm": "Arşivle",
       "cancel": "Vazgeç"
+    },
+    "restore": {
+      "confirmTitle": "Profili geri yükle",
+      "confirmDescription": "Profil yeniden etkin olur ve ürünlere eklenebilir.",
+      "linkedLine": "{count, plural, =0 {Bu profile bağlı varyant yok; bugünkü siparişler değişmez.} other {Bu profile # varyant bağlı{notOnSale, plural, =0 {} other {, # tanesi satışta değil}}.}}",
+      "choiceLabel": "Nasıl geri yüklensin?",
+      "options": {
+        "keep": {
+          "label": "Bağlı varyantlarıyla birlikte geri yükle",
+          "recovers": "{count, plural, other {Maliyetsiz kalan bugünkü # siparişe bu profilin maliyeti yeniden uygulanır.}}"
+        },
+        "remove": {
+          "label": "Yalnız profili geri yükle, bağlantıları kaldır",
+          "description": "Bağlantılar kalıcı olarak kaldırılır; profili daha sonra ürünlere yeniden ekleyebilirsin.",
+          "unchanged": "Bugünkü siparişler değişmez."
+        }
+      },
+      "confirmKeep": "Geri yükle",
+      "confirmRemove": "Bağlantıları kaldır ve geri yükle",
+      "toastKeep": "{count, plural, =0 {Profil geri yüklendi.} other {Profil geri yüklendi ve bağlı # varyanta yeniden uygulandı.}}",
+      "toastRemove": "{count, plural, =0 {Profil geri yüklendi.} other {Profil geri yüklendi; # varyantla bağlantısı kaldırıldı.}}"
     },
     "detail": {
       "tabs": {
@@ -3394,7 +3416,7 @@
       },
       "archiveConfirm": {
         "title": "Profili arşivle",
-        "description": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Daha sonra geri yükleyebilirsin, ama günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır.",
+        "description": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır. Daha sonra geri yükleyebilirsin; bağlantılarını koruyarak geri yüklersen hâlâ bağlı varyantların yalnız geri yüklediğin günkü siparişleri yeniden hesaplanır, önceki günler olduğu gibi kalır.",
         "confirm": "Arşivle",
         "cancel": "Vazgeç"
       },
@@ -3462,13 +3484,13 @@
       },
       "bulk": {
         "title": "Seçilen ürünlerin bazılarının alış maliyeti bir profilden geliyor",
-        "description": "{count, plural, one {Seçilen ürünlerden # tanesinin alış maliyeti bir profilden geliyor. Tutar yazılınca bu ürün profilden ayrılır.} other {Seçilen ürünlerden # tanesinin alış maliyeti bir profilden geliyor. Tutar yazılınca bu ürünler profilden ayrılır.}}"
+        "description": "{count, plural, one {Seçilen varyantlardan # tanesinin alış maliyeti bir profilden geliyor. Tutar yazılınca bu varyant profilden ayrılır.} other {Seçilen varyantlardan # tanesinin alış maliyeti bir profilden geliyor. Tutar yazılınca bu varyantlar profilden ayrılır.}}"
       },
       "descriptionNoCount": "Bu ürünlerin bazılarının alış maliyeti bir profilden geliyor. Tutar yazılınca bu ürünler profilden ayrılır.",
       "onlyThis": "Yalnız bu ürün",
       "writeToAll": "Hepsine yaz",
       "updateProfile": "Profili güncelle",
-      "updateProfileImpact": "{count, plural, one {Bu profili yalnız bu ürün kullanıyor.} other {Bu profili # ürün kullanıyor; güncellersen hepsi etkilenir.}}",
+      "updateProfileImpact": "{count, plural, one {Bu profili yalnız bu ürün kullanıyor.} other {Bu profili # varyant kullanıyor{notOnSale, plural, =0 {} other {, # tanesi satışta değil}}; güncellersen hepsi etkilenir.}}",
       "profileCurrent": "{name}: şu an {amount}",
       "profileVatUnchanged": "Yalnız tutar güncellenir; profilin KDV oranı %{rate} olarak kalır."
     },

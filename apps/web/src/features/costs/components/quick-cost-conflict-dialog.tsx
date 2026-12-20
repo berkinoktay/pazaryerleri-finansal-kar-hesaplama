@@ -272,8 +272,9 @@ const TITLE_KEY: Record<QuickCostEntryMode, 'single.title' | 'product.title' | '
 };
 
 /**
- * What updating the profile reaches: the rows on the profile (this product
- * included: `linkedVariantCount`, sizes counted one by one) and today's orders.
+ * What updating the profile reaches: the variants on the profile (this product
+ * included: `linkedVariantCount`, sizes counted one by one, with the ones not on sale
+ * stated from `linkedNotOnSaleVariantCount`) and today's orders.
  * A failed preview says the reach is unknown; the option stays available.
  */
 function UpdateProfileImpactLines({
@@ -291,7 +292,10 @@ function UpdateProfileImpactLines({
   return (
     <>
       <p className="text-foreground">
-        {t('updateProfileImpact', { count: query.data.linkedVariantCount })}
+        {t('updateProfileImpact', {
+          count: query.data.linkedVariantCount,
+          notOnSale: query.data.linkedNotOnSaleVariantCount,
+        })}
       </p>
       <p className="text-muted-foreground">
         {tImpact('note', { count: query.data.changedOrderCount })}

@@ -623,25 +623,192 @@ describe('Cost profile routes', () => {
   // ─── POST .../restore ────────────────────────────────────────────────────────
 
   describe('POST /v1/organizations/:orgId/cost-profiles/:id/restore', () => {
-    it('restores an archived profile and returns 200 with null archivedAt', async () => {
+    // The parts of a restore response the tests read.
+    const RestoreResponseSchema = z.object({
+      id: z.string(),
+      archivedAt: z.string().nullable(),
+      changedVariantCount: z.number(),
+    });
+    const ProblemCodeSchema = z.object({ code: z.string() });
+
+    interface LinkedProfileFixture {
+      accessToken: string;
+      orgId: string;
+      profileId: string;
+      variantIds: string[];
+    }
+
+    /**
+     * A caller of `role` and a profile of one store linked to `linkCount` variants of
+     * that store, archived unless `archived` is false. The profile has no version row,
+     * so every version the tests count was written by the request.
+     */
+    async function seedLinkedProfile(
+      linkCount: number,
+      opts: { role?: MemberRole; archived?: boolean } = {},
+    ): Promise<LinkedProfileFixture> {
       const user = await createAuthenticatedTestUser();
       const org = await createOrganization();
-      await createMembership(org.id, user.id);
-      const profile = await seedProfile(org.id);
+      await createMembership(org.id, user.id, opts.role ?? 'OWNER');
+      const store = await createStore(org.id);
+      const profile = await seedProfile(org.id, { storeId: store.id });
+      const variantIds: string[] = [];
+      for (let index = 0; index < linkCount; index += 1) {
+        const product = await createProduct(org.id, store.id);
+        const variant = await createProductVariant(org.id, store.id, product.id);
+        await prisma.productVariantCostProfile.create({
+          data: { organizationId: org.id, profileId: profile.id, productVariantId: variant.id },
+        });
+        variantIds.push(variant.id);
+      }
+      if (opts.archived !== false) {
+        await prisma.costProfile.update({
+          where: { id: profile.id },
+          data: { archivedAt: new Date() },
+        });
+      }
+      return { accessToken: user.accessToken, orgId: org.id, profileId: profile.id, variantIds };
+    }
 
-      // Archive first
-      await prisma.costProfile.update({
-        where: { id: profile.id },
-        data: { archivedAt: new Date() },
-      });
-
-      const res = await app.request(
-        `/v1/organizations/${org.id}/cost-profiles/${profile.id}/restore`,
-        { method: 'POST', headers: { Authorization: bearer(user.accessToken) } },
+    /** POST .../restore as the fixture's caller; no body at all when `body` is undefined. */
+    function restore(fixture: LinkedProfileFixture, body?: unknown): Promise<Response> {
+      return Promise.resolve(
+        app.request(
+          `/v1/organizations/${fixture.orgId}/cost-profiles/${fixture.profileId}/restore`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: bearer(fixture.accessToken),
+              ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+            },
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          },
+        ),
       );
+    }
+
+    function linkCount(profileId: string): Promise<number> {
+      return prisma.productVariantCostProfile.count({ where: { profileId } });
+    }
+
+    function removalCount(profileId: string): Promise<number> {
+      return prisma.costLinkRemoval.count({ where: { profileId } });
+    }
+
+    function versionCount(profileId: string): Promise<number> {
+      return prisma.costProfileVersion.count({ where: { profileId } });
+    }
+
+    it('KEEP restores an archived profile with its links and counts the linked variants', async () => {
+      const fixture = await seedLinkedProfile(2);
+
+      const res = await restore(fixture, { links: 'KEEP' });
+
       expect(res.status).toBe(200);
-      const body = (await res.json()) as { archivedAt: string | null };
+      const body = RestoreResponseSchema.parse(await res.json());
       expect(body.archivedAt).toBeNull();
+      expect(body.changedVariantCount).toBe(2);
+      expect(await linkCount(fixture.profileId)).toBe(2);
+      expect(await removalCount(fixture.profileId)).toBe(0);
+    });
+
+    it('a restore without a body or without links keeps the links', async () => {
+      for (const body of [undefined, {}]) {
+        const fixture = await seedLinkedProfile(2);
+
+        const res = await restore(fixture, body);
+
+        const label = body === undefined ? 'no body' : 'empty body';
+        expect(res.status, label).toBe(200);
+        const parsed = RestoreResponseSchema.parse(await res.json());
+        expect(parsed.archivedAt, label).toBeNull();
+        expect(parsed.changedVariantCount, label).toBe(2);
+        expect(await linkCount(fixture.profileId), label).toBe(2);
+      }
+    });
+
+    it('REMOVE restores the profile, deletes every link and logs one removal per link', async () => {
+      const fixture = await seedLinkedProfile(3);
+
+      const res = await restore(fixture, { links: 'REMOVE' });
+
+      expect(res.status).toBe(200);
+      const body = RestoreResponseSchema.parse(await res.json());
+      expect(body.archivedAt).toBeNull();
+      expect(body.changedVariantCount).toBe(3);
+      expect(await linkCount(fixture.profileId)).toBe(0);
+      const removals = await prisma.costLinkRemoval.findMany({
+        where: { profileId: fixture.profileId },
+        select: { productVariantId: true },
+      });
+      expect(removals.map((removal) => removal.productVariantId).sort()).toEqual(
+        [...fixture.variantIds].sort(),
+      );
+      const versions = await prisma.costProfileVersion.findMany({
+        where: { profileId: fixture.profileId },
+      });
+      expect(versions).toHaveLength(1);
+      expect(versions[0]?.changedFields).toEqual(['archivedAt']);
+      expect(versions[0]?.archivedAt).toBeNull();
+    });
+
+    it('an unknown links value answers 422 VALIDATION_ERROR and changes nothing', async () => {
+      const fixture = await seedLinkedProfile(1);
+
+      const res = await restore(fixture, { links: 'DROP' });
+
+      expect(res.status).toBe(422);
+      const body = ValidationProblemSchema.parse(await res.json());
+      expect(body.code).toBe('VALIDATION_ERROR');
+      expect(body.errors?.map((issue) => issue.field)).toEqual(['links']);
+      const stored = await prisma.costProfile.findUniqueOrThrow({
+        where: { id: fixture.profileId },
+      });
+      expect(stored.archivedAt).not.toBeNull();
+      expect(await linkCount(fixture.profileId)).toBe(1);
+      expect(await versionCount(fixture.profileId)).toBe(0);
+    });
+
+    it('restoring an active profile answers 409 COST_PROFILE_NOT_ARCHIVED in both modes, appends no version and deletes nothing', async () => {
+      const fixture = await seedLinkedProfile(2, { archived: false });
+
+      for (const body of [{ links: 'KEEP' }, { links: 'REMOVE' }, undefined]) {
+        const label = body === undefined ? 'no body' : body.links;
+        const res = await restore(fixture, body);
+        expect(res.status, label).toBe(409);
+        expect(ProblemCodeSchema.parse(await res.json()).code, label).toBe(
+          'COST_PROFILE_NOT_ARCHIVED',
+        );
+      }
+
+      expect(await versionCount(fixture.profileId)).toBe(0);
+      expect(await linkCount(fixture.profileId)).toBe(2);
+      expect(await removalCount(fixture.profileId)).toBe(0);
+    });
+
+    it('a VIEWER gets 403 on archive and restore and nothing changes', async () => {
+      const archived = await seedLinkedProfile(1, { role: 'VIEWER' });
+      const restoreRes = await restore(archived, { links: 'REMOVE' });
+      expect(restoreRes.status).toBe(403);
+
+      const active = await seedLinkedProfile(1, { role: 'VIEWER', archived: false });
+      const archiveRes = await app.request(
+        `/v1/organizations/${active.orgId}/cost-profiles/${active.profileId}/archive`,
+        { method: 'POST', headers: { Authorization: bearer(active.accessToken) } },
+      );
+      expect(archiveRes.status).toBe(403);
+
+      const archivedRow = await prisma.costProfile.findUniqueOrThrow({
+        where: { id: archived.profileId },
+      });
+      expect(archivedRow.archivedAt).not.toBeNull();
+      expect(await linkCount(archived.profileId)).toBe(1);
+      expect(await versionCount(archived.profileId)).toBe(0);
+      const activeRow = await prisma.costProfile.findUniqueOrThrow({
+        where: { id: active.profileId },
+      });
+      expect(activeRow.archivedAt).toBeNull();
+      expect(await versionCount(active.profileId)).toBe(0);
     });
   });
 
@@ -849,7 +1016,10 @@ describe('Cost profile routes', () => {
         where: { id: fixture.ownProfileId },
         data: { archivedAt: new Date() },
       });
-      await expectProfileNotFound(await call(fixture, `${path}/restore`, { method: 'POST' }));
+      // A restore that removes links: an own profile's link must not be touched.
+      await expectProfileNotFound(
+        await call(fixture, `${path}/restore`, { method: 'POST', body: { links: 'REMOVE' } }),
+      );
 
       const stored = await prisma.costProfile.findUniqueOrThrow({
         where: { id: fixture.ownProfileId },
@@ -857,6 +1027,9 @@ describe('Cost profile routes', () => {
       expect(stored.amountGross.toString()).toBe('60');
       expect(stored.archivedAt).not.toBeNull();
       expect(await prisma.costProfileVersion.count({ where: { profileId: stored.id } })).toBe(1);
+      expect(
+        await prisma.productVariantCostProfile.count({ where: { profileId: stored.id } }),
+      ).toBe(1);
     });
 
     it('answers 404 for an own profile id on attach, detach and replace and keeps the own link', async () => {
@@ -886,7 +1059,7 @@ describe('Cost profile routes', () => {
       await createOrderItem(order.id, fixture.orgId, { productVariantId: fixture.variantId });
       const path = `/stores/${fixture.storeId}/live-performance/today-order-impact`;
 
-      for (const kind of ['COST_PROFILE_EDIT', 'COST_PROFILE_ARCHIVE']) {
+      for (const kind of ['COST_PROFILE_EDIT', 'COST_PROFILE_ARCHIVE', 'COST_PROFILE_RESTORE']) {
         await expectProfileNotFound(
           await call(fixture, path, {
             method: 'POST',

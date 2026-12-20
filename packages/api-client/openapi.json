@@ -2840,26 +2840,32 @@
           "changedOrderCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "Today's stored orders of the store (not cancelled) whose profit the change recalculates. Buffered (waiting) orders are not counted.",
+            "description": "Today's stored orders of the store (not cancelled) whose profit the change recalculates. Buffered (waiting) orders are not counted. COST_PROFILE_RESTORE: today's stored orders of the variants of the store linked to the profile, whose profit a restore that keeps the links recalculates (a restore that removes the links changes none).",
             "example": 3
           },
           "uncalculableOrderCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "Today's orders of the store that carry a line the change leaves without a cost or a desi: the stored orders of changedOrderCount that do, plus the buffered (waiting) orders of today still waiting to become orders (not permanently failed) that do, so it can exceed changedOrderCount. Unless fixed before the day ends (00:00 Istanbul) they stay out of profit for good.",
+            "description": "Today's orders of the store that carry a line the change leaves without a cost or a desi: the stored orders of changedOrderCount that do, plus the buffered (waiting) orders of today still waiting to become orders (not permanently failed) that do, so it can exceed changedOrderCount. Unless fixed before the day ends (00:00 Istanbul) they stay out of profit for good. COST_PROFILE_RESTORE: an upper bound, the stored and buffered orders of today that carry a line of a linked variant with no other active cost profile, so without a cost today. A restore that keeps the links gives those lines their cost back (an order that also misses another cost or a desi stays uncalculable); a restore that removes the links leaves them without a cost.",
             "example": 0
           },
           "linkedProductCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "COST_PROFILE_EDIT only (else 0): the distinct products of the store the profile is linked to. Sizes (variants) of one product count once.",
+            "description": "COST_PROFILE_EDIT and COST_PROFILE_RESTORE only (else 0): the distinct products of the store the profile is linked to. Sizes (variants) of one product count once.",
             "example": 2
           },
           "linkedVariantCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "COST_PROFILE_EDIT only (else 0): the distinct variants of the store the profile is linked to; the variant of originVariantId is counted when it is linked to the changed profile. Each size (variant) of a product counts once. 0 for an archived profile.",
+            "description": "COST_PROFILE_EDIT and COST_PROFILE_RESTORE only (else 0): the distinct variants of the store the profile is linked to; the variant of originVariantId is counted when it is linked to the changed profile. Each size (variant) of a product counts once. 0 for an edit of an archived profile.",
             "example": 3
+          },
+          "linkedNotOnSaleVariantCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "COST_PROFILE_EDIT and COST_PROFILE_RESTORE only (else 0): of linkedVariantCount, the variants that are not on sale on the products page (status other than ON_SALE, or no longer in the marketplace feed). 0 for an edit of an archived profile.",
+            "example": 1
           },
           "otherProductCount": {
             "type": "integer",
@@ -2911,6 +2917,7 @@
           "uncalculableOrderCount",
           "linkedProductCount",
           "linkedVariantCount",
+          "linkedNotOnSaleVariantCount",
           "otherProductCount",
           "sharedAcrossProducts",
           "otherProducts"
@@ -2952,6 +2959,27 @@
                 "type": "string",
                 "enum": [
                   "COST_PROFILE_ARCHIVE"
+                ]
+              },
+              "profileId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "A cost profile of the store. Another id answers 404 COST_PROFILE_NOT_FOUND.",
+                "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+              }
+            },
+            "required": [
+              "kind",
+              "profileId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "COST_PROFILE_RESTORE"
                 ]
               },
               "profileId": {
@@ -3093,7 +3121,7 @@
             ]
           }
         ],
-        "description": "The change to preview: an amount, VAT or type edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), detaching cost profiles from variants (COST_DETACH), clearing the seller desi of variants (DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of the store in the list is recalculated and none is left without a cost, also when its purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants that have a quick amount are recalculated, and those left with no other active cost profile are left without a cost).",
+        "description": "The change to preview: an amount, VAT or type edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), restoring an archived cost profile (COST_PROFILE_RESTORE; the counts describe a restore that keeps its links, so today's orders of the variants still linked to it are recalculated; a profile that is not archived answers 409 COST_PROFILE_NOT_ARCHIVED), detaching cost profiles from variants (COST_DETACH), clearing the seller desi of variants (DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of the store in the list is recalculated and none is left without a cost, also when its purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants that have a quick amount are recalculated, and those left with no other active cost profile are left without a cost).",
         "example": {
           "kind": "COST_PROFILE_EDIT",
           "profileId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
@@ -4707,6 +4735,129 @@
             "maxLength": 500,
             "description": "Free-text note for the profile. null clears the saved note; an omitted note keeps it.",
             "example": null
+          }
+        }
+      },
+      "RestoreCostProfileResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+          },
+          "storeId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "c5f3d2b1-0e4a-58f6-9b2c-7d6e5f4a3b2c"
+          },
+          "name": {
+            "type": "string",
+            "example": "Hammadde COGS"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "COGS",
+              "PACKAGING",
+              "SHIPPING",
+              "SOFTWARE",
+              "MARKETING",
+              "OTHER"
+            ],
+            "description": "Category of the cost. Used for profitability breakdown by type.",
+            "example": "COGS"
+          },
+          "amountGross": {
+            "type": "string",
+            "description": "KDV-dahil tutar (decimal string)",
+            "example": "25.50"
+          },
+          "vatRate": {
+            "type": "number",
+            "example": 18
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": null
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "example": null
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "example": null
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-05-09T12:00:00Z"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-05-09T12:00:00Z"
+          },
+          "changedVariantCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KEEP: the variants whose links were restored (their today's orders are priced again). REMOVE: the distinct variants that lost a link. Counted inside the write's transaction.",
+            "example": 3
+          }
+        },
+        "required": [
+          "id",
+          "organizationId",
+          "storeId",
+          "name",
+          "type",
+          "amountGross",
+          "vatRate",
+          "note",
+          "archivedAt",
+          "createdBy",
+          "updatedBy",
+          "createdAt",
+          "updatedAt",
+          "changedVariantCount"
+        ]
+      },
+      "RestoreCostProfileInput": {
+        "type": "object",
+        "properties": {
+          "links": {
+            "type": "string",
+            "enum": [
+              "KEEP",
+              "REMOVE"
+            ],
+            "description": "What the restore does with the profile's links. Omitted (or no body): KEEP. KEEP: the profile is restored with its surviving links; today's orders of the linked variants are priced again, earlier days stay as they ended. REMOVE: the profile is restored and every link it still has is removed (logged in cost_link_removals); no order of any day changes.",
+            "example": "KEEP"
           }
         }
       },
@@ -13166,6 +13317,16 @@
               }
             }
           },
+          "409": {
+            "description": "COST_PROFILE_RESTORE of a profile that is not archived (COST_PROFILE_NOT_ARCHIVED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation failed",
             "content": {
@@ -16052,7 +16213,7 @@
           "CostProfiles"
         ],
         "summary": "Restore an archived cost profile",
-        "description": "Clears archivedAt, making the profile active again. Appends a version row with changedFields: ['archivedAt'].",
+        "description": "Clears archivedAt, making the profile active again, and appends a version row with changedFields: ['archivedAt']. The optional body chooses what happens to the links the profile still has: links KEEP (the default, also for a request without a body) keeps them, so today's orders of the linked variants are priced again; a restore prices only today's orders, and earlier days stay as they ended. links REMOVE removes every link of the profile in the same transaction (each removal is logged); from the archive on the profile is in force at no day end, and earlier day ends keep its cost through the link removal history, so no order of any day changes. A profile that is not archived answers 409 COST_PROFILE_NOT_ARCHIVED in both modes and nothing is written.",
         "security": [
           {
             "bearerAuth": []
@@ -16078,9 +16239,19 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreCostProfileInput"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Restored cost profile",
+            "description": "Restored cost profile and the number of variants whose links it touched",
             "headers": {
               "X-RateLimit-Limit": {
                 "schema": {
@@ -16110,7 +16281,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CostProfile"
+                  "$ref": "#/components/schemas/RestoreCostProfileResponse"
                 }
               }
             }
@@ -16137,6 +16308,26 @@
           },
           "404": {
             "description": "Cost profile not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The profile is not archived (COST_PROFILE_NOT_ARCHIVED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed (an unknown links value)",
             "content": {
               "application/json": {
                 "schema": {

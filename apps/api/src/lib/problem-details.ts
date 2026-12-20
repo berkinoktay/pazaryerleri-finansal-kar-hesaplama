@@ -13,6 +13,7 @@ import {
   ConflictError,
   CostProfileArchivedCannotAttachError,
   CostProfileNameTakenError,
+  CostProfileNotArchivedError,
   CostProfileNotFoundError,
   CostProfileRoleImmutableError,
   CostProfileVariantOrgMismatchError,
@@ -216,6 +217,18 @@ function classify(err: unknown): ProblemDetailsResult {
         title: 'Cost profile is archived',
         status: 409,
         code: 'COST_PROFILE_ARCHIVED_CANNOT_ATTACH',
+        detail: err.message,
+      },
+    };
+  }
+  if (err instanceof CostProfileNotArchivedError) {
+    return {
+      status: 409,
+      body: {
+        type: `${TYPE_BASE}/cost-profile-not-archived`,
+        title: 'Cost profile is not archived',
+        status: 409,
+        code: 'COST_PROFILE_NOT_ARCHIVED',
         detail: err.message,
       },
     };

@@ -8,6 +8,7 @@ import { SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
 
 import {
   CostProfileNameTakenError,
+  CostProfileNotArchivedError,
   CostProfileNotFoundError,
   CostProfileRoleImmutableError,
 } from '../lib/errors';
@@ -17,11 +18,30 @@ import type {
   CreateCostProfileInput,
   UpdateCostProfileInput,
 } from '../validators/cost-profile.validator';
+import { deleteLinks } from './cost-profile-attachment.service';
 import { flipBufferForVariants } from './live-performance-buffer-flip.service';
 
 // ─── DTO types ───────────────────────────────────────────────────────────────
 
 export type { CostProfile, CostProfileVersion };
+
+/**
+ * What a restore does with the links an archived profile still has. The request
+ * validator builds its enum from this tuple.
+ */
+export const RESTORE_LINKS_MODES = ['KEEP', 'REMOVE'] as const;
+
+export type RestoreLinksMode = (typeof RESTORE_LINKS_MODES)[number];
+
+/** A restored profile and the number of variants whose links the restore touched. */
+export interface RestoreCostProfileResult {
+  profile: CostProfile;
+  /**
+   * KEEP: the variants whose links were restored (priced again from today on).
+   * REMOVE: the distinct variants that lost a link. Counted inside the write's transaction.
+   */
+  changedVariantCount: number;
+}
 
 export interface AttachedVariantDTO {
   linkId: string;
@@ -193,6 +213,51 @@ async function enqueueProfileVariants(
 ): Promise<void> {
   const variantIds = await loadProfileVariantIds(tx, orgId, profileId);
   await enqueueVariantsRecompute(tx, orgId, variantIds);
+}
+
+/**
+ * The link half of a restore, inside its transaction and under its store cost lock.
+ * Returns the number of variants whose links it touched.
+ *
+ * KEEP: the surviving links stay, so the profile's cost is in force again for them.
+ * The buffer is flipped BEFORE the recompute is enqueued, the same order the attach
+ * and replace services use, so a restore takes the buffer rows and then the recompute
+ * queue rows in the same order as a concurrent attach or replace.
+ *
+ * REMOVE: every link of the profile is deleted (filtered by profile and organization;
+ * the caller's lock proved the profile is in the organization and the store). From
+ * the archive until this transaction the profile is in force at no day end, and the
+ * day ends before the archive keep its cost because trg_log_cost_link_removal writes
+ * one cost_link_removals row per deleted link and the day-end read rebuilds the links
+ * from those rows. So deleting the links changes no order's profit on any day, and
+ * nothing is flipped; the removal log is what makes that true, so this delete must
+ * never bypass the trigger. The removed variants are still queued, as a detach queues
+ * its variants: the recompute only re-pins their orders and cannot change profit.
+ */
+async function applyRestoreLinks(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  profileId: string,
+  storeId: string,
+  links: RestoreLinksMode,
+): Promise<number> {
+  switch (links) {
+    case 'KEEP': {
+      const variantIds = await loadProfileVariantIds(tx, orgId, profileId);
+      await flipBufferForVariants(tx, { organizationId: orgId, storeId, variantIds });
+      await enqueueVariantsRecompute(tx, orgId, variantIds);
+      return variantIds.length;
+    }
+    case 'REMOVE': {
+      const removed = await deleteLinks(tx, orgId, { profileId });
+      await enqueueVariantsRecompute(tx, orgId, removed.variantIds);
+      return removed.variantIds.length;
+    }
+    default: {
+      const _exhaustive: never = links;
+      throw new Error(`Unhandled restore links mode: ${String(_exhaustive)}`);
+    }
+  }
 }
 
 // ─── Service functions ───────────────────────────────────────────────────────
@@ -497,14 +562,25 @@ export async function archiveCostProfile(
 
 /**
  * Restore an archived cost profile: clears archivedAt, appends a version with
- * changedFields: ['archivedAt'].
+ * changedFields: ['archivedAt'], then handles the profile's links by `links`
+ * (applyRestoreLinks):
  *
- * The restore puts the profile's cost back in force, so it re-checks the Live
- * Performance buffer of the profile's store in the same transaction: a waiting order
- * of today whose every line is now calculable is flipped to PROMOTING
- * (flipBufferForVariants). Archive, detach and version edits need no such call: they
- * can never make an order calculable, and the promote worker re-runs the gate under
- * the row lock before it writes an entry to `orders`.
+ * - KEEP: the surviving links stay. The restore puts the profile's cost back in force,
+ *   so it re-checks the Live Performance buffer of the profile's store in the same
+ *   transaction: a waiting order of today whose every line is now calculable is flipped
+ *   to PROMOTING (flipBufferForVariants). Archive, detach and version edits need no such
+ *   call: they can never make an order calculable, and the promote worker re-runs the
+ *   gate under the row lock before it writes an entry to `orders`. Only today's orders
+ *   are priced again; a day that already ended without the cost stays as it ended.
+ * - REMOVE: every link of the profile is deleted in the same transaction. From the
+ *   archive on the profile is in force at no day end, and earlier day ends keep its
+ *   cost through cost_link_removals, so no order's profit changes on any day, and
+ *   nothing is flipped; the removed variants are queued like a detach's, and that
+ *   recompute only re-pins.
+ *
+ * A profile that is not archived (a second restore from a stale tab) is refused with
+ * CostProfileNotArchivedError under the lock, before any write, in both modes: a REMOVE
+ * on a profile another tab already restored and re-linked would delete links in force.
  *
  * Runs under the store cost lock of the profile's store (runStoreCostWrite).
  */
@@ -512,11 +588,14 @@ export async function restoreCostProfile(
   orgId: string,
   profileId: string,
   actorId: string,
-): Promise<CostProfile> {
+  links: RestoreLinksMode,
+): Promise<RestoreCostProfileResult> {
   const storeId = await resolveProfileStoreId(orgId, profileId);
   const restored = await runStoreCostWrite(storeId, async (tx) => {
-    const [locked] = await tx.$queryRaw<CostProfile[]>`
-      SELECT * FROM cost_profiles
+    // The columns are listed: $queryRaw returns raw snake_case columns, so a
+    // `SELECT *` typed as CostProfile would read `archivedAt` as undefined.
+    const [locked] = await tx.$queryRaw<{ id: string; archived_at: Date | null }[]>`
+      SELECT id, archived_at FROM cost_profiles
       WHERE id = ${profileId}::uuid
         AND organization_id = ${orgId}::uuid
         AND scope = ${CostProfileScope.SHARED}::"CostProfileScope"
@@ -525,6 +604,9 @@ export async function restoreCostProfile(
 
     if (locked === undefined) {
       throw new CostProfileNotFoundError(profileId);
+    }
+    if (locked.archived_at === null) {
+      throw new CostProfileNotArchivedError(profileId);
     }
 
     const agg = await tx.costProfileVersion.aggregate({
@@ -554,17 +636,15 @@ export async function restoreCostProfile(
       },
     });
 
-    // Lock order: flip the buffer BEFORE enqueueing the recompute, the same order the
-    // attach and replace services use, so a restore takes the buffer rows and then
-    // the recompute queue rows in the same order as a concurrent attach or replace.
-    const variantIds = await loadProfileVariantIds(tx, orgId, profileId);
-    await flipBufferForVariants(tx, { organizationId: orgId, storeId: row.storeId, variantIds });
-    await enqueueVariantsRecompute(tx, orgId, variantIds);
+    const changedVariantCount = await applyRestoreLinks(tx, orgId, profileId, row.storeId, links);
 
-    return row;
+    return { row, changedVariantCount };
   });
 
-  return toWireProfile(restored);
+  return {
+    profile: toWireProfile(restored.row),
+    changedVariantCount: restored.changedVariantCount,
+  };
 }
 
 /**
