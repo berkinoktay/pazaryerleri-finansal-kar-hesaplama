@@ -32,6 +32,13 @@
 @custom-variant pointer-fine (@media (pointer: fine));
 @custom-variant hover-hover (@media (hover: hover));
 
+/* Phone viewport variant: the exact pixel width `useIsMobile`
+   (src/hooks/use-mobile.ts) treats as mobile, i.e. MOBILE_BREAKPOINT - 1.
+   Tailwind's built-in `max-md:` is rem based (48rem) and drifts from the hook
+   when the browser's default font size is not 16px, so a CSS-hidden column and
+   a hook-driven replacement could disagree. Keep both numbers in step. */
+@custom-variant phone (@media (max-width: 767px));
+
 @theme inline {
   /* Font families */
   --font-sans: var(--font-sans);
