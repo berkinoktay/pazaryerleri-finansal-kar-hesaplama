@@ -1062,6 +1062,12 @@ export interface BufferDetailLine extends VariantDesiFields {
    * active-profile rule, so it names exactly what keeps this order waiting.
    */
   isCostMissing: boolean;
+  /** Unresolved line (variantId null) whose barcode is a CONFIRMED catalog gap
+   *  (CatalogBarcodeMiss with vendorMissing=true) - the seller sees the
+   *  catalog-missing badge rather than the waiting-for-a-match badge. Only
+   *  meaningful for unresolved lines; always false for resolved ones.
+   *  Backend-derived; the frontend never computes it. */
+  vendorMissing: boolean;
 }
 
 export interface BufferDetail {
@@ -1132,6 +1138,19 @@ export async function getBufferDetail(args: {
     at: costDecisionTime(entry.orderDate),
   });
 
+  // vendorMissing: the barcodes of the lines that resolve to no variant (by the same
+  // rule as the map below), looked up in one batched query scoped by organizationId +
+  // storeId. An all-resolved order sends no query.
+  const unresolvedBarcodes = mapped.lines.flatMap((line, index) => {
+    const id = calcLines[index]?.variantId ?? null;
+    return id === null || !variantById.has(id) ? [line.barcode] : [];
+  });
+  const vendorMissingBarcodes = await resolveVendorMissingBarcodes(
+    args.orgId,
+    args.storeId,
+    unresolvedBarcodes,
+  );
+
   const lines: BufferDetailLine[] = mapped.lines.map((line, index) => {
     const calcLine = calcLines[index];
     // The variant the gate resolved for this line, so the name, the desi and the cost
@@ -1148,6 +1167,7 @@ export async function getBufferDetail(args: {
       lineSaleGross: new Decimal(line.lineSaleGross).toFixed(2),
       // Fail closed: a line the gate did not return counts as cost-missing.
       isCostMissing: calcLine === undefined || calcLine.unitCostSnapshotNet === null,
+      vendorMissing: variant === undefined && vendorMissingBarcodes.has(line.barcode),
       ...(variant === undefined ? UNRESOLVED_DESI_FIELDS : toVariantDesiFields(variant)),
     };
   });

@@ -132,6 +132,14 @@ section "Versioning" for details.
   orders of the linked variants that already have a cost and are repriced by a restore that keeps
   the links; the orders that get their cost back are in `uncalculableOrderCount` only.
   `changedOrderCount` and `uncalculableOrderCount` keep their meaning and values.
+- **Catalog-missing flag on buffer detail lines (additive)**
+  (`GET /v1/organizations/{orgId}/stores/{storeId}/live-performance/buffer/{bufferId}`). Each line
+  gains a required `vendorMissing` (boolean): true only for an unresolved line (`variantId` null)
+  whose barcode is confirmed absent from the marketplace approved catalog (a
+  `CatalogBarcodeMiss` row of the same organization and store with `vendorMissing` true), so the
+  pending order detail can tell a catalog gap from a line still waiting for a match. Always false
+  for a resolved line. Same meaning as `vendorMissing` on today products and on order detail items.
+  The other line fields are unchanged.
 
 ### Removed
 
