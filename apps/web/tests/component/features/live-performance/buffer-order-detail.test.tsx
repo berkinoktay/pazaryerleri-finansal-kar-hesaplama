@@ -19,6 +19,8 @@ import { render, screen, waitFor, within } from '../../../helpers/render';
 // Turkish copy comes from the catalog so this file stays ASCII.
 const buffer = trMessages.livePerformance.orderDetail.buffer;
 const unmatchedBadge = trMessages.common.unmatchedBadge;
+const vendorMissingBadge = trMessages.common.vendorMissingBadge;
+const vendorMissingTooltip = trMessages.common.vendorMissingTooltip;
 const desiPopover = trMessages.products.desiCell.popover;
 const tCostCell = createTranslator({
   locale: 'tr',
@@ -205,6 +207,7 @@ describe('BufferOrderDetail', () => {
         barcode: 'GHOST-1',
         productName: 'Ghost',
         variantId: null,
+        vendorMissing: false,
         // The backend flags an unresolved line as cost-missing; desi fields are empty.
         isCostMissing: true,
         dimensionalWeight: null,
@@ -218,11 +221,75 @@ describe('BufferOrderDetail', () => {
 
     const ghost = await findRow('Ghost');
     expect(within(ghost).getByText(unmatchedBadge)).toBeInTheDocument();
+    expect(within(ghost).queryByText(vendorMissingBadge)).toBeNull();
     expect(within(ghost).queryAllByRole('button')).toHaveLength(0);
     expect(within(ghost).queryByText(buffer.lineReady)).toBeNull();
     // An unresolved line still holds the order, so the pending notice stays.
     expect(screen.getByText(buffer.pendingNotice)).toBeInTheDocument();
     expect(screen.queryByText(buffer.readyNotice)).toBeNull();
+  });
+
+  it('shows the catalog-missing badge on a vendor-missing line', async () => {
+    serveDetail([
+      makeLine({
+        barcode: 'GHOST-1',
+        productName: 'Ghost',
+        variantId: null,
+        vendorMissing: true,
+        isCostMissing: true,
+        dimensionalWeight: null,
+        syncedDimensionalWeight: null,
+        isDimensionalWeightOverridden: false,
+        isDimensionalWeightMissing: false,
+      }),
+    ]);
+
+    const { user } = renderDetail();
+
+    const ghost = await findRow('Ghost');
+    const badge = within(ghost).getByText(vendorMissingBadge);
+    expect(within(ghost).queryByText(unmatchedBadge)).toBeNull();
+    expect(within(ghost).queryAllByRole('button')).toHaveLength(0);
+    expect(within(ghost).queryByText(buffer.lineReady)).toBeNull();
+    // The line still holds the order, so the pending notice stays.
+    expect(screen.getByText(buffer.pendingNotice)).toBeInTheDocument();
+    expect(screen.queryByText(buffer.readyNotice)).toBeNull();
+
+    await user.hover(badge);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(within(tooltip).getByText(vendorMissingTooltip)).toBeInTheDocument();
+  });
+
+  it('leads each line with the product image, or a placeholder without one', async () => {
+    serveDetail([
+      makeLine({
+        barcode: 'BC-1',
+        productName: 'With Image',
+        variantId: 'v-1',
+        thumbUrl: 'https://cdn.example/bc-1.jpg',
+      }),
+      // Cost-missing so the row has no ready tick: its only icon is the placeholder.
+      makeLine({
+        barcode: 'BC-2',
+        productName: 'No Image',
+        variantId: 'v-2',
+        thumbUrl: null,
+        isCostMissing: true,
+      }),
+    ]);
+
+    renderDetail();
+
+    const withImage = await findRow('With Image');
+    expect(within(withImage).getByRole('img', { name: 'With Image' })).toHaveAttribute(
+      'src',
+      'https://cdn.example/bc-1.jpg',
+    );
+
+    const noImage = await findRow('No Image');
+    expect(within(noImage).queryByRole('img')).toBeNull();
+    // The placeholder is the decorative (aria-hidden) image icon, as in ImageCell's own test.
+    expect(noImage.querySelector('svg')).not.toBeNull();
   });
 
   it('shows the ready notice when no line is missing', async () => {
