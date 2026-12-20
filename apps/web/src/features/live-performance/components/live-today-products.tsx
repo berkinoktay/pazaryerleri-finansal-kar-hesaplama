@@ -175,15 +175,24 @@ interface MobileInlineInputsProps {
   onChanged: () => void;
 }
 
+/** A known desi as read-only text: the desi column and the phone row of the product cell. */
+function KnownDesiValue({ value }: { value: string }): React.ReactElement {
+  return <span className="text-muted-foreground tabular-nums">{formatTrDecimal(value)}</span>;
+}
+
 /**
- * Phone only: the cost and desi columns sit off screen behind the table's sideways scroll, so
- * the product cell repeats them in a wrapping row under the identity line. The cost control
- * shows for every row with a variant, costed or missing, so a cost typed or a first profile
- * attached from it keeps its draft, popover and dialogs (the same CostAction root as the
- * column); the desi action shows only when the desi is missing. It reads the viewport itself,
- * so a breakpoint change re-renders only this row and never rebuilds the table's cells.
- * useIsMobile is false on the server and the first client render, so nothing renders before
- * mount (no hydration mismatch).
+ * Phone only: the cost and desi columns are hidden on a phone (`meta.phoneHidden`), so the
+ * product cell shows the cost control and the desi once, in a wrapping row under the identity
+ * line. The cost control shows for every row with a variant, costed or missing, so a cost
+ * typed or a first profile attached from it keeps its draft, popover and dialogs (the same
+ * CostAction root as the column); the desi shows as text when it is known (a seller desi of
+ * 0 included) and as its action when it is missing, and a digital product (no desi, not
+ * missing) shows none. A row without a variant shows nothing here: the cost column's
+ * costed-without-variant amount has no counterpart because the backend never produces that
+ * row (a variant-less row is always missing), so that defensive branch stays unreachable on a
+ * phone. It reads the viewport itself, so a breakpoint change re-renders only this row and
+ * never rebuilds the table's cells. useIsMobile is false on the server and the first client
+ * render, so nothing renders before mount (no hydration mismatch).
  */
 function MobileInlineInputs({
   orgId,
@@ -200,7 +209,8 @@ function MobileInlineInputs({
   const costed = product.costStatus === 'costed';
   // A costed row without an amount shows a dash in the column; nothing to repeat here.
   const showCost = !costed || product.currentCostTry !== null;
-  const showDesi = product.isDimensionalWeightMissing;
+  const knownDesi = product.isDimensionalWeightMissing ? null : product.dimensionalWeight;
+  const showDesi = product.isDimensionalWeightMissing || knownDesi !== null;
   if (!showCost && !showDesi) return null;
 
   return (
@@ -221,7 +231,7 @@ function MobileInlineInputs({
           />
         </span>
       ) : null}
-      {showDesi ? (
+      {product.isDimensionalWeightMissing ? (
         <MissingDesiAction
           orgId={orgId}
           storeId={storeId}
@@ -229,6 +239,12 @@ function MobileInlineInputs({
           canWrite={canWrite}
           onSaved={onChanged}
         />
+      ) : null}
+      {knownDesi !== null ? (
+        <span className="gap-sm inline-flex items-center">
+          <span className="text-muted-foreground text-xs">{t('columns.desi')}</span>
+          <KnownDesiValue value={knownDesi} />
+        </span>
       ) : null}
     </div>
   );
@@ -247,10 +263,11 @@ function MobileInlineInputs({
  * variant-level cost popover (purchase cost, extra expenses, attach, detach).
  * The Desi column shows the effective desi, else an inline "Desi Gir" action
  * (the products feature's DesiCellPopover) when the backend flags it missing.
- * On a phone the table scrolls sideways and those two columns sit off screen,
- * so the product cell repeats them under the identity line (MobileInlineInputs:
- * the cost control of every row with a variant, the desi action when missing).
- * On a wider screen nothing extra renders.
+ * On a phone those two columns are hidden (meta.phoneHidden) and the product
+ * cell shows the cost control and the desi once under the identity line
+ * (MobileInlineInputs: the cost control of every row with a variant, the desi
+ * as text when known or its action when missing). On a wider screen nothing
+ * extra renders.
  * Both write controls need DATA_WRITE: a member who cannot write sees the
  * amount as plain text (with a details button that opens the read-only cost
  * breakdown), or a muted "no cost" / "no desi" line with no button (UX only;
@@ -433,7 +450,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
         id: 'cost',
         header: () => t('columns.cost'),
         enableSorting: false,
-        meta: { label: t('columns.cost') },
+        meta: { label: t('columns.cost'), phoneHidden: true },
         // Both write branches render the same CostAction (one CostEntryCell
         // root), so a row that flips between costed and missing after a write
         // or a refetch keeps its typed draft, open popover or open dialog
@@ -484,7 +501,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
         id: 'desi',
         header: () => t('columns.desi'),
         enableSorting: false,
-        meta: { label: t('columns.desi') },
+        meta: { label: t('columns.desi'), phoneHidden: true },
         cell: ({ row }) => {
           const product = row.original;
           // An unresolved row has no variant to edit: a neutral dash.
@@ -506,11 +523,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
           if (product.dimensionalWeight === null) {
             return <span className="text-muted-foreground">—</span>;
           }
-          return (
-            <span className="text-muted-foreground tabular-nums">
-              {formatTrDecimal(product.dimensionalWeight)}
-            </span>
-          );
+          return <KnownDesiValue value={product.dimensionalWeight} />;
         },
       },
     ],
