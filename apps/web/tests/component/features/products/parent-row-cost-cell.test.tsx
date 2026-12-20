@@ -174,6 +174,7 @@ function serve(puts: WriteReply[] = [saved()]): Traffic {
         businessDate: '2026-01-01',
         changedOrderCount: 2,
         uncalculableOrderCount: 0,
+        recalculatedOrderCount: 2,
         linkedProductCount: 1,
         linkedVariantCount: 2,
         linkedNotOnSaleVariantCount: 0,

@@ -66,6 +66,7 @@ function impact(overrides: Partial<TodayOrderImpact> = {}): TodayOrderImpact {
     businessDate: '2026-01-01',
     changedOrderCount: 0,
     uncalculableOrderCount: 0,
+    recalculatedOrderCount: 0,
     linkedProductCount: 0,
     linkedVariantCount: 0,
     linkedNotOnSaleVariantCount: 0,
@@ -152,7 +153,9 @@ describe('<CostProfileRestoreConfirm>', () => {
       impact({
         linkedVariantCount: 12,
         linkedNotOnSaleVariantCount: 2,
-        changedOrderCount: 5,
+        // Eight orders reached: five already have a cost and are repriced, three get it back.
+        changedOrderCount: 8,
+        recalculatedOrderCount: 5,
         uncalculableOrderCount: 3,
       }),
     );
@@ -168,12 +171,16 @@ describe('<CostProfileRestoreConfirm>', () => {
     ).toBeInTheDocument();
     expect(keepRadio(dialog)).toBeChecked();
     expect(removeRadio(dialog)).not.toBeChecked();
-    // The recalculated orders and the recovered ones are told under the keep option.
+    // The recalculated orders and the recovered ones are told under the keep option, each
+    // order once: the reached count is not told.
     expect(keepRadio(dialog)).toHaveAccessibleDescription(
       expect.stringContaining(tImpact('changedOrders', { count: 5 })),
     );
     expect(keepRadio(dialog)).toHaveAccessibleDescription(
       expect.stringContaining(tRestore('options.keep.recovers', { count: 3 })),
+    );
+    expect(keepRadio(dialog)).toHaveAccessibleDescription(
+      expect.not.stringContaining(tImpact('changedOrders', { count: 8 })),
     );
     expect(within(dialog).getAllByText(tImpact('pastDaysUnchanged'))).toHaveLength(1);
     const confirm = within(dialog).getByRole('button', { name: tRestore('confirmKeep') });
@@ -228,7 +235,7 @@ describe('<CostProfileRestoreConfirm>', () => {
   });
 
   it('says removing changes no order of today when none would be left without a cost', async () => {
-    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2 }));
+    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2, recalculatedOrderCount: 2 }));
     const { user } = render(<RestoreHost action={vi.fn()} />);
     const dialog = await openDialog(user);
     await within(dialog).findByRole('radiogroup');
@@ -242,8 +249,49 @@ describe('<CostProfileRestoreConfirm>', () => {
     );
   });
 
+  it('keep tells only the recovered orders when every reached order gets its cost back', async () => {
+    serveImpact(
+      impact({
+        linkedVariantCount: 4,
+        changedOrderCount: 2,
+        recalculatedOrderCount: 0,
+        uncalculableOrderCount: 2,
+      }),
+    );
+    const { user } = render(<RestoreHost action={vi.fn()} />);
+    const dialog = await openDialog(user);
+    await within(dialog).findByRole('radiogroup');
+
+    expect(keepRadio(dialog)).toHaveAccessibleDescription(
+      tRestore('options.keep.recovers', { count: 2 }),
+    );
+    // Neither the zero sentence nor the reached count: the orders are told once, as recovered.
+    for (const count of [0, 2]) {
+      expect(within(dialog).queryByText(tImpact('changedOrders', { count }))).toBeNull();
+    }
+  });
+
+  it('keep shows the zero sentence when the restore reaches no order of today', async () => {
+    serveImpact(
+      impact({
+        linkedVariantCount: 4,
+        changedOrderCount: 0,
+        recalculatedOrderCount: 0,
+        uncalculableOrderCount: 0,
+      }),
+    );
+    const { user } = render(<RestoreHost action={vi.fn()} />);
+    const dialog = await openDialog(user);
+    await within(dialog).findByRole('radiogroup');
+
+    expect(keepRadio(dialog)).toHaveAccessibleDescription(tImpact('changedOrders', { count: 0 }));
+    expect(removeRadio(dialog)).toHaveAccessibleDescription(
+      expect.stringContaining(tRestore('options.remove.unchanged')),
+    );
+  });
+
   it('confirm hands the chosen mode to the restore action', async () => {
-    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2 }));
+    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2, recalculatedOrderCount: 2 }));
     const action = vi.fn<RestoreAction>();
     const { user } = render(<RestoreHost action={action} />);
     const dialog = await openDialog(user);
@@ -302,7 +350,7 @@ describe('<CostProfileRestoreConfirm>', () => {
   });
 
   it('remove chosen, cancel, reopen: keep is selected and the label is confirmKeep', async () => {
-    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2 }));
+    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2, recalculatedOrderCount: 2 }));
     const action = vi.fn<RestoreAction>();
     const { user } = render(<RestoreHost action={action} />);
     const first = await openDialog(user);
@@ -349,7 +397,7 @@ describe('<CostProfileRestoreConfirm>', () => {
   });
 
   it('offline: confirm is disabled, the note shows, cancel closes', async () => {
-    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2 }));
+    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2, recalculatedOrderCount: 2 }));
     const action = vi.fn<RestoreAction>();
     const queryClient = createTestQueryClient();
     const { user } = render(<RestoreHost action={action} />, { queryClient });
@@ -371,7 +419,14 @@ describe('<CostProfileRestoreConfirm>', () => {
   });
 
   it('each option is labelled and described, and the group has an accessible name', async () => {
-    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2, uncalculableOrderCount: 1 }));
+    serveImpact(
+      impact({
+        linkedVariantCount: 4,
+        changedOrderCount: 3,
+        recalculatedOrderCount: 2,
+        uncalculableOrderCount: 1,
+      }),
+    );
     const { user } = render(<RestoreHost action={vi.fn()} />);
     const dialog = await openDialog(user);
 
@@ -387,7 +442,7 @@ describe('<CostProfileRestoreConfirm>', () => {
   });
 
   it('the choice is frozen while the restore write runs', async () => {
-    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2 }));
+    serveImpact(impact({ linkedVariantCount: 4, changedOrderCount: 2, recalculatedOrderCount: 2 }));
     const release = deferred();
     const action = vi.fn<RestoreAction>(() => release.promise);
     const { user } = render(<RestoreHost action={action} />);

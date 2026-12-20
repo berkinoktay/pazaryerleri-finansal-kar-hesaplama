@@ -19,7 +19,10 @@ import type {
  * Confirmation dialog for a cost or desi write that reaches today's orders.
  * Renders the pending preview of a `useTodayImpactGate`: how many of today's
  * orders are recalculated, how many become not calculable (with the 00:00
- * deadline), and which other products share the cost. The action-specific
+ * deadline), and which other products share the cost. Each order is told on one
+ * line only: `recalculatedOrderCount` leaves out the orders of the warning, the
+ * recalculated line is hidden when every reached order is in the warning, and its
+ * zero sentence shows only when the change reaches no order. The action-specific
  * title, description and confirm label come from the caller's namespace; the
  * body reads the shared `todayImpact.*` namespace.
  *
@@ -138,10 +141,18 @@ function TodayImpactReadyLines({
   const t = useTranslations('todayImpact');
   const headingId = React.useId();
   const unlistedProductCount = impact.otherProductCount - impact.otherProducts.length;
+  // Hidden when every reached order is in the warning; its zero sentence shows only
+  // when the change reaches no order at all.
+  const showRecalculatedLine =
+    impact.recalculatedOrderCount > 0 || impact.uncalculableOrderCount === 0;
 
   return (
     <>
-      <p className="text-foreground">{t('changedOrders', { count: impact.changedOrderCount })}</p>
+      {showRecalculatedLine ? (
+        <p className="text-foreground">
+          {t('changedOrders', { count: impact.recalculatedOrderCount })}
+        </p>
+      ) : null}
       {impact.uncalculableOrderCount > 0 ? (
         <p className="bg-warning-surface text-warning px-sm py-xs rounded-md">
           {t(UNCALCULABLE_MESSAGE_KEY[kind], { count: impact.uncalculableOrderCount })}

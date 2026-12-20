@@ -743,6 +743,7 @@ describe('<ProductsBulkCostActionBar>', () => {
             businessDate: '2026-01-01',
             changedOrderCount: uncalculable,
             uncalculableOrderCount: uncalculable,
+            recalculatedOrderCount: 0,
             linkedProductCount: 0,
             linkedVariantCount: 0,
             linkedNotOnSaleVariantCount: 0,

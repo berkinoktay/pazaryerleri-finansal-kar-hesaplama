@@ -298,7 +298,7 @@ function UpdateProfileImpactLines({
         })}
       </p>
       <p className="text-muted-foreground">
-        {tImpact('note', { count: query.data.changedOrderCount })}
+        {tImpact('note', { count: query.data.recalculatedOrderCount })}
       </p>
     </>
   );

@@ -68,6 +68,7 @@ function makeLine(overrides: Partial<BufferDetailLine>): BufferDetailLine {
     syncedDimensionalWeight: '1.5',
     isDimensionalWeightOverridden: false,
     isDimensionalWeightMissing: false,
+    vendorMissing: false,
     ...overrides,
   };
 }

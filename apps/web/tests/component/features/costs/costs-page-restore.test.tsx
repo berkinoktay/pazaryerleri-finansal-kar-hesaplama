@@ -79,6 +79,7 @@ const PREVIEW: TodayOrderImpact = {
   businessDate: '2026-01-01',
   changedOrderCount: 4,
   uncalculableOrderCount: 0,
+  recalculatedOrderCount: 4,
   linkedProductCount: 3,
   linkedVariantCount: 12,
   linkedNotOnSaleVariantCount: 2,
@@ -90,6 +91,7 @@ const PREVIEW: TodayOrderImpact = {
 const NO_LINKS_PREVIEW: TodayOrderImpact = {
   ...PREVIEW,
   changedOrderCount: 0,
+  recalculatedOrderCount: 0,
   linkedProductCount: 0,
   linkedVariantCount: 0,
   linkedNotOnSaleVariantCount: 0,

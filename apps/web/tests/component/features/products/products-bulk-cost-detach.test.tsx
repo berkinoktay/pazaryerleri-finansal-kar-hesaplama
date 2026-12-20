@@ -131,6 +131,7 @@ const BARE_IMPACT = {
   businessDate: '2026-01-01',
   changedOrderCount: 4,
   uncalculableOrderCount: 4,
+  recalculatedOrderCount: 0,
   linkedProductCount: 0,
   otherProductCount: 0,
   sharedAcrossProducts: false,
@@ -139,7 +140,12 @@ const BARE_IMPACT = {
 };
 
 // Removing the cost leaves every one of today's orders calculable: the detach runs at once.
-const ZERO_IMPACT = { ...BARE_IMPACT, changedOrderCount: 1, uncalculableOrderCount: 0 };
+const ZERO_IMPACT = {
+  ...BARE_IMPACT,
+  changedOrderCount: 1,
+  uncalculableOrderCount: 0,
+  recalculatedOrderCount: 1,
+};
 
 type ImpactAnswer = typeof BARE_IMPACT;
 
@@ -619,6 +625,7 @@ describe('ProductsBulkCostActionBar write purchase cost', () => {
           businessDate: '2026-01-01',
           changedOrderCount: 3,
           uncalculableOrderCount: 0,
+          recalculatedOrderCount: 3,
           linkedProductCount: 0,
           linkedVariantCount: 0,
           linkedNotOnSaleVariantCount: 0,

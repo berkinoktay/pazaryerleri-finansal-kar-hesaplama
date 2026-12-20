@@ -39,6 +39,7 @@ describe('useBufferDetail', () => {
               syncedDimensionalWeight: '1.5',
               isDimensionalWeightOverridden: false,
               isDimensionalWeightMissing: false,
+              vendorMissing: false,
             },
           ],
         }),

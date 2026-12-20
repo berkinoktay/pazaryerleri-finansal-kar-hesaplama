@@ -119,6 +119,7 @@ function serveBareImpact(): void {
         businessDate: '2026-01-01',
         changedOrderCount: 3,
         uncalculableOrderCount: 3,
+        recalculatedOrderCount: 0,
         linkedProductCount: 0,
         linkedNotOnSaleVariantCount: 0,
         otherProductCount: 0,

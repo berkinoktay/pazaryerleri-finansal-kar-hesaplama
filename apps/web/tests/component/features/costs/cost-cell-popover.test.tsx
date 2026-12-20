@@ -141,6 +141,7 @@ function serveBareImpact(): void {
         businessDate: '2026-01-01',
         changedOrderCount: 2,
         uncalculableOrderCount: 2,
+        recalculatedOrderCount: 0,
         linkedProductCount: 0,
         otherProductCount: 0,
         sharedAcrossProducts: false,
@@ -157,6 +158,7 @@ const ZERO_IMPACT: TodayOrderImpact = {
   businessDate: '2026-01-01',
   changedOrderCount: 0,
   uncalculableOrderCount: 0,
+  recalculatedOrderCount: 0,
   linkedProductCount: 0,
   linkedVariantCount: 0,
   linkedNotOnSaleVariantCount: 0,
@@ -169,6 +171,7 @@ const ZERO_IMPACT: TodayOrderImpact = {
 const SHARED_IMPACT: TodayOrderImpact = {
   ...ZERO_IMPACT,
   changedOrderCount: 3,
+  recalculatedOrderCount: 3,
   linkedProductCount: 2,
   linkedVariantCount: 2,
   otherProductCount: 1,
@@ -864,6 +867,7 @@ describe('CostCellPopover', () => {
     const { bodies: previewBodies } = serveImpactKeepingBodies({
       ...ZERO_IMPACT,
       changedOrderCount: 4,
+      recalculatedOrderCount: 4,
       linkedProductCount: 1,
     });
     await openAmountEditor();
@@ -986,7 +990,12 @@ describe('CostCellPopover', () => {
         previewCalls += 1;
         // The note's preview answers at once; the save's preview is held.
         if (previewCalls > 1) await previewHeld;
-        return HttpResponse.json({ ...ZERO_IMPACT, changedOrderCount: 2, linkedProductCount: 1 });
+        return HttpResponse.json({
+          ...ZERO_IMPACT,
+          changedOrderCount: 2,
+          recalculatedOrderCount: 2,
+          linkedProductCount: 1,
+        });
       }),
     );
     const { user, input } = await openAmountEditor();
@@ -1516,7 +1525,12 @@ describe('CostCellPopover', () => {
 
   it('a profile linked only to sizes of one product saves without a dialog', async () => {
     const { bodies } = serveProfilesCountingPatches();
-    serveImpactKeepingBodies({ ...ZERO_IMPACT, changedOrderCount: 2, linkedProductCount: 1 });
+    serveImpactKeepingBodies({
+      ...ZERO_IMPACT,
+      changedOrderCount: 2,
+      recalculatedOrderCount: 2,
+      linkedProductCount: 1,
+    });
     const { user, input } = await openAmountEditor();
 
     await user.clear(input);

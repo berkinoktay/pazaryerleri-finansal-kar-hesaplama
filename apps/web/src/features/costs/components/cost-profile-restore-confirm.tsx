@@ -38,8 +38,10 @@ export interface CostProfileRestoreConfirmProps {
  * are priced again from today) or restore only the profile and remove its links.
  *
  * The default preview body is hidden: its "orders recalculated" line is true only when the
- * links are kept, so each option states its own consequence instead. The linked line sits
- * above the choice and the earlier-days line once under it.
+ * links are kept, so each option states its own consequence instead. The keep option tells
+ * each order once: the repriced orders (`recalculatedOrderCount`) on one line and the orders
+ * that get their cost back on another, with the zero sentence only when both are 0. The
+ * linked line sits above the choice and the earlier-days line once under it.
  *
  * The radios render only once the preview has landed with linked variants, or failed: never
  * while it loads (a removal cannot be picked before the seller sees what it removes) and not
@@ -206,9 +208,15 @@ function KeepImpactLines({ impact }: { impact: TodayOrderImpact | null }): React
   const t = useTranslations('costs.restore');
   const tImpact = useTranslations('todayImpact');
   if (impact === null) return <p>{tImpact('loadError')}</p>;
+  // Hidden when every reached order gets its cost back; its zero sentence shows only
+  // when the restore reaches no order at all.
+  const showRecalculatedLine =
+    impact.recalculatedOrderCount > 0 || impact.uncalculableOrderCount === 0;
   return (
     <>
-      <p>{tImpact('changedOrders', { count: impact.changedOrderCount })}</p>
+      {showRecalculatedLine ? (
+        <p>{tImpact('changedOrders', { count: impact.recalculatedOrderCount })}</p>
+      ) : null}
       {impact.uncalculableOrderCount > 0 ? (
         <p>{t('options.keep.recovers', { count: impact.uncalculableOrderCount })}</p>
       ) : null}
