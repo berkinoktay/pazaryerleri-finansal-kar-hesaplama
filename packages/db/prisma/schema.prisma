@@ -2447,9 +2447,11 @@ model CatalogBarcodeMiss {
   organizationId String    @map("organization_id") @db.Uuid
   storeId        String    @map("store_id") @db.Uuid
   barcode        String
-  // true = product genuinely absent from Trendyol approved catalog (sparse ~24h
-  // retry). false = transient fetch error (503/network/cap/credentials) → existing
-  // exponential curve. Row is DELETED when the barcode later resolves into the catalog.
+  // true = confirmed absent from the marketplace approved catalog at the last
+  // successful query (flat ~24h retry). false = not confirmed yet: only transient
+  // failures so far (query error, cap, credentials), exponential retry, or the
+  // marketplace returned the barcode but the local catalog did not save it. A
+  // transient failure never clears true. The row is DELETED when the barcode resolves.
   vendorMissing  Boolean   @default(false) @map("vendor_missing")
   attempts       Int       @default(0)
   firstSeenAt    DateTime  @default(now()) @map("first_seen_at")

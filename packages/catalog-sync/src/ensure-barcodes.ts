@@ -40,6 +40,14 @@ export interface EnsureBarcodesResult {
    * korunur.
    */
   retriable: string[];
+  /**
+   * The part of `retriable` that a successful vendor query returned but the local
+   * catalog still lacks after the upsert (the upsert failed or did not save the
+   * variant for this organization). The marketplace has the product, so a caller must
+   * not keep a "not in the catalog" verdict for these barcodes. Always a subset of
+   * `retriable`, which still lists every barcode it lists without this field.
+   */
+  returnedUnsaved: string[];
 }
 
 export async function ensureBarcodesInCatalog(
@@ -48,7 +56,9 @@ export async function ensureBarcodesInCatalog(
   opts?: { maxVendorCalls?: number },
 ): Promise<EnsureBarcodesResult> {
   const distinct = [...new Set(barcodes.filter((b) => b.length > 0))];
-  if (distinct.length === 0) return { resolved: [], vendorMissing: [], retriable: [] };
+  if (distinct.length === 0) {
+    return { resolved: [], vendorMissing: [], retriable: [], returnedUnsaved: [] };
+  }
 
   // Tenant-scoped like the order-line resolvers (findFirstVariantByBarcode): a
   // variant row of this store stamped with another organization is not "known",
@@ -69,7 +79,9 @@ export async function ensureBarcodesInCatalog(
 
   let known = await localProbe();
   const unknown = distinct.filter((b) => !known.has(b));
-  if (unknown.length === 0) return { resolved: distinct, vendorMissing: [], retriable: [] };
+  if (unknown.length === 0) {
+    return { resolved: distinct, vendorMissing: [], retriable: [], returnedUnsaved: [] };
+  }
 
   const cap = opts?.maxVendorCalls ?? DEFAULT_MAX_VENDOR_CALLS;
   const toFetch = unknown.slice(0, cap * MAX_BARCODES_PER_QUERY);
@@ -96,6 +108,7 @@ export async function ensureBarcodesInCatalog(
       resolved: distinct.filter((b) => known.has(b)),
       vendorMissing: [],
       retriable: unknown,
+      returnedUnsaved: [],
     };
   }
 
@@ -106,6 +119,10 @@ export async function ensureBarcodesInCatalog(
   // denenmeyenler de hiçbir sete girmez → aynı `else` ile `retriable` olurlar
   // (denenmedikleri için cezalandırılmaz).
   const vendorMissSet = new Set<string>();
+  // The requested barcodes a successful query returned, across every chunk. Collected
+  // before the upsert, so a failed upsert still counts them: the marketplace has the
+  // product even when the local catalog did not save it.
+  const returnedSet = new Set<string>();
   for (let start = 0; start < toFetch.length; start += MAX_BARCODES_PER_QUERY) {
     const chunk = toFetch.slice(start, start + MAX_BARCODES_PER_QUERY);
     try {
@@ -118,7 +135,10 @@ export async function ensureBarcodesInCatalog(
       // barkodun vendor'da yokluğu kesindir; bulunanlar ise retriable kalır.
       const returned = new Set(page.batch.flatMap((p) => p.variants.map((v) => v.barcode)));
       for (const barcode of chunk) {
-        if (returned.has(barcode)) continue;
+        if (returned.has(barcode)) {
+          returnedSet.add(barcode);
+          continue;
+        }
         vendorMissSet.add(barcode);
         syncLog.info('catalog.eager-vendor-miss', { storeId: store.id, barcode });
       }
@@ -145,6 +165,7 @@ export async function ensureBarcodesInCatalog(
   const resolved: string[] = [];
   const vendorMissing: string[] = [];
   const retriable: string[] = [];
+  const returnedUnsaved: string[] = [];
   for (const barcode of distinct) {
     if (known.has(barcode)) {
       // Yerelde var → çözüldü.
@@ -157,7 +178,10 @@ export async function ensureBarcodesInCatalog(
       // cap-dışı kaldı (hiç denenmedi) ya da upsert sonrası beklenmedik şekilde
       // hâlâ yerelde yok — mevcut üstel backoff'la yeniden denenir.
       retriable.push(barcode);
+      // Returned by the marketplace but still unknown locally: retried like the
+      // rest, and reported so the caller does not keep a "not in the catalog" verdict.
+      if (returnedSet.has(barcode)) returnedUnsaved.push(barcode);
     }
   }
-  return { resolved, vendorMissing, retriable };
+  return { resolved, vendorMissing, retriable, returnedUnsaved };
 }

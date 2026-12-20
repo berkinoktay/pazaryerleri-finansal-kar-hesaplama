@@ -135,19 +135,59 @@ async function resolveDueOrderItems(): Promise<void> {
   }
 }
 
-// Buffer-gap onarımının vendor nezaketi: buffer satırında attempts/backoff
-// kolonu YOK (satır gece yarısı flush'la ölür), bu yüzden vade CatalogBarcodeMiss
-// TABLOSUNDA tutulur (süreç yeniden başlasa da kalıcı). İki eğri ayrışır:
-// `vendorMissing` (vendor'da gerçekten yok) DÜZ ~24 saat (asla üstel, asla
-// terminal — sonradan onaylanan ürün ertesi gün yakalanır); `retriable`
-// (sorgu attı / cap-dışı / credential bozuk) MEVCUT üstel eğri. Tablo aynı
-// zamanda "Trendyol'da yok" UI rozetini besler.
+// The CatalogBarcodeMiss row is the barcode's one retry clock: buffer rows have no
+// attempts or backoff column (they die at the midnight flush), so the buffer-gap repair
+// keeps its deadline in the table, where it survives a process restart, and the
+// order-item gate reads the same row. Its `vendorMissing` verdict means:
+//   - true: confirmed absent from the marketplace catalog at the last successful query.
+//     Set by a `vendorMissing` classification, retried on the flat ~24h deadline (never
+//     exponential, never terminal: a product approved later is picked up the next day).
+//   - false: not confirmed; so far only transient failures (the query threw, the
+//     barcode was beyond the cap, broken credentials), retried on the exponential curve.
+// A transient (`retriable`) failure never clears a true verdict: on a due true row it
+// only moves nextRetryAt along the exponential curve from the row's attempts, and both
+// paths keep reading that deadline. The verdict turns false only when the marketplace
+// returned the barcode but the local catalog did not save it (`vendorPresent`), and
+// the row is deleted when the barcode resolves (the deleteMany in the buffer repair,
+// clearMissForLinked on the order-item path). The table also feeds the
+// "not in the marketplace catalog" badge.
+
+type BackoffKind = 'retriable' | 'vendorMissing' | 'vendorPresent';
+
+/** What one classification writes to a barcode's CatalogBarcodeMiss row. */
+interface BarcodeMissWrite {
+  nextRetryAt: Date;
+  /** The verdict an existing row takes; null leaves the stored verdict as it is. */
+  updatedVerdict: boolean | null;
+  /** The verdict a new row starts with. */
+  createdVerdict: boolean;
+}
+
+function barcodeMissWriteFor(kind: BackoffKind, attempts: number): BarcodeMissWrite {
+  switch (kind) {
+    case 'vendorMissing':
+      return { nextRetryAt: nextVendorMissingRetry(), updatedVerdict: true, createdVerdict: true };
+    case 'retriable':
+      // No verdict on the update: a transient failure never confirms nor clears one.
+      return { nextRetryAt: nextBackoff(attempts), updatedVerdict: null, createdVerdict: false };
+    case 'vendorPresent':
+      // The marketplace returned the barcode: a stored true verdict is stale.
+      return { nextRetryAt: nextBackoff(attempts), updatedVerdict: false, createdVerdict: false };
+    default: {
+      const _exhaustive: never = kind;
+      throw new Error(`Unhandled backoff kind: ${String(_exhaustive)}`);
+    }
+  }
+}
 
 /**
  * Writes the scope's CatalogBarcodeMiss row for `barcode` (attempts++ on an existing
  * row, attempts 1 on a new one) and returns the nextRetryAt it computed. `attempts`
- * is the row's CURRENT attempt count (0 for a new row); the exponential `retriable`
- * deadline is derived from it, the flat `vendorMissing` deadline is not.
+ * is the row's CURRENT attempt count (0 for a new row); the exponential deadline of
+ * `retriable` and `vendorPresent` is derived from it, the flat `vendorMissing`
+ * deadline is not. `vendorMissing` writes the true verdict, `vendorPresent` writes
+ * false, and `retriable` leaves an existing row's verdict untouched (a new row starts
+ * false, not confirmed).
  *
  * Organization-safe: the table is unique on (storeId, barcode), so a row of this
  * store stamped with another organization (the database allows it) holds the key.
@@ -160,15 +200,15 @@ async function resolveDueOrderItems(): Promise<void> {
 async function upsertBarcodeMiss(
   scope: ResolutionScope,
   barcode: string,
-  vendorMissing: boolean,
+  kind: BackoffKind,
   attempts: number,
 ): Promise<Date> {
   const { organizationId, storeId } = scope;
-  const nextRetryAt = vendorMissing ? nextVendorMissingRetry() : nextBackoff(attempts);
+  const { nextRetryAt, updatedVerdict, createdVerdict } = barcodeMissWriteFor(kind, attempts);
   const updated = await prisma.catalogBarcodeMiss.updateMany({
     where: { organizationId, storeId, barcode },
     data: {
-      vendorMissing,
+      ...(updatedVerdict !== null && { vendorMissing: updatedVerdict }),
       attempts: { increment: 1 },
       lastCheckedAt: new Date(),
       nextRetryAt,
@@ -177,7 +217,16 @@ async function upsertBarcodeMiss(
   if (updated.count > 0) return nextRetryAt;
 
   const created = await prisma.catalogBarcodeMiss.createMany({
-    data: [{ organizationId, storeId, barcode, vendorMissing, attempts: 1, nextRetryAt }],
+    data: [
+      {
+        organizationId,
+        storeId,
+        barcode,
+        vendorMissing: createdVerdict,
+        attempts: 1,
+        nextRetryAt,
+      },
+    ],
     skipDuplicates: true,
   });
   if (created.count > 0) return nextRetryAt;
@@ -266,10 +315,20 @@ async function repairBufferCatalogGaps(): Promise<void> {
         });
       }
       for (const barcode of result.vendorMissing) {
-        await upsertBarcodeMiss(scope, barcode, true, missByBarcode.get(barcode)?.attempts ?? 0);
+        await upsertBarcodeMiss(
+          scope,
+          barcode,
+          'vendorMissing',
+          missByBarcode.get(barcode)?.attempts ?? 0,
+        );
       }
+      // A retriable barcode the marketplace returned but the catalog did not save is
+      // present at the vendor: its verdict is cleared. Every other retriable barcode
+      // keeps its verdict and only moves its clock.
+      const returnedUnsaved = new Set(result.returnedUnsaved);
       for (const barcode of result.retriable) {
-        await upsertBarcodeMiss(scope, barcode, false, missByBarcode.get(barcode)?.attempts ?? 0);
+        const kind: BackoffKind = returnedUnsaved.has(barcode) ? 'vendorPresent' : 'retriable';
+        await upsertBarcodeMiss(scope, barcode, kind, missByBarcode.get(barcode)?.attempts ?? 0);
       }
     } catch (err) {
       syncLog.error('resolution.buffer-repair-failed', {
@@ -281,13 +340,12 @@ async function repairBufferCatalogGaps(): Promise<void> {
   }
 }
 
-type BackoffKind = 'retriable' | 'vendorMissing';
-
 /**
  * The item's next deadline for `kind`: `retriable` (a transient or store failure)
- * follows the exponential curve keyed off the item's own attempts; `vendorMissing`
- * takes its barcode's CatalogBarcodeMiss deadline, so every item of the barcode
- * shares one clock (flat ~24h when the caller has no deadline for it).
+ * and `vendorPresent` (returned by the vendor but not saved) follow the exponential
+ * curve keyed off the item's own attempts; `vendorMissing` takes its barcode's
+ * CatalogBarcodeMiss deadline, so every item of the barcode shares one clock (flat
+ * ~24h when the caller has no deadline for it).
  */
 function nextResolutionFor(
   item: DueItem,
@@ -296,6 +354,8 @@ function nextResolutionFor(
 ): Date {
   switch (kind) {
     case 'retriable':
+      return nextBackoff(item.variantResolutionAttempts);
+    case 'vendorPresent':
       return nextBackoff(item.variantResolutionAttempts);
     case 'vendorMissing': {
       const deadline = item.barcode === null ? undefined : deadlineByBarcode?.get(item.barcode);
@@ -434,10 +494,10 @@ async function resolveForStore(scope: ResolutionScope, items: DueItem[]): Promis
   // Bağlanan satırların barkodları için açık CatalogBarcodeMiss rozetini kapat.
   await clearMissForLinked(scope, beforeRelink, remaining);
 
-  // 4) Sorgulanıp hâlâ çözülemeyenleri eğriye göre ayır:
-  //    - vendorMissing → DÜZ 24 saat + tabloya rozet (UI "Trendyol'da yok").
-  //    - retriable/diğer → mevcut üstel; tablo YAZILMAZ (item kendi vadesini
-  //      sahiplenir, tablo geçici-retry için kullanılmaz).
+  // 4) Split the queried but still unresolved items by curve:
+  //    - vendorMissing: flat 24 h, and the table row carries the catalog-missing badge.
+  //    - retriable and the rest: the existing exponential backoff; the item owns its
+  //      retry and no row is written, except the stale-verdict clear described below.
   const queried = new Set(distinctBarcodes);
   const vendorMissingBarcodes = new Set(result.vendorMissing);
   // `attempted` yalnız bu tick'te GERÇEKTEN sorgulanan (cap'e sığan) satırlar —
@@ -458,14 +518,27 @@ async function resolveForStore(scope: ResolutionScope, items: DueItem[]): Promis
   // item's own attempts.
   const deadlineByBarcode = new Map<string, Date>();
   for (const barcode of new Set(vendorMissingItems.map((i) => i.barcode))) {
-    deadlineByBarcode.set(barcode, await upsertBarcodeMiss(scope, barcode, true, 0));
+    deadlineByBarcode.set(barcode, await upsertBarcodeMiss(scope, barcode, 'vendorMissing', 0));
   }
   await applyBackoff(scope, vendorMissingItems, 'vendorMissing', deadlineByBarcode);
-  // retriable yolu tabloya KASITLI yazmaz → varsa önceki vendorMissing=true
-  // satırı OLDUĞU GİBİ kalır (rozet "Trendyol'da yok" durur). İyi-huylu bayatlık:
-  // dün gerçekten yok olan barkod bugünkü geçici hataya rağmen muhtemelen hâlâ
-  // yok; bir sonraki vendorMissing teyidi ya da resolved silmesi düzeltir. Bunu
-  // false'a çekmek tablo<->item iki yazar arasında çatışma doğurur — yapma.
+  // The retriable path writes no row of its own: the items own their transient retry,
+  // and an existing true row keeps its verdict and its clock (a barcode confirmed
+  // absent yesterday is most likely still absent despite today's transient failure;
+  // the next confirmation or the delete on resolve settles it). The one exception is a
+  // barcode the marketplace returned but the catalog did not save: it is present at
+  // the vendor, so a stale true verdict is cleared, and the row's attempts and
+  // nextRetryAt stay as they are.
+  if (result.returnedUnsaved.length > 0) {
+    await prisma.catalogBarcodeMiss.updateMany({
+      where: {
+        organizationId,
+        storeId,
+        barcode: { in: result.returnedUnsaved },
+        vendorMissing: true,
+      },
+      data: { vendorMissing: false },
+    });
+  }
   await applyBackoff(scope, retriableItems, 'retriable');
 }
 

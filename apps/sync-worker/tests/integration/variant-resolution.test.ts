@@ -1285,6 +1285,208 @@ describe('processVariantResolution', () => {
     const mismatchedDelay = mismatchedItem.nextResolutionAt!.getTime() - beforeTick;
     expect(mismatchedDelay).toBeLessThanOrEqual(5.5 * 60_000);
   });
+
+  // --- A transient failure never clears a confirmed vendor-missing verdict ---
+  // The verdict is set by a successful "not found" answer and cleared only when the
+  // marketplace returns the barcode; a transient failure moves the row's clock only.
+
+  it('buffer-gap transient failure keeps a known vendorMissing=true and advances its clock', async () => {
+    const ctx = await buildStore();
+    await seedBufferGap(ctx, 'buf-vm-keep', 'BC-BUF-KEEP');
+    await prisma.catalogBarcodeMiss.create({
+      data: {
+        organizationId: ctx.organizationId,
+        storeId: ctx.storeId,
+        barcode: 'BC-BUF-KEEP',
+        vendorMissing: true,
+        attempts: 3,
+        lastCheckedAt: new Date(Date.now() - 60 * 60_000),
+        nextRetryAt: new Date(Date.now() - 1000),
+      },
+    });
+    const fetchSpy = spyVendorUnauthorized('BC-BUF-KEEP');
+
+    const beforeTick = Date.now();
+    await processVariantResolution();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const miss = await prisma.catalogBarcodeMiss.findUniqueOrThrow({
+      where: { storeId_barcode: { storeId: ctx.storeId, barcode: 'BC-BUF-KEEP' } },
+    });
+    expect(miss.vendorMissing).toBe(true);
+    expect(miss.attempts).toBe(4);
+    expect(miss.lastCheckedAt.getTime()).toBeGreaterThanOrEqual(beforeTick);
+    // Exponential from the row's attempts (5 min x 2^3 = 40 min), not the flat 24h.
+    const delay = miss.nextRetryAt!.getTime() - beforeTick;
+    expect(delay).toBeGreaterThanOrEqual(35 * 60_000);
+    expect(delay).toBeLessThanOrEqual(45 * 60_000);
+  });
+
+  it('order-item transient failure leaves a due vendorMissing=true row untouched', async () => {
+    const ctx = await buildUnresolvedScenario('BC-OI-KEEP');
+    const seeded = await prisma.catalogBarcodeMiss.create({
+      data: {
+        organizationId: ctx.organizationId,
+        storeId: ctx.storeId,
+        barcode: 'BC-OI-KEEP',
+        vendorMissing: true,
+        attempts: 2,
+        nextRetryAt: new Date(Date.now() - 1000),
+      },
+    });
+    const fetchSpy = spyVendorUnauthorized('BC-OI-KEEP');
+
+    const beforeTick = Date.now();
+    await processVariantResolution();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const miss = await prisma.catalogBarcodeMiss.findUniqueOrThrow({ where: { id: seeded.id } });
+    expect(miss.vendorMissing).toBe(true);
+    expect(miss.attempts).toBe(2);
+    expect(miss.nextRetryAt).toEqual(seeded.nextRetryAt);
+    // The item owns its transient retry: attempts 0 -> 1, 5 min base.
+    const item = await prisma.orderItem.findUniqueOrThrow({ where: { id: ctx.itemId } });
+    expect(item.productVariantId).toBeNull();
+    expect(item.variantResolutionAttempts).toBe(1);
+    const delay = item.nextResolutionAt!.getTime() - beforeTick;
+    expect(delay).toBeGreaterThanOrEqual(4.5 * 60_000);
+    expect(delay).toBeLessThanOrEqual(5.5 * 60_000);
+  });
+
+  it('a confirmed vendor-missing barcode stays gated after a transient failure in both paths', async () => {
+    const ctx = await buildStore();
+    await buildUnresolvedOrder(ctx, ['BC-BOTH-KEEP']);
+    await seedBufferGap(ctx, 'buf-both-keep', 'BC-BOTH-KEEP');
+    await prisma.catalogBarcodeMiss.create({
+      data: {
+        organizationId: ctx.organizationId,
+        storeId: ctx.storeId,
+        barcode: 'BC-BOTH-KEEP',
+        vendorMissing: true,
+        attempts: 2,
+        nextRetryAt: new Date(Date.now() - 1000),
+      },
+    });
+    const fetchSpy = spyVendorUnauthorized('BC-BOTH-KEEP');
+
+    // Tick 1: the due barcode is queried by the order-item path and by the buffer
+    // repair, and both fail transiently.
+    await processVariantResolution();
+
+    const afterFirstTick = await prisma.catalogBarcodeMiss.findUniqueOrThrow({
+      where: { storeId_barcode: { storeId: ctx.storeId, barcode: 'BC-BOTH-KEEP' } },
+    });
+    expect(afterFirstTick.vendorMissing).toBe(true);
+    expect(afterFirstTick.nextRetryAt!.getTime()).toBeGreaterThan(Date.now());
+
+    // Tick 2: a new order of the barcode is gated by the confirmed row's deadline.
+    const second = await buildUnresolvedOrder(ctx, ['BC-BOTH-KEEP']);
+    fetchSpy.mockClear();
+    await processVariantResolution();
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const secondItem = await prisma.orderItem.findUniqueOrThrow({
+      where: { id: second.itemIds[0]! },
+    });
+    expect(secondItem.nextResolutionAt).toEqual(afterFirstTick.nextRetryAt);
+  });
+
+  it('a due unconfirmed row becomes confirmed when the vendor query finds no product', async () => {
+    const ctx = await buildStore();
+    await seedBufferGap(ctx, 'buf-vm-confirm', 'BC-BUF-CONFIRM');
+    await prisma.catalogBarcodeMiss.create({
+      data: {
+        organizationId: ctx.organizationId,
+        storeId: ctx.storeId,
+        barcode: 'BC-BUF-CONFIRM',
+        vendorMissing: false,
+        attempts: 2,
+        nextRetryAt: new Date(Date.now() - 1000),
+      },
+    });
+    spyVendorMissing('BC-BUF-CONFIRM');
+
+    const beforeTick = Date.now();
+    await processVariantResolution();
+
+    const miss = await prisma.catalogBarcodeMiss.findUniqueOrThrow({
+      where: { storeId_barcode: { storeId: ctx.storeId, barcode: 'BC-BUF-CONFIRM' } },
+    });
+    expect(miss.vendorMissing).toBe(true);
+    expect(miss.attempts).toBe(3);
+    const delay = miss.nextRetryAt!.getTime() - beforeTick;
+    expect(delay).toBeGreaterThanOrEqual(23 * 60 * 60_000);
+    expect(delay).toBeLessThanOrEqual(25 * 60 * 60_000);
+  });
+
+  it('buffer-gap: a barcode the vendor returned but the catalog did not save clears a due vendorMissing=true row', async () => {
+    const ctx = await buildStore();
+    await seedBufferGap(ctx, 'buf-present', 'BC-BUF-PRESENT');
+    await seedReturnedButUnsaved(ctx, 'BC-BUF-PRESENT');
+    await prisma.catalogBarcodeMiss.create({
+      data: {
+        organizationId: ctx.organizationId,
+        storeId: ctx.storeId,
+        barcode: 'BC-BUF-PRESENT',
+        vendorMissing: true,
+        attempts: 1,
+        nextRetryAt: new Date(Date.now() - 1000),
+      },
+    });
+    const fetchSpy = spyVendorReturns('BC-BUF-PRESENT');
+
+    const beforeTick = Date.now();
+    await processVariantResolution();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    // Still a gap for this organization: the catalog did not save the variant.
+    expect(
+      await prisma.productVariant.count({
+        where: {
+          organizationId: ctx.organizationId,
+          storeId: ctx.storeId,
+          barcode: 'BC-BUF-PRESENT',
+        },
+      }),
+    ).toBe(0);
+    const miss = await prisma.catalogBarcodeMiss.findUniqueOrThrow({
+      where: { storeId_barcode: { storeId: ctx.storeId, barcode: 'BC-BUF-PRESENT' } },
+    });
+    expect(miss.vendorMissing).toBe(false);
+    expect(miss.attempts).toBe(2);
+    // Exponential from the row's attempts (5 min x 2^1 = 10 min), not the flat 24h.
+    const delay = miss.nextRetryAt!.getTime() - beforeTick;
+    expect(delay).toBeGreaterThanOrEqual(9 * 60_000);
+    expect(delay).toBeLessThanOrEqual(11 * 60_000);
+  });
+
+  it('order-item path: a barcode the vendor returned but the catalog did not save clears a due vendorMissing=true row and leaves its clock', async () => {
+    const ctx = await buildUnresolvedScenario('BC-OI-PRESENT');
+    await seedReturnedButUnsaved(ctx, 'BC-OI-PRESENT');
+    const seeded = await prisma.catalogBarcodeMiss.create({
+      data: {
+        organizationId: ctx.organizationId,
+        storeId: ctx.storeId,
+        barcode: 'BC-OI-PRESENT',
+        vendorMissing: true,
+        attempts: 2,
+        nextRetryAt: new Date(Date.now() - 1000),
+      },
+    });
+    const fetchSpy = spyVendorReturns('BC-OI-PRESENT');
+
+    await processVariantResolution();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const miss = await prisma.catalogBarcodeMiss.findUniqueOrThrow({ where: { id: seeded.id } });
+    expect(miss.vendorMissing).toBe(false);
+    expect(miss.attempts).toBe(2);
+    expect(miss.nextRetryAt).toEqual(seeded.nextRetryAt);
+    expect(miss.lastCheckedAt).toEqual(seeded.lastCheckedAt);
+    const item = await prisma.orderItem.findUniqueOrThrow({ where: { id: ctx.itemId } });
+    expect(item.productVariantId).toBeNull();
+    expect(item.variantResolutionAttempts).toBe(1);
+  });
 });
 
 /** Fetch spy: the vendor answers an empty approved batch for `barcode`; any other call throws. */
@@ -1295,5 +1497,49 @@ function spyVendorMissing(barcode: string): MockInstance<typeof fetch> {
       return Promise.resolve(jsonResponse(approvedProductsResponse(barcode, 0)));
     }
     throw new Error(`unexpected fetch in test: ${url}`);
+  });
+}
+
+/**
+ * Fetch spy: the vendor answers 401 for `barcode` (a transient failure that fails fast,
+ * without the 5xx retry sleep); any other call throws.
+ */
+function spyVendorUnauthorized(barcode: string): MockInstance<typeof fetch> {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    const url = String(input);
+    if (url.startsWith(SANDBOX_BASE) && queriesBarcode(url, barcode)) {
+      return Promise.resolve(new Response('bad credentials', { status: 401 }));
+    }
+    throw new Error(`unexpected fetch in test: ${url}`);
+  });
+}
+
+/** Fetch spy: the vendor returns one approved product for `barcode`; any other call throws. */
+function spyVendorReturns(barcode: string): MockInstance<typeof fetch> {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    const url = String(input);
+    if (url.startsWith(SANDBOX_BASE) && queriesBarcode(url, barcode)) {
+      return Promise.resolve(jsonResponse(approvedProductsResponse(barcode, 1)));
+    }
+    throw new Error(`unexpected fetch in test: ${url}`);
+  });
+}
+
+/** The variant id approvedProductsResponse gives its first product's variant. */
+const FIRST_VENDOR_VARIANT_ID = 7_000_000n;
+
+/**
+ * Makes the vendor's answer for `barcode` "returned but not saved" for `ctx`'s
+ * organization: another organization's variant row in this store holds the variant id
+ * the vendor returns, so the catalog upsert lands on that row and the barcode stays
+ * unknown to `ctx`'s organization (the local probe and the gap are organization-scoped).
+ */
+async function seedReturnedButUnsaved(
+  ctx: { organizationId: string; storeId: string },
+  barcode: string,
+): Promise<void> {
+  const other = await buildStore();
+  await seedCatalogVariant(other.organizationId, ctx.storeId, barcode, false, {
+    platformVariantId: FIRST_VENDOR_VARIANT_ID,
   });
 }

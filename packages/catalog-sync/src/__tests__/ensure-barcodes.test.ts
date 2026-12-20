@@ -129,7 +129,12 @@ describe('ensureBarcodesInCatalog — vendorMissing vs retriable sınıflandırm
 
     const result = await ensureBarcodesInCatalog(STORE, ['B1']);
 
-    expect(result).toEqual({ resolved: ['B1'], vendorMissing: [], retriable: [] });
+    expect(result).toEqual({
+      resolved: ['B1'],
+      vendorMissing: [],
+      retriable: [],
+      returnedUnsaved: [],
+    });
     expect(upsertCatalogBatch).toHaveBeenCalledTimes(1);
   });
 
@@ -140,7 +145,12 @@ describe('ensureBarcodesInCatalog — vendorMissing vs retriable sınıflandırm
 
     const result = await ensureBarcodesInCatalog(STORE, ['B1']);
 
-    expect(result).toEqual({ resolved: [], vendorMissing: ['B1'], retriable: [] });
+    expect(result).toEqual({
+      resolved: [],
+      vendorMissing: ['B1'],
+      retriable: [],
+      returnedUnsaved: [],
+    });
     expect(upsertCatalogBatch).not.toHaveBeenCalled();
   });
 
@@ -151,7 +161,12 @@ describe('ensureBarcodesInCatalog — vendorMissing vs retriable sınıflandırm
 
     const result = await ensureBarcodesInCatalog(STORE, ['B1']);
 
-    expect(result).toEqual({ resolved: [], vendorMissing: [], retriable: ['B1'] });
+    expect(result).toEqual({
+      resolved: [],
+      vendorMissing: [],
+      retriable: ['B1'],
+      returnedUnsaved: [],
+    });
   });
 
   it('tek çağrı: aynı gruptaki barkodlar TEK vendor sorgusunda gider', async () => {
@@ -204,7 +219,12 @@ describe('ensureBarcodesInCatalog — vendorMissing vs retriable sınıflandırm
 
     const result = await ensureBarcodesInCatalog(STORE, ['B1', 'B2']);
 
-    expect(result).toEqual({ resolved: [], vendorMissing: ['B2'], retriable: ['B1'] });
+    expect(result).toEqual({
+      resolved: [],
+      vendorMissing: ['B2'],
+      retriable: ['B1'],
+      returnedUnsaved: ['B1'],
+    });
   });
 
   it("credentials-failed: çözüm atar → tüm bilinmeyenler retriable (vendor'a hiç çıkılmaz)", async () => {
@@ -215,7 +235,12 @@ describe('ensureBarcodesInCatalog — vendorMissing vs retriable sınıflandırm
 
     const result = await ensureBarcodesInCatalog(STORE, ['B1', 'B2']);
 
-    expect(result).toEqual({ resolved: [], vendorMissing: [], retriable: ['B1', 'B2'] });
+    expect(result).toEqual({
+      resolved: [],
+      vendorMissing: [],
+      retriable: ['B1', 'B2'],
+      returnedUnsaved: [],
+    });
     expect(fetchProductsByBarcodes).not.toHaveBeenCalled();
   });
 
@@ -234,6 +259,7 @@ describe('ensureBarcodesInCatalog — vendorMissing vs retriable sınıflandırm
       resolved: [],
       vendorMissing: barcodes.slice(0, MAX_BARCODES),
       retriable: [barcodes[MAX_BARCODES]],
+      returnedUnsaved: [],
     });
   });
 
@@ -245,14 +271,24 @@ describe('ensureBarcodesInCatalog — vendorMissing vs retriable sınıflandırm
 
     const result = await ensureBarcodesInCatalog(STORE, ['B1', 'B2']);
 
-    expect(result).toEqual({ resolved: ['B1'], vendorMissing: ['B2'], retriable: [] });
+    expect(result).toEqual({
+      resolved: ['B1'],
+      vendorMissing: ['B2'],
+      retriable: [],
+      returnedUnsaved: [],
+    });
     expect(upsertCatalogBatch).toHaveBeenCalledTimes(1);
   });
 
   it('empty input: boş liste → tüm setler boş, sonda hiç koşmaz', async () => {
     const result = await ensureBarcodesInCatalog(STORE, []);
 
-    expect(result).toEqual({ resolved: [], vendorMissing: [], retriable: [] });
+    expect(result).toEqual({
+      resolved: [],
+      vendorMissing: [],
+      retriable: [],
+      returnedUnsaved: [],
+    });
     expect(findMany).not.toHaveBeenCalled();
   });
 
@@ -261,7 +297,12 @@ describe('ensureBarcodesInCatalog — vendorMissing vs retriable sınıflandırm
 
     const result = await ensureBarcodesInCatalog(STORE, ['B1', 'B2']);
 
-    expect(result).toEqual({ resolved: ['B1', 'B2'], vendorMissing: [], retriable: [] });
+    expect(result).toEqual({
+      resolved: ['B1', 'B2'],
+      vendorMissing: [],
+      retriable: [],
+      returnedUnsaved: [],
+    });
     expect(fetchProductsByBarcodes).not.toHaveBeenCalled();
   });
 
@@ -275,5 +316,38 @@ describe('ensureBarcodesInCatalog — vendorMissing vs retriable sınıflandırm
       where: { organizationId: 'org-1', storeId: 'store-1', barcode: { in: ['B1'] } },
       select: { barcode: true },
     });
+  });
+
+  it('a returned barcode the upsert did not save is in both retriable and returnedUnsaved', async () => {
+    queueProbe(); // first probe: neither is local
+    // B1 is returned, B2 is not; the upsert resolves but B1 still does not land locally.
+    fetchProductsByBarcodes.mockResolvedValueOnce(pageWith('B1'));
+    queueProbe(); // second probe: B1 is still not local
+
+    const result = await ensureBarcodesInCatalog(STORE, ['B1', 'B2']);
+
+    expect(upsertCatalogBatch).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      resolved: [],
+      vendorMissing: ['B2'],
+      retriable: ['B1'],
+      returnedUnsaved: ['B1'],
+    });
+  });
+
+  it('a thrown query puts its barcodes in retriable only, a returned unsaved one in both', async () => {
+    const barcodes = barcodeRange(MAX_BARCODES + 1);
+    const lastBarcode = barcodes[MAX_BARCODES]!;
+    queueProbe(); // first probe: none is local
+    // First chunk (B1..B50): only B1 is returned and not saved. Second chunk (B51) throws.
+    fetchProductsByBarcodes
+      .mockResolvedValueOnce(pageWith('B1'))
+      .mockRejectedValueOnce(new Error('503 Service Unavailable'));
+    queueProbe(); // second probe: still none is local
+
+    const result = await ensureBarcodesInCatalog(STORE, barcodes);
+
+    expect(result.retriable).toEqual(['B1', lastBarcode]);
+    expect(result.returnedUnsaved).toEqual(['B1']);
   });
 });
