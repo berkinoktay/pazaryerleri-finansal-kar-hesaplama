@@ -37,6 +37,7 @@ import {
 interface ImpactBody {
   changedOrderCount: number;
   uncalculableOrderCount: number;
+  recalculatedOrderCount: number;
   linkedVariantCount: number;
   linkedNotOnSaleVariantCount: number;
 }
@@ -155,6 +156,7 @@ describe('Tenant isolation: today-order impact preview', () => {
     expect(granted.status).toBe(200);
     const grantedBody: ImpactBody = await granted.json();
     expect(grantedBody.changedOrderCount).toBe(1);
+    expect(grantedBody.recalculatedOrderCount).toBe(0); // the order is left without a desi
   });
 
   it("another organization's profile id is not found and reveals no count", async () => {
@@ -180,6 +182,7 @@ describe('Tenant isolation: today-order impact preview', () => {
     const foreignBody: ProblemBody & Partial<ImpactBody> = await foreign.json();
     expect(foreignBody.code).toBe('COST_PROFILE_NOT_FOUND');
     expect(foreignBody.changedOrderCount).toBeUndefined();
+    expect(foreignBody.recalculatedOrderCount).toBeUndefined();
     expect(foreignBody.linkedVariantCount).toBeUndefined();
     expect(foreignBody.linkedNotOnSaleVariantCount).toBeUndefined();
 
@@ -191,6 +194,7 @@ describe('Tenant isolation: today-order impact preview', () => {
     expect(own.status).toBe(200);
     const ownBody: ImpactBody = await own.json();
     expect(ownBody.changedOrderCount).toBe(1);
+    expect(ownBody.recalculatedOrderCount).toBe(1);
     expect(ownBody.linkedVariantCount).toBe(1);
     expect(ownBody.linkedNotOnSaleVariantCount).toBe(0);
   });
@@ -226,6 +230,7 @@ describe('Tenant isolation: today-order impact preview', () => {
       expect(foreignBody.code).toBe('COST_PROFILE_NOT_FOUND');
       expect(foreignBody.changedOrderCount).toBeUndefined();
       expect(foreignBody.uncalculableOrderCount).toBeUndefined();
+      expect(foreignBody.recalculatedOrderCount).toBeUndefined();
       expect(foreignBody.linkedVariantCount).toBeUndefined();
       expect(foreignBody.linkedNotOnSaleVariantCount).toBeUndefined();
     }
@@ -239,6 +244,8 @@ describe('Tenant isolation: today-order impact preview', () => {
     const ownBody: ImpactBody = await own.json();
     expect(ownBody.changedOrderCount).toBe(1);
     expect(ownBody.uncalculableOrderCount).toBe(1);
+    // The order gets its cost back and is told only as uncalculable.
+    expect(ownBody.recalculatedOrderCount).toBe(0);
     expect(ownBody.linkedVariantCount).toBe(1);
   });
 
@@ -269,6 +276,7 @@ describe('Tenant isolation: today-order impact preview', () => {
       expect(foreignBody.code).toBe('COST_PROFILE_NOT_FOUND');
       expect(foreignBody.changedOrderCount).toBeUndefined();
       expect(foreignBody.uncalculableOrderCount).toBeUndefined();
+      expect(foreignBody.recalculatedOrderCount).toBeUndefined();
       expect(foreignBody.linkedVariantCount).toBeUndefined();
       expect(foreignBody.linkedNotOnSaleVariantCount).toBeUndefined();
     }
@@ -283,6 +291,7 @@ describe('Tenant isolation: today-order impact preview', () => {
     const ownBody: ProblemBody & Partial<ImpactBody> = await own.json();
     expect(ownBody.code).toBe('COST_PROFILE_NOT_ARCHIVED');
     expect(ownBody.changedOrderCount).toBeUndefined();
+    expect(ownBody.recalculatedOrderCount).toBeUndefined();
   });
 
   it('a VIEWER with the store grant may read the restore impact', async () => {
@@ -307,6 +316,7 @@ describe('Tenant isolation: today-order impact preview', () => {
     expect(granted.status).toBe(200);
     const grantedBody: ImpactBody = await granted.json();
     expect(grantedBody.changedOrderCount).toBe(1);
+    expect(grantedBody.recalculatedOrderCount).toBe(0); // the order gets its cost back
     expect(grantedBody.linkedVariantCount).toBe(1);
   });
 
@@ -347,12 +357,14 @@ describe('Tenant isolation: today-order impact preview', () => {
         foreignIds: foreignVariants,
         ownId: ownVariant,
         ownUncalculable: 1,
+        ownRecalculated: 0,
       },
       {
         change: (variantIds: string[]) => ({ kind: 'DESI_CLEAR', variantIds }),
         foreignIds: foreignVariants,
         ownId: ownVariant,
         ownUncalculable: 1,
+        ownRecalculated: 0,
       },
       {
         change: (variantIds: string[]) => ({ kind: 'QUICK_COST_SET', variantIds }),
@@ -360,20 +372,23 @@ describe('Tenant isolation: today-order impact preview', () => {
         ownId: quickOwnVariant,
         // A quick set never leaves a variant without a cost.
         ownUncalculable: 0,
+        ownRecalculated: 1,
       },
       {
         change: (variantIds: string[]) => ({ kind: 'QUICK_COST_CLEAR', variantIds }),
         foreignIds: quickForeignVariants,
         ownId: quickOwnVariant,
         ownUncalculable: 1,
+        ownRecalculated: 0,
       },
     ];
-    for (const { change, foreignIds, ownId, ownUncalculable } of cases) {
+    for (const { change, foreignIds, ownId, ownUncalculable, ownRecalculated } of cases) {
       const foreign = await post(userA.accessToken, orgA.id, storeA.id, change(foreignIds));
       expect(foreign.status).toBe(200);
       const foreignBody: ImpactBody = await foreign.json();
       expect(foreignBody.changedOrderCount).toBe(0);
       expect(foreignBody.uncalculableOrderCount).toBe(0);
+      expect(foreignBody.recalculatedOrderCount).toBe(0);
 
       // Positive control: the caller's own variant in the same request list counts.
       const mixed = await post(
@@ -386,6 +401,7 @@ describe('Tenant isolation: today-order impact preview', () => {
       const mixedBody: ImpactBody = await mixed.json();
       expect(mixedBody.changedOrderCount).toBe(1);
       expect(mixedBody.uncalculableOrderCount).toBe(ownUncalculable);
+      expect(mixedBody.recalculatedOrderCount).toBe(ownRecalculated);
     }
   });
 
@@ -427,6 +443,8 @@ describe('Tenant isolation: today-order impact preview', () => {
       const body: ImpactBody = await res.json();
       expect(body.changedOrderCount).toBe(1);
       expect(body.uncalculableOrderCount).toBe(2); // 1 stored order + store A1's entry
+      // The stored order is told once, as uncalculable; no entry counts as recalculated.
+      expect(body.recalculatedOrderCount).toBe(0);
     }
   });
 });

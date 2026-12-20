@@ -31,7 +31,9 @@ const MALFORMED_ENTRY_LOG =
  * Buffered (waiting) orders have no stored profit to change, so the changed count
  * leaves them out; the uncalculable count adds today's buffered orders still waiting to
  * graduate whose line names a variant the change leaves bare (owner decision, plan
- * amendment P3).
+ * amendment P3). The recalculated count tells each stored order once: the changed orders
+ * that carry no bare line, so a stored order the uncalculable count already tells is not
+ * told again as recalculated.
  *
  * The preview reads the API process clock (presentation); which day a write lands on
  * is decided by the database stamp, so in the seconds around 00:00 the preview can
@@ -81,6 +83,16 @@ export interface TodayOrderImpact {
    * that a restore keeping the links can make calculable (see resolveProfileRestore).
    */
   uncalculableOrderCount: number;
+  /**
+   * Today's stored, non-cancelled orders that carry a line of a changed variant and no
+   * line the change leaves without a cost or a desi: the orders the confirm tells as
+   * recalculated, each order once. For COST_PROFILE_RESTORE, the linked orders that
+   * already have a cost and are repriced; the orders that get their cost back stay in
+   * uncalculableOrderCount only. While the bare variants stay a subset of the changed
+   * ones, changedOrderCount = recalculatedOrderCount + the stored part of
+   * uncalculableOrderCount.
+   */
+  recalculatedOrderCount: number;
   /** Distinct products of the variants the change reaches (cost edit and restore only, else 0). */
   linkedProductCount: number;
   /**
@@ -142,16 +154,23 @@ function noProductImpact(): ProductImpact {
 
 /**
  * The number of distinct stored orders of the store placed on or after `cutoff`, not
- * cancelled, carrying at least one item of the given variants. The ONLY place that
- * counts stored orders for the preview (buffered orders:
+ * cancelled, carrying at least one item of the given variants. With
+ * `excludingVariantIds`, orders carrying any item of those variants are left out. The
+ * ONLY place that counts stored orders for the preview (buffered orders:
  * countTodayWaitingBufferEntriesForVariants). An empty variant list returns 0 without a
  * query.
  */
 export async function countTodayOrdersForVariants(
   client: Prisma.TransactionClient,
-  args: { organizationId: string; storeId: string; variantIds: readonly string[]; cutoff: Date },
+  args: {
+    organizationId: string;
+    storeId: string;
+    variantIds: readonly string[];
+    cutoff: Date;
+    excludingVariantIds?: readonly string[];
+  },
 ): Promise<number> {
-  const { organizationId, storeId, variantIds, cutoff } = args;
+  const { organizationId, storeId, variantIds, cutoff, excludingVariantIds = [] } = args;
   if (variantIds.length === 0) {
     return 0;
   }
@@ -161,7 +180,12 @@ export async function countTodayOrdersForVariants(
       storeId,
       orderDate: { gte: cutoff },
       status: { not: OrderStatus.CANCELLED },
-      items: { some: { organizationId, productVariantId: { in: [...variantIds] } } },
+      items: {
+        some: { organizationId, productVariantId: { in: [...variantIds] } },
+        ...(excludingVariantIds.length > 0
+          ? { none: { organizationId, productVariantId: { in: [...excludingVariantIds] } } }
+          : {}),
+      },
     },
   });
 }
@@ -644,20 +668,31 @@ export async function getTodayOrderImpact(args: {
 
   // Separate reads: an entry promoted between them can be seen on both sides or on
   // neither for that one preview (a display risk only; nothing is written here).
-  const [changedOrderCount, uncalculableStoredCount, uncalculableWaitingCount] = await Promise.all([
-    countTodayOrdersForVariants(prisma, { ...scope, variantIds: resolved.changed, cutoff }),
-    countTodayOrdersForVariants(prisma, { ...scope, variantIds: resolved.bare, cutoff }),
-    countTodayWaitingBufferEntriesForVariants(prisma, {
-      ...scope,
-      variantIds: resolved.bare,
-      openDayAnchor,
-    }),
-  ]);
+  const [changedOrderCount, uncalculableStoredCount, uncalculableWaitingCount, recalculated] =
+    await Promise.all([
+      countTodayOrdersForVariants(prisma, { ...scope, variantIds: resolved.changed, cutoff }),
+      countTodayOrdersForVariants(prisma, { ...scope, variantIds: resolved.bare, cutoff }),
+      countTodayWaitingBufferEntriesForVariants(prisma, {
+        ...scope,
+        variantIds: resolved.bare,
+        openDayAnchor,
+      }),
+      // Without a bare variant the where clause equals the changed count's: no extra read.
+      resolved.bare.length === 0
+        ? null
+        : countTodayOrdersForVariants(prisma, {
+            ...scope,
+            variantIds: resolved.changed,
+            cutoff,
+            excludingVariantIds: resolved.bare,
+          }),
+    ]);
 
   return {
     businessDate: openBusinessDate,
     changedOrderCount,
     uncalculableOrderCount: uncalculableStoredCount + uncalculableWaitingCount,
+    recalculatedOrderCount: recalculated ?? changedOrderCount,
     linkedProductCount: resolved.products.linkedProductCount,
     linkedVariantCount: resolved.products.linkedVariantCount,
     linkedNotOnSaleVariantCount: resolved.products.linkedNotOnSaleVariantCount,

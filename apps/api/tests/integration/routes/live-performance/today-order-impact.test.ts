@@ -26,6 +26,7 @@ interface ImpactBody {
   businessDate: string;
   changedOrderCount: number;
   uncalculableOrderCount: number;
+  recalculatedOrderCount: number;
   linkedProductCount: number;
   linkedVariantCount: number;
   linkedNotOnSaleVariantCount: number;
@@ -125,6 +126,7 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/live-performance/today-o
       businessDate: completedDaysScope().openBusinessDate,
       changedOrderCount: 1,
       uncalculableOrderCount: 0,
+      recalculatedOrderCount: 1,
       linkedProductCount: 1,
       linkedVariantCount: 1,
       linkedNotOnSaleVariantCount: 0,
@@ -145,6 +147,7 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/live-performance/today-o
     const body: ImpactBody = await res.json();
     expect(body.changedOrderCount).toBe(1);
     expect(body.uncalculableOrderCount).toBe(1);
+    expect(body.recalculatedOrderCount).toBe(0);
   });
 
   it('returns the restore impact of an archived profile for a member with store access', async () => {
@@ -166,6 +169,8 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/live-performance/today-o
       changedOrderCount: 2,
       // The profile is the only cost of both variants.
       uncalculableOrderCount: 2,
+      // Both orders get their cost back, so none is told again as recalculated.
+      recalculatedOrderCount: 0,
       linkedProductCount: 2,
       linkedVariantCount: 2,
       linkedNotOnSaleVariantCount: 0,
@@ -186,6 +191,7 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/live-performance/today-o
     const body: ProblemBody & Partial<ImpactBody> = await res.json();
     expect(body.code).toBe('COST_PROFILE_NOT_ARCHIVED');
     expect(body.changedOrderCount).toBeUndefined();
+    expect(body.recalculatedOrderCount).toBeUndefined();
   });
 
   it('lists the other products of a shared profile', async () => {
