@@ -271,7 +271,6 @@ async function loadCostLinksAt(
     const list = removedByVariant.get(link.productVariantId) ?? [];
     list.push({
       profileId: link.profileId,
-      profileType: history.profileType,
       attachedAt: link.attachedAt,
       versions: history.versions,
     });

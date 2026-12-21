@@ -1,7 +1,8 @@
 import { prisma } from '@pazarsync/db';
 import type { CostProfile, Prisma } from '@pazarsync/db';
-import { CostProfileScope, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { CostProfileScope, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
+import { PURCHASE_COST_PROFILE_TYPE } from '@pazarsync/utils';
 
 import {
   CostProfileArchivedCannotAttachError,
@@ -304,7 +305,7 @@ async function deleteQuickCostLinksForPurchaseSet(
   // A profile's role never crosses the COGS boundary (updateCostProfile refuses it),
   // so this read cannot go stale within the transaction.
   const purchaseProfile = await tx.costProfile.findFirst({
-    where: { id: { in: profileIds }, organizationId: orgId, type: CostProfileType.COGS },
+    where: { id: { in: profileIds }, organizationId: orgId, type: PURCHASE_COST_PROFILE_TYPE },
     select: { id: true },
   });
   if (purchaseProfile === null) return [];

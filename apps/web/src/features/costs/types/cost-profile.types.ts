@@ -8,6 +8,7 @@
 
 import type { components } from '@pazarsync/api-client';
 import { CostProfileType } from '@pazarsync/db/enums';
+import { isPurchaseCostType } from '@pazarsync/utils';
 
 // ─── Domain enums (from Prisma-generated enums) ────────────────────────
 // Never redeclare as string literals — the enum VALUES live exactly once
@@ -50,11 +51,12 @@ export type CursorMeta = components['schemas']['CursorMeta'];
 // ─── Profile role ──────────────────────────────────────────────────────
 /**
  * True when the profile carries the purchase cost (its wire `type` is COGS);
- * every other type is an extra expense. The one place a profile's role is read,
- * so the coming role collapse changes this helper only.
+ * every other type is an extra expense. The web's profile-shaped entry point to
+ * `isPurchaseCostType` from `@pazarsync/utils`, the one role predicate the engine,
+ * the API and the web share.
  */
 export function isPurchaseProfile(profile: Pick<CostProfile, 'type'>): boolean {
-  return profile.type === CostProfileType.COGS;
+  return isPurchaseCostType(profile.type);
 }
 
 // ─── List filter shape ─────────────────────────────────────────────────

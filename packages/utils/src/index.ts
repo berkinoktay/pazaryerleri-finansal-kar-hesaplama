@@ -5,6 +5,7 @@ export {
   COST_VAT_RATE_MAX,
   COST_WRITE_MAX_VARIANT_IDS,
 } from './cost-limits';
+export { isPurchaseCostType, PURCHASE_COST_PROFILE_TYPE } from './cost-profile-role';
 export { formatCurrency, formatNumber, formatPercent } from './currency';
 export {
   DESI_WRITE_MAX_VARIANT_IDS,

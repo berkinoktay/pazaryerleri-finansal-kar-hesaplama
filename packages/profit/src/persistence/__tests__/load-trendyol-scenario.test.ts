@@ -9,7 +9,13 @@
 
 import { Decimal } from 'decimal.js';
 import { prisma, type Prisma } from '@pazarsync/db';
-import { Platform, ProfitIssueCode, ProfitLineSource, ProfitLineType } from '@pazarsync/db/enums';
+import {
+  CostProfileType,
+  Platform,
+  ProfitIssueCode,
+  ProfitLineSource,
+  ProfitLineType,
+} from '@pazarsync/db/enums';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -609,6 +615,77 @@ describe('loadTrendyolScenarioBases', () => {
       (line) => line.source === ProfitLineSource.SELLER_INPUT,
     );
     expect(costLine?.amount.gross.toFixed(2)).toBe('40.00');
+  });
+
+  it("prices with the type of the cost version, not the profile row's type", async () => {
+    const carrierId = await upsertMelontikCarrier();
+    await seedMelontikFeeDefinitions();
+    const { organizationId, storeId } = await createTrendyolOrg({ carrierId });
+
+    /** A variant linked to one profile whose row and only version carry different types. */
+    async function variantWithSplitType(
+      index: number,
+      rowType: CostProfileType,
+      versionType: CostProfileType,
+    ): Promise<string> {
+      const variantId = await createPricedVariant(organizationId, storeId, index);
+      const profile = await prisma.costProfile.create({
+        data: {
+          organizationId,
+          storeId,
+          name: `Split type ${index}`,
+          type: rowType,
+          amountGross: '40.00',
+          vatRate: '20',
+        },
+      });
+      await prisma.costProfileVersion.create({
+        data: {
+          profileId: profile.id,
+          organizationId,
+          version: 1,
+          name: profile.name,
+          type: versionType,
+          amountGross: '40.00',
+          vatRate: '20',
+          changedFields: [],
+          changedAt: new Date('2026-01-01T00:00:00Z'),
+          effectiveFrom: new Date('2026-01-01T00:00:00Z'),
+        },
+      });
+      await prisma.productVariantCostProfile.create({
+        data: { organizationId, productVariantId: variantId, profileId: profile.id },
+      });
+      return variantId;
+    }
+    // The profile row became an extra expense; the version keeps the purchase type.
+    const rowChanged = await variantWithSplitType(0, CostProfileType.OTHER, CostProfileType.COGS);
+    // The mirror: the version says extra expense while the profile row says purchase.
+    const versionChanged = await variantWithSplitType(
+      1,
+      CostProfileType.COGS,
+      CostProfileType.OTHER,
+    );
+
+    const bases = await loadTrendyolScenarioBases(prisma, {
+      organizationId,
+      storeId,
+      scenarioDate: MELONTIK.orderDate,
+      variants: [{ variantId: rowChanged }, { variantId: versionChanged }],
+    });
+    const costLineTypes = (variantId: string): ProfitLineType[] => {
+      const result = bases.get(variantId);
+      if (result?.kind !== 'ready') {
+        throw new Error('expected the scenario base to be ready');
+      }
+      const evaluated = evaluateTrendyolScenario({ ...result.base, unitPrice: new Decimal('100') });
+      return evaluated.estimate.lines
+        .filter((line) => line.source === ProfitLineSource.SELLER_INPUT)
+        .map((line) => line.type);
+    };
+
+    expect(costLineTypes(rowChanged)).toEqual([ProfitLineType.COST_COGS]);
+    expect(costLineTypes(versionChanged)).toEqual([ProfitLineType.COST_OTHER]);
   });
 
   it('falls back to the first version when every version starts after the scenario date', async () => {

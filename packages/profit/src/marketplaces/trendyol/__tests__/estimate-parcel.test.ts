@@ -44,9 +44,9 @@ function tryCogs(orderItemId: string, amountGross: string): ItemCostInput {
     profiles: [
       {
         profileId: `cogs-${orderItemId}`,
-        profileType: CostProfileType.COGS,
         versions: [
           {
+            type: CostProfileType.COGS,
             effectiveFrom: new Date('2026-01-01T00:00:00Z'),
             versionNumber: 1,
             amountGross: new Decimal(amountGross),

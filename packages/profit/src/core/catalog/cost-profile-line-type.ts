@@ -1,9 +1,10 @@
 import { CostProfileType, ProfitLineType } from '@pazarsync/db/enums';
 
 /**
- * Maps a seller cost-profile category to the profit line type its amount becomes.
- * Every `CostProfileType` resolves to a `PRODUCT_COST` expense line (the compiler
- * guards completeness through `satisfies Record<CostProfileType, ProfitLineType>`).
+ * Maps a seller cost profile role, as stored on the version the engine chose, to the
+ * profit line type its amount becomes. Every `CostProfileType` resolves to a
+ * `PRODUCT_COST` expense line (the compiler guards completeness through
+ * `satisfies Record<CostProfileType, ProfitLineType>`).
  */
 export const COST_PROFILE_LINE_TYPE = {
   [CostProfileType.COGS]: ProfitLineType.COST_COGS,

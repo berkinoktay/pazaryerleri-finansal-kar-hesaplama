@@ -18,6 +18,7 @@ import {
 } from '../build-seller-cost-lines';
 
 interface MakeVersionParams {
+  readonly type?: CostProfileType;
   readonly effectiveFrom: string;
   readonly versionNumber?: number;
   readonly amountGross: string;
@@ -27,6 +28,7 @@ interface MakeVersionParams {
 
 function makeVersion(params: MakeVersionParams): CostProfileVersionInput {
   return {
+    type: params.type ?? CostProfileType.COGS,
     effectiveFrom: new Date(params.effectiveFrom),
     versionNumber: params.versionNumber ?? 1,
     amountGross: new Decimal(params.amountGross),
@@ -40,10 +42,9 @@ function makeVersion(params: MakeVersionParams): CostProfileVersionInput {
 
 function makeProfile(
   profileId: string,
-  profileType: CostProfileType,
   versions: readonly CostProfileVersionInput[],
 ): ItemCostProfileInput {
-  return { profileId, profileType, versions };
+  return { profileId, versions };
 }
 
 function makeCost(orderItemId: string, profiles: readonly ItemCostProfileInput[]): ItemCostInput {
@@ -57,7 +58,7 @@ describe('buildSellerCostLines', () => {
       snapshot,
       costs: [
         makeCost('a', [
-          makeProfile('p1', CostProfileType.COGS, [
+          makeProfile('p1', [
             makeVersion({
               effectiveFrom: '2026-10-01T00:00:00Z',
               amountGross: '233.00',
@@ -85,6 +86,43 @@ describe('buildSellerCostLines', () => {
     });
   });
 
+  it('the line type and inputs.profileType come from the chosen version, not from another version of the same profile', () => {
+    const versions = [
+      makeVersion({
+        type: CostProfileType.OTHER,
+        effectiveFrom: '2026-10-01T00:00:00Z',
+        versionNumber: 1,
+        amountGross: '100.00',
+      }),
+      makeVersion({
+        type: CostProfileType.COGS,
+        effectiveFrom: '2026-11-01T00:00:00Z',
+        versionNumber: 2,
+        amountGross: '100.00',
+      }),
+    ];
+    const runAt = (orderDate: string): ReturnType<typeof buildSellerCostLines> =>
+      buildSellerCostLines({
+        snapshot: makeParcel({
+          orderDate: new Date(orderDate),
+          items: [makeItem({ orderItemId: 'a', listGross: '500' })],
+        }),
+        costs: [makeCost('a', [makeProfile('p1', versions)])],
+      });
+
+    const underFirst = runAt('2026-10-15T09:00:00Z');
+    expect(underFirst.issues).toEqual([]);
+    expect(underFirst.lines).toHaveLength(1);
+    expect(underFirst.lines[0]?.type).toBe(ProfitLineType.COST_OTHER);
+    expect(underFirst.lines[0]?.inputs).toMatchObject({ profileType: CostProfileType.OTHER });
+
+    const underSecond = runAt('2026-11-15T09:00:00Z');
+    expect(underSecond.issues).toEqual([]);
+    expect(underSecond.lines).toHaveLength(1);
+    expect(underSecond.lines[0]?.type).toBe(ProfitLineType.COST_COGS);
+    expect(underSecond.lines[0]?.inputs).toMatchObject({ profileType: CostProfileType.COGS });
+  });
+
   it('picks the version by order date and falls back to the first version', () => {
     const versions = [
       makeVersion({
@@ -104,7 +142,7 @@ describe('buildSellerCostLines', () => {
           orderDate: new Date(orderDate),
           items: [makeItem({ orderItemId: 'a', listGross: '500' })],
         }),
-        costs: [makeCost('a', [makeProfile('p1', CostProfileType.COGS, versions)])],
+        costs: [makeCost('a', [makeProfile('p1', versions)])],
       });
 
     const onDate = runAt('2026-10-15T09:00:00Z');
@@ -141,7 +179,7 @@ describe('buildSellerCostLines', () => {
         orderDate: new Date('2026-10-15T09:00:00Z'),
         items: [makeItem({ orderItemId: 'a', listGross: '500' })],
       }),
-      costs: [makeCost('a', [makeProfile('p1', CostProfileType.COGS, versions)])],
+      costs: [makeCost('a', [makeProfile('p1', versions)])],
     });
 
     expect(issues).toEqual([]);
@@ -169,7 +207,7 @@ describe('buildSellerCostLines', () => {
         orderDate: new Date('2026-09-01T09:00:00Z'),
         items: [makeItem({ orderItemId: 'a', listGross: '500' })],
       }),
-      costs: [makeCost('a', [makeProfile('p1', CostProfileType.COGS, versions)])],
+      costs: [makeCost('a', [makeProfile('p1', versions)])],
     });
 
     expect(issues).toEqual([]);
@@ -204,7 +242,7 @@ describe('buildSellerCostLines', () => {
           orderDate: new Date(orderDate),
           items: [makeItem({ orderItemId: 'a', listGross: '500' })],
         }),
-        costs: [makeCost('a', [makeProfile('p1', CostProfileType.COGS, versions)])],
+        costs: [makeCost('a', [makeProfile('p1', versions)])],
       });
 
     const beforeArchive = runAt('2026-10-05T09:00:00Z');
@@ -230,7 +268,7 @@ describe('buildSellerCostLines', () => {
       snapshot,
       costs: [
         makeCost('a', [
-          makeProfile('p1', CostProfileType.COGS, [
+          makeProfile('p1', [
             makeVersion({
               effectiveFrom: '2026-10-01T00:00:00Z',
               amountGross: '0',
@@ -256,7 +294,7 @@ describe('buildSellerCostLines', () => {
       snapshot,
       costs: [
         makeCost('a', [
-          makeProfile('p1', CostProfileType.COGS, [
+          makeProfile('p1', [
             makeVersion({
               effectiveFrom: '2026-10-01T00:00:00Z',
               amountGross: '233.00',
@@ -265,7 +303,7 @@ describe('buildSellerCostLines', () => {
           ]),
         ]),
         makeCost('b', [
-          makeProfile('p2', CostProfileType.COGS, [
+          makeProfile('p2', [
             makeVersion({
               effectiveFrom: '2026-10-01T00:00:00Z',
               amountGross: '100.00',
@@ -288,14 +326,14 @@ describe('buildSellerCostLines', () => {
       snapshot,
       costs: [
         makeCost('a', [
-          makeProfile('p1', CostProfileType.COGS, [
+          makeProfile('p1', [
             makeVersion({
               effectiveFrom: '2026-10-01T00:00:00Z',
               amountGross: '100.00',
               vatRatePct: '20',
             }),
           ]),
-          makeProfile('p2', CostProfileType.COGS, [
+          makeProfile('p2', [
             makeVersion({
               effectiveFrom: '2026-10-01T00:00:00Z',
               amountGross: '20.00',
@@ -323,7 +361,7 @@ describe('buildSellerCostLines', () => {
         snapshot,
         costs: [
           makeCost('zzz', [
-            makeProfile('p1', CostProfileType.COGS, [
+            makeProfile('p1', [
               makeVersion({ effectiveFrom: '2026-10-01T00:00:00Z', amountGross: '100.00' }),
             ]),
           ]),

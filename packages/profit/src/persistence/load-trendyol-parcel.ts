@@ -627,7 +627,8 @@ function uncapturedItemCosts(params: {
     for (const profile of inputsByVariant.get(item.productVariantId)?.costProfiles ?? []) {
       const version = chooseOrderCostVersion(profile, { at });
       if (version === null) continue;
-      // The same linked profile (id, type, link instant), priced by the chosen version only.
+      // The same linked profile (id, link instant), priced by the chosen version only:
+      // its type, amount and VAT all come from that version.
       profiles.push({ ...profile, versions: [engineCostVersion(version)] });
     }
     if (profiles.length === 0) continue;
@@ -642,6 +643,7 @@ function uncapturedItemCosts(params: {
  */
 function engineCostVersion(version: CostProfileVersionInput): CostProfileVersionInput {
   return {
+    type: version.type,
     effectiveFrom: version.effectiveFrom,
     versionNumber: version.versionNumber,
     amountGross: version.amountGross,

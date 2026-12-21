@@ -3,9 +3,9 @@
  * Gorev 3): `recomputeParcelProfit` captures the order's product and seller inputs
  * before it computes, and a captured order is priced with those inputs, not the live
  * ones. On a final order (seller-input marker set) a later desi correction, synced
- * rate, category rule, cost link, amount or profile type, digital flag, product
- * category or brand, store shipping setting or carrier mapping edit therefore leaves
- * its stored profit as it is. While the marker is NULL the seller inputs (cost list
+ * rate, category rule, cost link or amount, digital flag, product category or brand,
+ * store shipping setting or carrier mapping edit therefore leaves its stored profit
+ * as it is. While the marker is NULL the seller inputs (cost list
  * and desi) follow the order's business day (same-day edit window plan PR-1, P1-09):
  * a same-day cost or desi change reaches the order on its next recompute.
  *
@@ -13,7 +13,9 @@
  * price with: the order rates are cleared (so item A resolves its commission from
  * the synced rate and item B from this suite's own category rule), the order uses
  * this suite's own carrier whose desi rows all carry distinct prices, and the new
- * cost version starts before the order date.
+ * cost version starts before the order date. The type on the cost profile row is the
+ * one change that prices nothing: the engine reads the type of the chosen version, so
+ * its test expects an uncaptured order to stay unchanged as well.
  *
  * The suite never truncates: shared reference tables (carriers, commission rules) are
  * touched only through this suite's own TEST_-prefixed carrier and its own category
@@ -397,19 +399,6 @@ const LIVE_INPUT_CHANGES = {
       data: { baseRate: '28.00' },
     });
   },
-  // Seller cost: item A's profile becomes a packaging cost. Only the profile row
-  // changes; the pinned version keeps the type it was written with. Listed before
-  // costLink, so that the combined change still hits the pinned profile.
-  costProfileType: async (parcel) => {
-    const linkA = await prisma.productVariantCostProfile.findFirstOrThrow({
-      where: { organizationId: parcel.organizationId, productVariantId: parcel.variantA },
-      select: { profileId: true },
-    });
-    await prisma.costProfile.update({
-      where: { id: linkA.profileId, organizationId: parcel.organizationId },
-      data: { type: CostProfileType.PACKAGING },
-    });
-  },
   // Seller cost: item A's link is replaced by another profile.
   costLink: async (parcel) => {
     await prisma.productVariantCostProfile.deleteMany({
@@ -496,6 +485,22 @@ const LIVE_INPUT_CHANGES = {
   },
 } satisfies Readonly<Record<string, LiveInputChange>>;
 
+/**
+ * Item A's profile row turns into an extra expense; its versions keep the type they
+ * were written with. No live input: every order, captured or not, is priced with the
+ * type of the version it chose, so this change moves nothing.
+ */
+async function changeProfileRowType(parcel: MelontikParcel): Promise<void> {
+  const linkA = await prisma.productVariantCostProfile.findFirstOrThrow({
+    where: { organizationId: parcel.organizationId, productVariantId: parcel.variantA },
+    select: { profileId: true },
+  });
+  await prisma.costProfile.update({
+    where: { id: linkA.profileId, organizationId: parcel.organizationId },
+    data: { type: CostProfileType.OTHER },
+  });
+}
+
 /** LIVE_INPUT_CHANGES as (name, change) pairs, in declaration order. */
 const LIVE_INPUT_CHANGE_LIST: readonly (readonly [string, LiveInputChange])[] =
   Object.entries(LIVE_INPUT_CHANGES);
@@ -571,6 +576,23 @@ describe('recomputeParcelProfit with the order profit snapshot', () => {
       expect(await readStatements(parcel.orderId)).toEqual(capturedBefore);
     },
   );
+
+  it("a change of the profile row's type alone moves neither an uncaptured order nor a captured one", async () => {
+    const parcel = await seedSnapshotParcel(FINAL);
+    const twinOrderId = await seedUncapturedTwin(parcel);
+    await recompute(parcel);
+    const capturedBefore = await readStatements(parcel.orderId);
+    const twinBefore = contentHashOf(await computeReadOnly(parcel.organizationId, twinOrderId));
+
+    await changeProfileRowType(parcel);
+
+    const twinAfter = contentHashOf(await computeReadOnly(parcel.organizationId, twinOrderId));
+    expect(twinAfter).toBe(twinBefore);
+
+    const second = await recompute(parcel);
+    expect(second.changed).toBe(false);
+    expect(await readStatements(parcel.orderId)).toEqual(capturedBefore);
+  });
 
   it('the read path and the persisted path agree for a captured order', async () => {
     const parcel = await seedSnapshotParcel();

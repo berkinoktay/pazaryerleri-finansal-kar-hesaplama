@@ -11,7 +11,7 @@ import {
   type AttachResponse,
 } from '../api/attach-cost-profiles.api';
 import {
-  CostProfileType,
+  isPurchaseProfile,
   type CostProfile,
   type ListVariantCostProfilesResponse,
 } from '../types/cost-profile.types';
@@ -81,7 +81,7 @@ export function useAttachCostProfiles(options?: {
       const newProfiles = variables.optimisticProfiles;
       // Mirrors the server's single purchase source: a set holding a purchase cost
       // (COGS) profile deletes the variants' quick amount; any other set keeps it.
-      const clearsQuickAmount = newProfiles.some((p) => p.type === CostProfileType.COGS);
+      const clearsQuickAmount = newProfiles.some((p) => isPurchaseProfile(p));
       for (const variantId of variables.variantIds) {
         const key = costsKeys.variantAttachments(variantId);
         await queryClient.cancelQueries({ queryKey: key });
