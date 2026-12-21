@@ -120,7 +120,7 @@ interface MissingDesiActionProps {
 }
 
 /**
- * The missing-desi action of a row with a variant: the outline "Desi Gir" action that opens the
+ * The missing-desi action of a row with a variant: the outline "Desi gir" action that opens the
  * products feature's DesiCellPopover, or a muted "no desi" line for a member who cannot write.
  * Shared by the desi column and the mobile inline row of the product cell.
  */
@@ -261,7 +261,7 @@ function MobileInlineInputs({
  * costed, else an outline "add cost" action. Either one opens an in-row field
  * that writes the purchase cost directly; a details button beside it opens the
  * variant-level cost popover (purchase cost, extra expenses, attach, detach).
- * The Desi column shows the effective desi, else an inline "Desi Gir" action
+ * The Desi column shows the effective desi, else an inline "Desi gir" action
  * (the products feature's DesiCellPopover) when the backend flags it missing.
  * On a phone those two columns are hidden (meta.phoneHidden) and the product
  * cell shows the cost control and the desi once under the identity line
@@ -390,7 +390,7 @@ export function LiveTodayProducts({ orgId, storeId }: LiveTodayProductsProps): R
                 <span className="text-foreground line-clamp-1 text-sm font-medium">
                   {product.productName ?? product.barcode}
                 </span>
-                <div className="gap-sm flex items-center">
+                <div className="gap-x-sm gap-y-3xs flex flex-wrap items-center">
                   {product.unresolved ? (
                     <UnmatchedVariantBadge
                       className="w-fit"

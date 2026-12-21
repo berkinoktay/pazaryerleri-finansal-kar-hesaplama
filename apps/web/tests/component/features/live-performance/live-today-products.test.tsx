@@ -102,7 +102,7 @@ const PURCHASE_PROFILE_URL = `${API}/organizations/${ORG_ID}/cost-profiles/${PUR
 
 // Desi fixtures (the backend owns the missing flag; the web never derives it):
 //   v-top  -> marketplace desi 2.5 (shown as "2,5")
-//   v-mid  -> missing desi ("Desi Gir" action)
+//   v-mid  -> missing desi ("Desi gir" action)
 //   v-low1 -> digital product without desi (not missing, shown as a dash)
 //   v-low2 -> seller desi of 0 (a real desi, shown as "0")
 const response = {
@@ -613,7 +613,7 @@ describe('LiveTodayProducts', () => {
     expect(within(cellUnder(ghostRow, 'Maliyet')).getByText('—')).toBeInTheDocument();
   });
 
-  it('shows the desi value, a Desi Gir action for a missing desi and a dash for an unresolved row', async () => {
+  it('shows the desi value, a Desi gir action for a missing desi and a dash for an unresolved row', async () => {
     server.use(
       http.get(URL, () =>
         HttpResponse.json({
@@ -652,9 +652,9 @@ describe('LiveTodayProducts', () => {
 
     const midRow = await findRow('Orta Ürün');
     expect(
-      within(cellUnder(midRow, 'Desi')).getByRole('button', { name: 'Desi Gir' }),
+      within(cellUnder(midRow, 'Desi')).getByRole('button', { name: 'Desi gir' }),
     ).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Desi Gir' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Desi gir' })).toHaveLength(1);
 
     // Digital product without desi: not missing, so a dash and no action.
     const digitalRow = await findRow('Düşük Ürün');
@@ -664,7 +664,7 @@ describe('LiveTodayProducts', () => {
     const ghostRow = await findRow('GHOST-1');
     expect(within(cellUnder(ghostRow, 'Desi')).getByText('—')).toBeInTheDocument();
     expect(within(cellUnder(ghostRow, 'Maliyet')).getByText('—')).toBeInTheDocument();
-    expect(within(ghostRow).queryByRole('button', { name: 'Desi Gir' })).toBeNull();
+    expect(within(ghostRow).queryByRole('button', { name: 'Desi gir' })).toBeNull();
   });
 
   it('shows a seller desi of 0 as 0, not as an action', async () => {
@@ -718,7 +718,7 @@ describe('LiveTodayProducts', () => {
 
     const midRow = await findRow('Orta Ürün');
     expect(getCalls).toBe(1);
-    await user.click(within(midRow).getByRole('button', { name: 'Desi Gir' }));
+    await user.click(within(midRow).getByRole('button', { name: 'Desi gir' }));
     await user.type(screen.getByLabelText(desiPopover.title), '1,5');
     await user.click(screen.getByRole('button', { name: desiPopover.save }));
 
