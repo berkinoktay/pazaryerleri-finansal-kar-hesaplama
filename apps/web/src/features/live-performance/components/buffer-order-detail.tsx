@@ -130,7 +130,7 @@ export function BufferOrderDetail({
           <TableHeader>
             <TableRow>
               <TableHead>{t('columns.product')}</TableHead>
-              <TableHead className="text-right">{t('columns.quantity')}</TableHead>
+              <TableHead className="phone:hidden text-right">{t('columns.quantity')}</TableHead>
               <TableHead className="text-right">{t('columns.lineSaleGross')}</TableHead>
             </TableRow>
           </TableHeader>
@@ -141,7 +141,7 @@ export function BufferOrderDetail({
                   <div className="gap-sm flex items-center">
                     <ImageCell src={line.thumbUrl} alt={line.productName} size="sm" />
                     <div className="gap-3xs flex min-w-0 flex-col">
-                      <span className="font-medium">{line.productName}</span>
+                      <span className="font-medium wrap-anywhere">{line.productName}</span>
                       {line.variantId === null ? (
                         <UnmatchedVariantBadge
                           className="w-fit"
@@ -190,15 +190,21 @@ export function BufferOrderDetail({
                           ) : null}
                         </div>
                       )}
-                      <span className="text-2xs text-muted-foreground tabular-nums">
+                      <span className="text-2xs text-muted-foreground wrap-anywhere tabular-nums">
                         {line.barcode}
                       </span>
                     </div>
                   </div>
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{line.quantity}</TableCell>
+                <TableCell className="phone:hidden text-right tabular-nums">
+                  {line.quantity}
+                </TableCell>
                 <TableCell className="text-right">
                   <Currency value={line.lineSaleGross} />
+                  {/* The phone sheet has no room for a quantity column next to a long amount. */}
+                  <span className="text-2xs text-muted-foreground phone:block hidden tabular-nums">
+                    {t('lineQuantity', { count: line.quantity })}
+                  </span>
                 </TableCell>
               </TableRow>
             ))}

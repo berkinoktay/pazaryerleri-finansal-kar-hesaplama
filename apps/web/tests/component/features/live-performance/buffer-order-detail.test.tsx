@@ -157,6 +157,25 @@ describe('BufferOrderDetail', () => {
     expect(within(complete).queryAllByRole('button')).toHaveLength(0);
   });
 
+  it('moves the quantity under the line amount on phones', async () => {
+    serveDetail([makeLine({ barcode: 'BC-1', productName: 'Twelve Units', quantity: 12 })]);
+
+    renderDetail();
+
+    const cells = within(await findRow('Twelve Units')).getAllByRole('cell');
+    expect(cells).toHaveLength(3);
+    const [, quantityCell, amountCell] = cells;
+    if (quantityCell === undefined || amountCell === undefined) throw new Error('cells not found');
+
+    // The column leaves the phone layout, header and cell together, and the text replaces it there.
+    expect(screen.getByRole('columnheader', { name: buffer.columns.quantity })).toHaveClass(
+      'phone:hidden',
+    );
+    expect(quantityCell).toHaveTextContent('12');
+    expect(quantityCell).toHaveClass('phone:hidden');
+    expect(within(amountCell).getByText('12 adet')).toHaveClass('hidden', 'phone:block');
+  });
+
   it('offers a MEMBER (DATA_WRITE) the add buttons, with no missing-input text', async () => {
     serveDetail([
       makeLine({
