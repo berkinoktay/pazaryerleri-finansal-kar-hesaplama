@@ -13,6 +13,7 @@ import { Decimal } from 'decimal.js';
 import { prisma } from '@pazarsync/db';
 import {
   BaremTier,
+  CostProfileType,
   Platform,
   ProfitIssueCode,
   ProfitLineCertainty,
@@ -1663,6 +1664,47 @@ describe('loadTrendyolParcel', () => {
     const result = estimateTrendyolParcel(loaded.estimateInput);
     const packaging = requireLine(result.lines, ProfitLineType.COST_PACKAGING, parcel.itemA);
     expect(packaging.amount.gross.toFixed(2)).toBe('300.00');
+  });
+
+  it("an uncaptured item is priced with the type of the version in force at its day end, not the profile row's type", async () => {
+    const costLineTypesOfItemA = async (parcel: MelontikParcel): Promise<ProfitLineType[]> => {
+      const loaded = await loadTrendyolParcel(prisma, {
+        organizationId: parcel.organizationId,
+        orderId: parcel.orderId,
+      });
+      return estimateTrendyolParcel(loaded.estimateInput)
+        .lines.filter(
+          (line) =>
+            line.orderItemId === parcel.itemA &&
+            (line.type === ProfitLineType.COST_COGS || line.type === ProfitLineType.COST_OTHER),
+        )
+        .map((line) => line.type);
+    };
+    const profileIdOfItemA = async (parcel: MelontikParcel): Promise<string> => {
+      const link = await prisma.productVariantCostProfile.findFirstOrThrow({
+        where: { organizationId: parcel.organizationId, productVariantId: parcel.variantA },
+        select: { profileId: true },
+      });
+      return link.profileId;
+    };
+
+    // The profile row turns into an extra expense; its only version keeps the purchase type.
+    const rowChanged = await seedMelontikParcel();
+    const rowChangedProfileId = await profileIdOfItemA(rowChanged);
+    await prisma.costProfile.update({
+      where: { id: rowChangedProfileId, organizationId: rowChanged.organizationId },
+      data: { type: CostProfileType.OTHER },
+    });
+    expect(await costLineTypesOfItemA(rowChanged)).toEqual([ProfitLineType.COST_COGS]);
+
+    // The mirror: the version says extra expense while the profile row still says purchase.
+    const versionChanged = await seedMelontikParcel();
+    const versionChangedProfileId = await profileIdOfItemA(versionChanged);
+    await prisma.costProfileVersion.updateMany({
+      where: { profileId: versionChangedProfileId, organizationId: versionChanged.organizationId },
+      data: { type: CostProfileType.OTHER },
+    });
+    expect(await costLineTypesOfItemA(versionChanged)).toEqual([ProfitLineType.COST_OTHER]);
   });
 
   it('an uncaptured item ignores an archived-only link', async () => {

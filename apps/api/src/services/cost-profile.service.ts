@@ -2,9 +2,9 @@ import { Decimal } from 'decimal.js';
 
 import { prisma } from '@pazarsync/db';
 import type { CostProfile, CostProfileVersion, Prisma } from '@pazarsync/db';
-import { CostProfileScope, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { CostProfileScope, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
-import { SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
+import { isPurchaseCostType, SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
 
 import {
   CostProfileNameTakenError,
@@ -431,7 +431,7 @@ export async function updateCostProfile(
       // among the non-COGS types, passes. Refused before any write.
       if (
         patch.type !== undefined &&
-        (locked.type === CostProfileType.COGS) !== (patch.type === CostProfileType.COGS)
+        isPurchaseCostType(locked.type) !== isPurchaseCostType(patch.type)
       ) {
         throw new CostProfileRoleImmutableError(profileId);
       }

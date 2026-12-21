@@ -16,6 +16,7 @@ import { latestVersionAt, versionPrecedes } from './cost-version-order';
 
 /** One version of a seller cost profile, as it stood at a point in time. All amounts are in Turkish lira. */
 export interface CostProfileVersionInput {
+  readonly type: CostProfileType; // the role this version was written with
   readonly effectiveFrom: Date;
   readonly versionNumber: number; // orders versions: the higher number is the newer version
   readonly amountGross: Decimal; // per unit, in Turkish lira
@@ -26,7 +27,6 @@ export interface CostProfileVersionInput {
 /** A seller cost profile attached to an order item, with its full version history. */
 export interface ItemCostProfileInput {
   readonly profileId: string;
-  readonly profileType: CostProfileType;
   readonly versions: readonly CostProfileVersionInput[];
 }
 
@@ -133,7 +133,7 @@ function buildItemCostLines(params: {
 
     lines.push(
       createProfitLine({
-        type: COST_PROFILE_LINE_TYPE[profile.profileType],
+        type: COST_PROFILE_LINE_TYPE[version.type],
         level: ProfitLineLevel.ITEM,
         orderItemId: item.orderItemId,
         certainty: ProfitLineCertainty.ACTUAL,
@@ -142,7 +142,7 @@ function buildItemCostLines(params: {
         vatRatePct: version.vatRatePct,
         inputs: {
           profileId: profile.profileId,
-          profileType: profile.profileType,
+          profileType: version.type,
           versionEffectiveFrom: version.effectiveFrom.toISOString(),
         },
         externalRecord: null,
@@ -156,9 +156,10 @@ function buildItemCostLines(params: {
 /**
  * Builds the seller cost lines for a parcel from its cost profiles. For each
  * active item, one version is chosen per profile (`chooseCostVersion`: for an order,
- * the single version its loader chose at the order's business-day end), its
- * archived state is read from that version, and the amount is the version's
- * per-unit lira amount times the item quantity. An active item with no cost entry,
+ * the single version its loader chose at the order's business-day end), its type
+ * (the line type) and archived state are read from that version, never from the
+ * profile row, and the amount is the version's per-unit lira amount times the item
+ * quantity. An active item with no cost entry,
  * or whose every chosen version is archived, yields a `MISSING_COST` issue. Lines
  * come in snapshot item order then profile input order; issues come in item order.
  */

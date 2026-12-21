@@ -14,7 +14,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { Prisma, prisma } from '@pazarsync/db';
-import { SnapshotDesiSource } from '@pazarsync/db/enums';
+import { CostProfileType, SnapshotDesiSource } from '@pazarsync/db/enums';
 import { getBusinessDayRange } from '@pazarsync/utils';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -321,6 +321,30 @@ describe('loadSellerInputsAt - cost links at T', () => {
     expect(linksOf(result.get(variantId))).toEqual([
       { profileId, attachedAt: shift(T, -HOUR_MS).toISOString() },
     ]);
+  });
+
+  it("a removed link carries the versions' own types", async () => {
+    const T = closedDayEnd();
+    const tenant = await createTenant();
+    const variantId = await createVariant(tenant);
+    const profileId = await createProfile(tenant, { amountGross: '100' });
+    // The profile row stays a purchase cost; its only version row says extra expense.
+    await prisma.costProfileVersion.updateMany({
+      where: { organizationId: tenant.organizationId, profileId },
+      data: { type: CostProfileType.OTHER },
+    });
+    await link(tenant, variantId, profileId, shift(T, -HOUR_MS));
+    await detach(tenant, variantId, profileId);
+
+    const result = await loadSellerInputsAt(prisma, {
+      organizationId: tenant.organizationId,
+      variantIds: [variantId],
+      at: T,
+    });
+
+    const profiles = result.get(variantId)?.costProfiles ?? [];
+    expect(profiles.map((profile) => profile.profileId)).toEqual([profileId]);
+    expect(profiles[0]?.versions.map((version) => version.type)).toEqual([CostProfileType.OTHER]);
   });
 
   it('a link detached and re-attached after T is returned once, with the old attached_at', async () => {

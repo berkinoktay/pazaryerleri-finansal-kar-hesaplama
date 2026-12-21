@@ -68,6 +68,7 @@ export function decOrNull(value: Prisma.Decimal | null): Decimal | null {
 /** The cost profile version columns the cost loaders read. */
 interface CostProfileVersionRow {
   readonly id: string;
+  readonly type: CostProfileType;
   readonly effectiveFrom: Date;
   readonly version: number;
   readonly amountGross: Prisma.Decimal;
@@ -75,9 +76,14 @@ interface CostProfileVersionRow {
   readonly archivedAt: Date | null;
 }
 
-/** One cost profile version row -> the pure cost version input (decision 6: the version's effective date). */
+/**
+ * One cost profile version row -> the pure cost version input (decision 6: the version's
+ * effective date). The version row's own type travels with it: the engine prices an item
+ * with the type of the version it chose, never the profile row's type today.
+ */
 function toCostVersion(version: CostProfileVersionRow): CostProfileVersionInput {
   return {
+    type: version.type,
     effectiveFrom: version.effectiveFrom,
     versionNumber: version.version,
     amountGross: dec(version.amountGross),
@@ -97,7 +103,6 @@ export interface IdentifiedCostProfileVersionInput extends CostProfileVersionInp
  */
 interface LoadedCostProfile<V> {
   readonly profileId: string;
-  readonly profileType: CostProfileType;
   readonly attachedAt: Date;
   readonly versions: readonly V[];
 }
@@ -158,7 +163,6 @@ async function loadCostProfiles<V>(
     const list = profilesByVariant.get(link.productVariantId) ?? [];
     list.push({
       profileId: link.profile.id,
-      profileType: link.profile.type,
       attachedAt: link.attachedAt,
       versions,
     });
@@ -194,9 +198,8 @@ export async function loadIdentifiedCostProfilesByVariant(
   return loadCostProfiles(tx, params, toIdentifiedCostVersion);
 }
 
-/** A cost profile's type and its identified version history, without a link. */
+/** A cost profile's identified version history (each version with its own type), without a link. */
 export interface IdentifiedCostProfileHistory {
-  readonly profileType: CostProfileType;
   readonly versions: readonly IdentifiedCostProfileVersionInput[];
 }
 
@@ -227,7 +230,7 @@ export async function loadIdentifiedCostProfilesById(
     if (versions.length === 0) {
       continue; // a profile with no versions cannot be costed and would break indexing
     }
-    byId.set(profile.id, { profileType: profile.type, versions });
+    byId.set(profile.id, { versions });
   }
   return byId;
 }
@@ -235,11 +238,12 @@ export async function loadIdentifiedCostProfilesById(
 /**
  * The cost profile versions a captured order item was pinned to (order profit
  * snapshot), by version id, org-filtered, in a single query. Each becomes a
- * one-version profile carrying the type stored on that version row (the profile's
- * type when the version was written), not the profile's type today, so the cost
- * module prices the item with exactly that version, whatever its links, newer
- * versions or later type change are. An id that is not this organization's is absent
- * from the map.
+ * one-version profile, so the cost module prices the item with exactly that version,
+ * whatever its links or newer versions are. As on every cost path (captured,
+ * uncaptured, price scenario), the type that prices the item is the one stored on
+ * the version row (the profile's type when the version was written), never the
+ * profile's type today; the pinned path only differs in which version is read. An id
+ * that is not this organization's is absent from the map.
  */
 export async function loadPinnedCostProfilesByVersionId(
   tx: Prisma.TransactionClient,
@@ -258,7 +262,6 @@ export async function loadPinnedCostProfilesByVersionId(
   for (const version of versions) {
     profilesByVersionId.set(version.id, {
       profileId: version.profileId,
-      profileType: version.type,
       versions: [toCostVersion(version)],
     });
   }

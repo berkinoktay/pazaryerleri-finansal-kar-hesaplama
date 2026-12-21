@@ -4,6 +4,7 @@ import { Prisma, prisma } from '@pazarsync/db';
 import type { PrismaClient } from '@pazarsync/db';
 import { CostProfileScope, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
+import { PURCHASE_COST_PROFILE_TYPE } from '@pazarsync/utils';
 
 import { QUICK_COST_MAX_VARIANTS } from '../config/cost-write-limits';
 import {
@@ -403,7 +404,7 @@ export async function setQuickCost(args: SetQuickCostArgs): Promise<SetQuickCost
           organizationId: orgId,
           storeId,
           scope: CostProfileScope.SHARED,
-          type: CostProfileType.COGS,
+          type: PURCHASE_COST_PROFILE_TYPE,
         },
       },
       select: {
@@ -476,7 +477,7 @@ export async function setQuickCost(args: SetQuickCostArgs): Promise<SetQuickCost
           scope: CostProfileScope.LISTING_OWN,
           ownerVariantId: create.variantId,
           name: null,
-          type: CostProfileType.COGS,
+          type: PURCHASE_COST_PROFILE_TYPE,
           amountGross,
           vatRate: create.vatRate,
           note: null,
@@ -490,7 +491,7 @@ export async function setQuickCost(args: SetQuickCostArgs): Promise<SetQuickCost
           organizationId: orgId,
           version: 1,
           name: null,
-          type: CostProfileType.COGS,
+          type: PURCHASE_COST_PROFILE_TYPE,
           amountGross,
           vatRate: create.vatRate,
           note: null,

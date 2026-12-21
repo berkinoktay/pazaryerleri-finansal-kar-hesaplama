@@ -11,7 +11,7 @@ import {
   type ReplaceResponse,
 } from '../api/replace-cost-profiles.api';
 import {
-  CostProfileType,
+  isPurchaseProfile,
   type CostProfile,
   type ListVariantCostProfilesResponse,
 } from '../types/cost-profile.types';
@@ -61,7 +61,7 @@ export function useReplaceCostProfiles() {
       // Mirrors the server's single purchase source: a set holding a purchase cost
       // (COGS) profile deletes the variants' quick amount; any other set, the empty
       // one included, keeps it and replaces only the shared profiles.
-      const clearsQuickAmount = replacement.some((p) => p.type === CostProfileType.COGS);
+      const clearsQuickAmount = replacement.some((p) => isPurchaseProfile(p));
       for (const variantId of variables.variantIds) {
         const key = costsKeys.variantAttachments(variantId);
         await queryClient.cancelQueries({ queryKey: key });
