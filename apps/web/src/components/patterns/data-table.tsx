@@ -1147,7 +1147,7 @@ declare module '@tanstack/react-table' {
     skeleton?: 'checkbox' | 'thumb' | 'identity' | 'none';
     /**
      * Hide the column on a phone (the `phone` variant in globals.css, the same
-     * pixel width `useIsMobile` treats as mobile): its header, body and loading
+     * media query `useIsMobile` evaluates): its header, body and loading
      * skeleton cells get `phone:hidden` and `data-phone-hidden`. CSS only, so the
      * server and the first client render agree and no cell remounts when the
      * viewport crosses the breakpoint; the feature shows the value somewhere else
