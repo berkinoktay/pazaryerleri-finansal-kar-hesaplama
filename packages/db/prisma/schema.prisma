@@ -2448,10 +2448,12 @@ model CatalogBarcodeMiss {
   storeId        String    @map("store_id") @db.Uuid
   barcode        String
   // true = confirmed absent from the marketplace approved catalog at the last
-  // successful query (flat ~24h retry). false = not confirmed yet: only transient
-  // failures so far (query error, cap, credentials), exponential retry, or the
-  // marketplace returned the barcode but the local catalog did not save it. A
-  // transient failure never clears true. The row is DELETED when the barcode resolves.
+  // successful query (the confirmation sets a flat ~24h retry). false = not confirmed
+  // yet: only transient failures so far (query error, cap, credentials), exponential
+  // retry, or the marketplace returned the barcode but the local catalog did not save
+  // it. A transient failure never clears true; it moves the row's next_retry_at along
+  // the exponential curve, and last_checked_at is the last attempt, successful or not.
+  // The row is DELETED when the barcode resolves.
   vendorMissing  Boolean   @default(false) @map("vendor_missing")
   attempts       Int       @default(0)
   firstSeenAt    DateTime  @default(now()) @map("first_seen_at")

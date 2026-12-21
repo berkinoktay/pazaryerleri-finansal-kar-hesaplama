@@ -1,7 +1,7 @@
 import * as React from 'react';
 
 // The `phone` custom variant in src/app/globals.css hides columns at this same width
-// (max-width: MOBILE_BREAKPOINT - 1); change both together.
+// (width < MOBILE_BREAKPOINT); change both together.
 const MOBILE_BREAKPOINT = 768;
 
 export function useIsMobile() {

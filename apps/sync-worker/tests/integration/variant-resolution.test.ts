@@ -1487,6 +1487,63 @@ describe('processVariantResolution', () => {
     expect(item.productVariantId).toBeNull();
     expect(item.variantResolutionAttempts).toBe(1);
   });
+
+  it('buffer-gap transient failure leaves an unconfirmed row unconfirmed and advances its clock', async () => {
+    const ctx = await buildStore();
+    await seedBufferGap(ctx, 'buf-unconfirmed', 'BC-BUF-UNCONFIRMED');
+    await prisma.catalogBarcodeMiss.create({
+      data: {
+        organizationId: ctx.organizationId,
+        storeId: ctx.storeId,
+        barcode: 'BC-BUF-UNCONFIRMED',
+        vendorMissing: false,
+        attempts: 2,
+        nextRetryAt: new Date(Date.now() - 1000),
+      },
+    });
+    const fetchSpy = spyVendorUnauthorized('BC-BUF-UNCONFIRMED');
+
+    const beforeTick = Date.now();
+    await processVariantResolution();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const miss = await prisma.catalogBarcodeMiss.findUniqueOrThrow({
+      where: { storeId_barcode: { storeId: ctx.storeId, barcode: 'BC-BUF-UNCONFIRMED' } },
+    });
+    expect(miss.vendorMissing).toBe(false);
+    expect(miss.attempts).toBe(3);
+    // Exponential from the row's attempts (5 min x 2^2 = 20 min).
+    const delay = miss.nextRetryAt!.getTime() - beforeTick;
+    expect(delay).toBeGreaterThanOrEqual(18 * 60_000);
+    expect(delay).toBeLessThanOrEqual(22 * 60_000);
+  });
+
+  it("order-item path: clearing a returned barcode's stale verdict never touches another organization's row in this store", async () => {
+    const ctx = await buildUnresolvedScenario('BC-OI-FOREIGN-PRESENT');
+    await seedReturnedButUnsaved(ctx, 'BC-OI-FOREIGN-PRESENT');
+    const other = await buildStore();
+    const foreign = await prisma.catalogBarcodeMiss.create({
+      data: {
+        organizationId: other.organizationId,
+        storeId: ctx.storeId,
+        barcode: 'BC-OI-FOREIGN-PRESENT',
+        vendorMissing: true,
+        attempts: 2,
+        nextRetryAt: new Date(Date.now() - 1000),
+      },
+    });
+    const fetchSpy = spyVendorReturns('BC-OI-FOREIGN-PRESENT');
+
+    await processVariantResolution();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const after = await prisma.catalogBarcodeMiss.findUniqueOrThrow({ where: { id: foreign.id } });
+    expect(after.organizationId).toBe(other.organizationId);
+    expect(after.vendorMissing).toBe(true);
+    expect(after.attempts).toBe(2);
+    expect(after.nextRetryAt).toEqual(foreign.nextRetryAt);
+    expect(after.lastCheckedAt).toEqual(foreign.lastCheckedAt);
+  });
 });
 
 /** Fetch spy: the vendor answers an empty approved batch for `barcode`; any other call throws. */

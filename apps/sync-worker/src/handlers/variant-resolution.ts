@@ -140,13 +140,15 @@ async function resolveDueOrderItems(): Promise<void> {
 // keeps its deadline in the table, where it survives a process restart, and the
 // order-item gate reads the same row. Its `vendorMissing` verdict means:
 //   - true: confirmed absent from the marketplace catalog at the last successful query.
-//     Set by a `vendorMissing` classification, retried on the flat ~24h deadline (never
-//     exponential, never terminal: a product approved later is picked up the next day).
+//     Set by a `vendorMissing` classification, which writes the flat ~24h deadline (never
+//     terminal: a product approved later is picked up the next day); a later transient
+//     failure moves that deadline along the exponential curve (below).
 //   - false: not confirmed; so far only transient failures (the query threw, the
 //     barcode was beyond the cap, broken credentials), retried on the exponential curve.
 // A transient (`retriable`) failure never clears a true verdict: on a due true row it
 // only moves nextRetryAt along the exponential curve from the row's attempts, and both
-// paths keep reading that deadline. The verdict turns false only when the marketplace
+// paths keep reading that deadline; lastCheckedAt is the last attempt, successful or
+// not. The verdict turns false only when the marketplace
 // returned the barcode but the local catalog did not save it (`vendorPresent`), and
 // the row is deleted when the barcode resolves (the deleteMany in the buffer repair,
 // clearMissForLinked on the order-item path). The table also feeds the
