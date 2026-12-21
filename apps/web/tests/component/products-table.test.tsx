@@ -96,7 +96,7 @@ const messages = {
       copied: '{label} kopyalandı',
     },
     dataTable: {
-      empty: { title: 'Sonuç yok', description: 'Filtreleri değiştirin.' },
+      empty: { title: 'Sonuç yok', description: 'Filtreleri değiştir.' },
       toolbar: {
         searchPlaceholder: 'Ara…',
         clear: 'Temizle',

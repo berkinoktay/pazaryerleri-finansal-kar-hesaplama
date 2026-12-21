@@ -238,7 +238,7 @@ function BadgeRemovableDemo({ removeLabel }: { removeLabel: string }): React.Rea
   if (filters.length === 0) {
     return (
       <span className="text-muted-foreground text-sm">
-        Tüm filtreler kaldırıldı. Yenilemek için sayfayı reload edin.
+        Tüm filtreler kaldırıldı. Geri getirmek için sayfayı yenile.
       </span>
     );
   }

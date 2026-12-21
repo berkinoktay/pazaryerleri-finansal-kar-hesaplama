@@ -1,10 +1,12 @@
 import userEvent from '@testing-library/user-event';
+import { NextIntlClientProvider } from 'next-intl';
 import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS } from '@pazarsync/utils';
 
 import { OwnShippingTariffUploadDialog } from '@/features/shipping/components/own-shipping-tariff-upload-dialog';
+import { FORMATS } from '@/i18n/formats';
 import { QueryProvider } from '@/providers/query-provider';
 
 import trMessages from '../../../../messages/tr.json';
@@ -74,6 +76,41 @@ function renderDialog(currentTitle: string | null = CURRENT_TITLE) {
   return { ...view, onOpenChange };
 }
 
+// The campaign upload's generic copy, replaced by markers so a test can tell it apart from
+// the page's own copy even when the two catalogs happen to say the same thing.
+const CAMPAIGN_PROMPT_MARKER = 'campaign-upload-generic-prompt';
+const CAMPAIGN_WRONG_TYPE_MARKER = 'campaign-upload-generic-wrong-type';
+const MESSAGES_WITH_MARKED_CAMPAIGN_COPY = {
+  ...trMessages,
+  campaignUpload: {
+    ...trMessages.campaignUpload,
+    prompt: CAMPAIGN_PROMPT_MARKER,
+    fileErrors: {
+      ...trMessages.campaignUpload.fileErrors,
+      wrongType: CAMPAIGN_WRONG_TYPE_MARKER,
+    },
+  },
+};
+
+function renderDialogWithMarkedCampaignCopy(): void {
+  render(
+    <NextIntlClientProvider
+      locale="tr"
+      messages={MESSAGES_WITH_MARKED_CAMPAIGN_COPY}
+      timeZone="Europe/Istanbul"
+      formats={FORMATS}
+    >
+      <OwnShippingTariffUploadDialog
+        orgId={ORG_ID}
+        storeId={STORE_ID}
+        open
+        onOpenChange={vi.fn()}
+        currentTitle={CURRENT_TITLE}
+      />
+    </NextIntlClientProvider>,
+  );
+}
+
 async function chooseFileAndSubmit(user: ReturnType<typeof render>['user']): Promise<HTMLElement> {
   const dialog = await screen.findByRole('dialog');
   const input = dialog.querySelector('input[type="file"]');
@@ -90,15 +127,15 @@ beforeEach(() => {
 
 describe('OwnShippingTariffUploadDialog', () => {
   it("shows the page's own drop prompt in the dropzone", async () => {
-    renderDialog();
+    renderDialogWithMarkedCampaignCopy();
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(T.uploadDialog.dropPrompt)).toBeInTheDocument();
-    expect(within(dialog).queryByText(trMessages.campaignUpload.prompt)).toBeNull();
+    expect(within(dialog).queryByText(CAMPAIGN_PROMPT_MARKER)).toBeNull();
   });
 
   it("refuses a file of the wrong type with the page's own message", async () => {
-    renderDialog();
+    renderDialogWithMarkedCampaignCopy();
 
     const dialog = await screen.findByRole('dialog');
     const input = dialog.querySelector('input[type="file"]');
@@ -109,7 +146,7 @@ describe('OwnShippingTariffUploadDialog', () => {
     await user.upload(input, new File(['text'], 'notes.txt', { type: 'text/plain' }));
 
     expect(await within(dialog).findByText(T.uploadDialog.fileWrongType)).toBeInTheDocument();
-    expect(within(dialog).queryByText(trMessages.campaignUpload.fileErrors.wrongType)).toBeNull();
+    expect(within(dialog).queryByText(CAMPAIGN_WRONG_TYPE_MARKER)).toBeNull();
   });
 
   it('lists every row issue with its spreadsheet row number under the errors title', async () => {

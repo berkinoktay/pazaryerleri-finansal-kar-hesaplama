@@ -169,7 +169,7 @@ export default function FeedbackPrimitivePage(): React.ReactElement {
               variant="outline"
               onClick={() =>
                 toast('Sipariş yola çıktı', {
-                  description: 'Kuryeniz birkaç blok uzakta.',
+                  description: 'Kuryen birkaç blok uzakta.',
                   // Bare icon — Sonner's icon slot styles it into a (neutral)
                   // medallion; no need to hand-wrap a chip.
                   icon: <DeliveryBox01Icon />,
@@ -373,7 +373,7 @@ function AlertDismissDemo({ dismissLabel }: { dismissLabel: string }): React.Rea
   if (alerts.length === 0) {
     return (
       <span className="text-muted-foreground text-sm">
-        Tüm uyarılar kapatıldı. Yenilemek için sayfayı reload edin.
+        Tüm uyarılar kapatıldı. Geri getirmek için sayfayı yenile.
       </span>
     );
   }

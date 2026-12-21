@@ -134,7 +134,7 @@ function StepSync({ name }: { name: string }): React.ReactElement {
   return (
     <div className="gap-md flex flex-col">
       <p className="text-foreground text-sm">
-        <strong className="font-semibold">{name || 'Mağazanız'}</strong> için ilk senkronizasyon
+        <strong className="font-semibold">{name || 'Mağazan'}</strong> için ilk senkronizasyon
         başlatılacak. Bu birkaç dakika sürebilir; arka planda devam ederken paneli kullanmaya devam
         edebilirsin.
       </p>

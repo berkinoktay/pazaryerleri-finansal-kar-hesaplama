@@ -81,7 +81,7 @@ function renderCell(props: React.ComponentProps<typeof CustomPriceCell>) {
 describe('CustomPriceCell', () => {
   it('hides the calculated-profit block when empty, showing only input + hint + a disabled select', () => {
     renderCell({ row, isSelected: false, onSelect: vi.fn(), onDeselect: vi.fn() });
-    expect(screen.getByPlaceholderText(/fiyat girin/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/fiyat gir\b/i)).toBeInTheDocument();
     // Before a price is typed, the derived line shows the "type a price" hint.
     expect(screen.getByText(/fiyat girince tahmini kâr/i)).toBeInTheDocument();
     // The "Hesaplanan kâr" block does not render at all on an empty card — no mute "—" chip.
@@ -133,7 +133,7 @@ describe('CustomPriceCell', () => {
       onSelect: vi.fn(),
       onDeselect: vi.fn(),
     });
-    expect(await screen.findByText(/maliyet girin/i)).toBeInTheDocument();
+    expect(await screen.findByText(/maliyet gir\b/i)).toBeInTheDocument();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
@@ -190,7 +190,7 @@ describe('CustomPriceCell', () => {
     const { user } = renderCell({ row, isSelected: false, onSelect: vi.fn(), onDeselect: vi.fn() });
     // Empty card: no calculated-profit block.
     expect(screen.queryByText(/hesaplanan kâr/i)).toBeNull();
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     // A price in the input reveals the block (its estimate then fills the badge).
     expect(await screen.findByText(/hesaplanan kâr/i)).toBeInTheDocument();
   });
@@ -256,7 +256,7 @@ describe('CustomPriceCell', () => {
     });
     // Typing debounces (~400ms) then estimates; onSuccess reports the shown profit so
     // the row's "En kârlı" race can move to the custom card before any commit.
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     // The cell reports its own rowId alongside the figure so the parent's one stable
     // handler can be passed directly (no per-row inline arrow).
     await waitFor(() => expect(onEstimate).toHaveBeenCalledWith('r1', '34.00'));
@@ -313,7 +313,7 @@ describe('CustomPriceCell', () => {
     });
 
     // 0,004 is above 0 but is sent as 0.00, which the selection route refuses.
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '0,004');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '0,004');
     // Longer than the ~400ms debounce: a positive price would have estimated by now.
     await new Promise((resolve) => setTimeout(resolve, 700));
 
@@ -332,7 +332,7 @@ describe('CustomPriceCell', () => {
       onDeselect: vi.fn(),
       onEstimate,
     });
-    const input = screen.getByPlaceholderText(/fiyat girin/i);
+    const input = screen.getByPlaceholderText(/fiyat gir\b/i);
     await user.type(input, '500');
     await user.clear(input);
     // Clearing drops the custom candidate immediately — the badge race must stop
@@ -364,7 +364,7 @@ describe('CustomPriceCell', () => {
       onDeselect: vi.fn(),
       getDraft: () => null,
     });
-    expect(screen.getByPlaceholderText(/fiyat girin/i)).toHaveValue('');
+    expect(screen.getByPlaceholderText(/fiyat gir\b/i)).toHaveValue('');
   });
 
   it('persists the draft via onDraftChange while typing and clearing', async () => {
@@ -377,7 +377,7 @@ describe('CustomPriceCell', () => {
       onDeselect: vi.fn(),
       onDraftChange,
     });
-    const input = screen.getByPlaceholderText(/fiyat girin/i);
+    const input = screen.getByPlaceholderText(/fiyat gir\b/i);
     await user.type(input, '500');
     // Every keystroke records the draft (as a 2-decimal string) so a later unmount
     // doesn't lose it; the last value typed is the full amount.

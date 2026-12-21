@@ -176,7 +176,7 @@ function useCustomDraftStore(): {
 
 /** The custom-price option card (the nearest `TariffOptionCard` above the price input). */
 function customCard(): HTMLElement {
-  const input = screen.getByPlaceholderText(/fiyat girin/i);
+  const input = screen.getByPlaceholderText(/fiyat gir\b/i);
   const card = input.closest('.isolate');
   if (!(card instanceof HTMLElement)) throw new Error('custom price card not found');
   return card;
@@ -191,7 +191,7 @@ function rowByTitle(title: string): HTMLElement {
 
 /** The custom-price option card inside a specific row. */
 function customCardIn(rowEl: HTMLElement): HTMLElement {
-  const input = within(rowEl).getByPlaceholderText(/fiyat girin/i);
+  const input = within(rowEl).getByPlaceholderText(/fiyat gir\b/i);
   const card = input.closest('.isolate');
   if (!(card instanceof HTMLElement)) throw new Error('custom price card not found');
   return card;
@@ -382,7 +382,7 @@ describe('AdvantageTariffsTable — live what-if estimate', () => {
 
     // Type a what-if price. Reporting the live estimate back up used to rebuild the
     // TanStack `columns`, which remounted the cell and wiped this very input mid-type.
-    const input = screen.getByPlaceholderText(/fiyat girin/i);
+    const input = screen.getByPlaceholderText(/fiyat gir\b/i);
     await user.type(input, '500');
 
     // Wait until the live estimate lands and crowns the custom card the winner.
@@ -434,7 +434,7 @@ describe("AdvantageTariffsTable — the 'En kârlı' mark follows the live estim
     expect(within(customCard()).queryByText(/en kârlı/i)).toBeNull();
 
     // Type a what-if price; its live estimate (345) beats both current and every tier.
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
 
     // The mark lands in the custom card, driven by the LIVE (still-uncommitted) estimate.
     await waitFor(() => expect(within(customCard()).getByText(/en kârlı/i)).toBeInTheDocument(), {
@@ -450,7 +450,7 @@ describe("AdvantageTariffsTable — the 'En kârlı' mark follows the live estim
     // Nothing is strictly profitable → no mark anywhere.
     expect(screen.queryByText(/en kârlı/i)).toBeNull();
 
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
 
     // Wait for the estimate to resolve — the custom foot "Bu fiyatı seç" only enables once
     // the what-if estimate for the typed price is in (calculable, even at a loss).
@@ -473,7 +473,7 @@ describe('AdvantageTariffsTable — a choice never remounts a sibling row', () =
 
     // Type a what-if price into ROW A's custom input (uncommitted draft — the bug wiped
     // exactly this, since an uncommitted draft has no committed price to re-seed from).
-    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat girin/i);
+    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat gir\b/i);
     await user.type(inputA, '500');
 
     // Wait until ROW A's estimate resolves and crowns its custom card the winner.
@@ -502,7 +502,7 @@ describe('AdvantageTariffsTable — a choice never remounts a sibling row', () =
     const { user } = render(<StatefulTableHarness rows={TWO_ROWS} />);
 
     // Type, wait for the estimate, then COMMIT the custom price.
-    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat girin/i);
+    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat gir\b/i);
     await user.type(inputA, '500');
     await waitFor(
       () =>
@@ -528,10 +528,10 @@ describe('AdvantageTariffsTable — a choice never remounts a sibling row', () =
     // The committed amount survives, and — because the cell re-rendered rather than
     // remounting — so does its live estimate: the commission hint (derived from
     // `lastResult`) stays. A remount would drop `lastResult` back to null, restoring the
-    // "Bir fiyat girin, komisyonu görün" placeholder hint.
+    // "Bir fiyat gir, komisyonu gör" placeholder hint.
     const rowAAfter = rowByTitle('Test Ürün 1');
     expect(within(rowAAfter).getByDisplayValue('500')).toBeInTheDocument();
-    expect(within(customCardIn(rowAAfter)).queryByText(/bir fiyat girin/i)).toBeNull();
+    expect(within(customCardIn(rowAAfter)).queryByText(/bir fiyat gir\b/i)).toBeNull();
   });
 });
 
@@ -542,12 +542,12 @@ describe('AdvantageTariffsTable — draft survives a pagination unmount', () => 
 
     // Type an uncommitted what-if price (no committed/server value backs it — the exact
     // case the bug lost, since only a committed price used to re-seed).
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     expect(screen.getByDisplayValue('500')).toBeInTheDocument();
 
     // Unmount the whole table (what pagination does to off-page rows) …
     await user.click(screen.getByRole('button', { name: /toggle/i }));
-    expect(screen.queryByPlaceholderText(/fiyat girin/i)).toBeNull();
+    expect(screen.queryByPlaceholderText(/fiyat gir\b/i)).toBeNull();
 
     // … then bring it back. The draft, kept in the parent's ref, re-seeds the input.
     await user.click(screen.getByRole('button', { name: /toggle/i }));
@@ -558,7 +558,7 @@ describe('AdvantageTariffsTable — draft survives a pagination unmount', () => 
     mockEstimate('345.00');
     // The row's server value is a custom price (150), so the input mounts pre-filled.
     const { user } = render(<DraftPersistenceHarness rows={[SEEDED_ROW]} />);
-    const input = screen.getByPlaceholderText(/fiyat girin/i);
+    const input = screen.getByPlaceholderText(/fiyat gir\b/i);
     expect(input).toHaveValue('150');
 
     // Clear it — a deliberate clear recorded as a null draft.
@@ -569,7 +569,7 @@ describe('AdvantageTariffsTable — draft survives a pagination unmount', () => 
     await user.click(screen.getByRole('button', { name: /toggle/i }));
 
     // The null draft wins over the persisted 150 — the remount stays empty.
-    expect(screen.getByPlaceholderText(/fiyat girin/i)).toHaveValue('');
+    expect(screen.getByPlaceholderText(/fiyat gir\b/i)).toHaveValue('');
   });
 });
 
@@ -626,7 +626,7 @@ describe('AdvantageTariffsTable — a tier card is exclusive with a custom price
     const { user } = render(<StatefulTableHarness rows={ROWS} />);
 
     // Commit a custom price first.
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     await waitFor(
       () => expect(screen.getByRole('button', { name: /bu fiyatı seç/i })).toBeEnabled(),
       { timeout: 3000 },
@@ -660,7 +660,7 @@ describe('AdvantageTariffsTable — commission-band hint on the custom-price cel
 
     // Type a what-if price; its band (500 → band1 "₺450,00 ve üzeri") is named once the
     // estimate lands. The band the price falls in is found CLIENT-side (comparison only).
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     await waitFor(() => expect(screen.getByText(/₺450,00 ve üzeri/)).toBeInTheDocument(), {
       timeout: 3000,
     });
@@ -672,7 +672,7 @@ describe('AdvantageTariffsTable — commission-band hint on the custom-price cel
 
     // The ⓘ now rides at the END of the derived range line, so it only appears once a typed
     // price has a band-sourced estimate. Type a price and wait for the range line to land.
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     await waitFor(() => expect(screen.getByText(/₺450,00 ve üzeri/)).toBeInTheDocument(), {
       timeout: 3000,
     });

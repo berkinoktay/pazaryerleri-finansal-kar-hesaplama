@@ -59,7 +59,7 @@ export interface TariffCurrentCellProps {
   scale: MarginScale | null;
   /** Opens the profit breakdown surface (the badge's click target). */
   onOpenBreakdown: () => void;
-  /** What the empty badge shows when `netProfit` is `null` (e.g. "Maliyet girin"); defaults to an em-dash. */
+  /** What the empty badge shows when `netProfit` is `null` (e.g. "Maliyet gir"); defaults to an em-dash. */
   emptyLabel?: React.ReactNode;
   /**
    * Reserved "En kârlı" slot. `{ label, visible, icon? }` renders a badge whose

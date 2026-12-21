@@ -68,7 +68,7 @@ export default function DateTimePrimitivePage(): React.ReactElement {
           <Link href="/design/patterns/forms" className="text-foreground underline">
             /design/patterns/forms
           </Link>{' '}
-          sayfasına bakın.
+          sayfasına bak.
         </p>
       </ShowcaseSection>
     </>

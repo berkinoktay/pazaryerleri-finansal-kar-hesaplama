@@ -26,7 +26,7 @@ export default function ChartsPatternsPage(): React.ReactElement {
         <Link href="/design/primitives/chart" className="text-foreground underline">
           /design/primitives/chart
         </Link>{' '}
-        sayfasına bakın.
+        sayfasına bak.
       </p>
 
       <ShowcaseSection

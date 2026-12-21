@@ -211,7 +211,7 @@ function useCustomDraftStore(): {
 
 /** The custom-price option card (the nearest `TariffOptionCard` above the price input). */
 function customCard(): HTMLElement {
-  const input = screen.getByPlaceholderText(/fiyat girin/i);
+  const input = screen.getByPlaceholderText(/fiyat gir\b/i);
   const card = input.closest('.isolate');
   if (!(card instanceof HTMLElement)) throw new Error('custom price card not found');
   return card;
@@ -226,7 +226,7 @@ function rowByTitle(title: string): HTMLElement {
 
 /** The custom-price option card inside a specific row. */
 function customCardIn(rowEl: HTMLElement): HTMLElement {
-  const input = within(rowEl).getByPlaceholderText(/fiyat girin/i);
+  const input = within(rowEl).getByPlaceholderText(/fiyat gir\b/i);
   const card = input.closest('.isolate');
   if (!(card instanceof HTMLElement)) throw new Error('custom price card not found');
   return card;
@@ -416,7 +416,7 @@ describe('FlashProductsTable — live what-if estimate', () => {
 
     // Type a what-if price. Reporting the live estimate back up used to rebuild the TanStack
     // `columns`, which remounted the cell and wiped this very input mid-type.
-    const input = screen.getByPlaceholderText(/fiyat girin/i);
+    const input = screen.getByPlaceholderText(/fiyat gir\b/i);
     await user.type(input, '500');
 
     // Wait until the live estimate lands and crowns the custom card the winner.
@@ -441,7 +441,7 @@ describe("FlashProductsTable — the 'En kârlı' mark follows the live estimate
     expect(within(customCard()).queryByText(/en kârlı/i)).toBeNull();
 
     // Type a what-if price; its live estimate (345) beats both current and every offer.
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
 
     // The mark lands in the custom card, driven by the LIVE (still-uncommitted) estimate.
     await waitFor(() => expect(within(customCard()).getByText(/en kârlı/i)).toBeInTheDocument(), {
@@ -459,7 +459,7 @@ describe("FlashProductsTable — the 'En kârlı' mark follows the live estimate
     // Nothing is strictly profitable → no mark anywhere.
     expect(screen.queryByText(/en kârlı/i)).toBeNull();
 
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
 
     // Wait for the estimate to resolve — the custom foot "Bu fiyatı seç" only enables once
     // the what-if estimate for the typed price is in (calculable, even at a loss).
@@ -483,7 +483,7 @@ describe('FlashProductsTable — the calculated-profit block appears only with a
     expect(within(customCard()).queryByText(/hesaplanan kâr/i)).toBeNull();
 
     // Typing a price reveals the block (its estimate then fills the badge).
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     await waitFor(() =>
       expect(within(customCard()).getByText(/hesaplanan kâr/i)).toBeInTheDocument(),
     );
@@ -499,7 +499,7 @@ describe('FlashProductsTable — a choice never remounts a sibling row', () => {
 
     // Type a what-if price into ROW A's custom input (uncommitted draft — the bug wiped
     // exactly this, since an uncommitted draft has no committed price to re-seed from).
-    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat girin/i);
+    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat gir\b/i);
     await user.type(inputA, '500');
 
     // Wait until ROW A's estimate resolves and crowns its custom card the winner.
@@ -529,7 +529,7 @@ describe('FlashProductsTable — a choice never remounts a sibling row', () => {
     const { user } = render(<StatefulTableHarness rows={TWO_ROWS} />);
 
     // Type, wait for the estimate, then COMMIT the custom price.
-    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat girin/i);
+    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat gir\b/i);
     await user.type(inputA, '500');
     await waitFor(
       () =>
@@ -557,7 +557,7 @@ describe('FlashProductsTable — a choice never remounts a sibling row', () => {
     // remounting — so does its live estimate: the commission hint (derived from `lastResult`)
     // stays on screen. A remount would drop `lastResult` back to null, reverting the hint to
     // the CEILING placeholder ("Maks. ₺800,00 girebilirsin"). Flash rows always carry a
-    // ceiling, so the placeholder is that hint (never "Bir fiyat girin") — its ABSENCE is the
+    // ceiling, so the placeholder is that hint (never "Bir fiyat gir") — its ABSENCE is the
     // fingerprint that `lastResult` survived.
     const rowAAfter = rowByTitle('Test Ürün 1');
     const customA = within(customCardIn(rowAAfter));
@@ -576,12 +576,12 @@ describe('FlashProductsTable — draft survives a pagination unmount', () => {
 
     // Type an uncommitted what-if price (no committed/server value backs it — the exact case
     // the bug lost, since only a committed price used to re-seed).
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     expect(screen.getByDisplayValue('500')).toBeInTheDocument();
 
     // Unmount the whole table (what pagination does to off-page rows) …
     await user.click(screen.getByRole('button', { name: /toggle/i }));
-    expect(screen.queryByPlaceholderText(/fiyat girin/i)).toBeNull();
+    expect(screen.queryByPlaceholderText(/fiyat gir\b/i)).toBeNull();
 
     // … then bring it back. The draft, kept in the parent's ref, re-seeds the input.
     await user.click(screen.getByRole('button', { name: /toggle/i }));
@@ -592,7 +592,7 @@ describe('FlashProductsTable — draft survives a pagination unmount', () => {
     mockEstimate('345.00');
     // The row's server value is a custom price (150), so the input mounts pre-filled.
     const { user } = render(<DraftPersistenceHarness rows={[SEEDED_ROW]} />);
-    const input = screen.getByPlaceholderText(/fiyat girin/i);
+    const input = screen.getByPlaceholderText(/fiyat gir\b/i);
     expect(input).toHaveValue('150');
 
     // Clear it — a deliberate clear recorded as a null draft.
@@ -603,7 +603,7 @@ describe('FlashProductsTable — draft survives a pagination unmount', () => {
     await user.click(screen.getByRole('button', { name: /toggle/i }));
 
     // The null draft wins over the persisted 150 — the remount stays empty.
-    expect(screen.getByPlaceholderText(/fiyat girin/i)).toHaveValue('');
+    expect(screen.getByPlaceholderText(/fiyat gir\b/i)).toHaveValue('');
   });
 });
 
@@ -676,7 +676,7 @@ describe('FlashProductsTable — offer / custom are mutually exclusive (XOR)', (
     const { user } = render(<StatefulTableHarness rows={ROWS} />);
 
     // Commit a custom price first.
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     await waitFor(
       () => expect(screen.getByRole('button', { name: /bu fiyatı seç/i })).toBeEnabled(),
       { timeout: 3000 },
@@ -768,7 +768,7 @@ describe('FlashProductsTable — custom price is capped at the lowest offer', ()
 
     // Typing up to the ceiling is accepted; a further digit that would push over 450 is
     // refused — the field stops at the last valid value, never showing "4509".
-    const input = screen.getByPlaceholderText(/fiyat girin/i);
+    const input = screen.getByPlaceholderText(/fiyat gir\b/i);
     await user.type(input, '4509');
     expect(input).toHaveValue('450');
     expect(screen.queryByDisplayValue('4509')).toBeNull();
@@ -785,7 +785,7 @@ describe('FlashProductsTable — commission-band hint on the custom-price cell',
 
     // Type a what-if price; its band (500 → band1 "₺450,00 ve üzeri") is named once the
     // estimate lands. The band the price falls in is found CLIENT-side (comparison only).
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     await waitFor(() => expect(screen.getByText(/₺450,00 ve üzeri/)).toBeInTheDocument(), {
       timeout: 3000,
     });
@@ -797,7 +797,7 @@ describe('FlashProductsTable — commission-band hint on the custom-price cell',
 
     // The ⓘ rides at the END of the derived range line, so it only appears once a typed price
     // has a band-sourced estimate. Type a price and wait for the range line to land.
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     await waitFor(() => expect(screen.getByText(/₺450,00 ve üzeri/)).toBeInTheDocument(), {
       timeout: 3000,
     });
@@ -823,7 +823,7 @@ describe('FlashProductsTable — commission-band hint on the custom-price cell',
     mockEstimate('345.00', { commissionPct: '19.00', commissionSource: 'current' });
     const { user } = render(<TableHarness rows={[BANDED_ROW]} />);
 
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     // Wait for the estimate to resolve (the commit foot enables).
     await waitFor(
       () => expect(screen.getByRole('button', { name: /bu fiyatı seç/i })).toBeEnabled(),

@@ -34,7 +34,7 @@ export interface ProfitBadgeProps {
    * What to render when `value` is `null`. Defaults to a bare em-dash
    * ("—"). Pass a translated node where an empty value has a specific,
    * actionable cause the seller should see instead of a mute dash: e.g.
-   * "Maliyet girin" on the commission-tariff cards, or the not-computable label
+   * "Maliyet gir" on the commission-tariff cards, or the not-computable label
    * on an orders row, passed only while the order's profit is not computable
    * (its detail carries the same cause).
    * When provided, the empty chip switches to a warning-soft treatment

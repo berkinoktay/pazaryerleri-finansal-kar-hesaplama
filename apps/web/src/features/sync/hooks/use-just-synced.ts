@@ -3,7 +3,7 @@
 import * as React from 'react';
 
 /**
- * How long the transient post-sync confirmation ("Tüm siparişleriniz
+ * How long the transient post-sync confirmation ("Tüm siparişlerin
  * güncellendi") stays up before the control falls back to its normal
  * elapsed-time label.
  */

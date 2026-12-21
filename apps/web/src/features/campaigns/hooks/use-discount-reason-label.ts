@@ -43,7 +43,7 @@ export function useDiscountReasonLabel(): (reason: DiscountReason) => string {
 
 /**
  * İndirimler-scoped sibling of {@link useDiscountReasonLabel}: maps the not-calculable `reason`
- * to a SHORT, action-oriented empty label (e.g. "Maliyet girin") for the row's {@link
+ * to a SHORT, action-oriented empty label (e.g. "Maliyet gir") for the row's {@link
  * ProfitBadge} `emptyLabel`. A `null` reason (a calculable row) maps to `undefined` so the badge
  * keeps its mute em-dash. `useCallback`-stable so it can live in the table `columns` deps.
  */

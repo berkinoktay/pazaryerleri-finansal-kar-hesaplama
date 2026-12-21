@@ -168,7 +168,7 @@ describe('SyncControl', () => {
     await waitFor(() => {
       expect(action).toBeDisabled();
     });
-    expect(action.getAttribute('title')).toContain('sn sonra tekrar deneyebilirsiniz');
+    expect(action.getAttribute('title')).toContain('sn sonra tekrar deneyebilirsin');
   });
 
   it('renders the retry-scheduled label in the status half for the retrying state', () => {
@@ -194,7 +194,7 @@ describe('SyncControl', () => {
         state="fresh"
         lastSyncedAt="2026-07-01T09:00:00Z"
         now={new Date('2026-07-01T09:00:10Z')}
-        successLabel="Tüm siparişleriniz güncellendi"
+        successLabel="Tüm siparişlerin güncellendi"
         onSync={noop}
       >
         {popoverChild()}
@@ -203,7 +203,7 @@ describe('SyncControl', () => {
 
     // The transient confirmation replaces the freshness label entirely — no
     // relative "birkaç saniye önce" text and no <time> element are rendered.
-    expect(screen.getByText('Tüm siparişleriniz güncellendi')).toBeInTheDocument();
+    expect(screen.getByText('Tüm siparişlerin güncellendi')).toBeInTheDocument();
     expect(screen.queryByText('birkaç saniye önce')).not.toBeInTheDocument();
     expect(container.querySelector('time')).toBeNull();
   });
@@ -214,14 +214,14 @@ describe('SyncControl', () => {
         state="failed"
         lastSyncedAt={null}
         nextAttemptAt={null}
-        successLabel="Tüm siparişleriniz güncellendi"
+        successLabel="Tüm siparişlerin güncellendi"
         onSync={noop}
       >
         {popoverChild()}
       </SyncControl>,
     );
 
-    expect(screen.queryByText('Tüm siparişleriniz güncellendi')).not.toBeInTheDocument();
+    expect(screen.queryByText('Tüm siparişlerin güncellendi')).not.toBeInTheDocument();
     expect(screen.getByText('Başarısız')).toBeInTheDocument();
   });
 });

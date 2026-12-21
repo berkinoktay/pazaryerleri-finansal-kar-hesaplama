@@ -41,7 +41,7 @@ export function usePlusReasonLabel(): (reason: TariffItemReason) => string {
 
 /**
  * Plus-scoped sibling of {@link useReasonEmptyLabel}: maps the not-calculable `reason` to a
- * SHORT, action-oriented empty label (e.g. "Maliyet girin") for the row's {@link
+ * SHORT, action-oriented empty label (e.g. "Maliyet gir") for the row's {@link
  * ProfitBadge} `emptyLabel`. A `null` reason (a calculable row) maps to `undefined` so the
  * badge keeps its mute em-dash.
  */
