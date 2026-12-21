@@ -57,7 +57,7 @@ describe('ProfitBadge', () => {
   });
 
   it('renders a custom emptyLabel instead of the em-dash when the amount is null', () => {
-    // A specific, actionable empty cause (e.g. "Maliyet girin") reads better than a
+    // A specific, actionable empty cause (e.g. "Maliyet gir") reads better than a
     // mute dash; the default stays "—" so existing surfaces are unchanged.
     render(
       <ProfitBadge
@@ -65,11 +65,11 @@ describe('ProfitBadge', () => {
         marginPct={null}
         scale={null}
         onOpen={vi.fn()}
-        emptyLabel="Maliyet girin"
+        emptyLabel="Maliyet gir"
       />,
     );
     const button = screen.getByRole('button');
-    expect(button).toHaveTextContent('Maliyet girin');
+    expect(button).toHaveTextContent('Maliyet gir');
     expect(button).not.toHaveTextContent('—');
   });
 
@@ -110,7 +110,7 @@ describe('ProfitBadge', () => {
         marginPct={null}
         scale={null}
         onOpen={vi.fn()}
-        emptyLabel="Maliyet girin"
+        emptyLabel="Maliyet gir"
       />,
     );
     const button = screen.getByRole('button');

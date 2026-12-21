@@ -17,7 +17,7 @@ export interface TariffProfitBlockProps {
   currentNetProfit: string | null;
   scale: MarginScale | null;
   onOpenBreakdown: () => void;
-  /** What the badge shows when `netProfit` is null (e.g. "Maliyet girin"); else "—". */
+  /** What the badge shows when `netProfit` is null (e.g. "Maliyet gir"); else "—". */
   emptyLabel?: React.ReactNode;
   /** "Hesaplanan kâr" — localized by the caller. */
   calculatedLabel: string;

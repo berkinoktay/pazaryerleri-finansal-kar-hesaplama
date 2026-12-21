@@ -100,7 +100,7 @@ export default function InputsPrimitivePage(): React.ReactElement {
             <div className="gap-3xs flex flex-col">
               <Label htmlFor="email-bad">Hatalı alan</Label>
               <Input id="email-bad" type="email" defaultValue="bad" aria-invalid />
-              <span className="text-2xs text-destructive">Geçerli bir e-posta girin.</span>
+              <span className="text-2xs text-destructive">Geçerli bir e-posta gir.</span>
             </div>
             <div className="gap-3xs flex flex-col">
               <Label htmlFor="store-id-ro">Mağaza kimliği (readOnly)</Label>

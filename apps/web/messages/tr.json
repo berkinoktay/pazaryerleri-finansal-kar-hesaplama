@@ -195,7 +195,7 @@
       "VALIDATION_ERROR": "Girdi bazı alanlarda hatalı. Lütfen kontrol et.",
       "INVALID_REFERENCE": "Geçersiz bir referans gönderdin.",
       "RATE_LIMITED": "Çok fazla istek gönderdin. Biraz sonra tekrar dene.",
-      "MALFORMED_REQUEST": "İstek gövdesi çözümlenemedi. Lütfen tekrar deneyin.",
+      "MALFORMED_REQUEST": "İstek gövdesi çözümlenemedi. Lütfen tekrar dene.",
       "PAYLOAD_TOO_LARGE": "Dosya izin verilen boyutu aşıyor. Daha küçük bir dosya yükle.",
       "UNSUPPORTED_MEDIA_TYPE": "İstek biçimi desteklenmiyor. Sayfayı yenileyip tekrar dene.",
       "IMPORT_BUSY": "Sunucu şu an yoğun, işlem tamamlanamadı. Biraz sonra tekrar dene.",
@@ -597,7 +597,7 @@
       "submitting": "Giriş yapılıyor…",
       "errors": {
         "invalidCredentials": "E-posta veya parola hatalı.",
-        "generic": "Giriş yapılamadı. Lütfen tekrar deneyin."
+        "generic": "Giriş yapılamadı. Lütfen tekrar dene."
       },
       "forgotPassword": "Parolanı mı unuttun?"
     },
@@ -615,7 +615,7 @@
         "passwordMismatch": "Parolalar eşleşmiyor.",
         "userAlreadyExists": "Bu e-posta zaten kayıtlı.",
         "weakPassword": "Parola yeterince güçlü değil.",
-        "generic": "Hesap oluşturulamadı. Lütfen tekrar deneyin."
+        "generic": "Hesap oluşturulamadı. Lütfen tekrar dene."
       }
     },
     "checkEmail": {
@@ -640,7 +640,7 @@
       },
       "errors": {
         "invalidEmail": "Geçerli bir e-posta gir.",
-        "generic": "E-posta gönderilemedi. Lütfen tekrar deneyin."
+        "generic": "E-posta gönderilemedi. Lütfen tekrar dene."
       }
     },
     "resetPassword": {
@@ -658,7 +658,7 @@
         "passwordTooShort": "Parola en az 8 karakter olmalı.",
         "passwordMismatch": "Parolalar eşleşmiyor.",
         "weakPassword": "Parola yeterince güçlü değil.",
-        "generic": "Parola güncellenemedi. Lütfen tekrar deneyin."
+        "generic": "Parola güncellenemedi. Lütfen tekrar dene."
       }
     },
     "signOut": {
@@ -808,42 +808,42 @@
     }
   },
   "campaignUpload": {
-    "prompt": "Excel dosyasını sürükleyip bırakın",
+    "prompt": "Excel dosyasını sürükleyip bırak",
     "hint": "XLSX · en fazla {maxMb} MB",
     "cta": "Dosya seç",
     "removeFile": "Dosyayı kaldır",
     "fileErrors": {
-      "wrongType": "Bu dosya türü desteklenmiyor; bir .xlsx dosyası seçin.",
+      "wrongType": "Bu dosya türü desteklenmiyor; bir .xlsx dosyası seç.",
       "tooLarge": "Dosya {maxMb} MB boyut sınırını aşıyor."
     },
-    "prefilledWarning": "Dosyanın {count, plural, other {# satırında}} önceden yapılmış bir seçim vardı. Bunlar sizin seçiminiz sayılmadı; o ürünler için seçim yapmazsanız dosyada olduğu gibi kalırlar.",
+    "prefilledWarning": "Dosyanın {count, plural, other {# satırında}} önceden yapılmış bir seçim vardı. Bunlar senin seçimin sayılmadı; o ürünler için seçim yapmazsan dosyada olduğu gibi kalırlar.",
     "unknownCurrentPriceWarning": "Dosyadaki {count, plural, other {# ürünün}} fiyatı okunamadı. Bu ürünlerde güncel kâr gösterilmeyecek; fiyat aralıklarının kârı yine hesaplanır.",
     "plusUnknownPriceWarning": "Dosyadaki {count, plural, other {# ürünün}} fiyatı okunamadı. Bu fiyatlar bilinmiyor olarak gösterilecek ve onlardan kâr hesaplanmayacak; Plus fiyat üst limiti okunamayan ürün Plus'a yalnız özel fiyatla katılabilir.",
     "unknownCommissionWarning": "Dosyadaki {count, plural, other {# ürünün}} güncel komisyonu okunamadı. Bu ürünlerde güncel kâr gösterilmeyecek; fiyat aralıklarının kârı yine hesaplanır.",
     "plusUnknownCommissionWarning": "Dosyadaki {count, plural, other {# ürünün}} komisyon oranı okunamadı. Bilinmeyen orandan kâr hesaplanmayacak; Plus komisyon teklifi okunamayan ürün o dönemde Plus'a katılamaz.",
     "flashUnknownCommissionWarning": "Dosyadaki {count, plural, other {# ürünün}} güncel komisyonu okunamadı. Bu ürünlerde güncel kâr gösterilmeyecek; bir teklifin kârı yalnız o fiyatı bir komisyon tarifesi kapsıyorsa hesaplanır.",
     "errors": {
-      "notReadable": "Dosya okunamadı. Pazaryeri panelinden indirdiğiniz .xlsx dosyasını yapısını değiştirmeden yükleyin.",
+      "notReadable": "Dosya okunamadı. Pazaryeri panelinden indirdiğin .xlsx dosyasını yapısını değiştirmeden yükle.",
       "empty": "Dosyada ürün satırı bulunamadı.",
       "noPeriod": "Dosyada tarife dönemi bulunamadı.",
       "duplicateWeek": "Bu tarih aralığı için zaten bir tarife var.",
-      "tooLarge": "Dosya çok büyük — daha küçük bir dosya yükleyin.",
+      "tooLarge": "Dosya çok büyük — daha küçük bir dosya yükle.",
       "wrongFormat": "Bu dosya bu sayfaya ait değil ya da biçimi tanınmadı.",
-      "wrongFormatDetected": "Bu dosya {page} sayfasına ait görünüyor. Dosyayı o sayfadan yükleyin.",
+      "wrongFormatDetected": "Bu dosya {page} sayfasına ait görünüyor. Dosyayı o sayfadan yükle.",
       "unsupportedPlatform": "Bu mağazanın pazaryeri için bu sayfada dosya yükleme henüz kullanılamıyor.",
-      "prefilled": "Dosyada önceden yapılmış seçimler var. Panelden yeni bir dosya indirip onu yükleyin.",
-      "unsafe": "Dosyada izin verilmeyen içerik var (makro, dış bağlantı, gömülü nesne ya da desteklenmeyen bir formül). Pazaryeri panelinden yeni bir kopya indirip değiştirmeden yükleyin.",
-      "generic": "Dosya yüklenemedi. Lütfen tekrar deneyin.",
+      "prefilled": "Dosyada önceden yapılmış seçimler var. Panelden yeni bir dosya indirip onu yükle.",
+      "unsafe": "Dosyada izin verilmeyen içerik var (makro, dış bağlantı, gömülü nesne ya da desteklenmeyen bir formül). Pazaryeri panelinden yeni bir kopya indirip değiştirmeden yükle.",
+      "generic": "Dosya yüklenemedi. Lütfen tekrar dene.",
       "nameTooLong": "Ad en fazla {max} karakter olabilir.",
-      "nameInvalidCharacters": "Adda görünmeyen ya da kontrol karakteri var. Adı silip yeniden yazın.",
+      "nameInvalidCharacters": "Adda görünmeyen ya da kontrol karakteri var. Adı silip yeniden yaz.",
       "nameRequired": "Ad boş olamaz.",
-      "field": "Gönderilen bilgilerin bir kısmı kabul edilmedi. Formu kontrol edip tekrar deneyin.",
-      "tooManyRows": "Dosyadaki sayfalardan birinde {maxRows, number} satırdan fazlası var. Bu sınır dosyanın her sayfası için geçerli; fazladan bir yardımcı sayfa ya da çok aşağıya kadar uygulanmış biçimlendirme de buna yol açabilir. Dosyayı daha küçük dosyalara bölün ya da fazladan sayfayı veya boş biçimlendirilmiş satırları silip tekrar yükleyin.",
-      "tooManyColumns": "Dosyadaki sayfalardan birinde {maxCols, number} sütundan fazlası var. Bu sınır dosyanın her sayfası için geçerli; fazladan bir yardımcı sayfa da buna yol açabilir. Fazladan sütunları ya da sayfayı silip tekrar yükleyin.",
-      "tooMuchContent": "Dosyanın içeriği işlenebilecek sınırı aşıyor: satır sayısı ya da satırlardaki dolu sütun sayısı çok fazla. Bir sayfada en fazla {maxRows, number} satır olabilir; çok geniş ya da çok dolu satırları olan bir dosya bu sayıya ulaşmadan reddedilir. Dosyanın her sayfası hesaba katılır, fazladan bir yardımcı sayfa da buna yol açabilir. Dosyayı iki küçük dosyaya bölün ya da fazladan sayfayı veya sütunları silip tekrar yükleyin.",
-      "noWriteColumn": "Dosyada seçimlerinizin yazılacağı sütun yok. Dosyayı pazaryeri panelinden yeniden indirip değiştirmeden yükleyin.",
-      "quotaLists": "Bu sayfada zaten {maxLists, number} liste var; bir mağaza için bir sayfada en fazla bu kadar liste tutulabilir. Bu sayfada artık kullanmadığınız bir listeyi silip tekrar yükleyin.",
-      "quotaBytes": "Bu mağaza için saklanan dosyalar {maxMb, number} MB sınırına ulaştı; sınır bütün kampanya sayfalarında birlikte sayılır. Bu sayfada ya da başka bir kampanya sayfasında artık kullanmadığınız bir listeyi silip tekrar yükleyin."
+      "field": "Gönderilen bilgilerin bir kısmı kabul edilmedi. Formu kontrol edip tekrar dene.",
+      "tooManyRows": "Dosyadaki sayfalardan birinde {maxRows, number} satırdan fazlası var. Bu sınır dosyanın her sayfası için geçerli; fazladan bir yardımcı sayfa ya da çok aşağıya kadar uygulanmış biçimlendirme de buna yol açabilir. Dosyayı daha küçük dosyalara böl ya da fazladan sayfayı veya boş biçimlendirilmiş satırları silip tekrar yükle.",
+      "tooManyColumns": "Dosyadaki sayfalardan birinde {maxCols, number} sütundan fazlası var. Bu sınır dosyanın her sayfası için geçerli; fazladan bir yardımcı sayfa da buna yol açabilir. Fazladan sütunları ya da sayfayı silip tekrar yükle.",
+      "tooMuchContent": "Dosyanın içeriği işlenebilecek sınırı aşıyor: satır sayısı ya da satırlardaki dolu sütun sayısı çok fazla. Bir sayfada en fazla {maxRows, number} satır olabilir; çok geniş ya da çok dolu satırları olan bir dosya bu sayıya ulaşmadan reddedilir. Dosyanın her sayfası hesaba katılır, fazladan bir yardımcı sayfa da buna yol açabilir. Dosyayı iki küçük dosyaya böl ya da fazladan sayfayı veya sütunları silip tekrar yükle.",
+      "noWriteColumn": "Dosyada seçimlerinin yazılacağı sütun yok. Dosyayı pazaryeri panelinden yeniden indirip değiştirmeden yükle.",
+      "quotaLists": "Bu sayfada zaten {maxLists, number} liste var; bir mağaza için bir sayfada en fazla bu kadar liste tutulabilir. Bu sayfada artık kullanmadığın bir listeyi silip tekrar yükle.",
+      "quotaBytes": "Bu mağaza için saklanan dosyalar {maxMb, number} MB sınırına ulaştı; sınır bütün kampanya sayfalarında birlikte sayılır. Bu sayfada ya da başka bir kampanya sayfasında artık kullanmadığın bir listeyi silip tekrar yükle."
     },
     "pages": {
       "COMMISSION_TARIFF": "Ürün Komisyon Tarifeleri",
@@ -889,19 +889,19 @@
       "notFoundDescription": "Bu tarife silinmiş veya bu mağazaya ait olmayabilir."
     },
     "noStore": {
-      "title": "Önce bir mağaza seçin",
+      "title": "Önce bir mağaza seç",
       "description": "Komisyon tarifelerini görüntülemek için bağlı bir Trendyol mağazası gerekir.",
       "cta": "Mağazalara git"
     },
     "reason": {
-      "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunuzda yok.",
+      "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunda yok.",
       "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik."
     },
     "reasonShort": {
       "NO_PRODUCT": "Ürün eşleşmedi",
-      "NO_COST": "Maliyet girin",
-      "NO_SHIPPING": "Kargo ayarı ekleyin"
+      "NO_COST": "Maliyet gir",
+      "NO_SHIPPING": "Kargo ayarı ekle"
     },
     "list": {
       "upload": "Excel Dosyası Yükle",
@@ -983,12 +983,12 @@
       "yourChoice": "Seçimin",
       "noChoice": "Kademe seç",
       "customPrice": "Özel Fiyat",
-      "enterPrice": "Fiyat girin",
-      "enterCost": "Maliyet girin",
+      "enterPrice": "Fiyat gir",
+      "enterCost": "Maliyet gir",
       "customPriceHint": "Fiyat girince tahmini kârı görürsün",
       "calculatedProfit": "Hesaplanan kâr",
       "vsCurrent": "Güncele göre",
-      "customCommissionHint": "Fiyatınıza karşılık gelen aralığın komisyonu uygulanır",
+      "customCommissionHint": "Girdiğin fiyata karşılık gelen aralığın komisyonu uygulanır",
       "selectBand": "Bu aralığı seç",
       "bandSelected": "Seçildi",
       "selectCustom": "Bu fiyatı seç",
@@ -1000,19 +1000,19 @@
     "periodsAriaLabel": "Dönemler",
     "noResults": {
       "title": "Eşleşen ürün yok",
-      "description": "Arama veya filtrelerinizi değiştirmeyi deneyin."
+      "description": "Arama veya filtrelerini değiştirmeyi dene."
     },
     "upload": {
-      "title": "Komisyon tarifesi Excel'ini yükleyin",
-      "description": "Trendyol panelinden indirdiğiniz haftalık komisyon tarifesi dosyasını yükleyin; her ürün için fiyat aralıklarına göre kazancınızı hesaplayalım.",
+      "title": "Komisyon tarifesi Excel'ini yükle",
+      "description": "Trendyol panelinden indirdiğin haftalık komisyon tarifesi dosyasını yükle; her ürün için fiyat aralıklarına göre kazancını hesaplayalım.",
       "stepsTitle": "Nasıl çalışır?",
-      "step1": "Trendyol panelinden haftalık komisyon tarifesi Excel'ini indirin",
-      "step2": "Dosyayı buraya yükleyin",
-      "step3": "Her ürün için hangi fiyat aralığında ne kazanacağınızı görün",
+      "step1": "Trendyol panelinden haftalık komisyon tarifesi Excel'ini indir",
+      "step2": "Dosyayı buraya yükle",
+      "step3": "Her ürün için hangi fiyat aralığında ne kazanacağını gör",
       "submit": "Tarifeyi oluştur",
       "errors": {
-        "tooManyRows": "Dosyadaki sayfalardan birinde {maxRows, number} satırdan fazlası var. Bu sınır dosyanın her sayfası için geçerli; fazladan bir yardımcı sayfa ya da çok aşağıya kadar uygulanmış biçimlendirme de buna yol açabilir. Bu sayfa her hafta için tek komisyon tarifesi tutar, bu yüzden dosya bölünüp parça parça yüklenemez. Fazladan sayfayı ya da boş biçimlendirilmiş satırları silip tekrar yükleyin. Ürün satırlarının kendisi sınırı aşıyorsa bu haftanın tarifesi bu sayfaya yüklenemez.",
-        "tooMuchContent": "Dosyanın içeriği işlenebilecek sınırı aşıyor: satır sayısı ya da satırlardaki dolu sütun sayısı çok fazla. Bir sayfada en fazla {maxRows, number} satır olabilir; çok geniş ya da çok dolu satırları olan bir dosya bu sayıya ulaşmadan reddedilir. Dosyanın her sayfası hesaba katılır, fazladan bir yardımcı sayfa da buna yol açabilir. Bu sayfa her hafta için tek komisyon tarifesi tutar, bu yüzden dosya bölünüp parça parça yüklenemez. Fazladan sayfayı, sütunları ya da boş biçimlendirilmiş satırları silip tekrar yükleyin. Ürün verisinin kendisi sınırı aşıyorsa bu haftanın tarifesi bu sayfaya yüklenemez.",
+        "tooManyRows": "Dosyadaki sayfalardan birinde {maxRows, number} satırdan fazlası var. Bu sınır dosyanın her sayfası için geçerli; fazladan bir yardımcı sayfa ya da çok aşağıya kadar uygulanmış biçimlendirme de buna yol açabilir. Bu sayfa her hafta için tek komisyon tarifesi tutar, bu yüzden dosya bölünüp parça parça yüklenemez. Fazladan sayfayı ya da boş biçimlendirilmiş satırları silip tekrar yükle. Ürün satırlarının kendisi sınırı aşıyorsa bu haftanın tarifesi bu sayfaya yüklenemez.",
+        "tooMuchContent": "Dosyanın içeriği işlenebilecek sınırı aşıyor: satır sayısı ya da satırlardaki dolu sütun sayısı çok fazla. Bir sayfada en fazla {maxRows, number} satır olabilir; çok geniş ya da çok dolu satırları olan bir dosya bu sayıya ulaşmadan reddedilir. Dosyanın her sayfası hesaba katılır, fazladan bir yardımcı sayfa da buna yol açabilir. Bu sayfa her hafta için tek komisyon tarifesi tutar, bu yüzden dosya bölünüp parça parça yüklenemez. Fazladan sayfayı, sütunları ya da boş biçimlendirilmiş satırları silip tekrar yükle. Ürün verisinin kendisi sınırı aşıyorsa bu haftanın tarifesi bu sayfaya yüklenemez.",
         "wrongFormat": "Bu bir Trendyol komisyon tarifesi dosyası değil ya da biçimi tanınmadı.",
         "duplicateWeek": "Bu tarih aralığı için zaten bir komisyon tarifesi var."
       }
@@ -1106,19 +1106,19 @@
       "notFoundDescription": "Bu tarife silinmiş veya bu mağazaya ait olmayabilir."
     },
     "noStore": {
-      "title": "Önce bir mağaza seçin",
+      "title": "Önce bir mağaza seç",
       "description": "Plus komisyon tarifelerini görüntülemek için bağlı bir Trendyol mağazası gerekir.",
       "cta": "Mağazalara git"
     },
     "reason": {
-      "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunuzda yok.",
+      "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunda yok.",
       "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik."
     },
     "reasonShort": {
       "NO_PRODUCT": "Ürün eşleşmedi",
-      "NO_COST": "Maliyet girin",
-      "NO_SHIPPING": "Kargo ayarı ekleyin"
+      "NO_COST": "Maliyet gir",
+      "NO_SHIPPING": "Kargo ayarı ekle"
     },
     "list": {
       "upload": "Excel Dosyası Yükle",
@@ -1200,8 +1200,8 @@
       "join": "Tavan fiyata katıl",
       "joined": "Katıldın",
       "customPrice": "Plus Fiyatı",
-      "enterPrice": "Fiyat girin",
-      "enterCost": "Maliyet girin",
+      "enterPrice": "Fiyat gir",
+      "enterCost": "Maliyet gir",
       "customPriceHint": "Üst limitin altında bir Plus fiyatı dene",
       "customPriceHintNoCeiling": "Katılmak istediğin Plus fiyatını gir",
       "selectCustom": "Bu fiyatla katıl",
@@ -1212,19 +1212,19 @@
     "periodsAriaLabel": "Dönemler",
     "noResults": {
       "title": "Eşleşen ürün yok",
-      "description": "Arama veya filtrelerinizi değiştirmeyi deneyin."
+      "description": "Arama veya filtrelerini değiştirmeyi dene."
     },
     "upload": {
-      "title": "Plus komisyon Excel'ini yükleyin",
-      "description": "Trendyol panelinden indirdiğiniz Plus komisyon dosyasını yükleyin; her ürün için Plus'a katılmanın kârını görün.",
+      "title": "Plus komisyon Excel'ini yükle",
+      "description": "Trendyol panelinden indirdiğin Plus komisyon dosyasını yükle; her ürün için Plus'a katılmanın kârını gör.",
       "stepsTitle": "Nasıl çalışır?",
-      "step1": "Trendyol panelinden Plus komisyon Excel'ini indirin",
-      "step2": "Dosyayı buraya yükleyin",
-      "step3": "Her ürün için Plus'a katılmanın kârlı olup olmadığını görün",
+      "step1": "Trendyol panelinden Plus komisyon Excel'ini indir",
+      "step2": "Dosyayı buraya yükle",
+      "step3": "Her ürün için Plus'a katılmanın kârlı olup olmadığını gör",
       "submit": "Tarifeyi oluştur",
       "errors": {
-        "tooManyRows": "Dosyadaki sayfalardan birinde {maxRows, number} satırdan fazlası var. Bu sınır dosyanın her sayfası için geçerli; fazladan bir yardımcı sayfa ya da çok aşağıya kadar uygulanmış biçimlendirme de buna yol açabilir. Bu sayfa her hafta için tek Plus komisyon tarifesi tutar, bu yüzden dosya bölünüp parça parça yüklenemez. Fazladan sayfayı ya da boş biçimlendirilmiş satırları silip tekrar yükleyin. Ürün satırlarının kendisi sınırı aşıyorsa bu haftanın tarifesi bu sayfaya yüklenemez.",
-        "tooMuchContent": "Dosyanın içeriği işlenebilecek sınırı aşıyor: satır sayısı ya da satırlardaki dolu sütun sayısı çok fazla. Bir sayfada en fazla {maxRows, number} satır olabilir; çok geniş ya da çok dolu satırları olan bir dosya bu sayıya ulaşmadan reddedilir. Dosyanın her sayfası hesaba katılır, fazladan bir yardımcı sayfa da buna yol açabilir. Bu sayfa her hafta için tek Plus komisyon tarifesi tutar, bu yüzden dosya bölünüp parça parça yüklenemez. Fazladan sayfayı, sütunları ya da boş biçimlendirilmiş satırları silip tekrar yükleyin. Ürün verisinin kendisi sınırı aşıyorsa bu haftanın tarifesi bu sayfaya yüklenemez.",
+        "tooManyRows": "Dosyadaki sayfalardan birinde {maxRows, number} satırdan fazlası var. Bu sınır dosyanın her sayfası için geçerli; fazladan bir yardımcı sayfa ya da çok aşağıya kadar uygulanmış biçimlendirme de buna yol açabilir. Bu sayfa her hafta için tek Plus komisyon tarifesi tutar, bu yüzden dosya bölünüp parça parça yüklenemez. Fazladan sayfayı ya da boş biçimlendirilmiş satırları silip tekrar yükle. Ürün satırlarının kendisi sınırı aşıyorsa bu haftanın tarifesi bu sayfaya yüklenemez.",
+        "tooMuchContent": "Dosyanın içeriği işlenebilecek sınırı aşıyor: satır sayısı ya da satırlardaki dolu sütun sayısı çok fazla. Bir sayfada en fazla {maxRows, number} satır olabilir; çok geniş ya da çok dolu satırları olan bir dosya bu sayıya ulaşmadan reddedilir. Dosyanın her sayfası hesaba katılır, fazladan bir yardımcı sayfa da buna yol açabilir. Bu sayfa her hafta için tek Plus komisyon tarifesi tutar, bu yüzden dosya bölünüp parça parça yüklenemez. Fazladan sayfayı, sütunları ya da boş biçimlendirilmiş satırları silip tekrar yükle. Ürün verisinin kendisi sınırı aşıyorsa bu haftanın tarifesi bu sayfaya yüklenemez.",
         "wrongFormat": "Bu bir Trendyol Plus komisyon dosyası değil ya da biçimi tanınmadı.",
         "duplicateWeek": "Bu tarih aralığı için zaten bir Plus komisyon tarifesi var."
       }
@@ -1307,20 +1307,20 @@
       "notFoundDescription": "Bu tarife silinmiş veya bu mağazaya ait olmayabilir."
     },
     "noStore": {
-      "title": "Önce bir mağaza seçin",
+      "title": "Önce bir mağaza seç",
       "description": "Avantajlı ürün etiketlerini görüntülemek için bağlı bir Trendyol mağazası gerekir.",
       "cta": "Mağazalara git"
     },
     "reason": {
-      "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunuzda yok.",
+      "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunda yok.",
       "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik.",
       "NO_COMMISSION": "Komisyon oranı çözülemedi — bu ürün için komisyon tarifesi bandı veya kategori komisyonu bulunamadı."
     },
     "reasonShort": {
       "NO_PRODUCT": "Ürün eşleşmedi",
-      "NO_COST": "Maliyet girin",
-      "NO_SHIPPING": "Kargo ayarı ekleyin",
+      "NO_COST": "Maliyet gir",
+      "NO_SHIPPING": "Kargo ayarı ekle",
       "NO_COMMISSION": "Komisyon çözülemedi"
     },
     "list": {
@@ -1393,10 +1393,10 @@
       "tierQualifier": "ve altı",
       "tierSelected": "Seçildi",
       "selectTier": "Bu kademeyi seç",
-      "enterCost": "Maliyet girin",
+      "enterCost": "Maliyet gir",
       "customPrice": "Özel Fiyat",
-      "enterPrice": "Fiyat girin",
-      "customPriceHint": "Bir fiyat girin, komisyonu görün",
+      "enterPrice": "Fiyat gir",
+      "customPriceHint": "Bir fiyat gir, komisyonu gör",
       "selectCustom": "Bu fiyatı seç",
       "customSelected": "Seçildi"
     },
@@ -1425,22 +1425,22 @@
       "categoryHint": "Komisyon tarifesi seçilmedi; kategori komisyonu kullanılıyor."
     },
     "commissionWarning": {
-      "title": "Ürün Komisyonlarınızı Yükleyin",
-      "description": "Avantajlı ürünlerden en iyi şekilde yararlanabilmeniz için bu döneme ait Ürün Komisyon Excel'ini yüklemeniz gerekir.",
+      "title": "Ürün Komisyonlarını Yükle",
+      "description": "Avantajlı ürünlerden en iyi şekilde yararlanabilmen için bu döneme ait Ürün Komisyon Excel'ini yüklemen gerekir.",
       "cta": "Ürün Komisyon Tarifesi sayfasına git",
       "dismiss": "Kategori komisyonuyla devam et"
     },
     "noResults": {
       "title": "Eşleşen ürün yok",
-      "description": "Arama veya filtrelerinizi değiştirmeyi deneyin."
+      "description": "Arama veya filtrelerini değiştirmeyi dene."
     },
     "upload": {
-      "title": "Avantajlı Ürün Etiketleri Excel'ini yükleyin",
-      "description": "Trendyol panelinden indirdiğiniz Avantajlı Ürün Etiketleri dosyasını yükleyin; her ürün için hangi rozet kademesinin kârlı olduğunu görün.",
+      "title": "Avantajlı Ürün Etiketleri Excel'ini yükle",
+      "description": "Trendyol panelinden indirdiğin Avantajlı Ürün Etiketleri dosyasını yükle; her ürün için hangi rozet kademesinin kârlı olduğunu gör.",
       "stepsTitle": "Nasıl çalışır?",
-      "step1": "Trendyol panelinden Avantajlı Ürün Etiketleri Excel'ini indirin",
-      "step2": "Dosyayı buraya yükleyin",
-      "step3": "Her ürün için hangi rozet kademesinin kârlı olduğunu görün",
+      "step1": "Trendyol panelinden Avantajlı Ürün Etiketleri Excel'ini indir",
+      "step2": "Dosyayı buraya yükle",
+      "step3": "Her ürün için hangi rozet kademesinin kârlı olduğunu gör",
       "submit": "Tarifeyi oluştur",
       "errors": {
         "wrongFormat": "Bu bir Trendyol Avantajlı Ürün Etiketleri dosyası değil ya da biçimi tanınmadı."
@@ -1525,19 +1525,19 @@
       "notFoundDescription": "Bu liste silinmiş veya bu mağazaya ait olmayabilir."
     },
     "noStore": {
-      "title": "Önce bir mağaza seçin",
+      "title": "Önce bir mağaza seç",
       "description": "Flaş ürünleri görüntülemek için bağlı bir Trendyol mağazası gerekir.",
       "cta": "Mağazalara git"
     },
     "reason": {
-      "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunuzda yok.",
+      "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunda yok.",
       "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik."
     },
     "reasonShort": {
       "NO_PRODUCT": "Ürün eşleşmedi",
-      "NO_COST": "Maliyet girin",
-      "NO_SHIPPING": "Kargo ayarı ekleyin"
+      "NO_COST": "Maliyet gir",
+      "NO_SHIPPING": "Kargo ayarı ekle"
     },
     "list": {
       "upload": "Excel Dosyası Yükle",
@@ -1612,10 +1612,10 @@
       "offerSelected": "Seçildi",
       "selectOffer": "{slot} teklifini seç",
       "selectOfferShort": "Bu teklifi seç",
-      "enterCost": "Maliyet girin",
+      "enterCost": "Maliyet gir",
       "customPrice": "Özel Fiyat",
-      "enterPrice": "Fiyat girin",
-      "customPriceHint": "Bir fiyat girin, komisyonu görün",
+      "enterPrice": "Fiyat gir",
+      "customPriceHint": "Bir fiyat gir, komisyonu gör",
       "customPriceCeilingHint": "Maks. {price} girebilirsin",
       "customPriceAboveCeiling": "Bu fiyat {price} olan Flaş tavanının üstünde, bu yüzden seçilemez.",
       "customPriceNoOffer": "Dosyada bu ürün için Flaş teklifi yok, bu yüzden özel fiyat seçilemez.",
@@ -1671,12 +1671,12 @@
       "pending": "Bekliyor"
     },
     "upload": {
-      "title": "Flaş Ürünler Excel'ini yükleyin",
-      "description": "Trendyol panelinden indirdiğiniz Flaş Ürünler dosyasını yükleyin; her ürün ve tarih için hangi flaş teklifinin kârlı olduğunu görün.",
+      "title": "Flaş Ürünler Excel'ini yükle",
+      "description": "Trendyol panelinden indirdiğin Flaş Ürünler dosyasını yükle; her ürün ve tarih için hangi flaş teklifinin kârlı olduğunu gör.",
       "stepsTitle": "Nasıl çalışır?",
-      "step1": "Trendyol panelinden Flaş Ürünler Excel'ini indirin",
-      "step2": "Dosyayı buraya yükleyin",
-      "step3": "Her ürün ve tarih için hangi flaş teklifinin kârlı olduğunu görün",
+      "step1": "Trendyol panelinden Flaş Ürünler Excel'ini indir",
+      "step2": "Dosyayı buraya yükle",
+      "step3": "Her ürün ve tarih için hangi flaş teklifinin kârlı olduğunu gör",
       "submit": "Listeyi oluştur",
       "errors": {
         "wrongFormat": "Bu bir Trendyol Flaş Ürünler dosyası değil ya da biçimi tanınmadı.",
@@ -1685,31 +1685,31 @@
     },
     "noResults": {
       "title": "Eşleşen ürün yok",
-      "description": "Arama veya filtrelerinizi değiştirmeyi deneyin."
+      "description": "Arama veya filtrelerini değiştirmeyi dene."
     }
   },
   "discountsPage": {
     "search": "Ürün, model veya barkod ara",
     "noStore": {
-      "title": "Önce bir mağaza seçin",
+      "title": "Önce bir mağaza seç",
       "description": "İndirimleri görüntülemek için bağlı bir Trendyol mağazası gerekir.",
       "cta": "Mağazalara git"
     },
     "noResults": {
       "title": "Eşleşen ürün yok",
-      "description": "Aramanızı veya filtrelerinizi değiştirmeyi deneyin."
+      "description": "Aramanı veya filtrelerini değiştirmeyi dene."
     },
     "reason": {
-      "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunuzda yok.",
+      "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunda yok.",
       "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik.",
       "NO_COMMISSION": "Komisyon yok — bu ürün için komisyon oranı çözülemedi."
     },
     "reasonShort": {
       "NO_PRODUCT": "Ürün eşleşmedi",
-      "NO_COST": "Maliyet girin",
-      "NO_SHIPPING": "Kargo ayarı ekleyin",
-      "NO_COMMISSION": "Komisyon ekleyin"
+      "NO_COST": "Maliyet gir",
+      "NO_SHIPPING": "Kargo ayarı ekle",
+      "NO_COMMISSION": "Komisyon ekle"
     },
     "types": {
       "NET": "Net indirim",
@@ -1737,11 +1737,11 @@
       "edit": "Düzenle",
       "dateRange": "{start} – {end}",
       "assumption": "Kâr tahmini, sepetin yalnız bu üründen ve koşulu karşılamaya yetecek en az adette oluştuğu varsayımına dayanır; indirim bu adede oransal dağıtılır. Çok ürünlü sepetlerde sonuç farklılaşabilir.",
-      "outdatedTariffNote": "Yüklü komisyon tarifeleriniz bu kampanyanın haftasını kapsamıyor — komisyon, ürünün kendi oranından ya da kategori oranından çözülüyor."
+      "outdatedTariffNote": "Yüklü komisyon tarifelerin bu kampanyanın haftasını kapsamıyor — komisyon, ürünün kendi oranından ya da kategori oranından çözülüyor."
     },
     "upload": {
-      "title": "İndirimler Excel'ini yükleyin",
-      "description": "Trendyol İndirimler panelinden indirdiğiniz ürün seçim dosyasını yükleyin, indirimi ayarlayın ve indirimli fiyattaki kârınızı görün.",
+      "title": "İndirimler Excel'ini yükle",
+      "description": "Trendyol İndirimler panelinden indirdiğin ürün seçim dosyasını yükle, indirimi ayarla ve indirimli fiyattaki kârını gör.",
       "name": "Liste adı (isteğe bağlı)",
       "typeLabel": "İndirim türü",
       "fields": {
@@ -1765,17 +1765,17 @@
       },
       "fieldErrors": {
         "required": "Bu alan zorunludur.",
-        "integer": "Tam sayı girin.",
-        "decimal": "Geçerli bir tutar girin (en fazla 2 ondalık).",
+        "integer": "Tam sayı gir.",
+        "decimal": "Geçerli bir tutar gir (en fazla 2 ondalık).",
         "payLessThanBuy": "Ödenecek adet, alınacak adetten küçük olmalıdır.",
         "valueNotAllowed": "Bu indirim türü değer almaz.",
         "nthRange": "Sepetteki ürün adedi 2 ile 4 arasında olmalıdır.",
         "fixedOnlyNth": "Ürün fiyatı yalnız X. ürüne indirimde seçilebilir.",
         "percentOver100": "Yüzde 100'ü aşamaz.",
         "endBeforeStart": "Bitiş tarihi başlangıçtan sonra olmalıdır.",
-        "generic": "Lütfen bu alanı kontrol edin.",
-        "dateInvalid": "Geçerli bir tarih girin.",
-        "dateOutOfRange": "{min} ile {max} yılları arasında bir tarih seçin."
+        "generic": "Lütfen bu alanı kontrol et.",
+        "dateInvalid": "Geçerli bir tarih gir.",
+        "dateOutOfRange": "{min} ile {max} yılları arasında bir tarih seç."
       }
     },
     "list": {
@@ -1811,7 +1811,7 @@
       },
       "empty": {
         "title": "Henüz indirim listesi yok",
-        "description": "Trendyol panelinden indirdiğiniz İndirimler Excel'ini yükleyerek başlayın; indirimi ayarlayın ve indirimli fiyattaki kârınızı görün.",
+        "description": "Trendyol panelinden indirdiğin İndirimler Excel'ini yükleyerek başla; indirimi ayarla ve indirimli fiyattaki kârını gör.",
         "cta": "Excel Dosyası Yükle"
       },
       "actions": {
@@ -1900,18 +1900,18 @@
       "deleteTitle": "Listeyi sil",
       "deleteDescription": "Bu kayıtlı indirim listesi ve tüm seçimleri kalıcı olarak silinecek. Bu işlem geri alınamaz.",
       "deleteConfirm": "Listeyi sil",
-      "detailIntent": "İndirimi ayarlayın, dahil edeceğiniz ürünleri seçin ve indirimli fiyattaki kârınızı görün.",
+      "detailIntent": "İndirimi ayarla, dahil edeceğin ürünleri seç ve indirimli fiyattaki kârını gör.",
       "notFoundTitle": "Liste bulunamadı",
       "notFoundDescription": "Bu liste silinmiş olabilir veya bu mağazaya ait olmayabilir."
     },
     "actions": {
       "saveAndDownload": "Kaydet ve İndir",
-      "exportEmptyHint": "Dışa aktarmadan önce en az bir ürünü kampanyaya dahil edin."
+      "exportEmptyHint": "Dışa aktarmadan önce en az bir ürünü kampanyaya dahil et."
     }
   },
   "marketplaceCampaignsPage": {
     "noStore": {
-      "title": "Önce bir mağaza seçin",
+      "title": "Önce bir mağaza seç",
       "description": "Kampanyaları görüntülemek için bağlı bir Trendyol mağazası gerekir.",
       "cta": "Mağazalara git"
     },
@@ -1958,7 +1958,7 @@
       },
       "empty": {
         "title": "Henüz kampanya yok",
-        "description": "Trendyol panelinde katılmak istediğiniz kampanyanın Excel'ini indirip buraya yükleyin; kampanyanın kurgusunu girin ve kampanya fiyatındaki kârınızı görün.",
+        "description": "Trendyol panelinde katılmak istediğin kampanyanın Excel'ini indirip buraya yükle; kampanyanın kurgusunu gir ve kampanya fiyatındaki kârını gör.",
         "cta": "Excel Dosyası Yükle"
       },
       "actions": {
@@ -1980,37 +1980,37 @@
       "deleteConfirm": "Kampanyayı sil",
       "back": "Kampanyalara dön",
       "delete": "Kampanyayı Sil",
-      "detailIntent": "Ürünleri maksimum fiyatla ya da kendi fiyatınızla kampanyaya alın; Trendyol'un karşıladığı payla birlikte kampanya fiyatındaki kârınızı görün.",
+      "detailIntent": "Ürünleri maksimum fiyatla ya da kendi fiyatınla kampanyaya al; Trendyol'un karşıladığı payla birlikte kampanya fiyatındaki kârını gör.",
       "notFoundTitle": "Kampanya bulunamadı",
       "notFoundDescription": "Bu kampanya silinmiş olabilir veya bu mağazaya ait olmayabilir."
     },
     "upload": {
-      "title": "Kampanya Excel'ini yükleyin",
-      "description": "Trendyol Kampanyalar panelinden indirdiğiniz ürün dosyasını yükleyin; kampanyanın kurgusunu ve Trendyol'un karşılama oranını girin, kampanya fiyatındaki kârınızı görün.",
+      "title": "Kampanya Excel'ini yükle",
+      "description": "Trendyol Kampanyalar panelinden indirdiğin ürün dosyasını yükle; kampanyanın kurgusunu ve Trendyol'un karşılama oranını gir, kampanya fiyatındaki kârını gör.",
       "name": "Kampanya adı (isteğe bağlı)",
       "typeLabel": "Kampanya kurgusu",
       "fundingLabel": "Trendyol karşılama oranı (%)",
-      "fundingHint": "Trendyol'un indirimin yüzde kaçını karşıladığı; panelde kampanyanın detayında yazar. Boş bırakırsanız 0 sayılır, yani indirimin tamamını siz üstlenirsiniz.",
+      "fundingHint": "Trendyol'un indirimin yüzde kaçını karşıladığı; panelde kampanyanın detayında yazar. Boş bırakırsan 0 sayılır, yani indirimin tamamını sen üstlenirsin.",
       "submit": "Kampanyayı oluştur",
       "errors": {
         "wrongFormat": "Bu bir Trendyol Kampanyalar dosyası değil veya biçimi tanınamadı."
       },
       "fieldErrors": {
-        "fundingDecimal": "Geçerli bir oran girin (en fazla 2 ondalık).",
+        "fundingDecimal": "Geçerli bir oran gir (en fazla 2 ondalık).",
         "fundingOver100": "Karşılama oranı %100'ü aşamaz."
       }
     },
     "actions": {
       "saveAndDownload": "Kaydet ve İndir",
-      "exportEmptyHint": "İndirmeden önce en az bir ürün için kampanya fiyatı seçin."
+      "exportEmptyHint": "İndirmeden önce en az bir ürün için kampanya fiyatı seç."
     },
     "configCard": {
       "edit": "Düzenle",
       "editTitle": "Kampanya ayarlarını düzenle",
-      "editDescription": "Kurgu, karşılama oranı ya da tarih değişince tüm ürünlerin kârı yeniden hesaplanır; seçtiğiniz fiyatlar korunur.",
+      "editDescription": "Kurgu, karşılama oranı ya da tarih değişince tüm ürünlerin kârı yeniden hesaplanır; seçtiğin fiyatlar korunur.",
       "dateRange": "{start} – {end}",
       "assumption": "Kâr tahmini, sepetin yalnız bu üründen ve kampanya koşulunu karşılamaya yetecek en az adette oluştuğu varsayımına dayanır; indirim bu adede oransal dağıtılır. Çok ürünlü sepetlerde sonuç farklılaşabilir.",
-      "outdatedTariffNote": "Yüklü komisyon tarifeleriniz bu kampanyanın haftasını kapsamıyor — komisyon, ürünün kendi oranından ya da kategori oranından çözülüyor."
+      "outdatedTariffNote": "Yüklü komisyon tarifelerin bu kampanyanın haftasını kapsamıyor — komisyon, ürünün kendi oranından ya da kategori oranından çözülüyor."
     },
     "table": {
       "product": "Ürün Bilgileri",
@@ -2028,11 +2028,11 @@
       "selectPrice": "Bu fiyatı seç",
       "selectMaxAria": "Maksimum fiyatla katıl — {product}",
       "selected": "Seçildi",
-      "enterPrice": "Fiyat girin",
+      "enterPrice": "Fiyat gir",
       "customPriceAria": "Özel fiyat — {product}",
-      "customPriceCeilingHint": "En fazla {price} girebilirsiniz",
+      "customPriceCeilingHint": "En fazla {price} girebilirsin",
       "customPriceAboveMax": "Maksimum fiyatı ({price}) aşamaz",
-      "customPriceNotPositive": "Sıfırdan büyük bir fiyat girin",
+      "customPriceNotPositive": "Sıfırdan büyük bir fiyat gir",
       "tariffWarning": "Komisyon tarifesi bulunamadı",
       "tariffWarningHint": "Dosyaya göre bu ürün komisyon tarifesinde, ama kampanya haftasını kapsayan tarife yüklü değil; kâr ürünün kendi ya da kategori oranıyla hesaplandı, gerçek oran farklı olabilir.",
       "targetMarginUnreachable": "Hedef marja maksimum fiyatla bile ulaşılamıyor",
@@ -2088,7 +2088,7 @@
       "description": "Her ürün için, kampanya indirimi ve Trendyol'un karşıladığı pay uygulandıktan sonra bu kâr marjını tutturan en düşük kampanya fiyatı özel fiyat olarak yazılır ve ürün o fiyatla seçilir. Maksimum fiyatla bile hedefe ulaşamayan ürünler kampanyadan çıkarılır ve işaretlenir.",
       "label": "Hedef kâr marjı",
       "hint": "Yalnız listede görünen ürünlere uygulanır. Hiçbir şey kaydedilmez; seçimler \"Kaydet ve İndir\" ile kalıcı olur.",
-      "tooHigh": "Kâr marjı %100'e ulaşamaz; daha düşük bir hedef girin.",
+      "tooHigh": "Kâr marjı %100'e ulaşamaz; daha düşük bir hedef gir.",
       "submit": "Fiyatları doldur",
       "applied": "{filled, plural, =0 {Hiçbir ürüne fiyat yazılmadı} other {# ürüne fiyat yazıldı}}{unreachable, plural, =0 {.} other {, # ürün hedefe ulaşamıyor.}}"
     }
@@ -2100,7 +2100,7 @@
   },
   "returnsPage": {
     "title": "İadeler",
-    "intent": "Mağazanın iade taleplerini ve kâr etkisini tek yerden izleyin",
+    "intent": "Mağazanın iade taleplerini ve kâr etkisini tek yerden izle",
     "kpi": {
       "open": "Açık iade",
       "resolvedInPeriod": "Sonuçlanan (dönem)",
@@ -2144,7 +2144,7 @@
     "empty": {
       "noStore": {
         "title": "Mağaza seçili değil",
-        "description": "İadeleri görmek için bir mağaza bağlayın veya seçin.",
+        "description": "İadeleri görmek için bir mağaza bağla veya seç.",
         "cta": "Mağaza bağla"
       },
       "noReturns": {
@@ -2222,7 +2222,7 @@
     "empty": {
       "noStore": {
         "title": "Henüz mağaza bağlı değil",
-        "description": "Siparişleri görmek için önce bir mağaza bağlayın.",
+        "description": "Siparişleri görmek için önce bir mağaza bağla.",
         "cta": "Mağaza ekle"
       },
       "noOrders": {
@@ -2243,7 +2243,7 @@
     "excludedList": {
       "label": "Kâr hesabı dışı",
       "empty": "Kâr hesabı dışında kalan sipariş yok",
-      "intro": "Bu siparişler cironuza dâhildir ama kâr hesabına girmez. Her birinin nedenini aşağıda görebilirsiniz."
+      "intro": "Bu siparişler cirona dâhildir ama kâr hesabına girmez. Her birinin nedenini aşağıda görebilirsin."
     },
     "advancedFilters": {
       "groups": {
@@ -2304,9 +2304,9 @@
       },
       "storePicker": {
         "label": "Mağaza",
-        "placeholder": "Mağaza seçin",
+        "placeholder": "Mağaza seç",
         "empty": "Bağlı mağaza yok",
-        "connectFirst": "Bu ayarları düzenlemek için önce bir mağaza bağlayın."
+        "connectFirst": "Bu ayarları düzenlemek için önce bir mağaza bağla."
       },
       "profile": "Profil",
       "security": "Güvenlik",
@@ -2334,7 +2334,7 @@
       },
       "fields": {
         "fullName": "Ad Soyad",
-        "fullNamePlaceholder": "Adınız ve soyadınız",
+        "fullNamePlaceholder": "Adın ve soyadın",
         "email": "E-posta",
         "emailHint": "E-posta adresi ayrı bir doğrulama akışıyla değiştirilir.",
         "phone": "Telefon",
@@ -2407,51 +2407,51 @@
     },
     "notifications": {
       "title": "Bildirimler",
-      "intent": "Hangi bildirimleri almak istediginizi buradan yonetebilirsiniz.",
+      "intent": "Hangi bildirimleri almak istediğini buradan yönetebilirsin.",
       "email": {
         "title": "E-posta bildirimleri",
-        "description": "Sizi bilgilendirmek icin gonderilen e-posta bildirimlerini yapilandirin.",
-        "masterLabel": "Tum e-posta bildirimleri",
-        "masterDescription": "Butun e-posta bildirimlerini bir anahtar ile acin veya kapatin.",
-        "dailySummaryLabel": "Gunluk ozet",
-        "dailySummaryDescription": "Gunun sonunda magazanizin performansini ozetleyen bir e-posta alirsiniz.",
-        "weeklyReportLabel": "Haftalik rapor",
-        "weeklyReportDescription": "Her hafta basinizin genel durumunu gosteren detayli bir rapor gonderilir.",
+        "description": "Seni bilgilendirmek için gönderilen e-posta bildirimlerini yapılandır.",
+        "masterLabel": "Tüm e-posta bildirimleri",
+        "masterDescription": "Bütün e-posta bildirimlerini tek bir anahtarla aç ya da kapat.",
+        "dailySummaryLabel": "Günlük özet",
+        "dailySummaryDescription": "Günün sonunda mağazanın performansını özetleyen bir e-posta alırsın.",
+        "weeklyReportLabel": "Haftalık rapor",
+        "weeklyReportDescription": "Her hafta başında mağazanın genel durumunu gösteren ayrıntılı bir rapor gönderilir.",
         "save": "Kaydet"
       },
       "alerts": {
-        "title": "Uyari bildirimleri",
-        "description": "Magazanizda dikkat gerektiren durumlar olusugunda bildirim alin.",
-        "lossLabel": "Zararma satis",
-        "lossDescription": "Bir urun maliyet fiyatinin altinda satildiginda uyari alin.",
-        "marginLabel": "Kar marji alti",
-        "marginDescription": "Belirledginiz kar marji esiginin altina dusuldugunde bildirim gonderilir.",
-        "priceChangeLabel": "Fiyat degisimi",
-        "priceChangeDescription": "Urununuzun fiyatinin degistiginde haberdar olun.",
-        "returnLabel": "Iade",
-        "returnDescription": "Yeni bir iade talebi olusturuldugunda bildirim alin.",
+        "title": "Uyarı bildirimleri",
+        "description": "Mağazanda dikkat gerektiren bir durum oluştuğunda bildirim al.",
+        "lossLabel": "Zararına satış",
+        "lossDescription": "Bir ürün maliyetinin altında satıldığında uyarı al.",
+        "marginLabel": "Düşük kâr marjı",
+        "marginDescription": "Belirlediğin kâr marjı eşiğinin altına düşüldüğünde bildirim gönderilir.",
+        "priceChangeLabel": "Fiyat değişimi",
+        "priceChangeDescription": "Ürününün fiyatı değiştiğinde haberdar ol.",
+        "returnLabel": "İade",
+        "returnDescription": "Yeni bir iade talebi oluşturulduğunda bildirim al.",
         "stockLabel": "Stok",
-        "stockDescription": "Stok miktari kritik seviyeye dustugunde uyari gonderilir.",
+        "stockDescription": "Stok miktarı kritik seviyeye düştüğünde uyarı gönderilir.",
         "save": "Kaydet"
       },
       "system": {
         "title": "Sistem bildirimleri",
-        "description": "Bu bildirimler her zaman aciktir ve devre disi birakilamaz.",
-        "body": "Hesap guvenliginize iliskin oturum acma bildirimleri, abonelik ve odeme durumu guncellemeleri ile platform genelindeki onemli duyurular her zaman gonderilir. Bu bildirimler hizmetin saglikli sekilde islemesi icin zorunludur; ayri olarak kapatilamaz."
+        "description": "Bu bildirimler her zaman açıktır ve kapatılamaz.",
+        "body": "Hesap güvenliğine ilişkin oturum açma bildirimleri, abonelik ve ödeme durumu güncellemeleri ile platform genelindeki önemli duyurular her zaman gönderilir. Bu bildirimler hizmetin sağlıklı şekilde işlemesi için zorunludur; ayrı olarak kapatılamaz."
       },
       "summary": {
-        "howTitle": "Bildirimler nasil calisir?",
-        "howBody": "PazarSync, bildirimlerinizi e-posta uzerinden iletir. Uyari esikleri ve rapor periyotlari gelecekte dogrudan buradan yapilandirilabilir olacak.",
-        "tipTitle": "Ipucu",
-        "tipBody": "Uyari bildirimlerini etkinlestirerek zararli satislari ve stok aciklarina karsi onceden tedbir alabilirsiniz."
+        "howTitle": "Bildirimler nasıl çalışır?",
+        "howBody": "PazarSync, bildirimlerini e-posta üzerinden iletir. Uyarı eşikleri ve rapor sıklıkları ileride doğrudan buradan ayarlanabilecek.",
+        "tipTitle": "İpucu",
+        "tipBody": "Uyarı bildirimlerini açarak zararına satışlara ve stok açıklarına karşı önceden önlem alabilirsin."
       }
     },
     "commission": {
       "title": "Komisyon",
-      "intent": "Aktif mağazanızın kategori bazlı komisyon oranlarını görüntüleyin ve satıcı seviyenizi yönetin",
+      "intent": "Aktif mağazanın kategori bazlı komisyon oranlarını görüntüle ve satıcı seviyeni yönet",
       "sellerLevel": {
         "title": "Satıcı Seviyesi",
-        "description": "Satıcı seviyeniz, uygulanacak komisyon oranlarını doğrudan etkiler. Üst seviyelerde daha avantajlı oranlar geçerli olabilir.",
+        "description": "Satıcı seviyen, uygulanacak komisyon oranlarını doğrudan etkiler. Üst seviyelerde daha avantajlı oranlar geçerli olabilir.",
         "label": "Mevcut seviye",
         "level1": "Seviye 1",
         "level2": "Seviye 2",
@@ -2459,7 +2459,7 @@
       },
       "categoryRates": {
         "title": "Kategori Komisyon Oranları",
-        "description": "Aşağıdaki oranlar, pazar yeri tarafından belirlenen referans değerlerdir. Gerçek oranlar satıcı seviyenize ve kampanya koşullarına göre değişebilir.",
+        "description": "Aşağıdaki oranlar, pazar yeri tarafından belirlenen referans değerlerdir. Gerçek oranlar satıcı seviyene ve kampanya koşullarına göre değişebilir.",
         "colCategory": "Kategori",
         "colRate": "Komisyon oranı (%)",
         "importButton": "Excel ile içe aktar",
@@ -2475,9 +2475,9 @@
       },
       "summary": {
         "title": "Komisyon hakkında",
-        "infoBody": "Komisyon oranları pazar yeri tarafından belirlenir ve satıcı seviyenize göre farklılık gösterir. Bu sayfadaki değerler yalnızca referans niteliğindedir.",
+        "infoBody": "Komisyon oranları pazar yeri tarafından belirlenir ve satıcı seviyene göre farklılık gösterir. Bu sayfadaki değerler yalnızca referans niteliğindedir.",
         "tipTitle": "İpucu",
-        "tipBody": "Gerçek komisyon değerlerinizi öğrenmek için pazar yeri satıcı panelinizde hesabınızın seviye ve oran bilgilerini kontrol edin. Hakediş mutabakatı yapıldığında sistem gerçek oranları otomatik olarak yansıtır."
+        "tipBody": "Gerçek komisyon değerlerini öğrenmek için pazar yeri satıcı panelinde hesabının seviye ve oran bilgilerini kontrol et. Hakediş mutabakatı yapıldığında sistem gerçek oranları otomatik olarak yansıtır."
       }
     },
     "organization": {
@@ -2485,7 +2485,7 @@
       "intent": "Organizasyonunun adı, kimliği ve finansal ayarları.",
       "info": {
         "title": "Organizasyon bilgileri",
-        "description": "Organizasyonunun adı ve kısa adı. Bu bilgiler platformdaki kimliğinizi temsil eder."
+        "description": "Organizasyonunun adı ve kısa adı. Bu bilgiler platformdaki kimliğini temsil eder."
       },
       "logo": {
         "upload": "Yükle",
@@ -2494,14 +2494,14 @@
       },
       "fields": {
         "name": "Organizasyon adı",
-        "namePlaceholder": "Organizasyonunuzun tam adı",
+        "namePlaceholder": "Organizasyonunun tam adı",
         "slug": "Kısa ad (slug)",
         "slugHint": "Kısa ad değiştirilemez.",
         "timezone": "Saat dilimi"
       },
       "accounting": {
         "title": "Muhasebe ayarları",
-        "description": "Kâr hesaplamalarında dikkate alınacak vergi ve kesinti tercihlerinizi belirleyin."
+        "description": "Kâr hesaplamalarında dikkate alınacak vergi ve kesinti tercihlerini belirle."
       },
       "rows": {
         "negativeVat": {
@@ -2517,22 +2517,22 @@
       "summary": {
         "title": "Organizasyon özeti",
         "orgName": "Organizasyon",
-        "role": "Rolünüz",
+        "role": "Rolün",
         "stores": "Bağlı mağaza",
         "plan": "Plan",
         "planValue": "—",
         "tipTitle": "Ayarlar hakkında",
-        "tipBody": "Organizasyon bilgileri ve muhasebe tercihleri tüm mağazalarınız için geçerlidir. Değişiklikler kaydedildiğinde kâr hesaplamalarına hemen yansır."
+        "tipBody": "Organizasyon bilgileri ve muhasebe tercihleri tüm mağazaların için geçerlidir. Değişiklikler kaydedildiğinde kâr hesaplamalarına hemen yansır."
       }
     },
     "preferences": {
       "title": "Tercihler",
-      "intent": "Görünüm ve biçim ayarlarını hesabınıza özel olarak yapılandırın.",
+      "intent": "Görünüm ve biçim ayarlarını hesabına özel olarak yapılandır.",
       "appearance": {
         "title": "Görünüm",
-        "description": "Uygulamanın görsel temasını seçin. Tercihleriniz yalnızca bu tarayıcıda geçerlidir.",
+        "description": "Uygulamanın görsel temasını seç. Tercihlerin yalnızca bu tarayıcıda geçerlidir.",
         "themeLabel": "Tema",
-        "themeDescription": "Açık, koyu veya işletim sisteminizin varsayılan temasını kullanın.",
+        "themeDescription": "Açık, koyu veya işletim sisteminin varsayılan temasını kullan.",
         "themeLight": "Açık",
         "themeDark": "Koyu",
         "themeSystem": "Sistem",
@@ -2544,11 +2544,11 @@
       },
       "formats": {
         "title": "Biçimler",
-        "description": "Sayı ve tarih gösterimini özelleştirin.",
+        "description": "Sayı ve tarih gösterimini özelleştir.",
         "numberLabel": "Sayı biçimi",
-        "numberDescription": "Binlik ayraç ve ondalık gösterimini seçin.",
+        "numberDescription": "Binlik ayraç ve ondalık gösterimini seç.",
         "dateLabel": "Tarih biçimi",
-        "dateDescription": "Tarihlerin nasıl gösterileceğini seçin.",
+        "dateDescription": "Tarihlerin nasıl gösterileceğini seç.",
         "save": "Kaydet",
         "numberDotComma": "1.234,56 (nokta binlik, virgül ondalık)",
         "numberCommaPoint": "1,234.56 (virgül binlik, nokta ondalık)",
@@ -2560,7 +2560,7 @@
         "title": "Klavye kısayolları",
         "description": "Uygulamayı klavyeyle hızlıca kullanmak için kısayollar.",
         "comingSoon": "Yakında",
-        "note": "Klavye kısayolları desteği yakında eklenecektir. Bu özellik etkinleştirildiğinde gezinti, arama ve sık kullanılan işlemler için hızlı erişim tuşları kullanabileceksiniz.",
+        "note": "Klavye kısayolları desteği yakında eklenecektir. Bu özellik etkinleştirildiğinde gezinti, arama ve sık kullanılan işlemler için hızlı erişim tuşları kullanabileceksin.",
         "enableLabel": "Klavye kısayolları",
         "enableDescription": "Uygulama genelinde kısayolları etkinleştir.",
         "listTitle": "Mevcut kısayollar",
@@ -2570,24 +2570,24 @@
       },
       "summary": {
         "scopeTitle": "Bu ayarlar ne zaman geçerli?",
-        "scopeBody": "Görünüm ve biçim tercihleri yalnızca bu hesaba aittir; diğer üyelerinizi veya organizasyonunuzu etkilemez. Tema tercihi tarayıcıya özel olarak saklanır.",
+        "scopeBody": "Görünüm ve biçim tercihleri yalnızca bu hesaba aittir; diğer üyelerini veya organizasyonunu etkilemez. Tema tercihi tarayıcıya özel olarak saklanır.",
         "tipTitle": "İpucu",
-        "tipBody": "Tema değişikliği anında uygulanır; kaydetmenize gerek yoktur. Biçim ayarları ise kaydedildikten sonra tüm ekranlarda görünür."
+        "tipBody": "Tema değişikliği anında uygulanır; kaydetmene gerek yok. Biçim ayarları ise kaydedildikten sonra tüm ekranlarda görünür."
       }
     },
     "security": {
       "title": "Güvenlik",
-      "intent": "Şifrenizi, iki faktörlü doğrulamanızı ve aktif oturumlarınızı yönetin.",
+      "intent": "Şifreni, iki faktörlü doğrulamanı ve aktif oturumlarını yönet.",
       "save": "Kaydet",
       "password": {
         "title": "Şifre değiştir",
-        "description": "Hesabınızın güvenliğini artırmak için şifrenizi düzenli aralıklarla değiştirin.",
+        "description": "Hesabının güvenliğini artırmak için şifreni düzenli aralıklarla değiştir.",
         "currentPassword": "Mevcut şifre",
-        "currentPasswordPlaceholder": "Mevcut şifrenizi girin",
+        "currentPasswordPlaceholder": "Mevcut şifreni gir",
         "newPassword": "Yeni şifre",
-        "newPasswordPlaceholder": "Yeni şifrenizi girin",
+        "newPasswordPlaceholder": "Yeni şifreni gir",
         "confirmPassword": "Yeni şifre (tekrar)",
-        "confirmPasswordPlaceholder": "Yeni şifrenizi tekrar girin",
+        "confirmPasswordPlaceholder": "Yeni şifreni tekrar gir",
         "reveal": {
           "show": "Şifreyi göster",
           "hide": "Şifreyi gizle"
@@ -2595,21 +2595,21 @@
       },
       "twoFactor": {
         "title": "İki faktörlü doğrulama",
-        "description": "Hesabınıza ikinci bir güvenlik katmanı ekleyerek yetkisiz erişimlere karşı koruma sağlayın.",
+        "description": "Hesabına ikinci bir güvenlik katmanı ekleyerek yetkisiz erişimlere karşı koruma sağla.",
         "sms": {
           "title": "SMS doğrulama",
-          "description": "Giriş yaparken telefon numaranıza tek kullanımlık bir doğrulama kodu gönderilir."
+          "description": "Giriş yaparken telefon numarana tek kullanımlık bir doğrulama kodu gönderilir."
         },
         "authenticator": {
           "title": "Authenticator uygulaması",
-          "description": "Google Authenticator veya benzeri bir uygulama üzerinden zaman tabanlı kod üretin."
+          "description": "Google Authenticator veya benzeri bir uygulama üzerinden zaman tabanlı kod üret."
         },
         "comingSoon": "Yakında",
         "configure": "Yapılandır"
       },
       "sessions": {
         "title": "Oturumlar",
-        "description": "Hesabınıza bağlı aktif oturumları görüntüleyin ve yönetin.",
+        "description": "Hesabına bağlı aktif oturumları görüntüle ve yönet.",
         "activeSession": {
           "title": "Chrome · macOS",
           "description": "İstanbul · Şu an aktif"
@@ -2619,7 +2619,7 @@
         "thisDevice": "Bu cihaz",
         "activeNow": "Şu anda aktif",
         "terminate": "Sonlandır",
-        "cannotTerminate": "Bu oturumu sonlandıramazsınız.",
+        "cannotTerminate": "Bu oturumu sonlandıramazsın.",
         "rows": {
           "macbook": {
             "device": "MacBook Pro 16",
@@ -2645,15 +2645,15 @@
       },
       "dangerZone": {
         "title": "Tehlikeli bölge",
-        "description": "Bu işlemler geri alınamaz. Devam etmeden önce dikkatlice okuyun.",
+        "description": "Bu işlemler geri alınamaz. Devam etmeden önce dikkatlice oku.",
         "deleteAccount": {
           "title": "Hesabı sil",
-          "description": "Hesabınız ve tüm ilişkili veriler kalıcı olarak silinir. Bu işlem geri alınamaz.",
-          "headerDescription": "Hesabınız ve tüm kişisel verileriniz kalıcı olarak silinir. Bu işlem geri alınamaz.",
+          "description": "Hesabın ve tüm ilişkili veriler kalıcı olarak silinir. Bu işlem geri alınamaz.",
+          "headerDescription": "Hesabın ve tüm kişisel verilerin kalıcı olarak silinir. Bu işlem geri alınamaz.",
           "button": "Hesabı sil",
           "dialog": {
-            "title": "Hesabınızı silmek istediğinizden emin misiniz?",
-            "description": "Bu işlem geri alınamaz. Hesabınız, mağaza bağlantılarınız ve tüm finansal verileriniz kalıcı olarak silinecektir.",
+            "title": "Hesabını silmek istediğinden emin misin?",
+            "description": "Bu işlem geri alınamaz. Hesabın, mağaza bağlantıların ve tüm finansal verilerin kalıcı olarak silinecektir.",
             "confirm": "Evet, hesabı sil",
             "cancel": "Vazgeç"
           }
@@ -2667,21 +2667,21 @@
         "lastPasswordChangeValue": "—",
         "activeSessions": "Aktif oturum",
         "activeSessionsValue": "1",
-        "tipTitle": "Hesabınızı koruyun",
-        "tipBody": "İki faktörlü doğrulamayı etkinleştirerek hesabınıza ekstra güvenlik katmanı ekleyebilirsiniz. Şifrenizi en az 3 ayda bir değiştirmenizi öneririz."
+        "tipTitle": "Hesabını koru",
+        "tipBody": "İki faktörlü doğrulamayı etkinleştirerek hesabına ekstra güvenlik katmanı ekleyebilirsin. Şifreni en az 3 ayda bir değiştirmeni öneririz."
       }
     },
     "subscription": {
       "title": "Abonelik",
-      "intent": "Abonelik planınızı ve fatura bilgilerinizi buradan yönetebilirsiniz.",
+      "intent": "Abonelik planını ve fatura bilgilerini buradan yönetebilirsin.",
       "plan": {
         "title": "Mevcut plan",
-        "description": "Aktif abonelik planınızın ayrıntıları ve kullanım durumunuz.",
+        "description": "Aktif abonelik planının ayrıntıları ve kullanım durumun.",
         "planName": "Başlangıç",
         "storeLimit": "Mağaza limiti",
         "periodEnd": "Dönem sonu",
         "autoRenewLabel": "Otomatik yenileme",
-        "autoRenewDescription": "Dönem sonunda aboneliğiniz otomatik olarak yenilenir.",
+        "autoRenewDescription": "Dönem sonunda aboneliğin otomatik olarak yenilenir.",
         "periodProgress": "Dönem ilerlemesi",
         "changePlan": "Planı değiştir",
         "daysRemaining": "{days} gün kaldı",
@@ -2695,33 +2695,33 @@
       },
       "billing": {
         "title": "Fatura bilgileri",
-        "description": "Faturalarınızın düzenleneceği kişi veya kurum bilgilerini girin.",
+        "description": "Faturalarının düzenleneceği kişi veya kurum bilgilerini gir.",
         "invoiceType": "Fatura tipi",
         "individual": "Bireysel",
         "corporate": "Kurumsal",
         "fullName": "Ad Soyad",
-        "fullNamePlaceholder": "Adınızı ve soyadınızı girin",
+        "fullNamePlaceholder": "Adını ve soyadını gir",
         "companyName": "Şirket adı",
-        "companyNamePlaceholder": "Şirket adını girin",
+        "companyNamePlaceholder": "Şirket adını gir",
         "tcKimlik": "TC Kimlik No",
-        "tcKimlikPlaceholder": "11 haneli TC kimlik numaranız",
+        "tcKimlikPlaceholder": "11 haneli TC kimlik numaran",
         "vkn": "Vergi Kimlik No (VKN)",
-        "vknPlaceholder": "10 haneli vergi kimlik numaranız",
+        "vknPlaceholder": "10 haneli vergi kimlik numaran",
         "address": "Adres",
-        "addressPlaceholder": "Fatura adresinizi girin",
+        "addressPlaceholder": "Fatura adresini gir",
         "city": "İl",
-        "cityPlaceholder": "İl seçin veya yazın",
+        "cityPlaceholder": "İl seç veya yaz",
         "district": "İlçe",
-        "districtPlaceholder": "İlçe girin",
+        "districtPlaceholder": "İlçe gir",
         "postalCode": "Posta kodu",
-        "postalCodePlaceholder": "Posta kodunuzu girin",
+        "postalCodePlaceholder": "Posta kodunu gir",
         "save": "Kaydet"
       },
       "history": {
         "title": "Fatura geçmişi",
-        "description": "Geçmiş faturalarınızı görüntüleyip indirebilirsiniz.",
+        "description": "Geçmiş faturalarını görüntüleyip indirebilirsin.",
         "emptyTitle": "Henüz fatura yok",
-        "emptyDescription": "Aboneliğiniz aktif olduktan sonra düzenlenen faturalar burada listelenir.",
+        "emptyDescription": "Aboneliğin aktif olduktan sonra düzenlenen faturalar burada listelenir.",
         "colNo": "No",
         "colDate": "Tarih",
         "colAmount": "Tutar",
@@ -2736,11 +2736,11 @@
         "stores": "Mağaza",
         "orders": "Sipariş",
         "tipTitle": "Plan hakkında",
-        "tipBody": "Daha fazla mağaza veya daha yüksek sipariş hacmine ihtiyaç duyduğunuzda planınızı yükselterek kapasitenizi anında artırabilirsiniz."
+        "tipBody": "Daha fazla mağaza veya daha yüksek sipariş hacmine ihtiyaç duyduğunda planını yükselterek kapasiteni anında artırabilirsin."
       },
       "payment": {
         "title": "Ödeme yöntemi",
-        "description": "Aboneliğinize bağlı ödeme kartı.",
+        "description": "Aboneliğine bağlı ödeme kartı.",
         "cardMask": "**** 4242",
         "expiry": "Son kullanma: 12/25",
         "cardBrand": "VISA",
@@ -2786,14 +2786,14 @@
       "title": "Kâr Formülü",
       "intent": "Seçili mağazanın kâr hesabında stopajın ve negatif Net KDV'nin nasıl ele alınacağını belirle.",
       "infoTitle": "Bu ayarlar ne işe yarar?",
-      "infoBody": "Stopaj, satışlardan kesilen %1'lik e-ticaret stopaj vergisidir. Net KDV ise tahsil ettiğiniz KDV'den, size kesilen (indirilecek) KDV'lerin çıkarılmasıyla bulunur; bu fark negatif çıkarsa bir KDV alacağınız oluşur. Bu iki kalemin kârınıza dahil edilip edilmeyeceğini muhasebecinize danışarak belirlemenizi öneririz.",
+      "infoBody": "Stopaj, satışlardan kesilen %1'lik e-ticaret stopaj vergisidir. Net KDV ise tahsil ettiğin KDV'den, sana kesilen (indirilecek) KDV'lerin çıkarılmasıyla bulunur; bu fark negatif çıkarsa bir KDV alacağın oluşur. Bu iki kalemi kârına dahil edip etmeyeceğine muhasebecine danışarak karar vermeni öneririz.",
       "cardTitle": "Vergi ve kesintiler",
       "cardDescription": "Bu seçenekler yalnızca bundan sonra oluşturulacak siparişlerin kâr hesabını etkiler.",
       "forwardOnlyTitle": "Yalnızca yeni siparişleri etkiler",
       "forwardOnlyBody": "Bu ayarları değiştirmek geçmiş siparişlerin kârını yeniden hesaplamaz; her sipariş, oluşturulduğu andaki ayarlarla hesaplanmış değerini korur. Değişiklik yalnızca bundan sonra gelen siparişlere uygulanır.",
       "stopaj": {
         "title": "Stopajı kâra dahil et",
-        "description": "Açıkken %1 e-ticaret stopajı net kârdan düşülür. Kapatırsanız stopaj kâr hesabına katılmaz."
+        "description": "Açıkken %1 e-ticaret stopajı net kârdan düşülür. Kapatırsan stopaj kâr hesabına katılmaz."
       },
       "negativeNetVat": {
         "title": "Negatif Net KDV'yi kâra dahil et",
@@ -2803,9 +2803,9 @@
     },
     "marginColoring": {
       "title": "Kâr Marjı Renklendirme",
-      "description": "Kâr ve marj değerlerini, belirlediğiniz eşiklere göre kırmızıdan yeşile doğru renklendirin.",
+      "description": "Kâr ve marj değerlerini, belirlediğin eşiklere göre kırmızıdan yeşile doğru renklendir.",
       "enableLabel": "Renklendirmeyi etkinleştir",
-      "enableDescription": "Açtığınızda kâr ve marj değerleri, aşağıda belirlediğiniz aralıklara göre renklenir. Kapalıyken kârlar yeşil, zararlar kırmızı gösterilir.",
+      "enableDescription": "Açtığında kâr ve marj değerleri, aşağıda belirlediğin aralıklara göre renklenir. Kapalıyken kârlar yeşil, zararlar kırmızı gösterilir.",
       "presetLabel": "Hazır skala",
       "presetRedGreen": "Kırmızıdan yeşile",
       "presetColorblind": "Renk körü dostu",
@@ -2818,9 +2818,9 @@
       "removeBucket": "Aralığı kaldır",
       "pickColor": "Renk seç",
       "previewTitle": "Önizleme",
-      "previewDescription": "Örnek marj değerlerinin seçtiğiniz ayarla nasıl görüneceği.",
+      "previewDescription": "Örnek marj değerlerinin seçtiğin ayarla nasıl görüneceği.",
       "save": "Kaydet",
-      "savedToast": "Renklendirme tercihiniz kaydedildi.",
+      "savedToast": "Renklendirme tercihin kaydedildi.",
       "errorAscending": "Eşikler artan sırada ve birbirinden farklı olmalı.",
       "errorRange": "Eşik değeri -100 ile 1000 arasında olmalı.",
       "presetPurpleGreen": "Mordan yeşile",
@@ -2926,16 +2926,16 @@
       "dashboard": "Tüm veriler"
     },
     "justSynced": {
-      "orders": "Tüm siparişleriniz güncellendi",
-      "returns": "Tüm iadeleriniz güncellendi",
-      "products": "Tüm ürünleriniz güncellendi",
-      "profitability": "Verileriniz güncellendi",
-      "dashboard": "Verileriniz güncellendi"
+      "orders": "Tüm siparişlerin güncellendi",
+      "returns": "Tüm iadelerin güncellendi",
+      "products": "Tüm ürünlerin güncellendi",
+      "profitability": "Verilerin güncellendi",
+      "dashboard": "Verilerin güncellendi"
     },
     "action": {
       "sync": "Eşitle",
       "syncing": "Eşitleniyor",
-      "cooldown": "{seconds} sn sonra tekrar deneyebilirsiniz"
+      "cooldown": "{seconds} sn sonra tekrar deneyebilirsin"
     },
     "state": {
       "neverSynced": "Henüz eşitlenmedi",
@@ -3285,8 +3285,8 @@
       "action": "İlk maliyetini oluştur"
     },
     "noStore": {
-      "title": "Önce bir mağaza seçin",
-      "description": "Maliyet profilleri mağazaya özeldir. Oluşturmak ve yönetmek için bağlı bir mağaza seçin.",
+      "title": "Önce bir mağaza seç",
+      "description": "Maliyet profilleri mağazaya özeldir. Oluşturmak ve yönetmek için bağlı bir mağaza seç.",
       "cta": "Mağazalara git"
     },
     "table": {
@@ -3332,7 +3332,7 @@
         "namePlaceholder": "ör. Hammadde COGS",
         "type": "Tür",
         "amountGross": "Maliyet (KDV dahil)",
-        "amountGrossHelp": "Tedarikçi faturanızdaki KDV-dahil tutarı girin.",
+        "amountGrossHelp": "Tedarikçi faturandaki KDV-dahil tutarı gir.",
         "vatRate": "KDV oranı",
         "vatRatePlaceholder": "KDV oranı seç",
         "note": "Not",
@@ -3749,7 +3749,7 @@
       "saveError": "Kargo ayarları güncellenemedi.",
       "tariffTable": {
         "title": "Geçerli Tarife",
-        "subtitle": "Kargo firmanızın güncel desi bazlı fiyatları ve barem desteği. Fiyatlar KDV hariçtir.",
+        "subtitle": "Kargo firmanın güncel desi bazlı fiyatları ve barem desteği. Fiyatlar KDV hariçtir.",
         "desiSection": "Desi Bazlı Tarife",
         "desiColumn": "Desi",
         "priceColumn": "Fiyat (KDV hariç)",
@@ -3774,7 +3774,7 @@
         },
         "NO_CARRIER": {
           "title": "Kargo firması seçilmemiş",
-          "reason": "Mağaza ayarlarınızda varsayılan kargo firması seçili değil.",
+          "reason": "Mağaza ayarlarında varsayılan kargo firması seçili değil.",
           "cta": "Mağaza ayarlarına git"
         },
         "OWN_CONTRACT_EMPTY": {
@@ -3785,7 +3785,7 @@
         "DESI_OVERFLOW": {
           "title": "Yüksek desi, tarife dışı",
           "reason": "Bu ürün seçili kargo firmasının tarife tablosunda yer alan en yüksek desiyi aşıyor.",
-          "cta": "Kargo firmanızı değiştirin"
+          "cta": "Kargo firmanı değiştir"
         }
       },
       "banner": {
@@ -3983,7 +3983,7 @@
     "errors": {
       "noStoreContext": "Sipariş detayını görmek için aktif bir mağaza gerekli.",
       "notFound": "Sipariş bulunamadı veya bu mağazaya ait değil.",
-      "loadFailed": "Sipariş yüklenemedi. Lütfen tekrar deneyin."
+      "loadFailed": "Sipariş yüklenemedi. Lütfen tekrar dene."
     },
     "exclusion": {
       "title": "Kâr hesabı dışı",
@@ -4007,7 +4007,7 @@
     },
     "noStore": {
       "title": "Mağaza seçilmedi",
-      "description": "Canlı performansı görmek için bir pazaryeri mağazası bağlayın veya seçin."
+      "description": "Canlı performansı görmek için bir pazaryeri mağazası bağla veya seç."
     },
     "kpis": {
       "revenue": "Toplam Ciro",
@@ -4103,7 +4103,7 @@
       "orderNumberLabel": "· Sipariş no {number}",
       "detail": "Detayı gör",
       "burstTitle": "{count} yeni sipariş geldi",
-      "catchupTitle": "Siz yokken {count} yeni sipariş geldi",
+      "catchupTitle": "Sen yokken {count} yeni sipariş geldi",
       "tabBadge": "🛍️ {count, plural, one {Yeni sipariş geldi!} other {# yeni sipariş geldi!}}",
       "notComputableLine": "Kâr henüz hesaplanamadı; sebebi sipariş detayında"
     }

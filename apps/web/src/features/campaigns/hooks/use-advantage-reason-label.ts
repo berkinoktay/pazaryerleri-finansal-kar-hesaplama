@@ -7,7 +7,7 @@ import type { AdvantageTariffItemReason } from '../types';
 
 /**
  * Returns a mapper from the backend not-calculable `reason` to a human sentence
- * (e.g. "Komisyon oranı çözülemedi — bu döneme ait Ürün Komisyon Excel'ini yükleyin."),
+ * (e.g. "Komisyon oranı çözülemedi — bu döneme ait Ürün Komisyon Excel'ini yükle."),
  * scoped to the Advantage tariff namespace. Shared by the table, the mobile cards, and
  * the breakdown modal so the seller always learns WHY a product's profit is missing.
  * Unlike the commission/Plus verticals this adds the `NO_COMMISSION` branch (the tier
@@ -45,7 +45,7 @@ export function useAdvantageReasonLabel(): (reason: AdvantageTariffItemReason) =
 
 /**
  * Advantage-scoped sibling of {@link useReasonEmptyLabel}: maps the not-calculable `reason`
- * to a SHORT, action-oriented empty label (e.g. "Maliyet girin") for the row's {@link
+ * to a SHORT, action-oriented empty label (e.g. "Maliyet gir") for the row's {@link
  * ProfitBadge} `emptyLabel`. Includes the `NO_COMMISSION` branch (Advantage-only). A `null`
  * reason (a calculable row) maps to `undefined` so the badge keeps its mute em-dash.
  */

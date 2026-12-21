@@ -41,7 +41,7 @@ export function useReasonLabel(): (reason: TariffItemReason) => string {
 
 /**
  * Returns a mapper from the not-calculable `reason` to a SHORT, action-oriented empty
- * label (e.g. "Maliyet girin") for the row's {@link ProfitBadge} `emptyLabel`. A `null`
+ * label (e.g. "Maliyet gir") for the row's {@link ProfitBadge} `emptyLabel`. A `null`
  * reason (a calculable row) maps to `undefined` so the badge keeps its mute em-dash. This
  * is the compact sibling of {@link useReasonLabel}'s full sentence (used in the breakdown
  * modal) — the current/custom cells feed it into the badge so the "why it can't be costed"

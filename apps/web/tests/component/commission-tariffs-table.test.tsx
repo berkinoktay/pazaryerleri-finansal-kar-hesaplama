@@ -159,7 +159,7 @@ function TableHarness({
 
 /** The custom-price option card (the nearest `TariffOptionCard` above the price input). */
 function customCard(): HTMLElement {
-  const input = screen.getByPlaceholderText(/fiyat girin/i);
+  const input = screen.getByPlaceholderText(/fiyat gir\b/i);
   const card = input.closest('.isolate');
   if (!(card instanceof HTMLElement)) throw new Error('custom price card not found');
   return card;
@@ -181,7 +181,7 @@ function rowByTitle(title: string): HTMLElement {
 
 /** The custom-price option card inside a specific row. */
 function customCardIn(rowEl: HTMLElement): HTMLElement {
-  const input = within(rowEl).getByPlaceholderText(/fiyat girin/i);
+  const input = within(rowEl).getByPlaceholderText(/fiyat gir\b/i);
   const card = input.closest('.isolate');
   if (!(card instanceof HTMLElement)) throw new Error('custom price card not found');
   return card;
@@ -276,7 +276,7 @@ describe('CommissionTariffsTable — live what-if estimate', () => {
 
     // Type a what-if price. Reporting the live estimate back up used to rebuild the
     // TanStack `columns`, which remounted the cell and wiped this very input mid-type.
-    const input = screen.getByPlaceholderText(/fiyat girin/i);
+    const input = screen.getByPlaceholderText(/fiyat gir\b/i);
     await user.type(input, '500');
 
     // Wait until the live estimate lands and crowns the custom card the winner.
@@ -299,7 +299,7 @@ describe('CommissionTariffsTable — a selection never remounts a sibling row', 
 
     // Type a what-if price into ROW A's custom input (uncommitted draft — the bug wiped
     // exactly this, since an uncommitted draft has no committed price to re-seed from).
-    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat girin/i);
+    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat gir\b/i);
     await user.type(inputA, '500');
 
     // Wait until ROW A's estimate resolves and crowns its custom card the winner.
@@ -328,7 +328,7 @@ describe('CommissionTariffsTable — a selection never remounts a sibling row', 
     const { user } = render(<StatefulTableHarness rows={TWO_ROWS} />);
 
     // Type, wait for the estimate to derive a band, then COMMIT the custom price.
-    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat girin/i);
+    const inputA = within(rowByTitle('Test Ürün 1')).getByPlaceholderText(/fiyat gir\b/i);
     await user.type(inputA, '500');
     await waitFor(
       () =>
@@ -420,12 +420,12 @@ describe('CommissionTariffsTable — draft survives a pagination unmount', () =>
 
     // Type an uncommitted what-if price (no committed/server value backs it — the exact
     // case the bug lost, since only a committed price used to re-seed).
-    await user.type(screen.getByPlaceholderText(/fiyat girin/i), '500');
+    await user.type(screen.getByPlaceholderText(/fiyat gir\b/i), '500');
     expect(screen.getByDisplayValue('500')).toBeInTheDocument();
 
     // Unmount the whole table (what pagination does to off-page rows) …
     await user.click(screen.getByRole('button', { name: /toggle/i }));
-    expect(screen.queryByPlaceholderText(/fiyat girin/i)).toBeNull();
+    expect(screen.queryByPlaceholderText(/fiyat gir\b/i)).toBeNull();
 
     // … then bring it back. The draft, kept in the parent's ref, re-seeds the input.
     await user.click(screen.getByRole('button', { name: /toggle/i }));
@@ -436,7 +436,7 @@ describe('CommissionTariffsTable — draft survives a pagination unmount', () =>
     mockEstimate('345.00');
     // The row's server value is a custom price (150), so the input mounts pre-filled.
     const { user } = render(<DraftPersistenceHarness rows={[SEEDED_ROW]} />);
-    const input = screen.getByPlaceholderText(/fiyat girin/i);
+    const input = screen.getByPlaceholderText(/fiyat gir\b/i);
     expect(input).toHaveValue('150');
 
     // Clear it — a deliberate clear recorded as a null draft.
@@ -447,7 +447,7 @@ describe('CommissionTariffsTable — draft survives a pagination unmount', () =>
     await user.click(screen.getByRole('button', { name: /toggle/i }));
 
     // The null draft wins over the persisted 150 — the remount stays empty.
-    expect(screen.getByPlaceholderText(/fiyat girin/i)).toHaveValue('');
+    expect(screen.getByPlaceholderText(/fiyat gir\b/i)).toHaveValue('');
   });
 });
 

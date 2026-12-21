@@ -152,7 +152,7 @@ describe('FlashCustomPriceCell — estimate skeleton', () => {
       onDeselect: vi.fn(),
     });
     // A resolved (known) not-calculable result clears the skeleton and shows the short reason.
-    expect(await screen.findByText(/maliyet girin/i)).toBeInTheDocument();
+    expect(await screen.findByText(/maliyet gir\b/i)).toBeInTheDocument();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
@@ -184,7 +184,7 @@ describe('FlashCustomPriceCell — estimate skeleton', () => {
         'Bu fiyatı kapsayan bir komisyon tarifesi yok ve güncel komisyon okunamadı; kârı hesaplanmıyor.',
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText('Bir fiyat girin, komisyonu görün')).toBeNull();
+    expect(screen.queryByText('Bir fiyat gir, komisyonu gör')).toBeNull();
     expect(screen.getByRole('button', { name: 'Bu fiyatı seç' })).toBeDisabled();
   });
 
@@ -209,7 +209,7 @@ describe('FlashCustomPriceCell — estimate skeleton', () => {
       onSelect: vi.fn(),
       onDeselect: vi.fn(),
     });
-    expect(await screen.findByText(/maliyet girin/i)).toBeInTheDocument();
+    expect(await screen.findByText(/maliyet gir\b/i)).toBeInTheDocument();
     expect(screen.queryByText(/komisyon okunamadı/)).toBeNull();
   });
 
