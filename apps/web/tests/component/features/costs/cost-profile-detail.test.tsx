@@ -195,6 +195,7 @@ function serveBareImpact(): void {
         businessDate: '2026-01-01',
         changedOrderCount: 3,
         uncalculableOrderCount: 3,
+        recalculatedOrderCount: 0,
         linkedProductCount: 0,
         otherProductCount: 0,
         sharedAcrossProducts: false,
@@ -209,6 +210,7 @@ const ZERO_IMPACT: TodayOrderImpact = {
   businessDate: '2026-01-01',
   changedOrderCount: 0,
   uncalculableOrderCount: 0,
+  recalculatedOrderCount: 0,
   linkedProductCount: 0,
   linkedVariantCount: 0,
   linkedNotOnSaleVariantCount: 0,
@@ -221,6 +223,7 @@ const ZERO_IMPACT: TodayOrderImpact = {
 const SHARED_IMPACT: TodayOrderImpact = {
   ...ZERO_IMPACT,
   changedOrderCount: 3,
+  recalculatedOrderCount: 3,
   linkedProductCount: 2,
   linkedVariantCount: 2,
   otherProductCount: 2,
@@ -328,6 +331,7 @@ const ARCHIVED_AT = '2026-05-01T12:00:00Z';
 const RESTORE_PREVIEW: TodayOrderImpact = {
   ...ZERO_IMPACT,
   changedOrderCount: 4,
+  recalculatedOrderCount: 4,
   linkedProductCount: 3,
   linkedVariantCount: 12,
   linkedNotOnSaleVariantCount: 2,
@@ -674,7 +678,12 @@ describe('CostProfileDetail', () => {
 
   it("the detail form shows how many of today's orders an edit reaches", async () => {
     setupDefaultHandlers();
-    serveImpact({ ...ZERO_IMPACT, changedOrderCount: 4, linkedProductCount: 1 });
+    serveImpact({
+      ...ZERO_IMPACT,
+      changedOrderCount: 4,
+      recalculatedOrderCount: 4,
+      linkedProductCount: 1,
+    });
     const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
 
     const amountInput = await screen.findByLabelText(tForm('fields.amountGross'));
@@ -689,6 +698,7 @@ describe('CostProfileDetail', () => {
     const previewCalls = serveImpact({
       ...ZERO_IMPACT,
       changedOrderCount: 4,
+      recalculatedOrderCount: 4,
       linkedProductCount: 1,
     });
     const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
@@ -736,7 +746,12 @@ describe('CostProfileDetail', () => {
 
   it('saves without a dialog when the profile is linked only to sizes of one product', async () => {
     setupDefaultHandlers();
-    serveImpact({ ...ZERO_IMPACT, changedOrderCount: 2, linkedProductCount: 1 });
+    serveImpact({
+      ...ZERO_IMPACT,
+      changedOrderCount: 2,
+      recalculatedOrderCount: 2,
+      linkedProductCount: 1,
+    });
     const { bodies } = servePatch();
     await submitNewAmount('30,00');
 
@@ -775,7 +790,12 @@ describe('CostProfileDetail', () => {
 
   it('sends a Turkish grouped amount in dot notation', async () => {
     setupDefaultHandlers();
-    serveImpact({ ...ZERO_IMPACT, changedOrderCount: 2, linkedProductCount: 1 });
+    serveImpact({
+      ...ZERO_IMPACT,
+      changedOrderCount: 2,
+      recalculatedOrderCount: 2,
+      linkedProductCount: 1,
+    });
     const { bodies } = servePatch();
     await submitNewAmount('1.250,50');
 
@@ -785,7 +805,12 @@ describe('CostProfileDetail', () => {
 
   it('reads a dot followed by two digits as the decimal separator', async () => {
     setupDefaultHandlers();
-    serveImpact({ ...ZERO_IMPACT, changedOrderCount: 2, linkedProductCount: 1 });
+    serveImpact({
+      ...ZERO_IMPACT,
+      changedOrderCount: 2,
+      recalculatedOrderCount: 2,
+      linkedProductCount: 1,
+    });
     const { bodies } = servePatch();
     await submitNewAmount('12.50');
 
@@ -855,6 +880,7 @@ describe('CostProfileDetail', () => {
     const previewCalls = serveImpact({
       ...ZERO_IMPACT,
       changedOrderCount: 2,
+      recalculatedOrderCount: 2,
       linkedProductCount: 1,
     });
     const { bodies } = servePatch();

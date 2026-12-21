@@ -59,6 +59,7 @@ function impact(overrides: Partial<TodayOrderImpact> = {}): TodayOrderImpact {
     businessDate: '2026-01-01',
     changedOrderCount: 0,
     uncalculableOrderCount: 0,
+    recalculatedOrderCount: 0,
     linkedProductCount: 0,
     linkedVariantCount: 0,
     linkedNotOnSaleVariantCount: 0,
@@ -71,6 +72,7 @@ function impact(overrides: Partial<TodayOrderImpact> = {}): TodayOrderImpact {
 
 const SHARED_IMPACT = impact({
   changedOrderCount: 3,
+  recalculatedOrderCount: 3,
   linkedProductCount: 2,
   linkedVariantCount: 2,
   otherProductCount: 1,
@@ -117,6 +119,7 @@ describe('previewTodayOrderImpact and useTodayOrderImpact', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(bodies).toEqual([EDIT_CHANGE]);
     expect(result.current.data).toEqual(SHARED_IMPACT);
+    expect(result.current.data?.recalculatedOrderCount).toBe(3);
   });
 
   it('throws an ApiError carrying the backend code', async () => {
@@ -191,7 +194,7 @@ describe('shouldAskBeforeAction', () => {
 
 describe('useTodayImpactGate', () => {
   it('WHEN_UNCALCULABLE runs the action at once when nothing becomes not calculable', async () => {
-    serveImpact(impact({ changedOrderCount: 2 }));
+    serveImpact(impact({ changedOrderCount: 2, recalculatedOrderCount: 2 }));
     const action = vi.fn<() => void>();
     const { result } = renderHook(() => useTodayImpactGate(SCOPE), { wrapper: makeWrapper() });
 

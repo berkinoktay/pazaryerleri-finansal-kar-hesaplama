@@ -34,7 +34,7 @@ export function TodayImpactNote({
 
   return (
     <p className={cn('text-muted-foreground text-xs', className)}>
-      {t('note', { count: query.data.changedOrderCount })}
+      {t('note', { count: query.data.recalculatedOrderCount })}
     </p>
   );
 }

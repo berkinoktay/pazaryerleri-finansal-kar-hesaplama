@@ -49,6 +49,7 @@ const tVatRates = createTranslator({
   namespace: 'costs.vatRates',
 });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tNetwork = createTranslator({
   locale: 'tr',
   messages: trMessages,
@@ -116,6 +117,7 @@ function serve(puts: WriteReply[] = [saved()]): Traffic {
         businessDate: '2026-01-01',
         changedOrderCount: 3,
         uncalculableOrderCount: 0,
+        recalculatedOrderCount: 3,
         linkedProductCount: 0,
         linkedVariantCount: 0,
         linkedNotOnSaleVariantCount: 0,
@@ -271,6 +273,32 @@ describe('BulkQuickCostDialog', () => {
 
     await waitFor(() => expect(traffic.previews).toHaveLength(1));
     expect(traffic.previews[0]).toEqual({ kind: 'QUICK_COST_SET', variantIds: TARGET.variantIds });
+  });
+
+  it("the note tells how many of today's orders are recalculated", async () => {
+    serve();
+    // The reached count differs, so the note is shown to read the recalculated one.
+    server.use(
+      http.post(IMPACT_URL, () =>
+        HttpResponse.json({
+          businessDate: '2026-01-01',
+          changedOrderCount: 5,
+          uncalculableOrderCount: 0,
+          recalculatedOrderCount: 4,
+          linkedProductCount: 0,
+          linkedVariantCount: 0,
+          linkedNotOnSaleVariantCount: 0,
+          otherProductCount: 0,
+          sharedAcrossProducts: false,
+          otherProducts: [],
+        }),
+      ),
+    );
+    renderDialog();
+    const dialog = await bulkDialog();
+
+    expect(await within(dialog).findByText(tImpact('note', { count: 4 }))).toBeInTheDocument();
+    expect(within(dialog).queryByText(tImpact('note', { count: 5 }))).toBeNull();
   });
 
   it('an empty id list asks no preview (the server would refuse it)', async () => {

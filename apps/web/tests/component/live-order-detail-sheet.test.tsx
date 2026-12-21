@@ -66,6 +66,7 @@ describe('LiveOrderDetailSheet', () => {
                 syncedDimensionalWeight: null,
                 isDimensionalWeightOverridden: false,
                 isDimensionalWeightMissing: false,
+                vendorMissing: false,
               },
             ],
           }),

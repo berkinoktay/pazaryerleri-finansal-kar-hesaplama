@@ -47,6 +47,7 @@ const ZERO_IMPACT: TodayOrderImpact = {
   businessDate: '2026-01-01',
   changedOrderCount: 0,
   uncalculableOrderCount: 0,
+  recalculatedOrderCount: 0,
   linkedProductCount: 0,
   linkedVariantCount: 0,
   linkedNotOnSaleVariantCount: 0,

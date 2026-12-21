@@ -69,6 +69,7 @@ function makeImpact(overrides: Partial<TodayOrderImpact> = {}): TodayOrderImpact
     businessDate: '2026-01-01',
     changedOrderCount: 4,
     uncalculableOrderCount: 0,
+    recalculatedOrderCount: 4,
     linkedProductCount: 1,
     linkedVariantCount: 2,
     linkedNotOnSaleVariantCount: 0,
@@ -190,7 +191,10 @@ async function openDialog(props: HarnessProps = {}) {
 
 describe('QuickCostConflictDialog with one profile', () => {
   it('shows the profile, its current amount and the rows the update reaches', async () => {
-    const traffic = serve();
+    // The reached count differs, so the note is shown to read the recalculated one.
+    const traffic = serve({
+      impact: makeImpact({ changedOrderCount: 5, recalculatedOrderCount: 4 }),
+    });
     await openDialog();
 
     expect(

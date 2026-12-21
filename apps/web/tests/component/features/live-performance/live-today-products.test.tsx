@@ -366,6 +366,7 @@ function serveQuickCost(options: {
         businessDate: '2026-01-01',
         changedOrderCount: 2,
         uncalculableOrderCount: 0,
+        recalculatedOrderCount: 2,
         linkedProductCount: 1,
         linkedVariantCount: 1,
         linkedNotOnSaleVariantCount: 0,
@@ -489,6 +490,7 @@ describe('LiveTodayProducts', () => {
           businessDate: '2026-01-01',
           changedOrderCount: 1,
           uncalculableOrderCount: 1,
+          recalculatedOrderCount: 0,
           linkedProductCount: 0,
           linkedVariantCount: 1,
           linkedNotOnSaleVariantCount: 0,
@@ -768,6 +770,13 @@ describe('LiveTodayProducts', () => {
     expect(within(midRow).getAllByRole('button', { name: tToday('addDesiButton') })).toHaveLength(
       1,
     );
+
+    // v-top: its known desi stays in the Desi column; the product cell repeats nothing.
+    const topRow = await findRow('8690000000001');
+    const topCell = productCellOf(topRow, '8690000000001');
+    expect(within(topCell).queryByText(tToday('columns.desi'))).toBeNull();
+    expect(within(topCell).queryByText('2,5')).toBeNull();
+    expect(within(cellUnder(topRow, tToday('columns.desi'))).getByText('2,5')).toBeInTheDocument();
   });
 
   describe('in-row cost entry', () => {
@@ -958,12 +967,15 @@ describe('LiveTodayProducts', () => {
       expect(
         within(productCell).getByRole('button', { name: tToday('addDesiButton') }),
       ).toBeInTheDocument();
-      // The columns keep their own actions.
-      expect(
-        within(cellUnder(midRow, tToday('columns.cost'))).getByRole('button', {
-          name: addCostName('v-mid'),
-        }),
-      ).toBeInTheDocument();
+      // The cost and desi columns are hidden on a phone (happy-dom loads no CSS, so the
+      // marker is the proof), so the product cell holds the only visible copy.
+      const phoneHiddenHeaders = screen
+        .getAllByRole('columnheader')
+        .filter((header) => header.hasAttribute('data-phone-hidden'))
+        .map((header) => header.textContent?.trim());
+      expect(phoneHiddenHeaders).toEqual([tToday('columns.cost'), tToday('columns.desi')]);
+      expect(cellUnder(midRow, tToday('columns.cost'))).toHaveAttribute('data-phone-hidden');
+      expect(cellUnder(midRow, tToday('columns.desi'))).toHaveAttribute('data-phone-hidden');
 
       // v-low1: only the cost is missing (a digital product's desi is not).
       const costOnlyRow = await findRow('8690000000003');
@@ -977,7 +989,8 @@ describe('LiveTodayProducts', () => {
 
       // v-top: costed with a known desi. The cost control still shows inline (its amount as
       // the entry button, so a cost typed or a first profile attached on a phone keeps its
-      // field, popover and dialogs); no add-cost label and no desi.
+      // field, popover and dialogs); no add-cost label and no desi action (its known desi is
+      // text, covered by the next test).
       const topRow = await findRow('8690000000001');
       const topCell = productCellOf(topRow, '8690000000001');
       expect(within(topCell).getByRole('button', { name: editName('v-top') })).toHaveTextContent(
@@ -985,6 +998,102 @@ describe('LiveTodayProducts', () => {
       );
       expect(within(topCell).queryByText(tCostCell('addCost'))).toBeNull();
       expect(within(topCell).queryByRole('button', { name: tToday('addDesiButton') })).toBeNull();
+    });
+
+    it('shows a known desi once in the product cell on a phone', async () => {
+      server.use(
+        http.get(URL, () =>
+          HttpResponse.json({
+            data: [
+              ...response.data,
+              // An unresolved barcode: no variant, so nothing to show under its identity line.
+              {
+                ...fixtureRow('v-low1'),
+                variantId: null,
+                barcode: 'GHOST-1',
+                stockCode: null,
+                productName: null,
+                unitsSold: 1,
+                unresolved: true,
+              } satisfies TodayProductRow,
+            ],
+          }),
+        ),
+      );
+      renderTable();
+
+      const desiLabel = tToday('columns.desi');
+      const addDesi = tToday('addDesiButton');
+
+      // v-top: a known desi of 2.5 shows once, next to its label.
+      const topRow = await findRow('8690000000001');
+      const topCell = productCellOf(topRow, '8690000000001');
+      expect(await within(topCell).findAllByText('2,5')).toHaveLength(1);
+      expect(within(topCell).getAllByText(desiLabel)).toHaveLength(1);
+
+      // v-low2: a seller desi of 0 is a known value, so text and no action.
+      const zeroRow = await findRow('8690000000005');
+      const zeroCell = productCellOf(zeroRow, '8690000000005');
+      expect(within(zeroCell).getByText(desiLabel)).toBeInTheDocument();
+      expect(within(zeroCell).getByText('0')).toBeInTheDocument();
+      expect(within(zeroCell).queryByRole('button', { name: addDesi })).toBeNull();
+
+      // v-low1: a digital product has no desi, so neither a value nor an action.
+      const digitalRow = await findRow('8690000000003');
+      const digitalCell = productCellOf(digitalRow, '8690000000003');
+      expect(within(digitalCell).queryByText(desiLabel)).toBeNull();
+      expect(within(digitalCell).queryByRole('button', { name: addDesi })).toBeNull();
+
+      // v-mid: a missing desi shows its action and no value.
+      const midRow = await findRow('8690000000002');
+      const midCell = productCellOf(midRow, '8690000000002');
+      expect(within(midCell).getByRole('button', { name: addDesi })).toBeInTheDocument();
+      expect(within(midCell).queryByText(desiLabel)).toBeNull();
+
+      // The unresolved row: no sub-line, only its barcode copy button.
+      const ghostRow = await findRow('GHOST-1');
+      const ghostCell = productCellOf(ghostRow, 'GHOST-1');
+      expect(within(ghostCell).queryByText(tToday('columns.cost'))).toBeNull();
+      expect(within(ghostCell).queryByText(desiLabel)).toBeNull();
+      expect(
+        within(ghostCell)
+          .queryAllByRole('button')
+          .map((button) => button.getAttribute('aria-label')),
+      ).toEqual([tCopy('copy', { label: tToday('barcodeLabel') })]);
+    });
+
+    it('saves a desi from the product cell on a phone and reads the list again', async () => {
+      let getCalls = 0;
+      server.use(
+        http.get(URL, () => {
+          getCalls += 1;
+          return HttpResponse.json(response);
+        }),
+        http.patch(MISSING_DESI_PATCH_URL, () =>
+          HttpResponse.json({
+            id: 'v-mid',
+            dimensionalWeight: '1.5',
+            syncedDimensionalWeight: null,
+            isDimensionalWeightOverridden: true,
+            isDimensionalWeightMissing: false,
+          }),
+        ),
+      );
+
+      const { user } = renderTable();
+
+      const midRow = await findRow('8690000000002');
+      expect(getCalls).toBe(1);
+      // The desi column is hidden on a phone, so the product cell's action is the one a seller taps.
+      expect(cellUnder(midRow, tToday('columns.desi'))).toHaveAttribute('data-phone-hidden');
+      const productCell = productCellOf(midRow, '8690000000002');
+      await user.click(
+        await within(productCell).findByRole('button', { name: tToday('addDesiButton') }),
+      );
+      await user.type(screen.getByLabelText(desiPopover.title), '1,5');
+      await user.click(screen.getByRole('button', { name: desiPopover.save }));
+
+      await waitFor(() => expect(getCalls).toBe(2));
     });
 
     it('the inline cost control is the same entry and saves with its confirm button', async () => {
@@ -1082,6 +1191,28 @@ describe('LiveTodayProducts', () => {
         .queryAllByRole('button')
         .map((button) => button.getAttribute('aria-label'));
       expect(names).toEqual(READ_ONLY_ROW_BUTTONS);
+    });
+
+    it('shows a VIEWER the known desi as text in the product cell', async () => {
+      server.use(http.get(URL, () => HttpResponse.json(response)));
+      renderTable('VIEWER');
+
+      // v-top: costed with a known desi. The desi is text next to its label.
+      const topRow = await findRow('8690000000001');
+      const topCell = productCellOf(topRow, '8690000000001');
+      expect(await within(topCell).findByText('2,5')).toBeInTheDocument();
+      expect(within(topCell).getByText(tToday('columns.desi'))).toBeInTheDocument();
+      // Scoped to the product cell: the hidden cost column keeps its own details button
+      // mounted. The cell has the copy buttons and the inline cost details button, no write.
+      const names = within(topCell)
+        .queryAllByRole('button')
+        .map((button) => button.getAttribute('aria-label'));
+      expect(names).toEqual([...READ_ONLY_ROW_BUTTONS, detailsName('v-top')]);
+
+      // v-mid: a missing desi stays the muted read-only line.
+      const midRow = await findRow('8690000000002');
+      const midCell = productCellOf(midRow, '8690000000002');
+      expect(within(midCell).getByText(tToday('desiMissingReadOnly'))).toBeInTheDocument();
     });
 
     it('shows a VIEWER the read-only cost breakdown from the inline details button of a costed row', async () => {

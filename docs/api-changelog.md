@@ -121,6 +121,25 @@ section "Versioning" for details.
   false and `otherProducts` empty (a restore has no origin product). A profile outside the store
   answers 404 `COST_PROFILE_NOT_FOUND`; a profile that is not archived answers 409
   `COST_PROFILE_NOT_ARCHIVED` (newly documented on this route). The other kinds are unchanged.
+- **Recalculated order count on the today-impact preview (additive)**
+  (`POST /v1/organizations/{orgId}/stores/{storeId}/live-performance/today-order-impact`). The
+  response gains a required `recalculatedOrderCount` (integer), next to `uncalculableOrderCount`:
+  today's stored orders of the store (not cancelled) that carry a line of a variant the change
+  reaches and no line it leaves without a cost or a desi, so each order is told once (a stored
+  order of `uncalculableOrderCount` is not here). Buffered (waiting) orders are not counted. It
+  equals `changedOrderCount` when the change leaves no variant without a cost or a desi
+  (`COST_PROFILE_EDIT`, `QUICK_COST_SET`). For `COST_PROFILE_RESTORE` it counts today's stored
+  orders of the linked variants that already have a cost and are repriced by a restore that keeps
+  the links; the orders that get their cost back are in `uncalculableOrderCount` only.
+  `changedOrderCount` and `uncalculableOrderCount` keep their meaning and values.
+- **Catalog-missing flag on buffer detail lines (additive)**
+  (`GET /v1/organizations/{orgId}/stores/{storeId}/live-performance/buffer/{bufferId}`). Each line
+  gains a required `vendorMissing` (boolean): true only for an unresolved line (`variantId` null)
+  whose barcode is confirmed absent from the marketplace approved catalog (a
+  `CatalogBarcodeMiss` row of the same organization and store with `vendorMissing` true), so the
+  pending order detail can tell a catalog gap from a line still waiting for a match. Always false
+  for a resolved line. Same meaning as `vendorMissing` on today products and on order detail items.
+  The other line fields are unchanged.
 
 ### Removed
 

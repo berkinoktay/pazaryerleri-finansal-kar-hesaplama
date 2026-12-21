@@ -144,6 +144,18 @@ export const TodayOrderImpactSchema = z
         'uncalculable); a restore that removes the links leaves them without a cost.',
       example: 0,
     }),
+    recalculatedOrderCount: countSchema.openapi({
+      description:
+        "Today's stored orders of the store (not cancelled) that carry a line of a variant the " +
+        'change reaches and no line it leaves without a cost or a desi: the orders to tell as ' +
+        'recalculated, each order once (the stored orders of uncalculableOrderCount are not ' +
+        'here). Buffered (waiting) orders are not counted. Equals changedOrderCount when the ' +
+        'change leaves no variant without a cost or a desi. COST_PROFILE_RESTORE: ' +
+        "today's stored orders of the linked variants that already have a cost and are " +
+        'repriced by a restore that keeps the links; the orders that get their cost back are ' +
+        'in uncalculableOrderCount only.',
+      example: 3,
+    }),
     linkedProductCount: countSchema.openapi({
       description:
         'COST_PROFILE_EDIT and COST_PROFILE_RESTORE only (else 0): the distinct products of ' +

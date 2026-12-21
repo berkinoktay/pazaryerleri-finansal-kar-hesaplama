@@ -2683,6 +2683,11 @@
                   "description": "The line's gap in the calculability gate that holds the order: no cost profile linked, or every linked cost profile is archived (not in force at the order's business-day end), or the barcode resolves to no variant.",
                   "example": false
                 },
+                "vendorMissing": {
+                  "type": "boolean",
+                  "description": "Unresolved line (variantId null) whose barcode is confirmed absent from the marketplace approved catalog (CatalogBarcodeMiss.vendorMissing). Drives the catalog-missing badge instead of the waiting-for-a-match badge. Only meaningful when variantId is null; always false otherwise.",
+                  "example": false
+                },
                 "dimensionalWeight": {
                   "type": [
                     "string",
@@ -2719,6 +2724,7 @@
                 "quantity",
                 "lineSaleGross",
                 "isCostMissing",
+                "vendorMissing",
                 "dimensionalWeight",
                 "syncedDimensionalWeight",
                 "isDimensionalWeightOverridden",
@@ -2849,6 +2855,12 @@
             "description": "Today's orders of the store that carry a line the change leaves without a cost or a desi: the stored orders of changedOrderCount that do, plus the buffered (waiting) orders of today still waiting to become orders (not permanently failed) that do, so it can exceed changedOrderCount. Unless fixed before the day ends (00:00 Istanbul) they stay out of profit for good. COST_PROFILE_RESTORE: an upper bound, the stored and buffered orders of today that carry a line of a linked variant with no other active cost profile, so without a cost today. A restore that keeps the links gives those lines their cost back (an order that also misses another cost or a desi stays uncalculable); a restore that removes the links leaves them without a cost.",
             "example": 0
           },
+          "recalculatedOrderCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Today's stored orders of the store (not cancelled) that carry a line of a variant the change reaches and no line it leaves without a cost or a desi: the orders to tell as recalculated, each order once (the stored orders of uncalculableOrderCount are not here). Buffered (waiting) orders are not counted. Equals changedOrderCount when the change leaves no variant without a cost or a desi. COST_PROFILE_RESTORE: today's stored orders of the linked variants that already have a cost and are repriced by a restore that keeps the links; the orders that get their cost back are in uncalculableOrderCount only.",
+            "example": 3
+          },
           "linkedProductCount": {
             "type": "integer",
             "minimum": 0,
@@ -2915,6 +2927,7 @@
           "businessDate",
           "changedOrderCount",
           "uncalculableOrderCount",
+          "recalculatedOrderCount",
           "linkedProductCount",
           "linkedVariantCount",
           "linkedNotOnSaleVariantCount",

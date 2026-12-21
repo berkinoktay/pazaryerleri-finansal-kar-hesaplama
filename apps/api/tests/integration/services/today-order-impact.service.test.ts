@@ -351,6 +351,8 @@ describe('today-order impact service', () => {
 
     expect(impact.changedOrderCount).toBe(4);
     expect(impact.uncalculableOrderCount).toBe(0);
+    // An edit leaves no variant without a cost: every changed order is told as recalculated.
+    expect(impact.recalculatedOrderCount).toBe(4);
   });
 
   it('counts an order once when it carries two linked variants', async () => {
@@ -380,6 +382,7 @@ describe('today-order impact service', () => {
     const impact = await impactOf(shop, { kind: 'COST_PROFILE_EDIT', profileId: profile.id });
 
     expect(impact.changedOrderCount).toBe(1);
+    expect(impact.recalculatedOrderCount).toBe(1); // today's order only
   });
 
   it('does not count a cancelled order of today', async () => {
@@ -393,6 +396,7 @@ describe('today-order impact service', () => {
     const impact = await impactOf(shop, { kind: 'COST_PROFILE_EDIT', profileId: profile.id });
 
     expect(impact.changedOrderCount).toBe(1);
+    expect(impact.recalculatedOrderCount).toBe(1); // the order that is not cancelled
   });
 
   it('an archived profile changes nothing', async () => {
@@ -466,6 +470,41 @@ describe('today-order impact service', () => {
     const impact = await impactOf(shop, { kind: 'COST_PROFILE_EDIT', profileId: profile.id });
 
     expect(impact.changedOrderCount).toBe(1);
+  });
+
+  it('an item row filed under another organization neither counts nor excludes its order', async () => {
+    const shop = await newStore();
+    const orgB = await createOrganization();
+    const detached = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const kept = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const bare = await productWithVariant(shop, 'Only detached');
+    const alsoKept = await productWithVariant(shop, 'Also kept');
+    await link(shop.orgId, detached.id, bare.variantId);
+    await link(shop.orgId, detached.id, alsoKept.variantId);
+    await link(shop.orgId, kept.id, alsoKept.variantId);
+
+    // A kept line of org A next to a bare line filed under org B: only the organization
+    // predicate of the exclusion keeps the foreign row from leaving the order out.
+    const foreignBareLine = await sellVariantToday(shop, alsoKept.variantId);
+    await createOrderItem(foreignBareLine, orgB.id, { productVariantId: bare.variantId });
+    // Org A's order whose only line, on a changed variant, is filed under org B.
+    const foreignOnly = await createOrder(shop.orgId, shop.storeId, {
+      orderDate: openBusinessDayInstant(),
+    });
+    await createOrderItem(foreignOnly.id, orgB.id, { productVariantId: alsoKept.variantId });
+    // Positive control: the same two lines, both filed under org A, leave the order out.
+    const ownBareLine = await sellVariantToday(shop, alsoKept.variantId);
+    await createOrderItem(ownBareLine, shop.orgId, { productVariantId: bare.variantId });
+
+    const impact = await impactOf(shop, {
+      kind: 'COST_DETACH',
+      profileIds: [detached.id],
+      variantIds: [bare.variantId, alsoKept.variantId],
+    });
+
+    expect(impact.changedOrderCount).toBe(2);
+    expect(impact.uncalculableOrderCount).toBe(1); // the order with the own bare line
+    expect(impact.recalculatedOrderCount).toBe(1); // the order with the foreign bare line
   });
 
   // --- products of a cost edit ----------------------------------------------
@@ -852,6 +891,8 @@ describe('today-order impact service', () => {
 
     expect(impact.changedOrderCount).toBe(1);
     expect(impact.uncalculableOrderCount).toBe(1);
+    // The order is told once, as left without a cost.
+    expect(impact.recalculatedOrderCount).toBe(0);
     expect(impact.linkedProductCount).toBe(0);
     expect(impact.sharedAcrossProducts).toBe(false);
     expect(impact.otherProducts).toEqual([]);
@@ -873,11 +914,13 @@ describe('today-order impact service', () => {
     const keptActive = await impactOf(shop, change);
     expect(keptActive.changedOrderCount).toBe(1);
     expect(keptActive.uncalculableOrderCount).toBe(0);
+    expect(keptActive.recalculatedOrderCount).toBe(1);
 
     // The other profile is already archived: it covers nothing.
     await prisma.costProfile.update({ where: { id: kept.id }, data: { archivedAt: new Date() } });
     const keptArchived = await impactOf(shop, change);
     expect(keptArchived.uncalculableOrderCount).toBe(1);
+    expect(keptArchived.recalculatedOrderCount).toBe(0);
   });
 
   it('detach: bare only when no active profile remains', async () => {
@@ -900,6 +943,81 @@ describe('today-order impact service', () => {
 
     expect(impact.changedOrderCount).toBe(2);
     expect(impact.uncalculableOrderCount).toBe(1);
+    expect(impact.recalculatedOrderCount).toBe(1); // the order of the variant that keeps a cost
+  });
+
+  it('detach: an order carrying a bare line and a kept line is told once', async () => {
+    const shop = await newStore();
+    const detached = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const kept = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const onlyDetached = await productWithVariant(shop, 'Only detached');
+    const alsoKept = await productWithVariant(shop, 'Also kept');
+    await link(shop.orgId, detached.id, onlyDetached.variantId);
+    await link(shop.orgId, detached.id, alsoKept.variantId);
+    await link(shop.orgId, kept.id, alsoKept.variantId);
+    const orderId = await sellVariantToday(shop, onlyDetached.variantId);
+    await createOrderItem(orderId, shop.orgId, { productVariantId: alsoKept.variantId });
+
+    const impact = await impactOf(shop, {
+      kind: 'COST_DETACH',
+      profileIds: [detached.id],
+      variantIds: [onlyDetached.variantId, alsoKept.variantId],
+    });
+
+    expect(impact.changedOrderCount).toBe(1);
+    // The order is told once, as left without a cost, never again as recalculated.
+    expect(impact.uncalculableOrderCount).toBe(1);
+    expect(impact.recalculatedOrderCount).toBe(0);
+  });
+
+  it('detach: a waiting buffer entry on a bare variant alone gives recalculated 0', async () => {
+    const shop = await newStore();
+    const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const bare = await productWithVariant(shop);
+    await link(shop.orgId, profile.id, bare.variantId);
+    await bufferOrder(shop, [await barcodeOf(bare.variantId)]);
+
+    const impact = await impactOf(shop, {
+      kind: 'COST_DETACH',
+      profileIds: [profile.id],
+      variantIds: [bare.variantId],
+    });
+
+    expect(impact.changedOrderCount).toBe(0);
+    expect(impact.uncalculableOrderCount).toBe(1); // the waiting entry
+    expect(impact.recalculatedOrderCount).toBe(0);
+  });
+
+  it('changedOrderCount equals recalculatedOrderCount plus the stored uncalculable orders in a mixed fixture', async () => {
+    const shop = await newStore();
+    const detached = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const kept = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const bare = await productWithVariant(shop, 'Only detached');
+    const alsoKept = await productWithVariant(shop, 'Also kept');
+    await link(shop.orgId, detached.id, bare.variantId);
+    await link(shop.orgId, detached.id, alsoKept.variantId);
+    await link(shop.orgId, kept.id, alsoKept.variantId);
+    // Three of today's orders: only the bare variant, only the kept one, and both.
+    await sellVariantToday(shop, bare.variantId);
+    await sellVariantToday(shop, alsoKept.variantId);
+    const both = await sellVariantToday(shop, bare.variantId);
+    await createOrderItem(both, shop.orgId, { productVariantId: alsoKept.variantId });
+    // One waiting entry of today on the bare variant.
+    await bufferOrder(shop, [await barcodeOf(bare.variantId)]);
+
+    const impact = await impactOf(shop, {
+      kind: 'COST_DETACH',
+      profileIds: [detached.id],
+      variantIds: [bare.variantId, alsoKept.variantId],
+    });
+
+    expect(impact.changedOrderCount).toBe(3);
+    expect(impact.recalculatedOrderCount).toBe(1); // the order of the kept variant only
+    expect(impact.uncalculableOrderCount).toBe(3); // 2 stored orders + 1 waiting entry
+    const waitingEntries = 1;
+    expect(impact.changedOrderCount).toBe(
+      impact.recalculatedOrderCount + impact.uncalculableOrderCount - waitingEntries,
+    );
   });
 
   it('detach of a profile that is not linked changes nothing', async () => {
@@ -939,6 +1057,7 @@ describe('today-order impact service', () => {
 
     expect(impact.changedOrderCount).toBe(1);
     expect(impact.uncalculableOrderCount).toBe(1);
+    expect(impact.recalculatedOrderCount).toBe(0);
   });
 
   it('desi clear: not bare when Trendyol has a desi', async () => {
@@ -950,6 +1069,7 @@ describe('today-order impact service', () => {
 
     expect(impact.changedOrderCount).toBe(1);
     expect(impact.uncalculableOrderCount).toBe(0);
+    expect(impact.recalculatedOrderCount).toBe(1);
   });
 
   it('desi clear: a digital variant is neither changed nor bare, and a variant without an override is not changed', async () => {
@@ -1086,6 +1206,8 @@ describe('today-order impact service', () => {
 
     expect(impact.changedOrderCount).toBe(4);
     expect(impact.uncalculableOrderCount).toBe(0);
+    // A quick set leaves no variant without a cost: every changed order is recalculated.
+    expect(impact.recalculatedOrderCount).toBe(4);
     expect(impact.linkedProductCount).toBe(0);
     expect(impact.sharedAcrossProducts).toBe(false);
     expect(impact.otherProducts).toEqual([]);
@@ -1107,6 +1229,7 @@ describe('today-order impact service', () => {
 
     expect(impact.changedOrderCount).toBe(1); // stored orders only
     expect(impact.uncalculableOrderCount).toBe(4); // 1 stored order + 3 waiting entries
+    expect(impact.recalculatedOrderCount).toBe(0); // the stored order is told as uncalculable
   });
 
   it('quick clear: a variant without a quick amount is not changed', async () => {
@@ -1153,6 +1276,7 @@ describe('today-order impact service', () => {
     const keptActive = await impactOf(shop, change);
     expect(keptActive.changedOrderCount).toBe(1);
     expect(keptActive.uncalculableOrderCount).toBe(0);
+    expect(keptActive.recalculatedOrderCount).toBe(1);
 
     // The packaging profile is already archived: it covers nothing.
     await prisma.costProfile.update({
@@ -1162,6 +1286,7 @@ describe('today-order impact service', () => {
     const keptArchived = await impactOf(shop, change);
     expect(keptArchived.changedOrderCount).toBe(1);
     expect(keptArchived.uncalculableOrderCount).toBe(2); // 1 stored order + 1 waiting entry
+    expect(keptArchived.recalculatedOrderCount).toBe(0);
   });
 
   it('quick set and clear: variant ids of another store or organization are dropped', async () => {
@@ -1229,6 +1354,9 @@ describe('today-order impact service', () => {
     expect(impact.changedOrderCount).toBe(3);
     // The two sizes of product A have no cost without the profile; product B has one.
     expect(impact.uncalculableOrderCount).toBe(2);
+    // Product B's order is repriced; the two orders of product A get their cost back and
+    // are told only there, never twice.
+    expect(impact.recalculatedOrderCount).toBe(1);
     expect(impact.linkedVariantCount).toBe(3);
     expect(impact.linkedProductCount).toBe(2);
     expect(impact.linkedNotOnSaleVariantCount).toBe(1);
@@ -1310,6 +1438,8 @@ describe('today-order impact service', () => {
 
     expect(impact.changedOrderCount).toBe(1); // stored orders only
     expect(impact.uncalculableOrderCount).toBe(4); // 1 stored order + 3 waiting entries
+    // The stored order gets its cost back (told once, above); the entries add nothing here.
+    expect(impact.recalculatedOrderCount).toBe(0);
   });
 
   // --- not found -------------------------------------------------------------

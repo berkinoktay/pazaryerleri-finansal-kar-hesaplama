@@ -70,6 +70,7 @@ const ZERO_IMPACT: TodayOrderImpact = {
   businessDate: '2026-01-01',
   changedOrderCount: 0,
   uncalculableOrderCount: 0,
+  recalculatedOrderCount: 0,
   linkedProductCount: 0,
   linkedVariantCount: 0,
   linkedNotOnSaleVariantCount: 0,
@@ -82,6 +83,7 @@ const ZERO_IMPACT: TodayOrderImpact = {
 const SHARED_IMPACT: TodayOrderImpact = {
   ...ZERO_IMPACT,
   changedOrderCount: 3,
+  recalculatedOrderCount: 3,
   linkedProductCount: 3,
   linkedVariantCount: 3,
   otherProductCount: 2,
@@ -96,6 +98,7 @@ const SHARED_IMPACT: TodayOrderImpact = {
 const SIZES_ONLY_IMPACT: TodayOrderImpact = {
   ...ZERO_IMPACT,
   changedOrderCount: 2,
+  recalculatedOrderCount: 2,
   linkedProductCount: 1,
   linkedVariantCount: 2,
 };
@@ -248,7 +251,12 @@ async function confirmPricedEdit(
 
 describe('CostProfileCreateDialog in edit mode', () => {
   it("shows how many of today's orders an edit reaches", async () => {
-    serveImpact({ ...ZERO_IMPACT, changedOrderCount: 4, linkedProductCount: 1 });
+    serveImpact({
+      ...ZERO_IMPACT,
+      changedOrderCount: 4,
+      recalculatedOrderCount: 4,
+      linkedProductCount: 1,
+    });
     const { user } = renderEditDialog();
 
     await typeAmount(user, '30,00');
@@ -260,6 +268,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     const previewCalls = serveImpact({
       ...ZERO_IMPACT,
       changedOrderCount: 4,
+      recalculatedOrderCount: 4,
       linkedProductCount: 1,
     });
     const { user } = renderEditDialog();
@@ -628,7 +637,12 @@ describe('CostProfileCreateDialog in edit mode', () => {
     });
 
     it('the saved amount retyped in any notation shows no note; another amount shows it', async () => {
-      serveImpact({ ...ZERO_IMPACT, changedOrderCount: 4, linkedProductCount: 1 });
+      serveImpact({
+        ...ZERO_IMPACT,
+        changedOrderCount: 4,
+        recalculatedOrderCount: 4,
+        linkedProductCount: 1,
+      });
       const { user } = renderEditDialog();
       const note = tImpact('note', { count: 4 });
       const input = screen.getByLabelText(tForm('fields.amountGross'));

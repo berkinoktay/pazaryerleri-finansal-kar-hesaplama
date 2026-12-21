@@ -67,6 +67,7 @@ function impact(overrides: Partial<TodayOrderImpact> = {}): TodayOrderImpact {
     businessDate: '2026-01-01',
     changedOrderCount: 0,
     uncalculableOrderCount: 0,
+    recalculatedOrderCount: 0,
     linkedProductCount: 0,
     linkedVariantCount: 0,
     linkedNotOnSaleVariantCount: 0,
@@ -166,6 +167,7 @@ describe('<TodayImpactConfirm>', () => {
     serveImpact(
       impact({
         changedOrderCount: 3,
+        recalculatedOrderCount: 3,
         linkedProductCount: 3,
         otherProductCount: 2,
         sharedAcrossProducts: true,
@@ -190,7 +192,9 @@ describe('<TodayImpactConfirm>', () => {
   });
 
   it('renders its children under the preview', async () => {
-    serveImpact(impact({ changedOrderCount: 4, uncalculableOrderCount: 2 }));
+    serveImpact(
+      impact({ changedOrderCount: 6, recalculatedOrderCount: 4, uncalculableOrderCount: 2 }),
+    );
     const childLine = 'Refused line';
     const { user } = render(
       <GateHarness change={DETACH_CHANGE} policy="WHEN_UNCALCULABLE" action={vi.fn()}>
@@ -206,8 +210,11 @@ describe('<TodayImpactConfirm>', () => {
     expect(preview.compareDocumentPosition(child) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('shows the cost warning when orders become not calculable', async () => {
-    serveImpact(impact({ changedOrderCount: 4, uncalculableOrderCount: 2 }));
+  it('tells each order once: the recalculated orders and the cost warning for the rest', async () => {
+    // Four orders reached: two are recalculated, two are left without a cost.
+    serveImpact(
+      impact({ changedOrderCount: 4, recalculatedOrderCount: 2, uncalculableOrderCount: 2 }),
+    );
     const { user } = render(
       <GateHarness change={DETACH_CHANGE} policy="WHEN_UNCALCULABLE" action={vi.fn()} />,
     );
@@ -215,15 +222,57 @@ describe('<TodayImpactConfirm>', () => {
     await user.click(screen.getByRole('button', { name: RUN_LABEL }));
     const dialog = await screen.findByRole('alertdialog');
 
-    expect(within(dialog).getByText(tImpact('changedOrders', { count: 4 }))).toBeInTheDocument();
+    expect(within(dialog).getByText(tImpact('changedOrders', { count: 2 }))).toBeInTheDocument();
     expect(within(dialog).getByText(tImpact('uncalculableCost', { count: 2 }))).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(tImpact('changedOrders', { count: 4 })),
+    ).not.toBeInTheDocument();
     expect(
       within(dialog).queryByText(tImpact('uncalculableDesi', { count: 2 })),
     ).not.toBeInTheDocument();
   });
 
-  it('shows the desi warning for a desi clear', async () => {
-    serveImpact(impact({ changedOrderCount: 1, uncalculableOrderCount: 1 }));
+  it('shows only the warning when every reached order is left without a cost', async () => {
+    serveImpact(
+      impact({ changedOrderCount: 1, recalculatedOrderCount: 0, uncalculableOrderCount: 1 }),
+    );
+    const { user } = render(
+      <GateHarness change={DETACH_CHANGE} policy="WHEN_UNCALCULABLE" action={vi.fn()} />,
+    );
+
+    await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+    const dialog = await screen.findByRole('alertdialog');
+
+    expect(within(dialog).getByText(tImpact('uncalculableCost', { count: 1 }))).toBeInTheDocument();
+    // Neither the zero sentence nor the reached count: the order is told by the warning only.
+    for (const count of [0, 1]) {
+      expect(
+        within(dialog).queryByText(tImpact('changedOrders', { count })),
+      ).not.toBeInTheDocument();
+    }
+  });
+
+  it('shows the zero sentence when the change reaches no order', async () => {
+    serveImpact(
+      impact({ changedOrderCount: 0, recalculatedOrderCount: 0, uncalculableOrderCount: 0 }),
+    );
+    const { user } = render(
+      <GateHarness change={ARCHIVE_CHANGE} policy="ALWAYS" action={vi.fn()} />,
+    );
+
+    await user.click(screen.getByRole('button', { name: RUN_LABEL }));
+    const dialog = await screen.findByRole('alertdialog');
+
+    expect(within(dialog).getByText(tImpact('changedOrders', { count: 0 }))).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(tImpact('uncalculableCost', { count: 0 })),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the desi warning for a desi clear and tells each order once', async () => {
+    serveImpact(
+      impact({ changedOrderCount: 2, recalculatedOrderCount: 1, uncalculableOrderCount: 1 }),
+    );
     const { user } = render(
       <GateHarness change={DESI_CLEAR_CHANGE} policy="WHEN_UNCALCULABLE" action={vi.fn()} />,
     );
@@ -231,7 +280,11 @@ describe('<TodayImpactConfirm>', () => {
     await user.click(screen.getByRole('button', { name: RUN_LABEL }));
     const dialog = await screen.findByRole('alertdialog');
 
+    expect(within(dialog).getByText(tImpact('changedOrders', { count: 1 }))).toBeInTheDocument();
     expect(within(dialog).getByText(tImpact('uncalculableDesi', { count: 1 }))).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(tImpact('changedOrders', { count: 2 })),
+    ).not.toBeInTheDocument();
     expect(
       within(dialog).queryByText(tImpact('uncalculableCost', { count: 1 })),
     ).not.toBeInTheDocument();
@@ -241,6 +294,7 @@ describe('<TodayImpactConfirm>', () => {
     serveImpact(
       impact({
         changedOrderCount: 9,
+        recalculatedOrderCount: 9,
         linkedProductCount: 8,
         otherProductCount: 7,
         sharedAcrossProducts: true,
@@ -421,7 +475,9 @@ describe('<TodayImpactConfirm>', () => {
   });
 
   it('cancel closes the dialog without running the action', async () => {
-    serveImpact(impact({ changedOrderCount: 2, uncalculableOrderCount: 1 }));
+    serveImpact(
+      impact({ changedOrderCount: 2, recalculatedOrderCount: 1, uncalculableOrderCount: 1 }),
+    );
     const action = vi.fn<() => void>();
     const { user } = render(
       <GateHarness change={DETACH_CHANGE} policy="WHEN_UNCALCULABLE" action={action} />,
@@ -437,10 +493,13 @@ describe('<TodayImpactConfirm>', () => {
 
   it('hidePreview renders no preview body and still disables confirm while it loads', async () => {
     const release = deferred();
+    // Both preview lines would show without hidePreview, so their absence below proves it.
     server.use(
       http.post(PATH, async () => {
         await release.promise;
-        return HttpResponse.json(impact({ changedOrderCount: 2, uncalculableOrderCount: 2 }));
+        return HttpResponse.json(
+          impact({ changedOrderCount: 4, recalculatedOrderCount: 2, uncalculableOrderCount: 2 }),
+        );
       }),
     );
     const childLine = 'Caller preview';
@@ -485,8 +544,9 @@ describe('<TodayImpactConfirm>', () => {
 });
 
 describe('<TodayImpactNote>', () => {
-  it('the note shows the count and renders nothing on error', async () => {
-    serveImpact(impact({ changedOrderCount: 4 }));
+  it('the note shows the recalculated count and renders nothing on error', async () => {
+    // The reached count differs, so the note is shown to read the recalculated one.
+    serveImpact(impact({ changedOrderCount: 5, recalculatedOrderCount: 4 }));
     const shown = render(<TodayImpactNote orgId={ORG} storeId={STORE} change={EDIT_CHANGE} />);
 
     expect(await screen.findByText(tImpact('note', { count: 4 }))).toBeInTheDocument();
@@ -507,7 +567,7 @@ describe('<TodayImpactNote>', () => {
   });
 
   it('the note shows the zero line when no order of today is affected', async () => {
-    serveImpact(impact({ changedOrderCount: 0 }));
+    serveImpact(impact({ changedOrderCount: 0, recalculatedOrderCount: 0 }));
     render(<TodayImpactNote orgId={ORG} storeId={STORE} change={EDIT_CHANGE} />);
 
     // A zero count is information, not an absence: the =0 line is shown.

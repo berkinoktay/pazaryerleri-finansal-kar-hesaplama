@@ -68,6 +68,7 @@ const SHARED_IMPACT: TodayOrderImpact = {
   businessDate: '2026-01-01',
   changedOrderCount: 3,
   uncalculableOrderCount: 0,
+  recalculatedOrderCount: 3,
   linkedProductCount: 2,
   linkedVariantCount: 2,
   linkedNotOnSaleVariantCount: 0,

@@ -254,12 +254,14 @@ describe('Store-access isolation — by-id cost-profile routes', () => {
       code?: string;
       changedOrderCount?: number;
       uncalculableOrderCount?: number;
+      recalculatedOrderCount?: number;
       linkedVariantCount?: number;
       linkedNotOnSaleVariantCount?: number;
     } = await preview.json();
     expect(previewErr.code).toBe('COST_PROFILE_NOT_FOUND');
     expect(previewErr.changedOrderCount).toBeUndefined();
     expect(previewErr.uncalculableOrderCount).toBeUndefined();
+    expect(previewErr.recalculatedOrderCount).toBeUndefined();
     expect(previewErr.linkedVariantCount).toBeUndefined();
     expect(previewErr.linkedNotOnSaleVariantCount).toBeUndefined();
 

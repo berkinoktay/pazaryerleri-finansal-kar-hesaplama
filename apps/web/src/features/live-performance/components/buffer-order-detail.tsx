@@ -8,6 +8,7 @@ import * as React from 'react';
 
 import { Currency } from '@/components/patterns/currency';
 import { EmptyState } from '@/components/patterns/empty-state';
+import { ImageCell } from '@/components/patterns/image-cell';
 import { UnmatchedVariantBadge } from '@/components/patterns/unmatched-variant-badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -35,14 +36,18 @@ interface BufferOrderDetailProps {
 }
 
 /**
- * Lines of a pending (buffer) order. Each resolved line shows only what it is
- * still missing (cost, desi, or both; flags come from the backend), else a
- * quiet "ready" mark; an unresolved line shows only the unmatched badge. A
- * cost or desi saved here refreshes the live queries directly: while the
- * order still waits on another input its buffer row does not change, so no
- * realtime event arrives. Both inputs need DATA_WRITE: a member who cannot
- * write sees what is missing as text, with no button (UX only; the backend
- * refuses the write).
+ * Lines of a pending (buffer) order. Each line leads with the product image
+ * (a placeholder when there is none). Each resolved line shows only what it
+ * is still missing (cost, desi, or both; flags come from the backend), else a
+ * quiet "ready" mark. An unresolved line shows only its status badge, in one
+ * of two states the backend decides: still waiting for a catalog match, or
+ * confirmed absent from the marketplace catalog (`vendorMissing`), which does
+ * not resolve on its own. Either way the line still holds the order, so the
+ * order-level notice stays "pending". A cost or desi saved here refreshes the
+ * live queries directly: while the order still waits on another input its
+ * buffer row does not change, so no realtime event arrives. Both inputs need
+ * DATA_WRITE: a member who cannot write sees what is missing as text, with no
+ * button (UX only; the backend refuses the write).
  */
 export function BufferOrderDetail({
   orgId,
@@ -133,56 +138,62 @@ export function BufferOrderDetail({
             {detail.lines.map((line) => (
               <TableRow key={line.barcode}>
                 <TableCell>
-                  <div className="gap-3xs flex flex-col">
-                    <span className="font-medium">{line.productName}</span>
-                    {line.variantId === null ? (
-                      <UnmatchedVariantBadge className="w-fit" />
-                    ) : (
-                      <div className="gap-xs flex flex-wrap items-center">
-                        {!line.isCostMissing ? null : canWrite ? (
-                          <CostCellPopover
-                            orgId={orgId}
-                            storeId={storeId}
-                            variantId={line.variantId}
-                            onChanged={refreshLive}
-                          >
-                            <Button variant="outline" size="sm" data-row-action>
-                              {t('addCost')}
-                            </Button>
-                          </CostCellPopover>
-                        ) : (
-                          <MissingInput label={t('costMissing')} />
-                        )}
-                        {!line.isDimensionalWeightMissing ? null : canWrite ? (
-                          <DesiCellPopover
-                            orgId={orgId}
-                            storeId={storeId}
-                            variant={{
-                              id: line.variantId,
-                              dimensionalWeight: line.dimensionalWeight,
-                              syncedDimensionalWeight: line.syncedDimensionalWeight,
-                              isDimensionalWeightOverridden: line.isDimensionalWeightOverridden,
-                            }}
-                            onSaved={refreshLive}
-                          >
-                            <Button variant="outline" size="sm" data-row-action>
-                              {t('addDesi')}
-                            </Button>
-                          </DesiCellPopover>
-                        ) : (
-                          <MissingInput label={t('desiMissing')} />
-                        )}
-                        {!line.isCostMissing && !line.isDimensionalWeightMissing ? (
-                          <span className="text-muted-foreground gap-3xs inline-flex items-center text-xs">
-                            <Tick02Icon aria-hidden className="size-icon-xs text-success" />
-                            {t('lineReady')}
-                          </span>
-                        ) : null}
-                      </div>
-                    )}
-                    <span className="text-2xs text-muted-foreground tabular-nums">
-                      {line.barcode}
-                    </span>
+                  <div className="gap-sm flex items-center">
+                    <ImageCell src={line.thumbUrl} alt={line.productName} size="sm" />
+                    <div className="gap-3xs flex min-w-0 flex-col">
+                      <span className="font-medium">{line.productName}</span>
+                      {line.variantId === null ? (
+                        <UnmatchedVariantBadge
+                          className="w-fit"
+                          vendorMissing={line.vendorMissing}
+                        />
+                      ) : (
+                        <div className="gap-xs flex flex-wrap items-center">
+                          {!line.isCostMissing ? null : canWrite ? (
+                            <CostCellPopover
+                              orgId={orgId}
+                              storeId={storeId}
+                              variantId={line.variantId}
+                              onChanged={refreshLive}
+                            >
+                              <Button variant="outline" size="sm" data-row-action>
+                                {t('addCost')}
+                              </Button>
+                            </CostCellPopover>
+                          ) : (
+                            <MissingInput label={t('costMissing')} />
+                          )}
+                          {!line.isDimensionalWeightMissing ? null : canWrite ? (
+                            <DesiCellPopover
+                              orgId={orgId}
+                              storeId={storeId}
+                              variant={{
+                                id: line.variantId,
+                                dimensionalWeight: line.dimensionalWeight,
+                                syncedDimensionalWeight: line.syncedDimensionalWeight,
+                                isDimensionalWeightOverridden: line.isDimensionalWeightOverridden,
+                              }}
+                              onSaved={refreshLive}
+                            >
+                              <Button variant="outline" size="sm" data-row-action>
+                                {t('addDesi')}
+                              </Button>
+                            </DesiCellPopover>
+                          ) : (
+                            <MissingInput label={t('desiMissing')} />
+                          )}
+                          {!line.isCostMissing && !line.isDimensionalWeightMissing ? (
+                            <span className="text-muted-foreground gap-3xs inline-flex items-center text-xs">
+                              <Tick02Icon aria-hidden className="size-icon-xs text-success" />
+                              {t('lineReady')}
+                            </span>
+                          ) : null}
+                        </div>
+                      )}
+                      <span className="text-2xs text-muted-foreground tabular-nums">
+                        {line.barcode}
+                      </span>
+                    </div>
                   </div>
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{line.quantity}</TableCell>

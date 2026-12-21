@@ -39,6 +39,22 @@ describe('useBufferDetail', () => {
               syncedDimensionalWeight: '1.5',
               isDimensionalWeightOverridden: false,
               isDimensionalWeightMissing: false,
+              vendorMissing: false,
+            },
+            {
+              barcode: 'BC-2',
+              productName: 'Kupa',
+              thumbUrl: null,
+              variantId: null,
+              stockCode: null,
+              quantity: 1,
+              lineSaleGross: '0.00',
+              isCostMissing: true,
+              dimensionalWeight: null,
+              syncedDimensionalWeight: null,
+              isDimensionalWeightOverridden: false,
+              isDimensionalWeightMissing: false,
+              vendorMissing: true,
             },
           ],
         }),
@@ -48,6 +64,7 @@ describe('useBufferDetail', () => {
     const { result } = renderHook(() => useBufferDetail(ORG, STORE, BUF), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.lines[0].productName).toBe('Tisort');
+    expect(result.current.data?.lines.map((line) => line.vendorMissing)).toEqual([false, true]);
   });
 
   it('is disabled when bufferId is null', () => {

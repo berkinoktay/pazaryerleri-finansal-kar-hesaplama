@@ -102,6 +102,7 @@ describe('GET live-performance/buffer/{bufferId}', () => {
       lineSaleGross: '200.00',
       variantId,
       stockCode: 'SC-1',
+      vendorMissing: false,
     });
   });
 
@@ -133,10 +134,83 @@ describe('GET live-performance/buffer/{bufferId}', () => {
       // The calculability gate reads an unresolved barcode as cost-missing; the
       // line has no variant, so no desi state.
       isCostMissing: true,
+      // No CatalogBarcodeMiss row: the line waits for a match, not a catalog gap.
+      vendorMissing: false,
       dimensionalWeight: null,
       syncedDimensionalWeight: null,
       isDimensionalWeightOverridden: false,
       isDimensionalWeightMissing: false,
+    });
+  });
+
+  it('derives vendorMissing on unresolved lines from CatalogBarcodeMiss', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id, 'OWNER');
+    const store = await createStore(org.id);
+    // (d) resolves to a variant of the store.
+    const resolvedId = await seedVariant(org.id, store.id, {
+      title: 'Resolved Line',
+      barcode: 'BC-RESOLVED',
+      seq: 60,
+    });
+
+    // (a) confirmed catalog gap, (b) unconfirmed miss, (c) no row at all,
+    // (d) a stale confirmed row for a barcode that resolves.
+    const missRows = [
+      { barcode: 'BC-GAP-CONFIRMED', vendorMissing: true },
+      { barcode: 'BC-GAP-UNCONFIRMED', vendorMissing: false },
+      { barcode: 'BC-RESOLVED', vendorMissing: true },
+    ];
+    for (const row of missRows) {
+      await prisma.catalogBarcodeMiss.create({
+        data: { organizationId: org.id, storeId: store.id, ...row },
+      });
+    }
+
+    // The entry's order_date is today's business-day anchor (factory default); the
+    // mapped order's own instant is now.
+    const bufferEntry = await createBufferEntry(org.id, store.id, {
+      mappedOrder: {
+        orderDate: new Date().toISOString(),
+        status: 'PENDING',
+        saleGross: '400.00',
+        lines: [
+          { barcode: 'BC-GAP-CONFIRMED', quantity: 1, lineSaleGross: '100.00' },
+          { barcode: 'BC-GAP-UNCONFIRMED', quantity: 1, lineSaleGross: '100.00' },
+          { barcode: 'BC-NO-ROW', quantity: 1, lineSaleGross: '100.00' },
+          { barcode: 'BC-RESOLVED', quantity: 1, lineSaleGross: '100.00' },
+        ],
+      },
+    });
+
+    const res = await app.request(
+      `/v1/organizations/${org.id}/stores/${store.id}/live-performance/buffer/${bufferEntry.id}`,
+      { headers: { Authorization: bearer(user.accessToken) } },
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.lines).toHaveLength(4);
+    expect(body.lines[0]).toMatchObject({
+      barcode: 'BC-GAP-CONFIRMED',
+      variantId: null,
+      vendorMissing: true,
+    });
+    expect(body.lines[1]).toMatchObject({
+      barcode: 'BC-GAP-UNCONFIRMED',
+      variantId: null,
+      vendorMissing: false,
+    });
+    expect(body.lines[2]).toMatchObject({
+      barcode: 'BC-NO-ROW',
+      variantId: null,
+      vendorMissing: false,
+    });
+    // The flag is only meaningful for an unresolved line: a resolved one is always false.
+    expect(body.lines[3]).toMatchObject({
+      barcode: 'BC-RESOLVED',
+      variantId: resolvedId,
+      vendorMissing: false,
     });
   });
 

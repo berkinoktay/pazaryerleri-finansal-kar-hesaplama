@@ -745,6 +745,7 @@ export function DataTable<TData, TValue>({
               <TableRow key={headerGroup.id}>
                 {headerGroup.headers.map((header) => {
                   const isNumeric = header.column.columnDef.meta?.numeric === true;
+                  const isPhoneHidden = header.column.columnDef.meta?.phoneHidden === true;
                   const canSort = header.column.getCanSort();
                   const sortDir = header.column.getIsSorted();
                   const pinning = computePinningProps(header.column, pinOffsets);
@@ -752,6 +753,7 @@ export function DataTable<TData, TValue>({
                     <TableHead
                       key={header.id}
                       data-numeric={isNumeric || undefined}
+                      data-phone-hidden={isPhoneHidden || undefined}
                       aria-sort={
                         canSort
                           ? sortDir === 'asc'
@@ -763,6 +765,7 @@ export function DataTable<TData, TValue>({
                       }
                       className={cn(
                         isNumeric && 'text-right',
+                        isPhoneHidden && 'phone:hidden',
                         // Sortable header drops its cell padding so the button
                         // can fill the WHOLE cell (the entire header is the hit
                         // target); the button re-adds px-sm. The active-sort tint
@@ -838,6 +841,7 @@ export function DataTable<TData, TValue>({
                 >
                   {visibleLeafColumns.map((column, colIdx) => {
                     const isNumeric = column.columnDef.meta?.numeric === true;
+                    const isPhoneHidden = column.columnDef.meta?.phoneHidden === true;
                     // Pinned columns keep their sticky/opaque treatment while
                     // loading so a horizontally-scrolled skeleton behaves like
                     // the loaded table (headers stick — bodies must too).
@@ -846,7 +850,8 @@ export function DataTable<TData, TValue>({
                       <TableCell
                         key={column.id}
                         data-numeric={isNumeric || undefined}
-                        className={cn(isNumeric && 'text-right')}
+                        data-phone-hidden={isPhoneHidden || undefined}
+                        className={cn(isNumeric && 'text-right', isPhoneHidden && 'phone:hidden')}
                         {...pinning}
                       >
                         <CellSkeleton
@@ -943,12 +948,17 @@ export function DataTable<TData, TValue>({
                     >
                       {row.getVisibleCells().map((cell) => {
                         const isNumeric = cell.column.columnDef.meta?.numeric === true;
+                        const isPhoneHidden = cell.column.columnDef.meta?.phoneHidden === true;
                         const pinning = computePinningProps(cell.column, pinOffsets);
                         return (
                           <TableCell
                             key={cell.id}
                             data-numeric={isNumeric || undefined}
-                            className={cn(isNumeric && 'text-right')}
+                            data-phone-hidden={isPhoneHidden || undefined}
+                            className={cn(
+                              isNumeric && 'text-right',
+                              isPhoneHidden && 'phone:hidden',
+                            )}
                             {...pinning}
                           >
                             {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -1135,5 +1145,15 @@ declare module '@tanstack/react-table' {
      * Text/numeric columns need no hint; they derive from `numeric`.
      */
     skeleton?: 'checkbox' | 'thumb' | 'identity' | 'none';
+    /**
+     * Hide the column on a phone (the `phone` variant in globals.css, the same
+     * media query `useIsMobile` evaluates): its header, body and loading
+     * skeleton cells get `phone:hidden` and `data-phone-hidden`. CSS only, so the
+     * server and the first client render agree and no cell remounts when the
+     * viewport crosses the breakpoint; the feature shows the value somewhere else
+     * on a phone (for example in a sub-line of another cell). The
+     * column-visibility menu still lists the column.
+     */
+    phoneHidden?: boolean;
   }
 }

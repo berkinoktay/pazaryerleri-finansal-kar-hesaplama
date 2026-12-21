@@ -333,6 +333,14 @@ const BufferDetailLineSchema = z.object({
       'or the barcode resolves to no variant.',
     example: false,
   }),
+  vendorMissing: z.boolean().openapi({
+    description:
+      'Unresolved line (variantId null) whose barcode is confirmed absent from the marketplace ' +
+      'approved catalog (CatalogBarcodeMiss.vendorMissing). Drives the catalog-missing badge ' +
+      'instead of the waiting-for-a-match badge. Only meaningful when variantId is null; ' +
+      'always false otherwise.',
+    example: false,
+  }),
   ...LIVE_DESI_FIELDS,
 });
 
