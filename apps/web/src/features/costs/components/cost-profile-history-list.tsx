@@ -1,5 +1,6 @@
 'use client';
 
+import { formatCurrency } from '@pazarsync/utils';
 import {
   Archive01Icon,
   ArrowReloadVerticalIcon,
@@ -9,7 +10,7 @@ import {
   PlusSignSquareIcon,
   UserIcon,
 } from 'hugeicons-react';
-import { useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from 'next-intl';
 import * as React from 'react';
 
 import { EmptyState } from '@/components/patterns/empty-state';
@@ -55,17 +56,47 @@ function isDiffField(key: string): key is DiffField {
   return DIFF_FIELD_SET.has(key);
 }
 
-/** The display name of a role, from the `costs.types` messages. */
-type RoleLabel = (type: CostProfileType) => string;
+/** The locale-bound pieces a rendered value needs. */
+interface ValueFormatters {
+  /** The display name of a role, from the `costs.types` messages. */
+  roleLabel: (type: CostProfileType) => string;
+  /** An ISO instant through a registered next-intl date preset. */
+  dateTime: (iso: string) => string;
+}
 
-// The role reads as its name ("product cost"), never the enum literal; a stored value
-// that is no longer a role falls back to the raw text.
-function formatValue(version: CostProfileVersion, field: DiffField, roleLabel: RoleLabel): string {
-  const raw = version[field];
-  if (raw === null || raw === undefined) return '—';
-  if (field === 'type' && isCostProfileType(version.type)) return roleLabel(version.type);
-  if (typeof raw === 'boolean') return raw ? 'true' : 'false';
-  return String(raw);
+type HistoryTranslator = ReturnType<typeof useTranslations<'costs.detail.history'>>;
+
+// How each field reads in the timeline; null renders as a dash. The role reads as its
+// name ("product cost"), never the enum literal, and a stored value that is no longer a
+// role falls back to the raw text. Amount and VAT read as on the costs table. Display
+// formatting only: no amount is computed here.
+const FIELD_FORMATTERS = {
+  name: (version) => version.name,
+  type: (version, fmt) =>
+    isCostProfileType(version.type) ? fmt.roleLabel(version.type) : String(version.type),
+  amountGross: (version) => formatCurrency(version.amountGross),
+  vatRate: (version) => `%${version.vatRate}`,
+  note: (version) => version.note,
+  archivedAt: (version, fmt) =>
+    version.archivedAt !== null ? fmt.dateTime(version.archivedAt) : null,
+} satisfies Record<DiffField, (version: CostProfileVersion, fmt: ValueFormatters) => string | null>;
+
+function formatValue(version: CostProfileVersion, field: DiffField, fmt: ValueFormatters): string {
+  return FIELD_FORMATTERS[field](version, fmt) ?? '—';
+}
+
+// Who made the change, never as a raw user id. The API decides what this reader may know.
+const CHANGER_KEYS = {
+  SYSTEM: 'system',
+  SELF: 'changedBySelf',
+  MEMBER: 'changedByTeamMember',
+  FORMER_MEMBER: 'changedByFormerMember',
+  UNDISCLOSED: 'changedByTeamMember',
+} as const satisfies Record<CostProfileVersion['changedByKind'], string>;
+
+function changedByLabel(version: CostProfileVersion, t: HistoryTranslator): string {
+  if (version.changedByName !== null) return t('changedBy', { name: version.changedByName });
+  return t(CHANGER_KEYS[version.changedByKind]);
 }
 
 // ─── Event classification ────────────────────────────────────────────────────
@@ -173,7 +204,11 @@ interface VersionRowProps {
 function VersionRow({ version, previousVersion, isLast }: VersionRowProps): React.ReactElement {
   const t = useTranslations('costs.detail.history');
   const tTypes = useTranslations('costs.types');
-  const roleLabel: RoleLabel = (type) => tTypes(type);
+  const format = useFormatter();
+  const fmt: ValueFormatters = {
+    roleLabel: (type) => tTypes(type),
+    dateTime: (iso) => format.dateTime(new Date(iso), 'short'),
+  };
   const event = classifyEvent(version);
   const Icon = EVENT_ICON[event];
   const isInitialCreate = event === 'created';
@@ -191,8 +226,8 @@ function VersionRow({ version, previousVersion, isLast }: VersionRowProps): Reac
   const diffRows = (renderedDiffFields ?? [])
     .map((field) => ({
       field,
-      before: previousVersion !== null ? formatValue(previousVersion, field, roleLabel) : '—',
-      after: formatValue(version, field, roleLabel),
+      before: previousVersion !== null ? formatValue(previousVersion, field, fmt) : '—',
+      after: formatValue(version, field, fmt),
     }))
     .filter((row) => row.before !== row.after);
 
@@ -222,11 +257,7 @@ function VersionRow({ version, previousVersion, isLast }: VersionRowProps): Reac
         {/* Changed-by */}
         <div className="gap-xs text-muted-foreground flex items-center text-xs">
           <UserIcon className="size-icon-xs" />
-          <span>
-            {version.changedBy !== null
-              ? t('changedBy', { userId: version.changedBy })
-              : t('system')}
-          </span>
+          <span>{changedByLabel(version, t)}</span>
         </div>
 
         {/* Diff body */}
@@ -239,7 +270,7 @@ function VersionRow({ version, previousVersion, isLast }: VersionRowProps): Reac
                 <InitialFieldRow
                   key={field}
                   label={t(FIELD_LABEL_KEY[field])}
-                  value={formatValue(version, field, roleLabel)}
+                  value={formatValue(version, field, fmt)}
                 />
               );
             })}

@@ -3429,7 +3429,10 @@
           "archived": "Arşivlendi",
           "restored": "Geri yüklendi"
         },
-        "changedBy": "Değiştiren: {userId}",
+        "changedBy": "Değiştiren: {name}",
+        "changedBySelf": "Değiştiren: sen",
+        "changedByTeamMember": "Değiştiren: bir ekip üyesi",
+        "changedByFormerMember": "Değiştiren: ekipten ayrılmış bir üye",
         "system": "Sistem",
         "fields": {
           "name": "Ad",

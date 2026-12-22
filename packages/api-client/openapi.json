@@ -4930,6 +4930,25 @@
             ],
             "format": "uuid"
           },
+          "changedByKind": {
+            "type": "string",
+            "enum": [
+              "SYSTEM",
+              "SELF",
+              "MEMBER",
+              "FORMER_MEMBER",
+              "UNDISCLOSED"
+            ],
+            "description": "Who made the change, as far as the caller may know. SYSTEM = no user. SELF = the caller. For a caller with members:read: MEMBER = a current member of this organization, FORMER_MEMBER = a user who is not a member (any more). For any other caller: UNDISCLOSED = someone else."
+          },
+          "changedByName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Full name of the changer, or their email when they have no full name. Set only when changedByKind is MEMBER.",
+            "example": "Ayse Yilmaz"
+          },
           "changedAt": {
             "type": "string",
             "format": "date-time"
@@ -4954,6 +4973,8 @@
           "archivedAt",
           "changedFields",
           "changedBy",
+          "changedByKind",
+          "changedByName",
           "changedAt",
           "changeReason"
         ]
@@ -16365,7 +16386,7 @@
           "CostProfiles"
         ],
         "summary": "List version history for a cost profile",
-        "description": "Returns all version snapshots for the profile, ordered newest-first. Each version records which fields changed (changedFields[]) and who made the change (changedBy).",
+        "description": "Returns all version snapshots for the profile, ordered newest-first. Each version records which fields changed (changedFields[]) and who made the change (changedBy). changedByKind says who that is for the caller; changedByName is set only for a current member, and only for a caller who can read the member roster (members:read).",
         "security": [
           {
             "bearerAuth": []
