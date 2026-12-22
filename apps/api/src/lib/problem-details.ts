@@ -26,6 +26,7 @@ import {
   MarketplaceWriteFailedError,
   NotFoundError,
   PayloadTooLargeError,
+  QuickCostNotFoundError,
   QuickCostPurchaseProfileConflictError,
   RateLimitedError,
   ShippingCarrierPlatformMismatchError,
@@ -246,6 +247,18 @@ function classify(err: unknown): ProblemDetailsResult {
           conflictingVariantCount: err.meta.conflictingVariantCount,
           targetVariantCount: err.meta.targetVariantCount,
         },
+      },
+    };
+  }
+  if (err instanceof QuickCostNotFoundError) {
+    return {
+      status: 404,
+      body: {
+        type: `${TYPE_BASE}/quick-cost-not-found`,
+        title: 'Quick amount not found',
+        status: 404,
+        code: 'QUICK_COST_NOT_FOUND',
+        detail: err.message,
       },
     };
   }

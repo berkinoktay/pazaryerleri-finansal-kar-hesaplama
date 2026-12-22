@@ -20,6 +20,7 @@ import {
   MarketplaceWriteFailedError,
   NotFoundError,
   PayloadTooLargeError,
+  QuickCostNotFoundError,
   QuickCostPurchaseProfileConflictError,
   RateLimitedError,
   SyncInProgressError,
@@ -118,6 +119,21 @@ describe('problemDetailsForError — extended error classes', () => {
         targetVariantCount: 3,
       },
     });
+  });
+
+  it('maps QuickCostNotFoundError to 404 QUICK_COST_NOT_FOUND', () => {
+    const err = new QuickCostNotFoundError('variant-789');
+    const { body, status, headers } = problemDetailsForError(err);
+    expect(status).toBe(404);
+    expect(headers).toBeUndefined();
+    expect(body).toEqual({
+      type: 'https://api.pazarsync.com/errors/quick-cost-not-found',
+      title: 'Quick amount not found',
+      status: 404,
+      code: 'QUICK_COST_NOT_FOUND',
+      detail: err.message,
+    });
+    expect(body.detail).toContain('variant-789');
   });
 
   it('merges the request id into the meta of a QuickCostPurchaseProfileConflictError', () => {

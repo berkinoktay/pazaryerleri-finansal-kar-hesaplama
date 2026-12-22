@@ -67,6 +67,11 @@ const tClearConfirm = createTranslator({
   namespace: 'costs.quickClearConfirm',
 });
 const tCostForm = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.form' });
+const tConvert = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.convertDialog',
+});
 const tQuickErrors = createTranslator({
   locale: 'tr',
   messages: trMessages,
@@ -1566,6 +1571,7 @@ const VARIANT_URL = `${API}/variants/${VARIANT_ID}/cost-profiles`;
 const ALL_PROFILES_URL = `${API}/cost-profiles`;
 const QUICK_COSTS_URL = `${API}/quick-costs`;
 const QUICK_CLEAR_URL = `${API}/quick-costs/clear`;
+const QUICK_CONVERT_URL = `${API}/quick-costs/convert`;
 const ATTACH_URL = `${API}/cost-profile-attachments/attach`;
 const VARIANT_TARGET = { kind: 'VARIANTS', variantIds: [VARIANT_ID] };
 const SAVED: WriteReply = {
@@ -3075,6 +3081,152 @@ describe('CostCellPopover quick purchase form', () => {
 
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       await waitFor(() => expect(openTrigger()).toHaveFocus());
+    });
+  });
+
+  describe('turning the quick amount into a profile', () => {
+    const QUICK_VARIANT: VariantReply = {
+      body: makeVariantCostProfilesResponse({
+        quickAmount: QUICK_150,
+        currentCostTry: '150.00',
+        defaultQuickVatRate: 20,
+      }),
+    };
+    const convertButton = (): HTMLElement =>
+      screen.getByRole('button', { name: tPopover('convertToProfile') });
+    const convertDialogName = { name: tConvert('title') };
+
+    it('the convert button shows only when the variant has a quick amount', async () => {
+      serveQuick({ variant: [QUICK_VARIANT] });
+      const { user, unmount } = renderPopover();
+      await openPopover(user);
+      expect(convertButton()).toBeEnabled();
+      expect(screen.queryByText(tPopover('convertSaveFirst'))).toBeNull();
+      unmount();
+
+      serveQuick({
+        variant: [
+          { body: makeVariantCostProfilesResponse({ data: [COGS_PROFILE], currentCostTry: '25' }) },
+        ],
+      });
+      const withoutQuick = renderPopover();
+      await openPopover(withoutQuick.user);
+      expect(screen.queryByRole('button', { name: tPopover('convertToProfile') })).toBeNull();
+    });
+
+    it('is disabled while the typed amount is unsaved, and the save-first line describes it', async () => {
+      const QUICK_175 = { amountGross: '175.00', vatRate: 20 };
+      const traffic = serveQuick({
+        variant: [
+          QUICK_VARIANT,
+          {
+            body: makeVariantCostProfilesResponse({
+              quickAmount: QUICK_175,
+              currentCostTry: '175.00',
+              defaultQuickVatRate: 20,
+            }),
+          },
+        ],
+      });
+      const { user } = renderPopover();
+      const input = await openPopover(user);
+      expect(convertButton()).not.toHaveAttribute('aria-describedby');
+
+      await user.clear(input);
+      await user.type(input, '175');
+
+      const line = screen.getByText(tPopover('convertSaveFirst'));
+      expect(line).toBeVisible();
+      expect(convertButton()).toBeDisabled();
+      expect(line.id).not.toBe('');
+      expect(convertButton()).toHaveAttribute('aria-describedby', line.id);
+
+      await user.type(input, '{Enter}');
+      await waitFor(() => expect(traffic.puts).toHaveLength(1));
+      await waitFor(() => expect(convertButton()).toBeEnabled());
+      expect(screen.queryByText(tPopover('convertSaveFirst'))).toBeNull();
+      expect(convertButton()).not.toHaveAttribute('aria-describedby');
+    });
+
+    it('an unsaved VAT rate disables it too', async () => {
+      serveQuick({ variant: [QUICK_VARIANT] });
+      const { user } = renderPopover();
+      await openPopover(user);
+
+      await pickVatRate(user, tVatRates('10'));
+
+      expect(convertButton()).toBeDisabled();
+      expect(screen.getByText(tPopover('convertSaveFirst'))).toBeVisible();
+    });
+
+    it('closes the popover and opens the convert dialog with the saved amount', async () => {
+      serveQuick({ variant: [QUICK_VARIANT] });
+      const { user } = renderPopover();
+      await openPopover(user);
+
+      await user.click(convertButton());
+
+      const dialog = await screen.findByRole('dialog', convertDialogName);
+      expect(screen.queryByRole('textbox', { name: tCostCell('purchaseInput') })).toBeNull();
+      expect(dialog).toHaveAccessibleDescription(
+        tConvert('description', { amount: formatCurrency('150.00'), rate: 20 }),
+      );
+    });
+
+    it('a converted amount is listed as a profile at the next opening', async () => {
+      const converted = makeCostProfile({
+        id: 'profile-uuid-010',
+        organizationId: ORG_ID,
+        storeId: STORE_ID,
+        name: 'Flag 100x150',
+        ...QUICK_150,
+      });
+      serveQuick({
+        variant: [
+          QUICK_VARIANT,
+          {
+            body: makeVariantCostProfilesResponse({ data: [converted], currentCostTry: '150.00' }),
+          },
+        ],
+      });
+      const converts: unknown[] = [];
+      server.use(
+        http.post(QUICK_CONVERT_URL, async ({ request }) => {
+          converts.push(await request.json());
+          return HttpResponse.json(converted);
+        }),
+      );
+      const onChanged = vi.fn();
+      const { user } = renderPopover({ onChanged });
+      await openPopover(user);
+      await user.click(convertButton());
+      const dialog = await screen.findByRole('dialog', convertDialogName);
+
+      await user.type(within(dialog).getByLabelText(tConvert('nameLabel')), 'Flag 100x150{Enter}');
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(converts).toEqual([{ variantId: VARIANT_ID, name: 'Flag 100x150' }]);
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toHaveFocus());
+
+      await openPopover(user);
+      const purchase = screen.getByRole('region', { name: tPopover('sections.purchase') });
+      expect(await within(purchase).findByText('Flag 100x150')).toBeInTheDocument();
+      expect(purchaseInput()).toHaveValue('');
+      expect(screen.queryByRole('button', { name: tPopover('convertToProfile') })).toBeNull();
+    });
+
+    it('cancelling the convert dialog hands the focus to the trigger', async () => {
+      serveQuick({ variant: [QUICK_VARIANT] });
+      const { user } = renderPopover();
+      await openPopover(user);
+      await user.click(convertButton());
+      const dialog = await screen.findByRole('dialog', convertDialogName);
+
+      await user.click(within(dialog).getByRole('button', { name: tCommon('cancel') }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toHaveFocus());
     });
   });
 

@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
 import { CostProfileScope, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
 
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
@@ -26,6 +27,28 @@ const SetResponseSchema = z.object({
   bufferEntriesPromoted: z.number(),
 });
 const ClearResponseSchema = z.object({ clearedVariantCount: z.number() });
+const WireProfileSchema = z.object({
+  id: z.string(),
+  storeId: z.string(),
+  name: z.string(),
+  type: z.string(),
+  amountGross: z.string(),
+  vatRate: z.number(),
+});
+const ProfileListSchema = z.object({ data: z.array(WireProfileSchema) });
+const VariantProfilesSchema = z.object({
+  data: z.array(WireProfileSchema),
+  quickAmount: z.unknown(),
+});
+const VersionListSchema = z.object({
+  data: z.array(
+    z.object({
+      version: z.number(),
+      name: z.string().nullable(),
+      changedFields: z.array(z.string()),
+    }),
+  ),
+});
 const ProblemSchema = z.object({
   code: z.string(),
   errors: z.array(z.object({ field: z.string(), code: z.string() })).optional(),
@@ -104,6 +127,20 @@ describe('Quick cost routes', () => {
       method: 'POST',
       headers: { Authorization: bearer(fx.token), 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+    });
+  }
+
+  async function convertQuickCost(fx: Fixture, body: unknown): Promise<Response> {
+    return app.request(`/v1/organizations/${fx.orgId}/quick-costs/convert`, {
+      method: 'POST',
+      headers: { Authorization: bearer(fx.token), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function getJson(fx: Fixture, path: string): Promise<Response> {
+    return app.request(`/v1/organizations/${fx.orgId}/${path}`, {
+      headers: { Authorization: bearer(fx.token) },
     });
   }
 
@@ -883,6 +920,255 @@ describe('Quick cost routes', () => {
 
       expect(res.status).toBe(200);
       expect(await linkedProfileIds(variantId)).toEqual([packaging.id]);
+    });
+  });
+
+  // --- Convert ---------------------------------------------------------------
+
+  describe('POST /v1/organizations/:orgId/quick-costs/convert', () => {
+    const PROFILE_NAME = 'Flag 100x150';
+
+    /** A variant with a quick amount of two versions (150.00, then 175.50 at 20%). */
+    async function seedTwoVersionQuickAmount(fx: Fixture): Promise<string> {
+      const variantId = await seedVariant(fx, 20);
+      for (const amountGross of ['150.00', '175.50']) {
+        const res = await putQuickCost(fx, { target: variantsTarget(variantId), amountGross });
+        expect(res.status).toBe(200);
+      }
+      return variantId;
+    }
+
+    async function convertedProfileId(fx: Fixture, variantId: string): Promise<string> {
+      const res = await convertQuickCost(fx, { variantId, name: PROFILE_NAME });
+      expect(res.status).toBe(200);
+      return WireProfileSchema.parse(await res.json()).id;
+    }
+
+    it('converts in place: SHARED with the name and no owner, same link, no removal, one new version, COST_CHANGED queued', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedTwoVersionQuickAmount(fx);
+      const orderId = await seedOpenOrder(fx, variantId);
+      await prisma.profitRecomputeRequest.deleteMany();
+      const [own] = await ownProfilesOf(variantId);
+      const linkBefore = await prisma.productVariantCostProfile.findFirstOrThrow({
+        where: { productVariantId: variantId },
+      });
+
+      const res = await convertQuickCost(fx, { variantId, name: `  ${PROFILE_NAME}  ` });
+
+      expect(res.status).toBe(200);
+      const body = WireProfileSchema.parse(await res.json());
+      expect(body).toEqual({
+        id: own?.id,
+        storeId: fx.storeId,
+        name: PROFILE_NAME,
+        type: CostProfileType.COGS,
+        amountGross: '175.5',
+        vatRate: 20,
+      });
+
+      const profile = await prisma.costProfile.findUniqueOrThrow({
+        where: { id: body.id },
+        include: { versions: { orderBy: { version: 'asc' } } },
+      });
+      expect(profile).toMatchObject({
+        scope: CostProfileScope.SHARED,
+        name: PROFILE_NAME,
+        ownerVariantId: null,
+        updatedBy: fx.userId,
+      });
+      expect(profile.amountGross.toString()).toBe('175.5');
+      expect(profile.versions.map((v) => v.version)).toEqual([1, 2, 3]);
+      expect(profile.versions[2]).toMatchObject({
+        name: PROFILE_NAME,
+        type: CostProfileType.COGS,
+        changedFields: ['name', 'scope'],
+        changedBy: fx.userId,
+      });
+      expect(profile.versions[2]?.amountGross.toString()).toBe('175.5');
+      expect(profile.versions[2]?.vatRate.toString()).toBe('20');
+
+      const links = await prisma.productVariantCostProfile.findMany({
+        where: { productVariantId: variantId },
+      });
+      expect(links.map((link) => link.id)).toEqual([linkBefore.id]);
+      expect(links[0]?.profileId).toBe(body.id);
+      expect(links[0]?.attachedAt.toISOString()).toBe(linkBefore.attachedAt.toISOString());
+      expect(await removalProfileIds(variantId)).toEqual([]);
+      expect(await ownProfilesOf(variantId)).toEqual([]);
+
+      const queued = await prisma.profitRecomputeRequest.findUnique({ where: { orderId } });
+      expect(queued?.reason).toBe(ProfitRecomputeReason.COST_CHANGED);
+    });
+
+    it('the converted profile is listed, readable by id, and its versions carry null names for the quick-amount versions and the name on the last', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedTwoVersionQuickAmount(fx);
+      const profileId = await convertedProfileId(fx, variantId);
+
+      const list = await getJson(fx, `cost-profiles?storeId=${fx.storeId}`);
+      expect(list.status).toBe(200);
+      const listed = ProfileListSchema.parse(await list.json()).data;
+      expect(listed.map((p) => [p.id, p.name])).toEqual([[profileId, PROFILE_NAME]]);
+
+      const byId = await getJson(fx, `cost-profiles/${profileId}`);
+      expect(byId.status).toBe(200);
+      expect(WireProfileSchema.parse(await byId.json()).name).toBe(PROFILE_NAME);
+
+      const versions = await getJson(fx, `cost-profiles/${profileId}/versions`);
+      expect(versions.status).toBe(200);
+      const rows = [...VersionListSchema.parse(await versions.json()).data].sort(
+        (a, b) => a.version - b.version,
+      );
+      expect(rows.map((v) => [v.version, v.name])).toEqual([
+        [1, null],
+        [2, null],
+        [3, PROFILE_NAME],
+      ]);
+      expect(rows[2]?.changedFields).toEqual(['name', 'scope']);
+    });
+
+    it("the variant's profile list shows it as a profile and quickAmount null", async () => {
+      const fx = await seedOwner();
+      const variantId = await seedTwoVersionQuickAmount(fx);
+      const profileId = await convertedProfileId(fx, variantId);
+
+      const res = await getJson(fx, `variants/${variantId}/cost-profiles`);
+
+      expect(res.status).toBe(200);
+      const body = VariantProfilesSchema.parse(await res.json());
+      expect(body.data.map((p) => [p.id, p.name])).toEqual([[profileId, PROFILE_NAME]]);
+      expect(body.quickAmount).toBeNull();
+    });
+
+    it('a later quick amount on that variant is refused with 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT and, with detachPurchaseProfiles, creates a new own profile', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedTwoVersionQuickAmount(fx);
+      const profileId = await convertedProfileId(fx, variantId);
+
+      const refused = await putQuickCost(fx, {
+        target: variantsTarget(variantId),
+        amountGross: '20.00',
+      });
+      expect(refused.status).toBe(409);
+      const problem = ProblemSchema.parse(await refused.json());
+      expect(problem.code).toBe('QUICK_COST_PURCHASE_PROFILE_CONFLICT');
+      expect(problem.meta?.profileIds).toEqual([profileId]);
+
+      const detached = await putQuickCost(fx, {
+        target: variantsTarget(variantId),
+        amountGross: '20.00',
+        detachPurchaseProfiles: true,
+      });
+      expect(detached.status).toBe(200);
+
+      // The converted profile no longer has an owner, so it is read by id next to the
+      // variant's new own profile.
+      const profiles = await prisma.costProfile.findMany({
+        where: { OR: [{ id: profileId }, { ownerVariantId: variantId }] },
+      });
+      expect(profiles).toHaveLength(2);
+      const converted = profiles.find((p) => p.id === profileId);
+      const fresh = profiles.find((p) => p.id !== profileId);
+      expect(converted).toMatchObject({
+        scope: CostProfileScope.SHARED,
+        name: PROFILE_NAME,
+        ownerVariantId: null,
+      });
+      expect(fresh).toMatchObject({
+        scope: CostProfileScope.LISTING_OWN,
+        name: null,
+        ownerVariantId: variantId,
+      });
+      expect(fresh?.amountGross.toString()).toBe('20');
+      expect(await linkedProfileIds(variantId)).toEqual([fresh?.id]);
+      expect(await removalProfileIds(variantId)).toEqual([profileId]);
+    });
+
+    it('a name already used in the store is a 409 COST_PROFILE_NAME_TAKEN and the own profile is untouched', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedTwoVersionQuickAmount(fx);
+      await createCostProfile(fx.orgId, { storeId: fx.storeId, name: PROFILE_NAME });
+
+      const res = await convertQuickCost(fx, { variantId, name: PROFILE_NAME });
+
+      expect(res.status).toBe(409);
+      expect(ProblemSchema.parse(await res.json()).code).toBe('COST_PROFILE_NAME_TAKEN');
+      const [own] = await ownProfilesOf(variantId);
+      expect(own).toMatchObject({ scope: CostProfileScope.LISTING_OWN, name: null });
+      expect(own?.versions.map((v) => v.version)).toEqual([1, 2]);
+      expect(await linkedProfileIds(variantId)).toEqual([own?.id]);
+    });
+
+    it('a variant without a quick amount is a 404 QUICK_COST_NOT_FOUND', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariant(fx, 20);
+
+      const res = await convertQuickCost(fx, { variantId, name: PROFILE_NAME });
+
+      expect(res.status).toBe(404);
+      expect(ProblemSchema.parse(await res.json()).code).toBe('QUICK_COST_NOT_FOUND');
+      expect(await prisma.costProfile.count({ where: { organizationId: fx.orgId } })).toBe(0);
+    });
+
+    it('a variant whose quick amount was cleared is a 404 too', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariant(fx, 20);
+      expect(
+        (await putQuickCost(fx, { target: variantsTarget(variantId), amountGross: '30.00' }))
+          .status,
+      ).toBe(200);
+      expect((await clearQuickCost(fx, { target: variantsTarget(variantId) })).status).toBe(200);
+
+      const res = await convertQuickCost(fx, { variantId, name: PROFILE_NAME });
+
+      expect(res.status).toBe(404);
+      expect(ProblemSchema.parse(await res.json()).code).toBe('QUICK_COST_NOT_FOUND');
+      const [own] = await ownProfilesOf(variantId);
+      expect(own).toMatchObject({ scope: CostProfileScope.LISTING_OWN, name: null });
+    });
+
+    it('a name of spaces is a 422 NAME_REQUIRED', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedTwoVersionQuickAmount(fx);
+
+      const res = await convertQuickCost(fx, { variantId, name: '   ' });
+
+      expect(res.status).toBe(422);
+      const problem = ProblemSchema.parse(await res.json());
+      expect(problem.code).toBe('VALIDATION_ERROR');
+      expect(problem.errors).toEqual([{ field: 'name', code: 'NAME_REQUIRED' }]);
+    });
+
+    it('a name one character over the limit is a 422 NAME_TOO_LONG', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedTwoVersionQuickAmount(fx);
+
+      const res = await convertQuickCost(fx, {
+        variantId,
+        name: 'x'.repeat(COST_PROFILE_NAME_MAX_LENGTH + 1),
+      });
+
+      expect(res.status).toBe(422);
+      const problem = ProblemSchema.parse(await res.json());
+      expect(problem.code).toBe('VALIDATION_ERROR');
+      expect(problem.errors).toEqual([{ field: 'name', code: 'NAME_TOO_LONG' }]);
+    });
+
+    it('a VIEWER is a 403', async () => {
+      const owner = await seedOwner();
+      const variantId = await seedTwoVersionQuickAmount(owner);
+      const viewer = await createAuthenticatedTestUser();
+      await createMembership(owner.orgId, viewer.id, 'VIEWER');
+
+      const res = await convertQuickCost(
+        { ...owner, token: viewer.accessToken, userId: viewer.id },
+        { variantId, name: PROFILE_NAME },
+      );
+
+      expect(res.status).toBe(403);
+      const [own] = await ownProfilesOf(variantId);
+      expect(own?.scope).toBe(CostProfileScope.LISTING_OWN);
     });
   });
 });

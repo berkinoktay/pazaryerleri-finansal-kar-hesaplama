@@ -61,6 +61,11 @@ export interface QuickPurchaseFormProps {
   onConflict: () => void;
   /** Clear was clicked: the owner closes the popover and runs the gated clear. */
   onClear: () => void;
+  /**
+   * The seller asked to turn the saved quick amount into a named profile: the owner closes the
+   * popover and asks for the name. Null offers no such button.
+   */
+  onConvert: (() => void) | null;
 }
 
 /** The select value of a rate; an empty string shows the placeholder. */
@@ -70,7 +75,9 @@ function vatSelectValue(rate: number | null): string {
 
 /**
  * The purchase cost section's form: the quick amount (VAT included) and its VAT
- * rate, Save, and Clear when the variant has a quick amount.
+ * rate, Save, and, when the variant has a quick amount, Clear and the button that turns
+ * that amount into a named profile. That button works on the saved amount, so while the
+ * amount or the rate is edited it is disabled and a line under it says to save first.
  *
  * Every save sends the selected rate, so the rate shown is the rate saved. The
  * amount is read from the field's own text (`readAmountDraft`): a dot followed
@@ -95,6 +102,7 @@ export function QuickPurchaseForm({
   startEmpty,
   onConflict,
   onClear,
+  onConvert,
 }: QuickPurchaseFormProps): React.ReactElement {
   const t = useTranslations('products.costCell.popover');
   const tCostCell = useTranslations('products.costCell');
@@ -102,6 +110,7 @@ export function QuickPurchaseForm({
   const tErrors = useTranslations('costs.quickCost.errors');
   const amountErrorId = React.useId();
   const vatErrorId = React.useId();
+  const convertHintId = React.useId();
   const inputRef = React.useRef<HTMLInputElement | null>(null);
 
   const draft = startEmpty ? null : draftProp;
@@ -122,6 +131,9 @@ export function QuickPurchaseForm({
   const [carriedDetachIds, setCarriedDetachIds] = React.useState<string[] | null>(
     () => draft?.detachedProfileIds ?? null,
   );
+
+  const convertOffered = quickAmount !== null && onConvert !== null;
+  const convertNeedsSave = convertOffered && (amountTouched || vatTouched);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -259,6 +271,20 @@ export function QuickPurchaseForm({
       ) : null}
 
       <div className="gap-xs flex items-center justify-end">
+        {convertOffered ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={entry.isBusy || convertNeedsSave}
+            // The reason as text, not a title: a disabled button never shows its title, and
+            // touch has none.
+            aria-describedby={convertNeedsSave ? convertHintId : undefined}
+            onClick={onConvert}
+          >
+            {t('convertToProfile')}
+          </Button>
+        ) : null}
         {quickAmount !== null ? (
           <Button
             type="button"
@@ -275,6 +301,11 @@ export function QuickPurchaseForm({
           {t('saveAmount')}
         </Button>
       </div>
+      {convertNeedsSave ? (
+        <p id={convertHintId} className="text-muted-foreground text-xs">
+          {t('convertSaveFirst')}
+        </p>
+      ) : null}
     </form>
   );
 }

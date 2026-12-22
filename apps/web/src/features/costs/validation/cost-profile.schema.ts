@@ -63,16 +63,20 @@ const AMOUNT_REFUSAL_CODES = {
   tooLarge: AMOUNT_TOO_LARGE_ERROR_CODE,
 } as const satisfies Record<AmountRefusal, string>;
 
+/**
+ * A profile's name, for every form that asks for one. Measured without the surrounding
+ * whitespace, as the API trims before its own limits. A blank name is refused as missing; the
+ * two conditions exclude each other, so a name gets at most one message.
+ */
+export const costProfileNameSchema = z
+  .string()
+  .refine((name) => name.trim().length > 0, { message: 'nameRequired' })
+  .refine((name) => name.trim().length <= COST_PROFILE_NAME_MAX_LENGTH, {
+    message: NAME_TOO_LONG_ERROR_CODE,
+  });
+
 export const costProfileFormSchema = z.object({
-  // Measured without the surrounding whitespace, as the API trims before its own limits. A
-  // blank name is refused as missing; the two conditions exclude each other, so a name gets
-  // at most one message.
-  name: z
-    .string()
-    .refine((name) => name.trim().length > 0, { message: 'nameRequired' })
-    .refine((name) => name.trim().length <= COST_PROFILE_NAME_MAX_LENGTH, {
-      message: NAME_TOO_LONG_ERROR_CODE,
-    }),
+  name: costProfileNameSchema,
   // The profile's role; it follows the enum, as the API's schema does.
   type: z.enum(CostProfileType),
   // The field holds the text the seller typed. It is read the way every cost amount field

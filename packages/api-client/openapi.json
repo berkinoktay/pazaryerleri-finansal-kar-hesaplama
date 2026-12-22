@@ -5335,6 +5335,28 @@
           "target"
         ]
       },
+      "ConvertQuickCostInput": {
+        "type": "object",
+        "properties": {
+          "variantId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID of the product variant whose quick amount becomes a profile. A variant outside the organization or an accessible store answers 422 COST_PROFILE_VARIANT_ORG_MISMATCH; a variant without a quick amount answers 404 QUICK_COST_NOT_FOUND.",
+            "example": "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "The name the profile takes. Trimmed; unique within the store (409 COST_PROFILE_NAME_TAKEN otherwise).",
+            "example": "Flag 100x150"
+          }
+        },
+        "required": [
+          "variantId",
+          "name"
+        ]
+      },
       "ListVariantCostProfilesResponse": {
         "type": "object",
         "properties": {
@@ -17434,6 +17456,169 @@
           },
           "422": {
             "description": "A target variant is outside the organization or an accessible store, the variants span two stores, the product has too many variants, or validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Costs of the store are being written by another request, or the server is too busy to write them now (COST_WRITE_BUSY)",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/organizations/{orgId}/quick-costs/convert": {
+      "post": {
+        "tags": [
+          "QuickCosts"
+        ],
+        "summary": "Turn the quick amount of a product variant into a named cost profile",
+        "description": "Turns the variant's quick amount into a named product cost (COGS) profile of its store, in place: the amount, the VAT rate and the whole price history stay, and the variant stays linked to it with the same link. One new version records the name. The variant's open orders are recalculated against that version at the same amount. The profile can then be attached to other variants like any other profile. A variant whose quick amount was cleared has none to convert.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertQuickCostInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The converted profile, now a named profile of the store",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostProfile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid auth token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this organization, or a read-only role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The variant has no quick amount (QUICK_COST_NOT_FOUND)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A profile with this name already exists in the store (COST_PROFILE_NAME_TAKEN)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The variant is outside the organization or an accessible store (COST_PROFILE_VARIANT_ORG_MISMATCH), or validation failed (NAME_REQUIRED, NAME_TOO_LONG on `name`)",
             "content": {
               "application/json": {
                 "schema": {

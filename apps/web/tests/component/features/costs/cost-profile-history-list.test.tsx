@@ -178,6 +178,43 @@ describe('CostProfileHistoryList', () => {
     expect(screen.getByText('Geri yüklendi')).toBeInTheDocument();
   });
 
+  describe('a quick amount turned into a profile', () => {
+    // A version written while the profile was a quick amount has no name.
+    const QUICK_CREATED: CostProfileVersion = { ...BASE_VERSION, name: null };
+    const CONVERTED: CostProfileVersion = {
+      ...BASE_VERSION,
+      id: 'v2-converted',
+      version: 2,
+      changedFields: ['name', 'scope'],
+      changedAt: '2026-04-22T09:00:00Z',
+    };
+
+    it('labels a version whose changed fields include scope as turned into a profile and shows the quick entry label as the previous name', () => {
+      renderWithIntl(
+        <CostProfileHistoryList versions={[CONVERTED, QUICK_CREATED]} isLoading={false} />,
+      );
+
+      const convertedRow = within(eventRow(tHistory('event.converted')));
+      expect(convertedRow.getByText(tHistory('fields.name'))).toBeInTheDocument();
+      expect(convertedRow.getByText(tHistory('quickAmountVersionName'))).toHaveClass(
+        'line-through',
+      );
+      expect(convertedRow.getByText('Flag 100x150')).toBeInTheDocument();
+      // The name is the only change shown: the amount stays the same.
+      expect(convertedRow.queryByText(tHistory('fields.amountGross'))).toBeNull();
+      expect(screen.queryByText(tHistory('event.updated'))).toBeNull();
+    });
+
+    it('a version-1 row with a null name shows no name row', () => {
+      renderWithIntl(<CostProfileHistoryList versions={[QUICK_CREATED]} isLoading={false} />);
+
+      const createdRow = within(eventRow(tHistory('event.created')));
+      expect(createdRow.queryByText(tHistory('fields.name'))).toBeNull();
+      expect(createdRow.queryByText(tHistory('quickAmountVersionName'))).toBeNull();
+      expect(createdRow.getByText(tHistory('fields.amountGross'))).toBeInTheDocument();
+    });
+  });
+
   describe('the changer', () => {
     it('shows the system text for a null changedBy', () => {
       renderWithIntl(<CostProfileHistoryList versions={[BASE_VERSION]} isLoading={false} />);

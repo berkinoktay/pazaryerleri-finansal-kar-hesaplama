@@ -13,6 +13,24 @@ section "Versioning" for details.
 
 ### Added
 
+- **Turn a quick amount into a named profile** (`POST /v1/organizations/{orgId}/quick-costs/convert`).
+  The body (`ConvertQuickCostInput`) is `{ variantId, name }`; `name` follows the profile name rule
+  (trimmed, 1 to 120 characters, unique within the store). The variant's quick amount becomes a
+  named shared product cost (COGS) profile of its store, in place: the profile keeps its id, its
+  amount, its VAT rate and its whole price history, and the variant keeps the same link with the
+  same attach time (no link is removed or created). One new version records the change with
+  `changedFields: ['name', 'scope']`; the earlier versions keep their null `name`. The link and its
+  history stay; today's orders re-pin to the new version at the same amount. Answers 200 with the
+  converted `CostProfile`, which from then on is listed, readable by id and attachable like any
+  other profile; the variant's `quickAmount` reads null, and a later quick amount on it answers 409
+  `QUICK_COST_PURCHASE_PROFILE_CONFLICT` unless `detachPurchaseProfiles` is true.
+  - 404 `QUICK_COST_NOT_FOUND` (new code) when the variant has no quick amount, also after it was
+    cleared.
+  - 409 `COST_PROFILE_NAME_TAKEN` when the store already has a profile of that name; nothing changes.
+  - 422 `VALIDATION_ERROR` with `NAME_REQUIRED` or `NAME_TOO_LONG` on `name`; 422
+    `COST_PROFILE_VARIANT_ORG_MISMATCH` for a variant outside the organization or an accessible
+    store.
+  - 403 for a read-only role; 503 `COST_WRITE_BUSY` like the other quick-cost writes.
 - **Quick costs** (`PUT /v1/organizations/{orgId}/quick-costs`,
   `POST /v1/organizations/{orgId}/quick-costs/clear`). A seller can write a purchase cost straight
   onto a variant without creating a profile. The target is either up to 500 variant ids of one store

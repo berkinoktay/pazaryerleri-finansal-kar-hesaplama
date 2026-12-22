@@ -129,6 +129,21 @@ export class QuickCostPurchaseProfileConflictError extends Error {
   }
 }
 
+/**
+ * Thrown when a write addresses a variant's quick amount and the variant has none: no
+ * own (LISTING_OWN) profile, or no link to it (the quick amount was cleared). The own
+ * profile id is never on the wire, so the variant id names the missing quick amount.
+ */
+export class QuickCostNotFoundError extends Error {
+  readonly status = 404 as const;
+  readonly code = 'QUICK_COST_NOT_FOUND' as const;
+
+  constructor(variantId: string) {
+    super(`Variant ${variantId} has no quick amount`);
+    this.name = 'QuickCostNotFoundError';
+  }
+}
+
 // ─── Shipping-config domain errors ────────────────────────────────────────
 // Per spec docs/superpowers/specs/2026-05-17-shipping-cost-estimation-design.md
 // §6.4. The cross-platform carrier guard needs its own stable wire code so the

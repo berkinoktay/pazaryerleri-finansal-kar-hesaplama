@@ -71,10 +71,12 @@ function knownValidationCode(value: string | undefined): ValidationCode | undefi
   return VALIDATION_CODES.find((code) => code === value);
 }
 
-// The form-level server error, read back as `errors.root.server`: a `422 VALIDATION_ERROR`
-// with no issue on a field the form shows (e.g. one on the store). RHF clears it on the
-// next submit.
-const SERVER_ERROR = 'root.server';
+/**
+ * The form-level server error, read back as `errors.root.server`: a `422 VALIDATION_ERROR`
+ * with no issue on a field the form shows (e.g. one on the store). RHF clears it on the
+ * next submit.
+ */
+export const SERVER_ERROR = 'root.server';
 
 /** What a submit handler may do with the form it was called from. */
 export interface CostProfileFormSubmitHelpers {
@@ -439,9 +441,10 @@ function CostProfileRoleOption({
 /**
  * The form-level message of a save the API refused as invalid with no issue on a field
  * the form shows. Without it that save would fail silently, since the global error toast
- * leaves `VALIDATION_ERROR` to the form. Reads the enclosing form's state.
+ * leaves `VALIDATION_ERROR` to the form. Reads the enclosing form's state, whichever cost
+ * profile form that is.
  */
-function CostProfileFormServerError(): React.ReactElement | null {
+export function CostProfileFormServerError(): React.ReactElement | null {
   const tErrors = useTranslations('common.errors');
   const { errors } = useFormState<CostProfileFormInput>();
   if (errors.root?.server === undefined) return null;
