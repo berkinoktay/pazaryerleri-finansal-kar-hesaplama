@@ -201,6 +201,7 @@
       "IMPORT_BUSY": "Sunucu şu an yoğun, işlem tamamlanamadı. Biraz sonra tekrar dene.",
       "COST_WRITE_BUSY": "Maliyetler şu an başka bir işlemle güncelleniyor. Birkaç saniye sonra tekrar dene.",
       "QUICK_COST_PURCHASE_PROFILE_CONFLICT": "Bu ürünün alış maliyeti bir profilden geliyor. Yalnız bu ürünü mü yoksa profili mi değiştireceğini seç.",
+      "QUICK_COST_NOT_FOUND": "Bu ürünün hızlı girilmiş bir alış maliyeti yok.",
       "INTERNAL_ERROR": "Beklenmeyen bir hata oluştu. Lütfen tekrar dene.",
       "SERVER_CONFIG_ERROR": "Sunucu yapılandırma hatası. Lütfen destek ekibimize ulaş.",
       "NETWORK_ERROR": "Sunucuya ulaşılamadı. Biraz sonra tekrar dene.",
@@ -3139,6 +3140,8 @@
         "vatOption": "%{rate}",
         "vatRequired": "Bir KDV oranı seç.",
         "clearQuick": "Alış maliyetini kaldır",
+        "convertToProfile": "Profil yap",
+        "convertSaveFirst": "Önce yazdığın tutarı kaydet.",
         "purchaseFromProfileHint": "{count, plural, one {Alış maliyeti aşağıdaki profilden geliyor. Değiştirmek için bir tutar yaz.} other {Alış maliyeti aşağıdaki profillerden geliyor. Değiştirmek için bir tutar yaz.}}",
         "extrasEmpty": "Bu üründe ek gider yok.",
         "purchaseEmpty": "Alış maliyeti yok.",
@@ -3350,6 +3353,14 @@
         "OTHER": "Alış maliyetinin üstüne eklenen gider. Örneğin kargo poşeti ya da hediye kartı."
       }
     },
+    "convertDialog": {
+      "title": "Hızlı girişi profile çevir",
+      "description": "{amount} (KDV %{rate}) tutarı, bütün fiyat geçmişiyle birlikte ad verdiğin bir ürün maliyeti profili olur. Profili sonra başka ürünlere de bağlayabilirsin.",
+      "nameLabel": "Profil adı",
+      "namePlaceholder": "Örneğin: Bayrak 100x150 Raşel",
+      "confirm": "Profil yap",
+      "success": "«{name}» profili oluşturuldu."
+    },
     "createDialog": {
       "title": "Yeni maliyet profili",
       "description": "Ürün varyantlarına atayabileceğin yeniden kullanılabilir bir maliyet profili oluştur.",
@@ -3428,8 +3439,10 @@
           "created": "Oluşturuldu",
           "updated": "Düzenlendi",
           "archived": "Arşivlendi",
-          "restored": "Geri yüklendi"
+          "restored": "Geri yüklendi",
+          "converted": "Profile çevrildi"
         },
+        "quickAmountVersionName": "Alış maliyeti (hızlı giriş)",
         "changedBy": "Değiştiren: {name}",
         "changedBySelf": "Değiştiren: sen",
         "changedByTeamMember": "Değiştiren: bir ekip üyesi",

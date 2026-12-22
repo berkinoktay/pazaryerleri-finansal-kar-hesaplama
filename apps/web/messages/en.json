@@ -201,6 +201,7 @@
       "IMPORT_BUSY": "The server is busy and could not complete the request. Try again shortly.",
       "COST_WRITE_BUSY": "Costs are being updated by another request. Try again in a few seconds.",
       "QUICK_COST_PURCHASE_PROFILE_CONFLICT": "This product's purchase cost comes from a profile. Choose whether to change only this product or the profile.",
+      "QUICK_COST_NOT_FOUND": "This product has no quick purchase cost.",
       "INTERNAL_ERROR": "An unexpected error occurred. Please try again.",
       "SERVER_CONFIG_ERROR": "Server configuration error. Please contact our support team.",
       "NETWORK_ERROR": "Couldn't reach the server. Try again in a moment.",
@@ -3139,6 +3140,8 @@
         "vatOption": "{rate}%",
         "vatRequired": "Choose a VAT rate.",
         "clearQuick": "Remove the purchase cost",
+        "convertToProfile": "Make a profile",
+        "convertSaveFirst": "Save the amount you typed first.",
         "purchaseFromProfileHint": "{count, plural, one {The purchase cost comes from the profile below. Type an amount to change it.} other {The purchase cost comes from the profiles below. Type an amount to change it.}}",
         "extrasEmpty": "No extra expense on this product.",
         "purchaseEmpty": "No purchase cost.",
@@ -3350,6 +3353,14 @@
         "OTHER": "An expense added on top of the purchase cost, such as a shipping bag or a gift card."
       }
     },
+    "convertDialog": {
+      "title": "Turn the quick amount into a profile",
+      "description": "The amount {amount} (VAT {rate}%) becomes a named product cost profile with its whole price history. You can attach the profile to other products later.",
+      "nameLabel": "Profile name",
+      "namePlaceholder": "For example: Flag 100x150",
+      "confirm": "Make the profile",
+      "success": "Profile \"{name}\" created."
+    },
     "createDialog": {
       "title": "New cost profile",
       "description": "Create a reusable cost profile you can attach to product variants.",
@@ -3428,8 +3439,10 @@
           "created": "Created",
           "updated": "Edited",
           "archived": "Archived",
-          "restored": "Restored"
+          "restored": "Restored",
+          "converted": "Turned into a profile"
         },
+        "quickAmountVersionName": "Purchase cost (quick entry)",
         "changedBy": "Changed by: {name}",
         "changedBySelf": "Changed by: you",
         "changedByTeamMember": "Changed by: a team member",

@@ -13,6 +13,24 @@ section "Versioning" for details.
 
 ### Added
 
+- **Turn a quick amount into a named profile** (`POST /v1/organizations/{orgId}/quick-costs/convert`).
+  The body (`ConvertQuickCostInput`) is `{ variantId, name }`; `name` follows the profile name rule
+  (trimmed, 1 to 120 characters, unique within the store). The variant's quick amount becomes a
+  named shared product cost (COGS) profile of its store, in place: the profile keeps its id, its
+  amount, its VAT rate and its whole price history, and the variant keeps the same link with the
+  same attach time (no link is removed or created). One new version records the change with
+  `changedFields: ['name', 'scope']`; the earlier versions keep their null `name`. The link and its
+  history stay; today's orders re-pin to the new version at the same amount. Answers 200 with the
+  converted `CostProfile`, which from then on is listed, readable by id and attachable like any
+  other profile; the variant's `quickAmount` reads null, and a later quick amount on it answers 409
+  `QUICK_COST_PURCHASE_PROFILE_CONFLICT` unless `detachPurchaseProfiles` is true.
+  - 404 `QUICK_COST_NOT_FOUND` (new code) when the variant has no quick amount, also after it was
+    cleared.
+  - 409 `COST_PROFILE_NAME_TAKEN` when the store already has a profile of that name; nothing changes.
+  - 422 `VALIDATION_ERROR` with `NAME_REQUIRED` or `NAME_TOO_LONG` on `name`; 422
+    `COST_PROFILE_VARIANT_ORG_MISMATCH` for a variant outside the organization or an accessible
+    store.
+  - 403 for a read-only role; 503 `COST_WRITE_BUSY` like the other quick-cost writes.
 - **Quick costs** (`PUT /v1/organizations/{orgId}/quick-costs`,
   `POST /v1/organizations/{orgId}/quick-costs/clear`). A seller can write a purchase cost straight
   onto a variant without creating a profile. The target is either up to 500 variant ids of one store
@@ -170,12 +188,13 @@ section "Versioning" for details.
 
 - **Cost profile search** (`GET /v1/organizations/{orgId}/cost-profiles`). Cost profile search
   (`q`) folds Turkish letters (İ, I, ı, i match one another) and treats `%` and `_` as literal
-  characters. `q` accepts up to 120 characters (was 100); profiles whose whole name is the term open the first page, and letters written with combining marks match, the longest name a profile can hold, so
-  a full pasted name searches. No response shape change.
+  characters. `q` accepts up to 120 characters (was 100), the longest name a profile can hold, so
+  a full pasted name searches. Profiles whose whole name is the term open the first page, and
+  letters written with combining marks match. No response shape change.
 - **Nullable version name** (`GET /v1/organizations/{orgId}/cost-profiles/{id}/versions`).
   `CostProfileVersion.name` is nullable: null for a version written while the profile was a quick
-  amount. Breaking for a client that reads the name as always set; the web client already renders
-  a null name as a dash.
+  amount. Breaking for a client that reads the name as always set; the web client labels
+  such a version as a quick purchase cost.
 - **Cost status is the purchase cost.** `VariantSummary.costStatus`, `ProductPricingItem.costStatus`
   and the cost aggregate answer `OK` only when the variant has a purchase cost in force (its quick
   amount or an active product cost (COGS) profile); `NO_PROFILES` is renamed `NO_PURCHASE_COST` and

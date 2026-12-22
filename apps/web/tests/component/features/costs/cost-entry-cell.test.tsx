@@ -1278,6 +1278,7 @@ describe('CostEntryCell read-only breakdown', () => {
     for (const name of [
       tPopover('saveAmount'),
       tPopover('clearQuick'),
+      tPopover('convertToProfile'),
       tPopover('newPurchaseProfile'),
       tPopover('newExtraProfile'),
       tPopover('removeLabel', { name: EXTRA_PROFILE.name }),

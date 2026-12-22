@@ -62,7 +62,7 @@ describe('Tenant isolation - quick-cost routes', () => {
   }
 
   async function request(
-    path: 'quick-costs' | 'quick-costs/clear',
+    path: 'quick-costs' | 'quick-costs/clear' | 'quick-costs/convert',
     orgId: string,
     token: string,
     body: unknown,
@@ -151,5 +151,76 @@ describe('Tenant isolation - quick-cost routes', () => {
       select: { profileId: true },
     });
     expect(links).toEqual([{ profileId: ownB.id }]);
+  });
+
+  /** The scope, name and owner of a variant's own profile, by its id. */
+  async function ownProfileShape(profileId: string) {
+    return prisma.costProfile.findUniqueOrThrow({
+      where: { id: profileId },
+      select: { scope: true, name: true, ownerVariantId: true },
+    });
+  }
+
+  it("Org A cannot convert Org B's variant: 422 COST_PROFILE_VARIANT_ORG_MISMATCH, and Org B's own profile stays LISTING_OWN", async () => {
+    const a = await setupOrgAOwner();
+    const b = await setupOrgB();
+    const variantB = await seedVariant(b.orgId, b.storeId);
+    const ownB = await createQuickCost(b.orgId, b.storeId, variantB);
+
+    const res = await request('quick-costs/convert', a.orgId, a.token, {
+      variantId: variantB,
+      name: 'Stolen',
+    });
+
+    expect(res.status).toBe(422);
+    expect(ProblemSchema.parse(await res.json()).code).toBe('COST_PROFILE_VARIANT_ORG_MISMATCH');
+    expect(await ownProfileShape(ownB.id)).toEqual({
+      scope: CostProfileScope.LISTING_OWN,
+      name: null,
+      ownerVariantId: variantB,
+    });
+  });
+
+  it('a MEMBER without a grant on the store cannot convert its variant: 422, and the own profile stays LISTING_OWN', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    const membership = await createMembership(org.id, user.id, 'MEMBER');
+    const storeA = await createStore(org.id);
+    const storeB = await createStore(org.id);
+    await createMemberStoreAccess(org.id, membership.id, storeA.id);
+    const variantB = await seedVariant(org.id, storeB.id);
+    const ownB = await createQuickCost(org.id, storeB.id, variantB);
+
+    const res = await request('quick-costs/convert', org.id, user.accessToken, {
+      variantId: variantB,
+      name: 'Ungranted',
+    });
+
+    expect(res.status).toBe(422);
+    expect(ProblemSchema.parse(await res.json()).code).toBe('COST_PROFILE_VARIANT_ORG_MISMATCH');
+    expect(await ownProfileShape(ownB.id)).toEqual({
+      scope: CostProfileScope.LISTING_OWN,
+      name: null,
+      ownerVariantId: variantB,
+    });
+  });
+
+  it('a non-member cannot convert: 403, and the own profile stays LISTING_OWN', async () => {
+    const outsider = await createAuthenticatedTestUser();
+    const b = await setupOrgB();
+    const variantB = await seedVariant(b.orgId, b.storeId);
+    const ownB = await createQuickCost(b.orgId, b.storeId, variantB);
+
+    const res = await request('quick-costs/convert', b.orgId, outsider.accessToken, {
+      variantId: variantB,
+      name: 'Outsider',
+    });
+
+    expect(res.status).toBe(403);
+    expect(await ownProfileShape(ownB.id)).toEqual({
+      scope: CostProfileScope.LISTING_OWN,
+      name: null,
+      ownerVariantId: variantB,
+    });
   });
 });

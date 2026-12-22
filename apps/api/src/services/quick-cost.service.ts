@@ -1,18 +1,21 @@
 import { randomUUID } from 'node:crypto';
 
 import { Prisma, prisma } from '@pazarsync/db';
-import type { PrismaClient } from '@pazarsync/db';
+import type { CostProfile, PrismaClient } from '@pazarsync/db';
 import { CostProfileScope, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
 import { PURCHASE_COST_PROFILE_TYPE } from '@pazarsync/utils';
 
 import { QUICK_COST_MAX_VARIANTS } from '../config/cost-write-limits';
 import {
+  CostProfileNameTakenError,
   CostProfileVariantOrgMismatchError,
   NotFoundError,
+  QuickCostNotFoundError,
   QuickCostPurchaseProfileConflictError,
   ValidationError,
 } from '../lib/errors';
+import { isUniqueViolationOn } from '../lib/map-transaction-error';
 import { runStoreCostWrite } from '../lib/store-cost-write';
 import type { QuickCostTarget } from '../validators/quick-cost.validator';
 import { flipBufferForVariants } from './live-performance-buffer-flip.service';
@@ -22,7 +25,8 @@ import { flipBufferForVariants } from './live-performance-buffer-flip.service';
  * amount is a variant's own, nameless product cost (COGS) profile (`scope = LISTING_OWN`,
  * owned by the variant through `ownerVariantId`) and the variant's link to it. A set creates the own
  * profile or appends a version to it, and links it; a clear removes the link only, so the
- * profile and its history stay and the next set reuses them.
+ * profile and its history stay and the next set reuses them. A convert turns the own
+ * profile, in place, into a named SHARED profile that the variant stays linked to.
  *
  * A variant's purchase cost comes either from its quick amount or from SHARED product
  * cost (COGS) profiles, never both: a set refuses a target linked to a non-archived SHARED COGS
@@ -61,6 +65,15 @@ export interface ClearQuickCostArgs {
 
 export interface ClearQuickCostResult {
   readonly clearedVariantCount: number;
+}
+
+export interface ConvertQuickCostArgs {
+  readonly orgId: string;
+  readonly actorId: string;
+  readonly accessibleStoreIds: string[] | null;
+  readonly variantId: string;
+  /** The profile name, already trimmed by the validator. */
+  readonly name: string;
 }
 
 const NOTHING_SET: SetQuickCostResult = { changedVariantCount: 0, bufferEntriesPromoted: 0 };
@@ -259,8 +272,9 @@ async function lockOwnProfiles(
 /**
  * The VAT rate a quick-cost set without a request rate applies to each variant: the
  * rate of the variant's own (LISTING_OWN) profile, found by its owner variant whether or
- * not it is linked (a clear keeps the profile), else the variant's marketplace sale VAT
- * rate, else null. Keyed by the database's variant id; a variant outside the
+ * not it is linked (a clear keeps the profile), else the rate of a linked profile that
+ * once was a quick amount (a convert takes the own profile away, not the seller's rate),
+ * else the variant's marketplace sale VAT rate, else null. Keyed by the database's variant id; a variant outside the
  * (orgId, storeId) scope is absent. The one resolver of that precedence: the set
  * (`resolveTargetVatRates`, inside its transaction, where the own profiles are already
  * row-locked) and the variant cost-profile read (`defaultQuickVatRate`) both call it,
@@ -287,27 +301,47 @@ export async function readDefaultQuickVatRates(
     },
     select: { ownerVariantId: true, vatRate: true },
   });
+  const convertedLinks = await client.productVariantCostProfile.findMany({
+    where: {
+      organizationId: orgId,
+      productVariantId: { in: ids },
+      profile: {
+        organizationId: orgId,
+        storeId,
+        type: CostProfileType.COGS,
+        scope: CostProfileScope.SHARED,
+        // A version without a name was written while the profile was a quick amount.
+        versions: { some: { name: null } },
+      },
+    },
+    // Oldest first, so the latest attached profile wins below.
+    orderBy: [{ attachedAt: 'asc' }, { id: 'asc' }],
+    select: { productVariantId: true, profile: { select: { vatRate: true } } },
+  });
   const variants = await client.productVariant.findMany({
     where: { id: { in: ids }, organizationId: orgId, storeId },
     select: { id: true, vatRate: true },
   });
 
-  const ownRateByVariant = new Map<string, Prisma.Decimal>();
+  const quickRateByVariant = new Map<string, Prisma.Decimal>();
+  for (const link of convertedLinks) {
+    quickRateByVariant.set(link.productVariantId, link.profile.vatRate);
+  }
   for (const profile of ownProfiles) {
     if (profile.ownerVariantId !== null) {
-      ownRateByVariant.set(profile.ownerVariantId, profile.vatRate);
+      quickRateByVariant.set(profile.ownerVariantId, profile.vatRate);
     }
   }
   for (const variant of variants) {
-    const ownRate = ownRateByVariant.get(variant.id);
-    rates.set(variant.id, ownRate !== undefined ? ownRate.toNumber() : variant.vatRate);
+    const quickRate = quickRateByVariant.get(variant.id);
+    rates.set(variant.id, quickRate !== undefined ? quickRate.toNumber() : variant.vatRate);
   }
   return rates;
 }
 
 /**
  * The VAT rate each target's quick amount takes: the request's rate, else the default of
- * `readDefaultQuickVatRates` (own profile rate, else marketplace sale VAT rate). Throws
+ * `readDefaultQuickVatRates` (quick amount rate, else marketplace sale VAT rate). Throws
  * a 422 on `vatRate` when any target resolves to none.
  */
 async function resolveTargetVatRates(
@@ -607,4 +641,93 @@ export async function clearQuickCost(args: ClearQuickCostArgs): Promise<ClearQui
     });
     return { clearedVariantCount: deleted.count };
   });
+}
+
+/**
+ * Turns a variant's quick amount into a named SHARED product cost profile, in place:
+ * the own profile row takes the name, becomes SHARED and loses its owner variant, so its
+ * id, its versions and the variant's link to it (with its attach instant) all stay, and
+ * no link is removed or created. Inside the store cost lock:
+ *   1. the variant's own profile (row-locked) and its link to it; a variant without
+ *      either (no quick amount, or a cleared one) is a 404 QUICK_COST_NOT_FOUND;
+ *   2. one updateMany sets name, scope and owner together (the scope shape check needs
+ *      all three in one statement);
+ *   3. one new version records the name and the scope change at the same amount;
+ *   4. a profit recompute (COST_CHANGED) is queued for the variant, so the open day
+ *      re-pins to the new version. No buffer flip: the variant was costed before and is
+ *      costed after.
+ * A name already used in the store is a 409 COST_PROFILE_NAME_TAKEN. Only a violation
+ * on the name column maps to it: the version insert has its own unique key, and a
+ * collision there is not the seller's to fix.
+ */
+export async function convertQuickCostToProfile(args: ConvertQuickCostArgs): Promise<CostProfile> {
+  const { orgId, actorId, name } = args;
+  const { storeId, variantIds } = await resolveQuickCostTarget(orgId, args.accessibleStoreIds, {
+    kind: 'VARIANTS',
+    variantIds: [args.variantId],
+  });
+  // The database's form of the id, so the own-profile lookup by owner variant matches.
+  const [variantId] = variantIds;
+  if (variantId === undefined) throw new QuickCostNotFoundError(args.variantId);
+
+  try {
+    return await runStoreCostWrite(storeId, async (tx) => {
+      // 1. The own profile (row-locked) and the variant's link to it.
+      const own = (await lockOwnProfiles(tx, orgId, storeId, [variantId])).get(variantId);
+      if (own === undefined) throw new QuickCostNotFoundError(variantId);
+      const ownLink = await tx.productVariantCostProfile.findFirst({
+        where: { ...ownLinkWhere(orgId, storeId, [variantId]), profileId: own.id },
+        select: { id: true },
+      });
+      if (ownLink === null) throw new QuickCostNotFoundError(variantId);
+
+      // 2. Name, scope and owner change in one statement.
+      const updated = await tx.costProfile.updateMany({
+        where: {
+          id: own.id,
+          organizationId: orgId,
+          storeId,
+          scope: CostProfileScope.LISTING_OWN,
+        },
+        data: {
+          name,
+          scope: CostProfileScope.SHARED,
+          ownerVariantId: null,
+          updatedBy: actorId,
+        },
+      });
+      // Unreachable under the row lock; kept as the backstop.
+      if (updated.count !== 1) throw new QuickCostNotFoundError(variantId);
+
+      // 3. The version that records the conversion (effectiveFrom is written by the
+      // database: the transaction start).
+      await tx.costProfileVersion.create({
+        data: {
+          profileId: own.id,
+          organizationId: orgId,
+          version: own.latestVersion + 1,
+          name,
+          type: own.type,
+          amountGross: own.amountGross,
+          vatRate: own.vatRate,
+          note: own.note,
+          archivedAt: own.archivedAt,
+          changedFields: ['name', 'scope'],
+          changedBy: actorId,
+        },
+      });
+
+      // 4. Re-pin the variant's open orders to the new version.
+      await enqueueProfitRecomputeForVariants(tx, {
+        organizationId: orgId,
+        variantIds: [variantId],
+        reason: ProfitRecomputeReason.COST_CHANGED,
+      });
+
+      return tx.costProfile.findFirstOrThrow({ where: { id: own.id, organizationId: orgId } });
+    });
+  } catch (err) {
+    if (isUniqueViolationOn(err, 'name')) throw new CostProfileNameTakenError(name);
+    throw err;
+  }
 }

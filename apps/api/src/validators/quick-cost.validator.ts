@@ -1,13 +1,14 @@
 import { z } from '@hono/zod-openapi';
 
 import { QUICK_COST_MAX_VARIANTS } from '../config/cost-write-limits';
-import { amountGrossSchema, vatRateSchema } from './cost-profile.validator';
+import { amountGrossSchema, costProfileNameSchema, vatRateSchema } from './cost-profile.validator';
 
 /**
  * Bodies and responses of the quick-cost routes (cost entry redesign, slice 1, plan
  * D11): PUT /organizations/{orgId}/quick-costs writes a quick amount (a variant's own,
  * nameless product cost (COGS) profile) on its targets, POST
- * /organizations/{orgId}/quick-costs/clear removes it.
+ * /organizations/{orgId}/quick-costs/clear removes it, POST
+ * /organizations/{orgId}/quick-costs/convert turns it into a named profile.
  */
 
 // Placeholder ids for the OpenAPI examples (never real data).
@@ -71,7 +72,8 @@ export const SetQuickCostInputSchema = z
     vatRate: vatRateSchema.optional().openapi({
       description:
         'VAT rate of the amount as a whole-number percentage (0-100). Omitted: each target ' +
-        'takes the rate of its own quick amount profile, also after that amount was cleared, ' +
+        'takes the rate of its own quick amount profile, also after that amount was cleared ' +
+        'or turned into a named profile that is still attached, ' +
         'else its marketplace sale VAT rate; a target with neither answers 422 ' +
         'QUICK_COST_VAT_RATE_REQUIRED on `vatRate`. The variant cost-profile read returns ' +
         'this rate as `defaultQuickVatRate`.',
@@ -99,6 +101,31 @@ export const ClearQuickCostInputSchema = z
   .openapi('ClearQuickCostInput');
 
 export type ClearQuickCostInput = z.infer<typeof ClearQuickCostInputSchema>;
+
+export const ConvertQuickCostInputSchema = z
+  .object({
+    variantId: z
+      .string()
+      .uuid()
+      .openapi({
+        description:
+          'UUID of the product variant whose quick amount becomes a profile. A variant outside ' +
+          'the organization or an accessible store answers 422 ' +
+          'COST_PROFILE_VARIANT_ORG_MISMATCH; a variant without a quick amount answers 404 ' +
+          'QUICK_COST_NOT_FOUND.',
+        example: EXAMPLE_VARIANT_ID,
+      }),
+    // The profile name rule: trimmed, NAME_REQUIRED when blank, NAME_TOO_LONG past the cap.
+    name: costProfileNameSchema.openapi({
+      description:
+        'The name the profile takes. Trimmed; unique within the store (409 ' +
+        'COST_PROFILE_NAME_TAKEN otherwise).',
+      example: 'Flag 100x150',
+    }),
+  })
+  .openapi('ConvertQuickCostInput');
+
+export type ConvertQuickCostInput = z.infer<typeof ConvertQuickCostInputSchema>;
 
 export const SetQuickCostResponseSchema = z
   .object({

@@ -31,6 +31,7 @@ import {
   pickerStateOf,
 } from '@/features/costs/components/cost-profile-picker-status';
 import { QuickCostConflictDialog } from '@/features/costs/components/quick-cost-conflict-dialog';
+import { QuickCostConvertDialog } from '@/features/costs/components/quick-cost-convert-dialog';
 import {
   QuickPurchaseForm,
   type QuickPurchaseDraft,
@@ -54,7 +55,7 @@ import {
   sameAmount,
   type AmountRefusal,
 } from '@/features/costs/lib/quick-amount-draft';
-import type { CostProfile } from '@/features/costs/types/cost-profile.types';
+import type { CostProfile, QuickAmount } from '@/features/costs/types/cost-profile.types';
 import { CostProfileType, isPurchaseProfile } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
 import { focusFirst, focusIfLost, isFocusLost, returnFocusOnClose } from '@/lib/is-focus-lost';
@@ -87,8 +88,8 @@ export interface CostCellPopoverProps {
    */
   variantId: string;
   /**
-   * Called after an attach, a detach, an amount edit, a create-and-attach or a
-   * quick cost write succeeds; never on error. Lets an outside caller (e.g. live
+   * Called after an attach, a detach, an amount edit, a create-and-attach, a quick
+   * cost write or its turning into a profile succeeds; never on error. Lets an outside caller (e.g. live
    * performance) refresh its own queries. Fires even if the popover unmounts
    * before the request settles.
    */
@@ -244,7 +245,9 @@ export function CostCellPopover({
  * The purchase form sits right under the title so it stays in view when the
  * soft keyboard opens, and the panel scrolls inside the viewport height Radix
  * leaves it. A 409 from the form closes the panel (the owner's conflict dialog
- * replaces it); Clear closes it at once and the owner's confirmation asks.
+ * replaces it); Clear closes it at once and the owner's confirmation asks. Turning
+ * the quick amount into a profile closes it too: a dialog of this view, outside
+ * the panel, asks for the name.
  *
  * A detach that would leave today's orders without any cost asks first: the
  * impact dialog replaces the popover (rendered outside PopoverContent). A
@@ -294,6 +297,11 @@ export function CostCellPopoverView({
   // The type the create dialog presets; kept after it closes so the closing
   // dialog never flashes its role choice.
   const [createType, setCreateType] = React.useState<CostProfileType>(CostProfileType.COGS);
+  // The quick amount the convert dialog names; kept after it closes so the closing dialog
+  // keeps its text. Null until the first convert: a table renders this view once per row, so
+  // the dialog mounts only when it is needed.
+  const [convertQuickAmount, setConvertQuickAmount] = React.useState<QuickAmount | null>(null);
+  const [convertOpen, setConvertOpen] = React.useState(false);
   // The attached row whose amount is being edited; one row at a time.
   const [editingProfileId, setEditingProfileId] = React.useState<string | null>(null);
   // The row whose edit button takes the focus once it is back and enabled: the editor held
@@ -376,6 +384,7 @@ export function CostCellPopoverView({
   if (!open && focusRemoveOf !== null) setFocusRemoveOf(null);
   // Every opening starts with an empty search, whichever way the popover was closed.
   if (!open && pickerSearch !== '') setPickerSearch('');
+  const quickAmount = attached?.quickAmount ?? null;
   const attachedProfiles = attached?.data ?? [];
   const purchaseProfiles = attachedProfiles.filter(isPurchaseProfile);
   const extraProfiles = attachedProfiles.filter((profile) => !isPurchaseProfile(profile));
@@ -553,7 +562,7 @@ export function CostCellPopoverView({
 
   /**
    * A confirm or dialog this panel opened (a detach, an amount save that reaches another
-   * product, a new profile) has closed. The popover shut when it opened and the dialog has no
+   * product, a new profile, a quick amount turned into one) has closed. The popover shut when it opened and the dialog has no
    * trigger of its own, so Radix would leave the focus on the body: the popover's trigger
    * takes it. A focus that already moved on stays where it went.
    */
@@ -573,6 +582,13 @@ export function CostCellPopoverView({
     // The owner's confirmation replaces the popover at once.
     handleOpenChange(false);
     void entry.clear();
+  }
+
+  function handleConvertQuick(amount: QuickAmount) {
+    // The dialog replaces the popover, as the create dialog does.
+    handleOpenChange(false);
+    setConvertQuickAmount(amount);
+    setConvertOpen(true);
   }
 
   async function handleSaveAmount(profile: CostProfile, amountGross: string): Promise<void> {
@@ -679,13 +695,14 @@ export function CostCellPopoverView({
                   <QuickPurchaseForm
                     key={`${purchaseAttachCount}:${purchaseAttachFailures}`}
                     entry={entry}
-                    quickAmount={attached.quickAmount}
+                    quickAmount={quickAmount}
                     defaultQuickVatRate={attached.defaultQuickVatRate}
                     purchaseProfileCount={purchaseProfiles.length}
                     draft={purchaseDraft}
                     startEmpty={purchaseAttachCount > 0}
                     onConflict={() => handleOpenChange(false)}
                     onClear={handleClearQuick}
+                    onConvert={quickAmount === null ? null : () => handleConvertQuick(quickAmount)}
                   />
                 ) : null}
                 {purchaseProfiles.length > 0 ? (
@@ -812,6 +829,18 @@ export function CostCellPopoverView({
         presetType={createType}
         onCloseAutoFocus={handleConfirmCloseAutoFocus}
       />
+
+      {convertQuickAmount !== null ? (
+        <QuickCostConvertDialog
+          orgId={orgId}
+          variantId={variantId}
+          quickAmount={convertQuickAmount}
+          open={convertOpen}
+          onOpenChange={setConvertOpen}
+          onChanged={onChanged}
+          onCloseAutoFocus={handleConfirmCloseAutoFocus}
+        />
+      ) : null}
 
       <TodayImpactConfirm
         gate={detachGate}

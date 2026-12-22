@@ -58,20 +58,23 @@ const VAT_RATE_OPENAPI = {
 // payload also takes null, which clears a saved note.
 const noteSchema = z.string().trim().max(COST_PROFILE_NOTE_MAX_LENGTH, 'NOTE_TOO_LONG');
 
+// The profile name field, trimmed and capped, without OpenAPI metadata. The quick-cost
+// validator reuses it for the name a quick amount takes when it becomes a profile.
+export const costProfileNameSchema = z
+  .string()
+  .trim()
+  .min(1, 'NAME_REQUIRED')
+  .max(COST_PROFILE_NAME_MAX_LENGTH, 'NAME_TOO_LONG');
+
 // ─── Base object (shared between create and update) ──────────────────────────
 // Split the base object so create and update share the same field shapes. No
 // field of the base object carries a default (see vatRateSchema).
 
 const costProfileBaseObject = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, 'NAME_REQUIRED')
-    .max(COST_PROFILE_NAME_MAX_LENGTH, 'NAME_TOO_LONG')
-    .openapi({
-      description: 'Profile display name. Unique within the store.',
-      example: 'Flag 100x150',
-    }),
+  name: costProfileNameSchema.openapi({
+    description: 'Profile display name. Unique within the store.',
+    example: 'Flag 100x150',
+  }),
   type: CostProfileTypeSchema,
   amountGross: amountGrossSchema.openapi({
     description:

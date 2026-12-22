@@ -62,6 +62,8 @@ interface ValueFormatters {
   roleLabel: (type: CostProfileType) => string;
   /** An ISO instant through a registered next-intl date preset. */
   dateTime: (iso: string) => string;
+  /** Stands in for the name of a version written while the profile was a quick amount. */
+  quickAmountLabel: string;
 }
 
 type HistoryTranslator = ReturnType<typeof useTranslations<'costs.detail.history'>>;
@@ -71,7 +73,7 @@ type HistoryTranslator = ReturnType<typeof useTranslations<'costs.detail.history
 // role falls back to the raw text. Amount and VAT read as on the costs table. Display
 // formatting only: no amount is computed here.
 const FIELD_FORMATTERS = {
-  name: (version) => version.name,
+  name: (version, fmt) => version.name ?? fmt.quickAmountLabel,
   type: (version, fmt) =>
     isCostProfileType(version.type) ? fmt.roleLabel(version.type) : String(version.type),
   amountGross: (version) => formatCurrency(version.amountGross),
@@ -100,18 +102,20 @@ function changedByLabel(version: CostProfileVersion, t: HistoryTranslator): stri
 }
 
 // ─── Event classification ────────────────────────────────────────────────────
-// Each version is one of four event types — chosen so the seller reads
+// Each version is one of five event types — chosen so the seller reads
 // "what happened" instead of "which version number". Order matters:
 //   1. version 1                       → CREATED (initial create)
-//   2. only archivedAt changed, → ts   → ARCHIVED
-//   3. only archivedAt changed, → null → RESTORED
-//   4. anything else                   → UPDATED
+//   2. scope changed                   → CONVERTED (a quick amount became a named profile)
+//   3. only archivedAt changed, → ts   → ARCHIVED
+//   4. only archivedAt changed, → null → RESTORED
+//   5. anything else                   → UPDATED
 
-type HistoryEvent = 'created' | 'archived' | 'restored' | 'updated';
+type HistoryEvent = 'created' | 'converted' | 'archived' | 'restored' | 'updated';
 
 function classifyEvent(version: CostProfileVersion): HistoryEvent {
   if (version.version === 1) return 'created';
   const fields = version.changedFields;
+  if (fields.includes('scope')) return 'converted';
   if (fields.length === 1 && fields[0] === 'archivedAt') {
     return version.archivedAt !== null ? 'archived' : 'restored';
   }
@@ -120,6 +124,7 @@ function classifyEvent(version: CostProfileVersion): HistoryEvent {
 
 const EVENT_ICON: Record<HistoryEvent, React.ComponentType<{ className?: string }>> = {
   created: PlusSignSquareIcon,
+  converted: ArrowRight02Icon,
   updated: Edit01Icon,
   archived: Archive01Icon,
   restored: ArrowReloadVerticalIcon,
@@ -127,6 +132,7 @@ const EVENT_ICON: Record<HistoryEvent, React.ComponentType<{ className?: string 
 
 const EVENT_DOT_CLASS: Record<HistoryEvent, string> = {
   created: 'bg-success text-success-foreground',
+  converted: 'bg-info text-info-foreground',
   updated: 'bg-primary text-primary-foreground',
   archived: 'bg-warning text-warning-foreground',
   restored: 'bg-info text-info-foreground',
@@ -208,6 +214,7 @@ function VersionRow({ version, previousVersion, isLast }: VersionRowProps): Reac
   const fmt: ValueFormatters = {
     roleLabel: (type) => tTypes(type),
     dateTime: (iso) => format.dateTime(new Date(iso), 'short'),
+    quickAmountLabel: t('quickAmountVersionName'),
   };
   const event = classifyEvent(version);
   const Icon = EVENT_ICON[event];
@@ -297,7 +304,7 @@ function VersionRow({ version, previousVersion, isLast }: VersionRowProps): Reac
 /**
  * Reverse-chronological timeline of cost profile version history with
  * inline diffs. Each entry is classified into a semantic event
- * (created / updated / archived / restored) so the seller reads the
+ * (created / converted / updated / archived / restored) so the seller reads the
  * timeline as a sequence of actions rather than version numbers.
  *
  * @useWhen displaying the audit history of a cost profile in the Geçmiş tab
