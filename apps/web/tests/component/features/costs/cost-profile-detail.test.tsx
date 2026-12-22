@@ -119,7 +119,7 @@ const MOCK_PROFILE = {
   id: PROFILE_ID,
   organizationId: ORG_ID,
   storeId: STORE_ID,
-  name: 'Hammadde COGS',
+  name: 'Flag 100x150',
   type: 'COGS',
   amountGross: '25.50',
   vatRate: 18,
@@ -138,7 +138,7 @@ const MOCK_VERSIONS_RESPONSE = {
       profileId: PROFILE_ID,
       organizationId: ORG_ID,
       version: 1,
-      name: 'Hammadde COGS',
+      name: 'Flag 100x150',
       type: 'COGS',
       amountGross: '25.50',
       vatRate: 18,
@@ -458,7 +458,7 @@ describe('CostProfileDetail', () => {
   it('renders the profile name in the page header once loaded', async () => {
     setupDefaultHandlers();
     renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
-    expect(await screen.findByRole('heading', { name: 'Hammadde COGS' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Flag 100x150' })).toBeInTheDocument();
   });
 
   it('renders the three tabs: Detay, Geçmiş, Bağlı varyantlar', async () => {
@@ -596,7 +596,7 @@ describe('CostProfileDetail', () => {
   it('calls the update API when the edit form is saved', async () => {
     setupDefaultHandlers();
     let updateCalled = false;
-    const renamed = 'Hammadde COGS updated';
+    const renamed = 'Flag 100x150 updated';
 
     server.use(
       http.patch(
@@ -775,9 +775,9 @@ describe('CostProfileDetail', () => {
 
     // The cached profile may be stale, so the web never skips the save: the API judges it.
     await waitFor(() => expect(bodies).toHaveLength(1));
+    // The role is fixed at creation, so an edit never sends it.
     expect(bodies[0]).toEqual({
       name: MOCK_PROFILE.name,
-      type: MOCK_PROFILE.type,
       amountGross: '25.50',
       vatRate: 18,
       note: null,
@@ -965,26 +965,17 @@ describe('CostProfileDetail', () => {
     expect(patchCalls).toBe(1);
   });
 
-  it('a COGS profile cannot become another type: every other option is disabled and the help says why', async () => {
+  it('the role is read-only on edit: the badge and the fixed-role note, no select and no radio', async () => {
     setupDefaultHandlers();
-    const { user } = renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
+    renderWithIntl(<CostProfileDetail orgId={ORG_ID} profileId={PROFILE_ID} />);
 
-    const typeSelect = await screen.findByRole('combobox', { name: tForm('fields.type') });
-    expect(screen.getByText(tForm('fields.typeLockedPurchase'))).toBeInTheDocument();
-    expect(screen.queryByText(tForm('fields.typeLockedExtra'))).toBeNull();
-
-    await user.click(typeSelect);
-    const listbox = await screen.findByRole('listbox');
-
-    expect(within(listbox).getByRole('option', { name: tTypes('COGS') })).not.toHaveAttribute(
-      'aria-disabled',
-    );
-    for (const type of ['PACKAGING', 'SHIPPING', 'SOFTWARE', 'MARKETING', 'OTHER'] as const) {
-      expect(within(listbox).getByRole('option', { name: tTypes(type) })).toHaveAttribute(
-        'aria-disabled',
-        'true',
-      );
-    }
+    const note = await screen.findByText(tForm('fields.typeLocked'));
+    const form = note.closest('form');
+    if (form === null) throw new Error('the fixed-role note is outside the form');
+    expect(within(form).getByText(tTypes('COGS'))).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: tForm('fields.type') })).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: tForm('fields.type') })).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
   });
 
   describe('a priced edit the API refuses', () => {
@@ -1001,7 +992,7 @@ describe('CostProfileDetail', () => {
     it('a refusal a retry cannot change closes the confirm; the form keeps the typed amount', async () => {
       setupDefaultHandlers();
       serveImpact(SHARED_IMPACT);
-      const patchCalls = serveRefusedPatch(409, 'COST_PROFILE_ROLE_IMMUTABLE');
+      const patchCalls = serveRefusedPatch(409, 'COST_PROFILE_NAME_TAKEN');
 
       await confirmNewAmount('30,00');
 
@@ -1022,7 +1013,7 @@ describe('CostProfileDetail', () => {
       await waitFor(() => expect(confirmButton).toBeEnabled());
       expect(screen.getByRole('alertdialog')).toBe(confirm);
 
-      const refusedCalls = serveRefusedPatch(409, 'COST_PROFILE_ROLE_IMMUTABLE');
+      const refusedCalls = serveRefusedPatch(409, 'COST_PROFILE_NAME_TAKEN');
       await user.click(confirmButton);
 
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());

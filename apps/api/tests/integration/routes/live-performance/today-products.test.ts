@@ -765,7 +765,7 @@ describe('GET /v1/.../live-performance/today-products', () => {
     });
     const packaging = await createCostProfile(org.id, {
       storeId: store.id,
-      type: CostProfileType.PACKAGING,
+      type: CostProfileType.OTHER,
       amountGross: '12.50',
     });
     await attachProfile(org.id, variantId, cogs.id);
@@ -1027,7 +1027,7 @@ describe('GET /v1/.../live-performance/today-products', () => {
     const cogs = await createCostProfile(org.id, { storeId: store.id, amountGross: '20.00' });
     const packaging = await createCostProfile(org.id, {
       storeId: store.id,
-      type: CostProfileType.PACKAGING,
+      type: CostProfileType.OTHER,
       amountGross: '7.25',
     });
     await attachProfile(org.id, variantId, cogs.id);

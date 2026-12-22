@@ -258,8 +258,8 @@ CREATE TRIGGER trg_log_variant_desi_change
 -- for operator scripts and future writers. It does not lock: two concurrent
 -- transactions that each insert one source do not see each other's row, so
 -- only writers serialized by the store cost lock (or running one after the
--- other) are covered. A type change of a linked profile across the COGS
--- boundary is not checked here; the profile service refuses it.
+-- other) are covered. A profile's role cannot change: the update request has
+-- no type field.
 --
 -- The probes read product_variant_cost_profiles through its
 -- (product_variant_id, profile_id) unique index and cost_profiles by primary

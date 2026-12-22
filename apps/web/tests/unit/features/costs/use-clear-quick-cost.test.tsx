@@ -30,7 +30,7 @@ const CLEAR_OK = { clearedVariantCount: 1 };
 const INTERNAL_PROBLEM = problemApiError(500, 'INTERNAL_ERROR').problem;
 
 const SEEDED_ENTRY = makeVariantCostProfilesResponse({
-  data: [makeCostProfile({ organizationId: ORG_ID, type: CostProfileType.PACKAGING })],
+  data: [makeCostProfile({ organizationId: ORG_ID, type: CostProfileType.OTHER })],
   quickAmount: { amountGross: '150.00', vatRate: 20 },
   currentCostTry: '160.00',
   defaultQuickVatRate: 20,

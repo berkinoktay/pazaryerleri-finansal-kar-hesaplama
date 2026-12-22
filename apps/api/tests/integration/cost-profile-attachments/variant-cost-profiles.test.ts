@@ -157,10 +157,10 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
       amountGross: '80.00',
       vatRate: 20,
     });
-    // PACKAGING: the purchase-source trigger refuses a SHARED COGS link next to an own one.
+    // An extra expense: the purchase-source trigger refuses a SHARED COGS link next to an own one.
     const packaging = await createCostProfile(org.id, {
       storeId: store.id,
-      type: CostProfileType.PACKAGING,
+      type: CostProfileType.OTHER,
     });
     await prisma.productVariantCostProfile.create({
       data: { profileId: packaging.id, productVariantId: variant.id, organizationId: org.id },
@@ -261,13 +261,13 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
       expect(body.currentCostTry).toBeNull();
     });
 
-    it('a quick amount plus a SHARED PACKAGING profile reads the products list currentCostTry', async () => {
+    it('a quick amount plus a SHARED extra expense profile reads the products list currentCostTry', async () => {
       const fx = await seedOwner();
       const variantId = await seedVariantWithVat(fx, 20);
       await createQuickCost(fx.orgId, fx.storeId, variantId, { amountGross: '80.00', vatRate: 20 });
       const packaging = await createCostProfile(fx.orgId, {
         storeId: fx.storeId,
-        type: CostProfileType.PACKAGING,
+        type: CostProfileType.OTHER,
         amountGross: '12.30',
       });
       await prisma.productVariantCostProfile.create({

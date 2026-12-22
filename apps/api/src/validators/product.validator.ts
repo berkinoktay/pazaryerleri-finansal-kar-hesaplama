@@ -428,8 +428,8 @@ const CostStatusSchema = z.enum(COST_STATUSES).openapi({
 });
 
 // The variant's quick amount: a purchase cost entered for this variant only (a
-// hidden single-variant COGS profile). One wire shape for every surface that shows
-// it: the products list, live performance and the variant cost-profile list.
+// hidden single-variant product cost (COGS) profile). One wire shape for every surface
+// that shows it: the products list, live performance and the variant cost-profile list.
 export const QuickAmountSchema = z
   .object({
     amountGross: z.string().openapi({

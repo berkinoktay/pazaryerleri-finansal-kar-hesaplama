@@ -866,9 +866,9 @@ describe('cost-profile-attachment service', () => {
       expect(before.versions).toHaveLength(1);
     });
 
-    it('attach of a set holding a COGS profile next to a PACKAGING one deletes the quick amount link', async () => {
+    it('attach of a set holding a COGS profile next to an extra expense one deletes the quick amount link', async () => {
       const fixture = await seedQuickCostedVariant();
-      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
+      const packaging = await seedSharedProfile(fixture, CostProfileType.OTHER);
       const cogs = await seedSharedProfile(fixture, CostProfileType.COGS);
 
       await attachCostProfiles(
@@ -884,9 +884,9 @@ describe('cost-profile-attachment service', () => {
       expect(removals.map((removal) => removal.profileId)).toEqual([fixture.ownProfileId]);
     });
 
-    it('attach of a PACKAGING profile keeps the quick amount link', async () => {
+    it('attach of an extra expense profile keeps the quick amount link', async () => {
       const fixture = await seedQuickCostedVariant();
-      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
+      const packaging = await seedSharedProfile(fixture, CostProfileType.OTHER);
 
       const result = await attachCostProfiles(
         fixture.orgId,
@@ -904,8 +904,8 @@ describe('cost-profile-attachment service', () => {
 
     it('replace with an empty set deletes the shared links and keeps the quick amount link', async () => {
       const fixture = await seedQuickCostedVariant();
-      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
-      const shipping = await seedSharedProfile(fixture, CostProfileType.SHIPPING);
+      const packaging = await seedSharedProfile(fixture, CostProfileType.OTHER);
+      const shipping = await seedSharedProfile(fixture, CostProfileType.OTHER);
       await attachCostProfiles(
         fixture.orgId,
         [packaging.id, shipping.id],
@@ -929,10 +929,10 @@ describe('cost-profile-attachment service', () => {
       );
     });
 
-    it('replace with a PACKAGING-only set keeps the quick amount link', async () => {
+    it('replace with an extra-expense-only set keeps the quick amount link', async () => {
       const fixture = await seedQuickCostedVariant();
-      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
-      const shipping = await seedSharedProfile(fixture, CostProfileType.SHIPPING);
+      const packaging = await seedSharedProfile(fixture, CostProfileType.OTHER);
+      const shipping = await seedSharedProfile(fixture, CostProfileType.OTHER);
       await attachCostProfiles(
         fixture.orgId,
         [shipping.id],
@@ -955,9 +955,9 @@ describe('cost-profile-attachment service', () => {
       expect(removals.map((removal) => removal.profileId)).toEqual([shipping.id]);
     });
 
-    it('a PACKAGING-only replace on a variant already on it keeps the quick amount and answers 0', async () => {
+    it('an extra-expense-only replace on a variant already on it keeps the quick amount and answers 0', async () => {
       const fixture = await seedQuickCostedVariant();
-      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
+      const packaging = await seedSharedProfile(fixture, CostProfileType.OTHER);
       await attachCostProfiles(
         fixture.orgId,
         [packaging.id],
@@ -982,7 +982,7 @@ describe('cost-profile-attachment service', () => {
 
     it('replace with a COGS set deletes the quick amount link and keeps the own profile', async () => {
       const fixture = await seedQuickCostedVariant();
-      const packaging = await seedSharedProfile(fixture, CostProfileType.PACKAGING);
+      const packaging = await seedSharedProfile(fixture, CostProfileType.OTHER);
       const cogs = await seedSharedProfile(fixture, CostProfileType.COGS);
       await attachCostProfiles(
         fixture.orgId,

@@ -200,7 +200,6 @@
       "UNSUPPORTED_MEDIA_TYPE": "The request format is not supported. Refresh the page and try again.",
       "IMPORT_BUSY": "The server is busy and could not complete the request. Try again shortly.",
       "COST_WRITE_BUSY": "Costs are being updated by another request. Try again in a few seconds.",
-      "COST_PROFILE_ROLE_IMMUTABLE": "A raw material profile cannot be changed to another type, and no other type can be changed to raw material. Create a new profile instead.",
       "QUICK_COST_PURCHASE_PROFILE_CONFLICT": "This product's purchase cost comes from a profile. Choose whether to change only this product or the profile.",
       "INTERNAL_ERROR": "An unexpected error occurred. Please try again.",
       "SERVER_CONFIG_ERROR": "Server configuration error. Please contact our support team.",
@@ -3280,8 +3279,8 @@
     },
     "empty": {
       "title": "No cost profiles yet",
-      "description": "Create cost profiles to attach to product variants. Each profile represents a cost type (raw materials, packaging, etc.).",
-      "descriptionReadOnly": "Cost profiles added for this store appear here. Each profile represents a cost type (raw materials, packaging, etc.).",
+      "description": "Create cost profiles to attach to your products. A profile is either a product cost or an extra expense.",
+      "descriptionReadOnly": "Cost profiles added for this store appear here. A profile is either a product cost or an extra expense.",
       "action": "Create your first cost profile"
     },
     "noStore": {
@@ -3313,12 +3312,8 @@
       "loadMore": "Load more"
     },
     "types": {
-      "COGS": "COGS",
-      "PACKAGING": "Packaging",
-      "SHIPPING": "Shipping",
-      "SOFTWARE": "Software",
-      "MARKETING": "Marketing",
-      "OTHER": "Other"
+      "COGS": "Product cost",
+      "OTHER": "Extra expense"
     },
     "vatRates": {
       "0": "0%",
@@ -3329,7 +3324,7 @@
     "form": {
       "fields": {
         "name": "Cost name",
-        "namePlaceholder": "e.g. Raw materials COGS",
+        "namePlaceholder": "e.g. Flag 100x150 Raschel",
         "type": "Type",
         "amountGross": "Cost (VAT included)",
         "amountGrossHelp": "Enter the VAT-included amount from your supplier invoice.",
@@ -3337,8 +3332,7 @@
         "vatRatePlaceholder": "Choose a VAT rate",
         "note": "Note",
         "notePlaceholder": "Optional description…",
-        "typeLockedPurchase": "A COGS profile can't be changed to another type. To use another type, create a new profile.",
-        "typeLockedExtra": "This profile can't be changed to COGS. To enter a product cost, create a new COGS profile."
+        "typeLocked": "The type is chosen when the profile is created and does not change later. Create a new profile for the other type."
       },
       "validation": {
         "nameRequired": "Cost name is required.",
@@ -3349,13 +3343,17 @@
         "invalidField": "Check this field and try again."
       },
       "submit": "Save",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "typeHelp": {
+        "COGS": "The purchase cost of the product. You can attach it to every product that sells the same item.",
+        "OTHER": "An expense added on top of the purchase cost, such as a shipping bag or a gift card."
+      }
     },
     "createDialog": {
       "title": "New cost profile",
       "description": "Create a reusable cost profile you can attach to product variants.",
       "purchaseTitle": "New product cost profile",
-      "purchaseDescription": "Create a product cost profile of the COGS type. When you save, it is attached to this product.",
+      "purchaseDescription": "Create a product cost profile. When you save, it is attached to this product.",
       "extraTitle": "New extra expense",
       "extraDescription": "Create an extra expense. When you save, it is attached to this product.",
       "editDescription": "Your changes also reach today's orders until the day closes at 00:00; closed days keep their cost."
@@ -3400,7 +3398,7 @@
       },
       "detailTab": {
         "title": "Profile details",
-        "description": "A change to the amount, VAT rate or type also reaches today's orders until the day closes at 00:00; orders of earlier days do not change."
+        "description": "A change to the amount or VAT rate also reaches today's orders until the day closes at 00:00; orders of earlier days do not change."
       },
       "historyTab": {
         "title": "Change history",

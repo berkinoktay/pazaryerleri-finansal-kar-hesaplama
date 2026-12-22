@@ -15,7 +15,6 @@ import {
   CostProfileNameTakenError,
   CostProfileNotArchivedError,
   CostProfileNotFoundError,
-  CostProfileRoleImmutableError,
   CostProfileVariantOrgMismatchError,
   CostWriteBusyError,
   ForbiddenError,
@@ -229,18 +228,6 @@ function classify(err: unknown): ProblemDetailsResult {
         title: 'Cost profile is not archived',
         status: 409,
         code: 'COST_PROFILE_NOT_ARCHIVED',
-        detail: err.message,
-      },
-    };
-  }
-  if (err instanceof CostProfileRoleImmutableError) {
-    return {
-      status: 409,
-      body: {
-        type: `${TYPE_BASE}/cost-profile-role-immutable`,
-        title: 'Cost profile role cannot change',
-        status: 409,
-        code: 'COST_PROFILE_ROLE_IMMUTABLE',
         detail: err.message,
       },
     };

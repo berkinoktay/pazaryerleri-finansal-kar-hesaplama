@@ -632,12 +632,12 @@ describe('Quick cost routes', () => {
         expect(await removalProfileIds(variantId)).toEqual([archived.id]);
       });
 
-      it('never touches SHARED PACKAGING links', async () => {
+      it('never touches SHARED extra expense links', async () => {
         const fx = await seedOwner();
         const variantId = await seedVariant(fx, 20);
         const packaging = await createCostProfile(fx.orgId, {
           storeId: fx.storeId,
-          type: CostProfileType.PACKAGING,
+          type: CostProfileType.OTHER,
         });
         await linkProfile(fx, variantId, packaging.id);
 
@@ -875,7 +875,7 @@ describe('Quick cost routes', () => {
       await createQuickCost(fx.orgId, fx.storeId, variantId);
       const packaging = await createCostProfile(fx.orgId, {
         storeId: fx.storeId,
-        type: CostProfileType.PACKAGING,
+        type: CostProfileType.OTHER,
       });
       await linkProfile(fx, variantId, packaging.id);
 

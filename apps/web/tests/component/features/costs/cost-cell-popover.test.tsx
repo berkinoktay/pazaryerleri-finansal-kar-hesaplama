@@ -97,7 +97,7 @@ const PACKAGING_PROFILE = makeCostProfile({
   organizationId: ORG_ID,
   storeId: STORE_ID,
   name: 'Paketleme',
-  type: CostProfileType.PACKAGING,
+  type: CostProfileType.OTHER,
   amountGross: '10.00',
   vatRate: 18,
 });
@@ -1318,7 +1318,7 @@ describe('CostCellPopover', () => {
       organizationId: ORG_ID,
       storeId: STORE_ID,
       name: 'Kargo',
-      type: CostProfileType.SHIPPING,
+      type: CostProfileType.OTHER,
       amountGross: '15.00',
       vatRate: 20,
     });
@@ -1327,7 +1327,7 @@ describe('CostCellPopover', () => {
       organizationId: ORG_ID,
       storeId: STORE_ID,
       name: 'Reklam',
-      type: CostProfileType.MARKETING,
+      type: CostProfileType.OTHER,
       amountGross: '5.00',
       vatRate: 20,
     });

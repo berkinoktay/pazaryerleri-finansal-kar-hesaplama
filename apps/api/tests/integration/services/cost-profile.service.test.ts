@@ -34,7 +34,7 @@ import {
 import { holdStoreCostLock, waitUntilWaitersOn } from '../../helpers/store-cost-lock-barrier';
 
 const BASE_INPUT = {
-  name: 'Hammadde COGS',
+  name: 'Flag 100x150',
   type: 'COGS' as const,
   amountGross: '25.50',
   vatRate: 18,
@@ -74,7 +74,7 @@ describe('cost-profile service', () => {
       const profile = await createCostProfile(org.id, await makeInput(org.id), user.id);
 
       expect(profile.id).toBeDefined();
-      expect(profile.name).toBe('Hammadde COGS');
+      expect(profile.name).toBe('Flag 100x150');
       expect(profile.amountGross.toFixed(2)).toBe('25.50');
       expect(profile.organizationId).toBe(org.id);
 
@@ -612,7 +612,7 @@ describe('cost-profile service', () => {
       const unchanged = await updateCostProfile(
         org.id,
         profile.id,
-        { name: 'Hammadde COGS', type: 'COGS', amountGross: '25.5', vatRate: 18, note: null },
+        { name: 'Flag 100x150', amountGross: '25.5', vatRate: 18, note: null },
         user.id,
       );
 

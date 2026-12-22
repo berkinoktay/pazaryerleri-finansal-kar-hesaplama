@@ -4,13 +4,12 @@ import { prisma } from '@pazarsync/db';
 import type { CostProfile, CostProfileVersion, Prisma } from '@pazarsync/db';
 import { CostProfileScope, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
-import { isPurchaseCostType, SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
+import { SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
 
 import {
   CostProfileNameTakenError,
   CostProfileNotArchivedError,
   CostProfileNotFoundError,
-  CostProfileRoleImmutableError,
 } from '../lib/errors';
 import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { runStoreCostWrite } from '../lib/store-cost-write';
@@ -127,7 +126,8 @@ function handlePrismaError(err: unknown, context: { name?: string }): never {
  * Returns an array of camelCase field names for the changedFields column.
  */
 function diffFields(before: CostProfile, after: Partial<CostProfile>): string[] {
-  const TRACKED = ['name', 'type', 'amountGross', 'vatRate', 'note', 'archivedAt'] as const;
+  // No type: no writer can change a profile's role after creation.
+  const TRACKED = ['name', 'amountGross', 'vatRate', 'note', 'archivedAt'] as const;
 
   const changed: string[] = [];
   for (const field of TRACKED) {
@@ -426,21 +426,10 @@ export async function updateCostProfile(
         throw new CostProfileNotFoundError(profileId);
       }
 
-      // Role lock (plan D10): a type change may not cross the purchase cost (COGS)
-      // boundary, judged on the locked row. A patch without a type, or one that moves
-      // among the non-COGS types, passes. Refused before any write.
-      if (
-        patch.type !== undefined &&
-        isPurchaseCostType(locked.type) !== isPurchaseCostType(patch.type)
-      ) {
-        throw new CostProfileRoleImmutableError(profileId);
-      }
-
       // A null note is compared as no note, so it is unchanged against a stored null
-      // (and against an empty one).
+      // (and against an empty one). The patch carries no type: a role is fixed at creation.
       const changedFields = diffFields(locked, {
         ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.type !== undefined ? { type: patch.type } : {}),
         ...(patch.amountGross !== undefined ? { amountGross: new Decimal(patch.amountGross) } : {}),
         ...(patch.vatRate !== undefined ? { vatRate: new Decimal(patch.vatRate) } : {}),
         ...(patch.note !== undefined ? { note: patch.note } : {}),
@@ -461,7 +450,6 @@ export async function updateCostProfile(
       const updateData: Parameters<typeof tx.costProfile.update>[0]['data'] = {
         updatedBy: actorId,
         ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.type !== undefined ? { type: patch.type } : {}),
         ...(patch.amountGross !== undefined ? { amountGross: new Decimal(patch.amountGross) } : {}),
         ...(patch.vatRate !== undefined ? { vatRate: patch.vatRate } : {}),
         ...(patch.note !== undefined ? { note: patch.note } : {}),

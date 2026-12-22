@@ -1,6 +1,6 @@
 import { type FilterRow } from '@/lib/advanced-filter';
 
-import { CostProfileType } from '../types/cost-profile.types';
+import { type CostProfileType, isCostProfileType } from '../types/cost-profile.types';
 
 // Stable field keys for the costs advanced-filter catalog — the adapters
 // below map to/from the page's filter state (type + archived; search stays
@@ -13,12 +13,6 @@ export const COSTS_FILTER_FIELDS = {
 export interface CostsAdvancedParams {
   typeFilter: CostProfileType | '';
   showArchived: boolean;
-}
-
-const COST_PROFILE_TYPE_SET: ReadonlySet<string> = new Set(Object.values(CostProfileType));
-
-function isCostProfileType(value: string): value is CostProfileType {
-  return COST_PROFILE_TYPE_SET.has(value);
 }
 
 /** Filter state → FilterRow[] (row ids are the field keys — one per dimension). */

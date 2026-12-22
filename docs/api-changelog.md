@@ -18,16 +18,16 @@ section "Versioning" for details.
   onto a variant without creating a profile. The target is either up to 500 variant ids of one store
   (`kind: VARIANTS`) or every variant of one product (`kind: PRODUCT`); the set body takes
   `amountGross`, an optional `vatRate` and `detachPurchaseProfiles`. The amount is stored as a
-  hidden, variant-owned raw material (COGS) profile that never appears in any profile list or
+  hidden, variant-owned product cost (COGS) profile that never appears in any profile list or
   by-id route, and it is priced like any COGS cost. A set answers
   `{ changedVariantCount, bufferEntriesPromoted }`; repeating the same amount and VAT changes
   nothing. A clear removes the amount (`{ clearedVariantCount }`) and keeps its history. New
   components: `QuickCostTarget`, `SetQuickCostInput`, `SetQuickCostResponse`, `ClearQuickCostInput`,
   `ClearQuickCostResponse`, `QuickAmount`.
   - 409 `QUICK_COST_PURCHASE_PROFILE_CONFLICT` (with `meta.profileIds`) when a target variant's
-    purchase cost comes from an active shared raw material profile and `detachPurchaseProfiles` is
-    false. With `detachPurchaseProfiles: true` those links are removed; links to archived raw
-    material profiles are always removed.
+    purchase cost comes from an active shared product cost (COGS) profile and
+    `detachPurchaseProfiles` is false. With `detachPurchaseProfiles: true` those links are removed;
+    links to archived product cost (COGS) profiles are always removed.
   - 422 `VALIDATION_ERROR` with field code `QUICK_COST_VAT_RATE_REQUIRED` on `vatRate` when no VAT
     rate can be resolved (body, then the existing amount, then the variant's own rate), and
     `QUICK_COST_TOO_MANY_VARIANTS` on `target` when a product has more than 500 variants. Variants of
@@ -43,9 +43,6 @@ section "Versioning" for details.
 - **Today-impact kinds `QUICK_COST_SET` and `QUICK_COST_CLEAR`**
   (`POST .../live-performance/today-order-impact`), each with `variantIds`. Ids outside the store are
   dropped.
-- **`COST_PROFILE_ROLE_IMMUTABLE` (409)** on `PATCH /v1/organizations/{orgId}/cost-profiles/{id}`
-  when a `type` change would turn a raw material (COGS) profile into another type, or another type
-  into raw material. Changes among the other types are still allowed.
 - **Variant cost total and default quick VAT rate (additive)**
   (`GET /v1/organizations/{orgId}/variants/{variantId}/cost-profiles`). The response gains two
   required top-level fields; `data` and `quickAmount` are unchanged. `currentCostTry` (decimal
@@ -79,7 +76,7 @@ section "Versioning" for details.
 - **Conflict counts on the quick-cost 409 (additive)** (`PUT /v1/organizations/{orgId}/quick-costs`).
   The `QUICK_COST_PURCHASE_PROFILE_CONFLICT` body gains two numbers next to `meta.profileIds`:
   `meta.conflictingVariantCount`, the distinct target variants with at least one link to an active
-  shared raw material profile, and `meta.targetVariantCount`, all target variants (every variant of
+  shared product cost (COGS) profile, and `meta.targetVariantCount`, all target variants (every variant of
   the product for a `PRODUCT` target). One profile id and equal counts mean every target is on that
   one profile. Links to archived profiles are not counted. `profileIds` is unchanged.
 - **Changed-variant count on cost-profile attachment writes**
@@ -164,9 +161,18 @@ section "Versioning" for details.
 
 ### Changed
 
+- **Cost profile roles** (`POST /v1/organizations/{orgId}/cost-profiles`,
+  `PATCH /v1/organizations/{orgId}/cost-profiles/{id}`, `GET /v1/organizations/{orgId}/cost-profiles`
+  and every response that carries a cost profile or its versions). `CostProfile.type`,
+  `CostProfileVersion.type`, `CreateCostProfileInput.type` and the list `type` filter take two
+  values, `COGS` (the product cost) and `OTHER` (an extra expense); `PACKAGING`, `SHIPPING`,
+  `SOFTWARE` and `MARKETING` are gone and existing profiles of those types are now `OTHER`. `type`
+  is removed from `UpdateCostProfileInput`: a role is fixed at creation; a `type` sent in a PATCH
+  body is ignored. Breaking for a client that sends or switches on a removed value; the web client
+  ships the matching change in the same PR.
 - **An unchanged cost profile PATCH is a no-op** (`PATCH /v1/organizations/{orgId}/cost-profiles/{id}`).
   A patch equal to the stored profile (the trimmed name, the amount compared as a decimal with or
-  without trailing zeros, so `25.5` equals `25.50`, and the same VAT rate, type and note) answers
+  without trailing zeros, so `25.5` equals `25.50`, and the same VAT rate and note) answers
   200 with the profile unchanged: it writes no version, leaves `updatedAt` and `updatedBy` as they
   were and queues no profit recompute. Any real change behaves as before, a name-only one
   included. Same request and response shape; not breaking.
@@ -201,10 +207,10 @@ section "Versioning" for details.
   503 with code `COST_WRITE_BUSY` and a `Retry-After` header (seconds); the request did nothing
   and can be sent again. The new `CostWrite503Response` component describes it. Creating a
   profile is unchanged.
-- **Attaching a raw material profile replaces a variant's quick cost**
+- **Attaching a product cost (COGS) profile replaces a variant's quick cost**
   (`POST .../cost-profile-attachments/attach` and `.../replace`). A variant has one purchase cost
-  source: attaching or replacing with a set that contains a raw material (COGS) profile removes the
-  target variants' quick costs. A replace whose set has no raw material profile, an empty one
+  source: attaching or replacing with a set that contains a product cost (COGS) profile removes the
+  target variants' quick costs. A replace whose set has no product cost (COGS) profile, an empty one
   included, keeps the quick cost and replaces only the shared links.
 - **Detaching cost profiles requires one store** (`POST .../cost-profile-attachments/detach`).
   The profiles and the variants in one request must all belong to the same store, as attach and

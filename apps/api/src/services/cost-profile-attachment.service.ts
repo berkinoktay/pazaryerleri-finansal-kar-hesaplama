@@ -284,16 +284,17 @@ async function insertMissingLinks(
 
 /**
  * Single purchase source (plan D10, spec 5.4): a variant's purchase cost comes either
- * from its quick amount or from COGS profiles, never both. When `profileIds` holds a
- * COGS profile, this deletes the quick amount links of `variantIds` (their links to a
- * LISTING_OWN profile), without confirmation. Runs under the store cost lock, before the
- * COGS links are created: the purchase-source trigger refuses a SHARED COGS link next
- * to an own link. trg_log_cost_link_removal writes one cost_link_removals row per
- * deleted link; the own profile and its versions stay, so a later quick set reuses them.
- * A set without a COGS profile never touches the quick amount.
+ * from its quick amount or from purchase cost (COGS) profiles, never both. When
+ * `profileIds` holds a purchase cost (COGS) profile, this deletes the quick amount links
+ * of `variantIds` (their links to a LISTING_OWN profile), without confirmation. Runs
+ * under the store cost lock, before the purchase cost (COGS) links are created: the
+ * purchase-source trigger refuses a SHARED COGS link next to an own link.
+ * trg_log_cost_link_removal writes one cost_link_removals row per deleted link; the own
+ * profile and its versions stay, so a later quick set reuses them. A set without a
+ * purchase cost (COGS) profile never touches the quick amount.
  *
  * Returns the distinct variants whose quick amount link was deleted; empty when the set
- * holds no COGS profile or no listed variant had a quick amount.
+ * holds no purchase cost (COGS) profile or no listed variant had a quick amount.
  */
 async function deleteQuickCostLinksForPurchaseSet(
   tx: Prisma.TransactionClient,
@@ -302,8 +303,8 @@ async function deleteQuickCostLinksForPurchaseSet(
   variantIds: string[],
 ): Promise<string[]> {
   if (profileIds.length === 0) return [];
-  // A profile's role never crosses the COGS boundary (updateCostProfile refuses it),
-  // so this read cannot go stale within the transaction.
+  // The update request has no type field, so a role never changes and this read cannot
+  // go stale within the transaction.
   const purchaseProfile = await tx.costProfile.findFirst({
     where: { id: { in: profileIds }, organizationId: orgId, type: PURCHASE_COST_PROFILE_TYPE },
     select: { id: true },
@@ -325,15 +326,15 @@ async function deleteQuickCostLinksForPurchaseSet(
  * before inserting. Archived profiles are rejected (409). Cross-org IDs are
  * rejected (422).
  *
- * Single purchase source: when the set holds a COGS profile, the variants' quick
- * amount links are deleted first (deleteQuickCostLinksForPurchaseSet).
+ * Single purchase source: when the set holds a purchase cost (COGS) profile, the
+ * variants' quick amount links are deleted first (deleteQuickCostLinksForPurchaseSet).
  *
  * Returns `{ attached, changedVariantCount, bufferEntriesPromoted }`. `attached` is the
  * number of new link rows created (re-attaching a linked pair counts as 0).
  * `changedVariantCount` is the number of listed variants whose cost links changed: a new
- * link, or a quick amount link deleted by a COGS set; 0 when nothing changed. Both are
- * counted inside the write's transaction. The buffer flip and the recompute still run
- * for every listed variant.
+ * link, or a quick amount link deleted by a purchase cost (COGS) set; 0 when nothing
+ * changed. Both are counted inside the write's transaction. The buffer flip and the
+ * recompute still run for every listed variant.
  */
 export async function attachCostProfiles(
   orgId: string,
@@ -352,16 +353,16 @@ export async function attachCostProfiles(
   );
 
   // One transaction under the store cost lock: re-check the profiles, drop the quick
-  // amount links a COGS set replaces, create the missing links, flip any now-calculable
-  // buffer entries, then queue a profit recompute for the affected variants' orders
-  // (COST_CHANGED). Every link transaction in this file stamps seller-input history
-  // (link attach or removal), so each runs through runStoreCostWrite: the store lock
-  // first, under SELLER_INPUT_TX_OPTIONS. The callback may run twice, so every count is
-  // built inside it.
+  // amount links a purchase cost (COGS) set replaces, create the missing links, flip any
+  // now-calculable buffer entries, then queue a profit recompute for the affected
+  // variants' orders (COST_CHANGED). Every link transaction in this file stamps
+  // seller-input history (link attach or removal), so each runs through
+  // runStoreCostWrite: the store lock first, under SELLER_INPUT_TX_OPTIONS. The callback
+  // may run twice, so every count is built inside it.
   return await runStoreCostWrite(storeId, async (tx) => {
     await assertProfilesStillActive(tx, orgId, profileIds);
-    // The quick amount links go before the COGS links are created: the purchase-source
-    // trigger refuses a SHARED COGS link next to an own link.
+    // The quick amount links go before the purchase cost (COGS) links are created: the
+    // purchase-source trigger refuses a SHARED COGS link next to an own link.
     const quickRemoved = await deleteQuickCostLinksForPurchaseSet(
       tx,
       orgId,
@@ -440,15 +441,15 @@ export async function detachCostProfiles(
  *
  * For each variant in `variantIds`:
  *   1. Delete its links within `orgId` to a SHARED profile not in `profileIds`.
- *   2. When `profileIds` holds a COGS profile, delete its quick amount link
+ *   2. When `profileIds` holds a purchase cost (COGS) profile, delete its quick amount link
  *      (single purchase source, deleteQuickCostLinksForPurchaseSet).
  *   3. Insert the links for each profileId in `profileIds` it does not have yet.
  * A link that stays keeps its `attachedAt`, so the cost rule keeps judging it from
  * the instant it was first attached.
  *
  * `profileIds` may be empty — this clears all SHARED profiles for the listed
- * variants. A set without a COGS profile (empty included) never touches the quick
- * amount link.
+ * variants. A set without a purchase cost (COGS) profile (empty included) never touches
+ * the quick amount link.
  *
  * Cross-org guard: verifies all profileIds (if any) and variantIds belong to
  * `orgId` before the transaction begins.
@@ -498,8 +499,8 @@ export async function replaceCostProfilesForVariants(
       ...(profileIds.length > 0 ? { profileId: { notIn: profileIds } } : {}),
     });
 
-    // Single purchase source: a COGS set replaces the quick amount, before its links
-    // are created.
+    // Single purchase source: a purchase cost (COGS) set replaces the quick amount, before
+    // its links are created.
     const quickRemoved = await deleteQuickCostLinksForPurchaseSet(
       tx,
       orgId,

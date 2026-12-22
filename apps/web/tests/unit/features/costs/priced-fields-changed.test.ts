@@ -35,11 +35,14 @@ describe('pricedFieldsChanged', () => {
     expect(pricedFieldsChanged(PROFILE, SAVED_VALUES)).toBe(false);
   });
 
-  it('a different amount, rate or type is a change', () => {
+  it('a different amount or rate is a change', () => {
     expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, amountGross: '45.01' })).toBe(true);
     expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, vatRate: 20 })).toBe(true);
-    expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, type: CostProfileType.PACKAGING })).toBe(
-      true,
+  });
+
+  it('a different type is not a change: the role is fixed and never sent', () => {
+    expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, type: CostProfileType.OTHER })).toBe(
+      false,
     );
   });
 

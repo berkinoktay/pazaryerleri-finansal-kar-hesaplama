@@ -93,7 +93,7 @@ describe('fetchCostAggregates', () => {
     await createQuickCost(org.id, store.id, variantId, { amountGross: '75.50', vatRate: 10 });
     const packaging = await createCostProfile(org.id, {
       storeId: store.id,
-      type: CostProfileType.PACKAGING,
+      type: CostProfileType.OTHER,
       amountGross: '4.25',
     });
     await prisma.productVariantCostProfile.create({

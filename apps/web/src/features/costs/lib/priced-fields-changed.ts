@@ -4,9 +4,10 @@ import type { CostProfileFormInput } from '../validation/cost-profile.schema';
 import { readAmountDraft, sameAmount } from './quick-amount-draft';
 
 /**
- * True when the amount, the VAT rate or the type differs from the saved
- * profile; name and note never count. Only a priced change recalculates
- * today's orders with a different cost, so only such an edit goes through the
+ * True when the amount or the VAT rate differs from the saved profile; name and
+ * note never count, and neither does the type: a profile's role is fixed at
+ * creation and an edit never sends it. Only a priced change recalculates today's
+ * orders with a different cost, so only such an edit goes through the
  * shared-profile confirm (a name-only save re-pins a version with unchanged
  * totals).
  *
@@ -15,7 +16,6 @@ import { readAmountDraft, sameAmount } from './quick-amount-draft';
  * A VAT rate not yet picked differs from any saved rate, so it counts too.
  */
 export function pricedFieldsChanged(profile: CostProfile, values: CostProfileFormInput): boolean {
-  if (values.type !== profile.type) return true;
   if (values.vatRate !== profile.vatRate) return true;
   const amount = readAmountDraft(values.amountGross);
   return !amount.ok || !sameAmount(amount.amountGross, profile.amountGross);

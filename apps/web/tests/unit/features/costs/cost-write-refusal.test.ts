@@ -15,7 +15,7 @@ describe('isFinalCostWriteRefusal', () => {
         validationApiError([{ field: 'amountGross', code: 'AMOUNT_TOO_LARGE' }]),
       ),
     ).toBe(true);
-    expect(isFinalCostWriteRefusal(problemApiError(409, 'COST_PROFILE_ROLE_IMMUTABLE'))).toBe(true);
+    expect(isFinalCostWriteRefusal(problemApiError(409, 'COST_PROFILE_NAME_TAKEN'))).toBe(true);
     expect(isFinalCostWriteRefusal(problemApiError(404, 'NOT_FOUND'))).toBe(true);
   });
 

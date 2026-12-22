@@ -8,9 +8,5 @@ import { CostProfileType, ProfitLineType } from '@pazarsync/db/enums';
  */
 export const COST_PROFILE_LINE_TYPE = {
   [CostProfileType.COGS]: ProfitLineType.COST_COGS,
-  [CostProfileType.PACKAGING]: ProfitLineType.COST_PACKAGING,
-  [CostProfileType.SHIPPING]: ProfitLineType.COST_SHIPPING,
-  [CostProfileType.SOFTWARE]: ProfitLineType.COST_SOFTWARE,
-  [CostProfileType.MARKETING]: ProfitLineType.COST_MARKETING,
   [CostProfileType.OTHER]: ProfitLineType.COST_OTHER,
 } as const satisfies Record<CostProfileType, ProfitLineType>;

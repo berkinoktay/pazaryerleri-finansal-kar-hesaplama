@@ -95,23 +95,6 @@ export class CostProfileVariantOrgMismatchError extends Error {
 }
 
 /**
- * Thrown when a profile update would move the profile across the purchase cost (COGS)
- * role boundary: a COGS profile to another type, or another type to COGS (cost entry
- * redesign, slice 1, plan D10). A variant's purchase cost comes either from its quick
- * amount or from COGS profiles, never both; a role change would break that rule without
- * any database backstop. Changes among the non-COGS types stay allowed.
- */
-export class CostProfileRoleImmutableError extends Error {
-  readonly status = 409 as const;
-  readonly code = 'COST_PROFILE_ROLE_IMMUTABLE' as const;
-
-  constructor(profileId: string) {
-    super(`Cost profile ${profileId} cannot change between the COGS role and another type`);
-    this.name = 'CostProfileRoleImmutableError';
-  }
-}
-
-/**
  * Thrown by a quick-cost set when a target variant takes its purchase cost from a
  * non-archived SHARED COGS profile and the request did not ask to detach it (cost entry
  * redesign, slice 1, plan D11; spec 5.4). A variant's purchase cost comes either from

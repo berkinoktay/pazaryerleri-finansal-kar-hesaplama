@@ -1,13 +1,6 @@
 'use client';
 
-import {
-  DeliveryTruck01Icon,
-  FactoryIcon,
-  LaptopProgrammingIcon,
-  Megaphone01Icon,
-  Package01Icon,
-  SaleTag01Icon,
-} from 'hugeicons-react';
+import { FactoryIcon, SaleTag01Icon } from 'hugeicons-react';
 import * as React from 'react';
 
 import { Currency } from '@/components/patterns/currency';
@@ -27,22 +20,10 @@ interface TypeGlyph {
   surface: string;
 }
 
+// The two roles differ in colour as well as icon, matching the badge tones.
 const TYPE_CONFIG: Record<CostProfileType, TypeGlyph> = {
   [CostProfileType.COGS]: { Icon: FactoryIcon, surface: 'bg-muted text-foreground' },
-  [CostProfileType.PACKAGING]: { Icon: Package01Icon, surface: 'bg-info-surface text-info' },
-  [CostProfileType.SHIPPING]: {
-    Icon: DeliveryTruck01Icon,
-    surface: 'bg-success-surface text-success',
-  },
-  [CostProfileType.SOFTWARE]: {
-    Icon: LaptopProgrammingIcon,
-    surface: 'bg-primary/10 text-primary',
-  },
-  [CostProfileType.MARKETING]: {
-    Icon: Megaphone01Icon,
-    surface: 'bg-warning-surface text-warning',
-  },
-  [CostProfileType.OTHER]: { Icon: SaleTag01Icon, surface: 'bg-muted text-foreground' },
+  [CostProfileType.OTHER]: { Icon: SaleTag01Icon, surface: 'bg-info-surface text-info' },
 };
 
 export interface CostProfileTypeIconSquareProps {
