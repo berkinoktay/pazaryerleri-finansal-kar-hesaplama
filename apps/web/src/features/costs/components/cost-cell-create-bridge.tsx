@@ -21,7 +21,7 @@ export interface CostCellCreateBridgeProps {
   onChanged?: () => void;
   /**
    * The type of the new profile, chosen by the popover section that opened the
-   * dialog (purchase cost or extra expense). The dialog then hides its type select.
+   * dialog (purchase cost or extra expense). The dialog then hides its role choice.
    */
   presetType?: CostProfileType;
   /**

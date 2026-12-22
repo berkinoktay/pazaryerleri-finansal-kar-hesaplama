@@ -15,7 +15,8 @@ import { RESTORE_LINKS_MODES } from '../services/cost-profile.service';
 // ─── Shared field schemas ───────────────────────────────────────────────────
 
 const CostProfileTypeSchema = z.enum(CostProfileType).openapi({
-  description: 'Category of the cost. Used for profitability breakdown by type.',
+  description:
+    "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
   example: 'COGS',
 });
 
@@ -69,7 +70,7 @@ const costProfileBaseObject = z.object({
     .max(COST_PROFILE_NAME_MAX_LENGTH, 'NAME_TOO_LONG')
     .openapi({
       description: 'Profile display name. Unique within the store.',
-      example: 'Hammadde COGS',
+      example: 'Flag 100x150',
     }),
   type: CostProfileTypeSchema,
   amountGross: amountGrossSchema.openapi({
@@ -109,9 +110,11 @@ export type CreateCostProfileInput = z.infer<typeof createCostProfileSchema>;
 /**
  * PATCH payload — all fields optional, none defaulted. Only the provided fields
  * are changed; an omitted field stays undefined and keeps its stored value. A null
- * note clears the saved note.
+ * note clears the saved note. `type` is not part of it: a profile's role is fixed at
+ * creation, and a `type` in the body is stripped like any other unknown key.
  */
 export const updateCostProfileSchema = costProfileBaseObject
+  .omit({ type: true })
   .partial()
   .extend({
     note: noteSchema.nullable().optional().openapi({
@@ -140,7 +143,7 @@ export const listCostProfilesQuerySchema = z
       .uuid('INVALID_STORE_ID')
       .openapi({ description: 'The store whose cost profiles to list.' }),
     type: CostProfileTypeSchema.optional().openapi({
-      description: 'Filter by cost type. Omit to return all types.',
+      description: 'Filter by role. Omit to return both roles.',
     }),
     archived: z
       .enum(['true', 'false'])
@@ -152,7 +155,7 @@ export const listCostProfilesQuerySchema = z
       }),
     q: z.string().trim().min(1).max(100).optional().openapi({
       description: 'Case-insensitive substring match on profile name.',
-      example: 'hammadde',
+      example: 'flag',
     }),
     cursor: z
       .string()
@@ -178,7 +181,7 @@ const costProfileResponseObject = z.object({
   id: z.string().uuid().openapi({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' }),
   organizationId: z.string().uuid().openapi({ example: 'b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b' }),
   storeId: z.string().uuid().openapi({ example: 'c5f3d2b1-0e4a-58f6-9b2c-7d6e5f4a3b2c' }),
-  name: z.string().openapi({ example: 'Hammadde COGS' }),
+  name: z.string().openapi({ example: 'Flag 100x150' }),
   type: CostProfileTypeSchema,
   amountGross: z
     .string()

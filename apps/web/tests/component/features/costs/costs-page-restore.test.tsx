@@ -55,7 +55,7 @@ const FIRST_PROFILE = {
   organizationId: ORG_ID,
   storeId: STORE_ID,
   name: 'Packaging cost',
-  type: 'PACKAGING',
+  type: 'OTHER',
   amountGross: '10.00',
   vatRate: 20,
   note: null,
@@ -69,7 +69,7 @@ const SECOND_PROFILE = {
   ...FIRST_PROFILE,
   id: '00000000-0000-0000-0000-0000000000c2',
   name: 'Shipping cost',
-  type: 'SHIPPING',
+  type: 'OTHER',
 };
 type ArchivedProfile = typeof FIRST_PROFILE;
 

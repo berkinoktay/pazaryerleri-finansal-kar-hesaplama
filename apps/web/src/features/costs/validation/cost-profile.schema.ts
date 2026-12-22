@@ -73,14 +73,8 @@ export const costProfileFormSchema = z.object({
     .refine((name) => name.trim().length <= COST_PROFILE_NAME_MAX_LENGTH, {
       message: NAME_TOO_LONG_ERROR_CODE,
     }),
-  type: z.enum([
-    CostProfileType.COGS,
-    CostProfileType.PACKAGING,
-    CostProfileType.SHIPPING,
-    CostProfileType.SOFTWARE,
-    CostProfileType.MARKETING,
-    CostProfileType.OTHER,
-  ]),
+  // The profile's role; it follows the enum, as the API's schema does.
+  type: z.enum(CostProfileType),
   // The field holds the text the seller typed. It is read the way every cost amount field
   // reads it, and a refused text gets exactly one message naming why: never rounded or
   // corrected, so the seller sees the amount that is saved.

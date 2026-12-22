@@ -293,13 +293,13 @@ describe('itemProfitValues', () => {
           vatRatePct: '20',
         }),
         costLine({
-          type: ProfitLineType.COST_PACKAGING,
+          type: ProfitLineType.COST_OTHER,
           orderItemId: ITEM,
           gross: '30.00',
           vatRatePct: '20',
         }),
         costLine({
-          type: ProfitLineType.COST_SHIPPING,
+          type: ProfitLineType.COST_OTHER,
           orderItemId: ITEM,
           gross: '10.00',
           vatRatePct: '20',

@@ -6,8 +6,8 @@ import { amountGrossSchema, vatRateSchema } from './cost-profile.validator';
 /**
  * Bodies and responses of the quick-cost routes (cost entry redesign, slice 1, plan
  * D11): PUT /organizations/{orgId}/quick-costs writes a quick amount (a variant's own,
- * nameless COGS profile) on its targets, POST /organizations/{orgId}/quick-costs/clear
- * removes it.
+ * nameless product cost (COGS) profile) on its targets, POST
+ * /organizations/{orgId}/quick-costs/clear removes it.
  */
 
 // Placeholder ids for the OpenAPI examples (never real data).
@@ -82,9 +82,9 @@ export const SetQuickCostInputSchema = z
       .default(false)
       .openapi({
         description:
-          'Detach the targets from their non-archived purchase cost (COGS) profiles. False: a ' +
+          'Detach the targets from their non-archived product cost (COGS) profiles. False: a ' +
           'target with such a link answers 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT. Links to ' +
-          'archived purchase cost profiles are always removed.',
+          'archived product cost profiles are always removed.',
         example: false,
       }),
   })

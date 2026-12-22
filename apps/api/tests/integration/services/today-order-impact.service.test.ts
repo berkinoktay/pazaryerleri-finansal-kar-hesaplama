@@ -1264,7 +1264,7 @@ describe('today-order impact service', () => {
     const shop = await newStore();
     const packaging = await createCostProfile(shop.orgId, {
       storeId: shop.storeId,
-      type: CostProfileType.PACKAGING,
+      type: CostProfileType.OTHER,
     });
     const a = await productWithVariant(shop);
     await createQuickCost(shop.orgId, shop.storeId, a.variantId);

@@ -76,7 +76,7 @@ const PROFILE = {
   organizationId: ORG_ID,
   storeId: STORE_ID,
   name: 'Packaging cost',
-  type: 'PACKAGING',
+  type: 'OTHER',
   amountGross: '10.00',
   vatRate: 20,
   note: null,

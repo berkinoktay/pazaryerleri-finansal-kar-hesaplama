@@ -33,7 +33,7 @@ const RESTORED_PROFILE = {
   id: PROFILE_ID,
   organizationId: ORG_ID,
   name: 'Ambalaj Maliyeti',
-  type: 'PACKAGING' as const,
+  type: 'OTHER' as const,
   amountGross: '5.00',
   vatRate: 20,
   note: null,

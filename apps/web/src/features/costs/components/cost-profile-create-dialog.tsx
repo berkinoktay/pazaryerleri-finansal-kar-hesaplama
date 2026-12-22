@@ -77,7 +77,7 @@ interface CostProfileCreateDialogProps {
    */
   onSuccess?: (profile: CostProfile) => void;
   /**
-   * Creates a profile of this type with the type select hidden (a cost popover
+   * Creates a profile of this role with the role field hidden (a cost popover
    * section: name, amount and VAT only). Ignored when editing.
    */
   presetType?: CostProfileType;
@@ -101,11 +101,11 @@ interface CostProfileCreateDialogProps {
  * A save the API refused field by field (a 422, which the pipeline does not toast)
  * shows each message under its field and keeps the dialog open.
  *
- * Edit mode shows, while the amount, VAT or type differs from the saved
- * profile, how many of today's orders the save recalculates. An
- * amount, VAT or type change of a profile that another product also uses asks
- * first (the impact dialog opens over this one, which stays open on cancel); a
- * name-only or note-only save never asks. An unchanged save is still sent: the cached
+ * Edit mode shows the profile's role read-only (it is fixed at creation) and,
+ * while the amount or VAT differs from the saved profile, how many of today's
+ * orders the save recalculates. An amount or VAT change of a profile that another
+ * product also uses asks first (the impact dialog opens over this one, which stays
+ * open on cancel); a name-only or note-only save never asks. An unchanged save is still sent: the cached
  * profile may be stale, so only the API judges it, and it answers an unchanged patch
  * without a version or a recompute.
  */
@@ -213,8 +213,14 @@ export function CostProfileCreateDialog({
 
     if (isEditing && editProfile !== null && editProfile !== undefined) {
       if (editGateBusy) return;
-      // A cleared note is sent as null, which clears the saved one.
-      const editBody: UpdateCostProfileInput = { ...values, note: editedNote(values.note) };
+      // Written field by field: the role is fixed at creation and is never sent. A cleared
+      // note is sent as null, which clears the saved one.
+      const editBody: UpdateCostProfileInput = {
+        name: values.name,
+        amountGross: values.amountGross,
+        vatRate: values.vatRate,
+        note: editedNote(values.note),
+      };
       if (pricedFieldsChanged(editProfile, values)) {
         void savePricedEdit(editProfile, editBody, helpers);
         return;

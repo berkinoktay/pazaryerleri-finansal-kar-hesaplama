@@ -41,7 +41,7 @@ const PACKAGING_PROFILE = makeCostProfile({
   organizationId: ORG_ID,
   storeId: STORE_ID,
   name: 'Paketleme',
-  type: CostProfileType.PACKAGING,
+  type: CostProfileType.OTHER,
   amountGross: '10.00',
   vatRate: 18,
 });

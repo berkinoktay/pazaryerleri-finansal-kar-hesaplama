@@ -55,7 +55,7 @@ const PROFILE: CostProfile = {
   organizationId: ORG_ID,
   storeId: STORE_ID,
   name: 'Packaging cost',
-  type: 'PACKAGING',
+  type: 'OTHER',
   amountGross: '10.00',
   vatRate: 20,
   note: null,
@@ -441,9 +441,9 @@ describe('CostProfileCreateDialog in edit mode', () => {
 
     // The cached profile may be stale, so the web never skips the save: the API judges it.
     await waitFor(() => expect(bodies).toHaveLength(1));
+    // The role is fixed at creation, so an edit never sends it.
     expect(bodies[0]).toEqual({
       name: ` ${PROFILE.name} `,
-      type: PROFILE.type,
       amountGross: '10.00',
       vatRate: PROFILE.vatRate,
       note: null,
@@ -714,31 +714,23 @@ describe('CostProfileCreateDialog in edit mode', () => {
   });
 
   describe('the profile keeps its role', () => {
-    it('an extra expense cannot become COGS: that option is disabled and the help says why', async () => {
-      const { user } = renderEditDialog();
+    it('an extra expense shows its role read-only: the badge and the fixed-role note, no select and no radio', () => {
+      renderEditDialog();
 
-      expect(screen.getByText(tForm('fields.typeLockedExtra'))).toBeInTheDocument();
-      expect(screen.queryByText(tForm('fields.typeLockedPurchase'))).toBeNull();
-
-      await user.click(screen.getByRole('combobox', { name: tForm('fields.type') }));
-      const listbox = await screen.findByRole('listbox');
-
-      expect(within(listbox).getByRole('option', { name: tTypes('COGS') })).toHaveAttribute(
-        'aria-disabled',
-        'true',
-      );
-      for (const type of ['PACKAGING', 'SHIPPING'] as const) {
-        expect(within(listbox).getByRole('option', { name: tTypes(type) })).not.toHaveAttribute(
-          'aria-disabled',
-        );
-      }
+      const form = screen.getByText(tForm('fields.typeLocked')).closest('form');
+      if (form === null) throw new Error('the fixed-role note is outside the form');
+      expect(within(form).getByText(tTypes('OTHER'))).toBeInTheDocument();
+      expect(within(form).queryByText(tTypes('COGS'))).toBeNull();
+      expect(screen.queryByRole('combobox', { name: tForm('fields.type') })).toBeNull();
+      expect(screen.queryByRole('radiogroup', { name: tForm('fields.type') })).toBeNull();
+      expect(screen.queryByRole('radio')).toBeNull();
     });
   });
 
   describe('a priced edit the API refuses', () => {
     it('a refusal a retry cannot change closes the confirm; the dialog stays open with the typed amount', async () => {
       serveImpact(SHARED_IMPACT);
-      const patchCalls = serveRefusedPatch(409, 'COST_PROFILE_ROLE_IMMUTABLE');
+      const patchCalls = serveRefusedPatch(409, 'COST_PROFILE_NAME_TAKEN');
       const { user, onOpenChange } = renderEditDialog();
 
       await confirmPricedEdit(user, '30,00');
@@ -762,7 +754,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
       await waitFor(() => expect(confirmButton).toBeEnabled());
       expect(screen.getByRole('alertdialog')).toBe(confirm);
 
-      const refusedCalls = serveRefusedPatch(409, 'COST_PROFILE_ROLE_IMMUTABLE');
+      const refusedCalls = serveRefusedPatch(409, 'COST_PROFILE_NAME_TAKEN');
       await user.click(confirmButton);
 
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());

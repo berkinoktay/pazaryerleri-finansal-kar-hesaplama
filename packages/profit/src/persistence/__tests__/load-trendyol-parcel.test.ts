@@ -1603,7 +1603,7 @@ describe('loadTrendyolParcel', () => {
   it('picks the version in effect by effective_from, not by changed_at', async () => {
     const parcel = await seedMelontikParcel();
 
-    // A packaging profile on item A's variant with two versions whose changed_at and
+    // An extra expense profile on item A's variant with two versions whose changed_at and
     // effective_from orders disagree on purpose. The 2026-10-28 order date falls
     // between the two effective_from dates, so the version in effect is the one that
     // became effective on 2026-10-01 (300.00); ordering by changed_at would pick the
@@ -1613,7 +1613,7 @@ describe('loadTrendyolParcel', () => {
         organizationId: parcel.organizationId,
         storeId: parcel.storeId,
         name: 'Packaging two-version',
-        type: 'PACKAGING',
+        type: 'OTHER',
         amountGross: '300.00',
         vatRate: '20',
       },
@@ -1624,7 +1624,7 @@ describe('loadTrendyolParcel', () => {
         organizationId: parcel.organizationId,
         version: 1,
         name: profile.name,
-        type: 'PACKAGING',
+        type: 'OTHER',
         amountGross: '300.00',
         vatRate: '20',
         changedFields: [],
@@ -1638,7 +1638,7 @@ describe('loadTrendyolParcel', () => {
         organizationId: parcel.organizationId,
         version: 2,
         name: profile.name,
-        type: 'PACKAGING',
+        type: 'OTHER',
         amountGross: '400.00',
         vatRate: '20',
         changedFields: [],
@@ -1662,8 +1662,8 @@ describe('loadTrendyolParcel', () => {
     });
 
     const result = estimateTrendyolParcel(loaded.estimateInput);
-    const packaging = requireLine(result.lines, ProfitLineType.COST_PACKAGING, parcel.itemA);
-    expect(packaging.amount.gross.toFixed(2)).toBe('300.00');
+    const extra = requireLine(result.lines, ProfitLineType.COST_OTHER, parcel.itemA);
+    expect(extra.amount.gross.toFixed(2)).toBe('300.00');
   });
 
   it("an uncaptured item is priced with the type of the version in force at its day end, not the profile row's type", async () => {

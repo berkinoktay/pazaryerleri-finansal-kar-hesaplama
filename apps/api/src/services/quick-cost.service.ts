@@ -19,13 +19,13 @@ import { flipBufferForVariants } from './live-performance-buffer-flip.service';
 
 /**
  * Quick amounts (cost entry redesign, slice 1, plan D11; spec 5.4, 5.5, 7.5). A quick
- * amount is a variant's own, nameless COGS profile (`scope = LISTING_OWN`, owned by the
- * variant through `ownerVariantId`) and the variant's link to it. A set creates the own
+ * amount is a variant's own, nameless product cost (COGS) profile (`scope = LISTING_OWN`,
+ * owned by the variant through `ownerVariantId`) and the variant's link to it. A set creates the own
  * profile or appends a version to it, and links it; a clear removes the link only, so the
  * profile and its history stay and the next set reuses them.
  *
- * A variant's purchase cost comes either from its quick amount or from SHARED COGS
- * profiles, never both: a set refuses a target linked to a non-archived SHARED COGS
+ * A variant's purchase cost comes either from its quick amount or from SHARED product
+ * cost (COGS) profiles, never both: a set refuses a target linked to a non-archived SHARED COGS
  * profile unless the request detaches it, and always removes links to archived ones.
  *
  * Every write runs under the store cost lock (`runStoreCostWrite`), reads before writes,
@@ -366,7 +366,7 @@ function groupByVatRate(updates: readonly OwnProfileUpdate[]): Map<string, OwnPr
 /**
  * Writes a quick amount (`amountGross`, VAT included) on every target. Inside the store
  * cost lock, reads before writes:
- *   1. the targets' links to SHARED COGS profiles: a non-archived one without
+ *   1. the targets' links to SHARED product cost (COGS) profiles: a non-archived one without
  *      `detachPurchaseProfiles` is a 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT (its meta
  *      counts the targets with such a link and all targets);
  *   2. the targets' own profiles (row-locked in id order) and own links;
@@ -395,7 +395,7 @@ export async function setQuickCost(args: SetQuickCostArgs): Promise<SetQuickCost
   const requestVatRate = args.vatRate === undefined ? undefined : new Prisma.Decimal(args.vatRate);
 
   return runStoreCostWrite(storeId, async (tx) => {
-    // 1. Purchase links (SHARED COGS) of the targets.
+    // 1. Purchase links of the targets: their links to SHARED product cost (COGS) profiles.
     const purchaseLinks = await tx.productVariantCostProfile.findMany({
       where: {
         productVariantId: { in: variantIds },

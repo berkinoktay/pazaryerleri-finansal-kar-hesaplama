@@ -40,6 +40,7 @@ const tPopover = createTranslator({
   messages: trMessages,
   namespace: 'products.costCell.popover',
 });
+const tTypes = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.types' });
 
 const ORG_ID = '00000000-0000-0000-0000-000000000001';
 const STORE_ID = '00000000-0000-0000-0000-0000000000a1';
@@ -66,40 +67,67 @@ function expectMessageUnder(input: HTMLElement, message: HTMLElement): void {
 }
 
 describe('CostProfileCreateDialog', () => {
-  it('without a preset type the seller picks the type', () => {
-    render(
-      <CostProfileCreateDialog
-        orgId={ORG_ID}
-        storeId={STORE_ID}
-        open={true}
-        onOpenChange={() => {}}
-      />,
-    );
-
-    // The legacy costs page keeps its six-type select.
-    expect(screen.getByText(tForm('fields.type'))).toBeInTheDocument();
-  });
-
-  it('a new profile can take any type: no option is disabled and no role help shows', async () => {
-    const { user } = render(
-      <CostProfileCreateDialog
-        orgId={ORG_ID}
-        storeId={STORE_ID}
-        open={true}
-        onOpenChange={() => {}}
-      />,
-    );
-
-    expect(screen.queryByText(tForm('fields.typeLockedPurchase'))).toBeNull();
-    expect(screen.queryByText(tForm('fields.typeLockedExtra'))).toBeNull();
-
-    await user.click(screen.getByRole('combobox', { name: tForm('fields.type') }));
-    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
-
-    expect(options).toHaveLength(Object.values(CostProfileType).length);
-    for (const option of options) {
-      expect(option).not.toHaveAttribute('aria-disabled');
+  describe('without a preset type the seller picks a role', () => {
+    function renderCostsPageCreate(): ReturnType<typeof render> {
+      return render(
+        <CostProfileCreateDialog
+          orgId={ORG_ID}
+          storeId={STORE_ID}
+          open={true}
+          onOpenChange={() => {}}
+        />,
+      );
     }
+
+    it('a radio group named by the field label offers the two roles, product cost checked', () => {
+      renderCostsPageCreate();
+
+      const group = screen.getByRole('radiogroup', { name: tForm('fields.type') });
+      const radios = within(group).getAllByRole('radio');
+      expect(radios).toHaveLength(2);
+      expect(within(group).getByRole('radio', { name: tTypes('COGS') })).toBe(radios[0]);
+      expect(within(group).getByRole('radio', { name: tTypes('OTHER') })).toBe(radios[1]);
+      expect(radios[0]).toBeChecked();
+      expect(radios[1]).not.toBeChecked();
+      // No select and no read-only note on a create.
+      expect(screen.queryByRole('combobox', { name: tForm('fields.type') })).toBeNull();
+      expect(screen.queryByText(tForm('fields.typeLocked'))).toBeNull();
+    });
+
+    it('each role option shows its help line, read out as its description', () => {
+      renderCostsPageCreate();
+
+      for (const type of Object.values(CostProfileType)) {
+        const help = screen.getByText(tForm(`typeHelp.${type}`));
+        const radio = screen.getByRole('radio', { name: tTypes(type) });
+        expect(radio.getAttribute('aria-describedby')?.split(' ')).toContain(help.id);
+      }
+    });
+
+    it('the options stack vertically and every radio is named by its label', () => {
+      renderCostsPageCreate();
+
+      const group = screen.getByRole('radiogroup', { name: tForm('fields.type') });
+      expect(group.className).toContain('flex-col');
+      for (const type of Object.values(CostProfileType)) {
+        expect(screen.getByLabelText(tTypes(type))).toHaveAttribute('role', 'radio');
+      }
+    });
+
+    it('picking extra expense and saving sends type OTHER', async () => {
+      const { bodies } = serveCreate();
+      const { user } = renderCostsPageCreate();
+
+      await user.click(screen.getByRole('radio', { name: tTypes('OTHER') }));
+      expect(screen.getByRole('radio', { name: tTypes('OTHER') })).toBeChecked();
+      await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
+      await user.type(screen.getByLabelText(tForm('fields.amountGross')), '30,00');
+      await pickFormVatRate(user, '20');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ type: CostProfileType.OTHER });
+    });
   });
 
   it.each([

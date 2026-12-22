@@ -17,7 +17,11 @@ import { TimeAgo } from '@/components/patterns/time-ago';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 
-import type { CostProfileVersion } from '../types/cost-profile.types';
+import {
+  isCostProfileType,
+  type CostProfileType,
+  type CostProfileVersion,
+} from '../types/cost-profile.types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -26,8 +30,10 @@ export interface CostProfileHistoryListProps {
   isLoading: boolean;
 }
 
-// Versioned fields we can render in a diff. Aligned with the backend's
-// TRACKED list in cost-profile.service.ts.
+// Versioned fields we can render in a diff: the backend's TRACKED list in
+// cost-profile.service.ts plus `type`. A profile's role is now fixed at creation,
+// so no new version changes it, but rows written before that still carry `type`
+// in their changed fields.
 const DIFF_FIELDS = ['name', 'type', 'amountGross', 'vatRate', 'note', 'archivedAt'] as const;
 
 type DiffField = (typeof DIFF_FIELDS)[number];
@@ -49,9 +55,15 @@ function isDiffField(key: string): key is DiffField {
   return DIFF_FIELD_SET.has(key);
 }
 
-function formatValue(version: CostProfileVersion, field: DiffField): string {
+/** The display name of a role, from the `costs.types` messages. */
+type RoleLabel = (type: CostProfileType) => string;
+
+// The role reads as its name ("product cost"), never the enum literal; a stored value
+// that is no longer a role falls back to the raw text.
+function formatValue(version: CostProfileVersion, field: DiffField, roleLabel: RoleLabel): string {
   const raw = version[field];
   if (raw === null || raw === undefined) return '—';
+  if (field === 'type' && isCostProfileType(version.type)) return roleLabel(version.type);
   if (typeof raw === 'boolean') return raw ? 'true' : 'false';
   return String(raw);
 }
@@ -160,6 +172,8 @@ interface VersionRowProps {
 
 function VersionRow({ version, previousVersion, isLast }: VersionRowProps): React.ReactElement {
   const t = useTranslations('costs.detail.history');
+  const tTypes = useTranslations('costs.types');
+  const roleLabel: RoleLabel = (type) => tTypes(type);
   const event = classifyEvent(version);
   const Icon = EVENT_ICON[event];
   const isInitialCreate = event === 'created';
@@ -172,6 +186,15 @@ function VersionRow({ version, previousVersion, isLast }: VersionRowProps): Reac
     : isStateChange
       ? []
       : version.changedFields.filter(isDiffField).filter((f) => f !== 'archivedAt');
+  // A change that reads the same on both sides is not shown: an old change between two
+  // retired types reads "extra expense" on both sides once they were merged.
+  const diffRows = (renderedDiffFields ?? [])
+    .map((field) => ({
+      field,
+      before: previousVersion !== null ? formatValue(previousVersion, field, roleLabel) : '—',
+      after: formatValue(version, field, roleLabel),
+    }))
+    .filter((row) => row.before !== row.after);
 
   return (
     <div className="gap-sm flex items-start">
@@ -216,19 +239,19 @@ function VersionRow({ version, previousVersion, isLast }: VersionRowProps): Reac
                 <InitialFieldRow
                   key={field}
                   label={t(FIELD_LABEL_KEY[field])}
-                  value={formatValue(version, field)}
+                  value={formatValue(version, field, roleLabel)}
                 />
               );
             })}
           </div>
-        ) : renderedDiffFields !== null && renderedDiffFields.length > 0 ? (
+        ) : diffRows.length > 0 ? (
           <div className="gap-2xs mt-xs flex flex-col">
-            {renderedDiffFields.map((field) => (
+            {diffRows.map((row) => (
               <DiffRow
-                key={field}
-                label={t(FIELD_LABEL_KEY[field])}
-                before={previousVersion !== null ? formatValue(previousVersion, field) : '—'}
-                after={formatValue(version, field)}
+                key={row.field}
+                label={t(FIELD_LABEL_KEY[row.field])}
+                before={row.before}
+                after={row.after}
               />
             ))}
           </div>

@@ -207,10 +207,10 @@ export function CostProfileDetail({
   function handleFormSubmit(values: CostProfileFormValues, helpers: CostProfileFormSubmitHelpers) {
     if (profile === undefined || editGateBusy || archiveGateBusy || restoreGateBusy) return;
     // An unchanged save is still sent: the cached profile may be stale, so only the API
-    // judges it, and it answers an unchanged patch without a version or a recompute.
+    // judges it, and it answers an unchanged patch without a version or a recompute. The
+    // role is fixed at creation and is never sent.
     const body: UpdateCostProfileInput = {
       name: values.name,
-      type: values.type,
       amountGross: values.amountGross,
       vatRate: values.vatRate,
       // A cleared note is sent as null, which clears the saved one.

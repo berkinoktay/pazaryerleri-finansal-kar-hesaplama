@@ -38,9 +38,7 @@ const updateCostProfileRoute = createRoute({
   description:
     'Partial update. Only the provided fields are changed. Appends a version row with the ' +
     'diff of changed fields. Uses SELECT FOR UPDATE to serialize concurrent PATCHes. ' +
-    'A type change that crosses the COGS role boundary (COGS to another type, or another ' +
-    'type to COGS) is refused with 409 COST_PROFILE_ROLE_IMMUTABLE; changes among the ' +
-    'non-COGS types are allowed. A null note clears the saved note. A patch that changes no ' +
+    'A null note clears the saved note. A patch that changes no ' +
     'field returns the profile unchanged: it writes no version and recomputes nothing.',
   security: [{ bearerAuth: [] }],
   request: {
@@ -70,9 +68,7 @@ const updateCostProfileRoute = createRoute({
     },
     409: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },
-      description:
-        'New name is already taken within the store (COST_PROFILE_NAME_TAKEN), or the type ' +
-        'change crosses the COGS role boundary (COST_PROFILE_ROLE_IMMUTABLE)',
+      description: 'New name is already taken within the store (COST_PROFILE_NAME_TAKEN)',
     },
     422: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },

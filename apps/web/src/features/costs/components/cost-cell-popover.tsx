@@ -286,7 +286,7 @@ export function CostCellPopoverView({
   const open = openProp ?? uncontrolledOpen;
   const [createOpen, setCreateOpen] = React.useState(false);
   // The type the create dialog presets; kept after it closes so the closing
-  // dialog never flashes its type select.
+  // dialog never flashes its role choice.
   const [createType, setCreateType] = React.useState<CostProfileType>(CostProfileType.COGS);
   // The attached row whose amount is being edited; one row at a time.
   const [editingProfileId, setEditingProfileId] = React.useState<string | null>(null);

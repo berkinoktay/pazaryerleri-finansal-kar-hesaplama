@@ -15,9 +15,7 @@ describe('isStaleCostProfileRefusal', () => {
     // The caller lost the write permission while the confirm was open.
     expect(isStaleCostProfileRefusal(problemApiError(403, 'FORBIDDEN'))).toBe(false);
     expect(isStaleCostProfileRefusal(problemApiError(404, 'NOT_FOUND'))).toBe(false);
-    expect(isStaleCostProfileRefusal(problemApiError(409, 'COST_PROFILE_ROLE_IMMUTABLE'))).toBe(
-      false,
-    );
+    expect(isStaleCostProfileRefusal(problemApiError(409, 'COST_PROFILE_NAME_TAKEN'))).toBe(false);
     expect(
       isStaleCostProfileRefusal(validationApiError([{ field: 'links', code: 'INVALID_FIELD' }])),
     ).toBe(false);

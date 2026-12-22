@@ -20,6 +20,8 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
   Select,
   SelectContent,
@@ -35,7 +37,7 @@ import {
 } from '../lib/cost-profile-field-error';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { quickVatRateLabel, quickVatRateOptions, readAmountDraft } from '../lib/quick-amount-draft';
-import { CostProfileType, isPurchaseProfile } from '../types/cost-profile.types';
+import { CostProfileType, isCostProfileType } from '../types/cost-profile.types';
 import type { CostProfile } from '../types/cost-profile.types';
 import {
   AMOUNT_INVALID_ERROR_CODE,
@@ -100,15 +102,14 @@ interface CostProfileFormProps {
   /** Rendered above the button row, e.g. the today's-orders note of an edit. */
   footerNote?: React.ReactNode;
   /**
-   * Fixes the profile type and hides the type select: the seller writes name,
+   * Fixes the profile's role and hides the role field: the seller writes name,
    * amount and VAT only (a profile created from a cost popover section).
    */
   lockedType?: CostProfileType;
   /**
-   * The saved type of the profile being edited (edit only). A profile keeps its role: a
-   * product cost profile cannot become another type and an extra expense cannot become a
-   * product cost, so the select disables the types of the other role and says why. The API
-   * refuses such a change as well.
+   * The saved role of the profile being edited (edit only). A role is fixed when the
+   * profile is created, so the field is read-only: it shows the role and says why it
+   * cannot change. The update request has no type field.
    */
   savedType?: CostProfileType;
   /**
@@ -122,7 +123,8 @@ interface CostProfileFormProps {
  * Shared form for creating and editing cost profiles.
  *
  * Used by `CostProfileCreateDialog` (Costs page CTA) and the detail tab.
- * Fields: name, type (hidden when `lockedType` is set), amount, vatRate, note.
+ * Fields: name, role, amount, vatRate, note. The role is a two-option choice on a
+ * create, read-only on an edit (`savedType`) and hidden when `lockedType` is set.
  * A new profile's VAT starts unpicked; an edit offers the stored rate too.
  */
 export function CostProfileForm({
@@ -191,9 +193,11 @@ export function CostProfileForm({
   // reopened form never shows an earlier save's errors.
   const showServerFieldErrors = (error: unknown): boolean => {
     if (!isCostProfileValidationError(error)) return false;
-    // With the type locked the type field is not shown, so an issue on it has no place.
+    // With the role locked or read-only the field takes no input, so an issue on it has no
+    // place: the form-level message shows it instead.
+    const roleEditable = lockedType === undefined && savedType === undefined;
     const issues = readCostProfileFieldIssues(error).filter(
-      (issue) => !(issue.field === 'type' && lockedType !== undefined),
+      (issue) => issue.field !== 'type' || roleEditable,
     );
     if (issues.length === 0) {
       form.setError(SERVER_ERROR, { type: 'server' });
@@ -236,49 +240,50 @@ export function CostProfileForm({
           )}
         />
 
-        {/* Type (fixed by the caller when locked). An edit keeps the saved role: the
-            types of the other role are disabled and the help text says why. */}
+        {/* Role: hidden when the caller fixes it, read-only on an edit (a role is fixed when
+            the profile is created), otherwise a choice between the two roles. */}
         {lockedType === undefined ? (
           <FormField
             control={form.control}
             name="type"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('fields.type')}</FormLabel>
-                <Select value={field.value} onValueChange={field.onChange}>
+            render={({ field }) =>
+              savedType !== undefined ? (
+                // A plain label: no control carries the item's id in this state. The row stays
+                // inside the field render, where the description finds its item.
+                <FormItem>
+                  <Label>{t('fields.type')}</Label>
+                  <div>
+                    <CostProfileTypeBadge type={savedType} />
+                  </div>
+                  <FormDescription>{t('fields.typeLocked')}</FormDescription>
+                </FormItem>
+              ) : (
+                <FormItem>
+                  <FormLabel>{t('fields.type')}</FormLabel>
+                  {/* A label's `for` names no radio group, so the group carries its own name. */}
                   <FormControl>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
+                    <RadioGroup
+                      value={field.value}
+                      onValueChange={(next) => {
+                        if (isCostProfileType(next)) field.onChange(next);
+                      }}
+                      aria-label={t('fields.type')}
+                      className="gap-sm flex flex-col"
+                    >
+                      {Object.values(CostProfileType).map((type) => (
+                        <CostProfileRoleOption
+                          key={type}
+                          type={type}
+                          label={tTypes(type)}
+                          help={t(`typeHelp.${type}`)}
+                        />
+                      ))}
+                    </RadioGroup>
                   </FormControl>
-                  <SelectContent>
-                    {Object.values(CostProfileType).map((type) => (
-                      <SelectItem
-                        key={type}
-                        value={type}
-                        disabled={
-                          savedType !== undefined &&
-                          isPurchaseProfile({ type }) !== isPurchaseProfile({ type: savedType })
-                        }
-                      >
-                        <span className="gap-sm flex items-center">
-                          <CostProfileTypeBadge type={type} iconOnly />
-                          {tTypes(type)}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {savedType !== undefined ? (
-                  <FormDescription>
-                    {isPurchaseProfile({ type: savedType })
-                      ? t('fields.typeLockedPurchase')
-                      : t('fields.typeLockedExtra')}
-                  </FormDescription>
-                ) : null}
-                <FormMessage render={renderValidation} />
-              </FormItem>
-            )}
+                  <FormMessage render={renderValidation} />
+                </FormItem>
+              )
+            }
           />
         ) : null}
 
@@ -389,6 +394,48 @@ export function CostProfileForm({
   );
 }
 
+interface CostProfileRoleOptionProps {
+  type: CostProfileType;
+  label: string;
+  /** One line on what the role is for, read out as the radio's description. */
+  help: string;
+}
+
+/**
+ * One option of the create form's role choice: the radio, its label and its help line
+ * stacked under the label. The label carries the 44px touch target on a coarse pointer;
+ * the radio's top margin keeps it level with the label's first line in both sizes.
+ */
+function CostProfileRoleOption({
+  type,
+  label,
+  help,
+}: CostProfileRoleOptionProps): React.ReactElement {
+  const itemId = React.useId();
+  const helpId = React.useId();
+  return (
+    <div className="gap-sm flex min-w-0 items-start">
+      <RadioGroupItem
+        value={type}
+        id={itemId}
+        aria-describedby={helpId}
+        className="mt-0.5 pointer-coarse:mt-3"
+      />
+      <div className="gap-3xs flex min-w-0 flex-col">
+        <Label
+          htmlFor={itemId}
+          className="cursor-pointer leading-snug pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+        >
+          {label}
+        </Label>
+        <p id={helpId} className="text-2xs text-muted-foreground">
+          {help}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /**
  * The form-level message of a save the API refused as invalid with no issue on a field
  * the form shows. Without it that save would fail silently, since the global error toast
@@ -413,23 +460,29 @@ interface CostProfileEditImpactNoteProps {
 
 /**
  * The edit form's note on how many of today's orders the save recalculates,
- * shown only while the amount, the VAT rate or the type differs from the saved
- * profile: a name- or note-only save recalculates nothing, so it shows no line
- * and asks for no preview. Reads the values of the enclosing `CostProfileForm`
- * (its form context), so it is rendered as that form's `footerNote`. Watches
- * only the three priced fields, so typing a name does not re-render it.
+ * shown only while the amount or the VAT rate differs from the saved profile:
+ * a name- or note-only save recalculates nothing, so it shows no line and asks
+ * for no preview. Reads the values of the enclosing `CostProfileForm` (its form
+ * context), so it is rendered as that form's `footerNote`. Watches only the two
+ * priced fields, so typing a name does not re-render it.
  */
 export function CostProfileEditImpactNote({
   orgId,
   profile,
 }: CostProfileEditImpactNoteProps): React.ReactElement | null {
   const { control } = useFormContext<CostProfileFormInput>();
-  const [type, vatRate, amountGross] = useWatch({
+  const [vatRate, amountGross] = useWatch({
     control,
-    name: ['type', 'vatRate', 'amountGross'],
+    name: ['vatRate', 'amountGross'],
   });
-  // Name and note never count as a priced change, so the saved ones stand in.
-  const values = { name: profile.name, note: profile.note, type, vatRate, amountGross };
+  // Name, note and role never count as a priced change, so the saved ones stand in.
+  const values = {
+    name: profile.name,
+    note: profile.note,
+    type: profile.type,
+    vatRate,
+    amountGross,
+  };
   if (!pricedFieldsChanged(profile, values)) return null;
   return (
     <TodayImpactNote

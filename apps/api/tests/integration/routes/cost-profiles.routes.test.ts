@@ -30,6 +30,11 @@ const ValidationProblemSchema = z.object({
   errors: z.array(z.object({ field: z.string(), code: z.string() })).optional(),
 });
 
+// The parts of a list body the role filter test reads.
+const ProfileListSchema = z.object({
+  data: z.array(z.object({ id: z.string(), type: z.string() })),
+});
+
 // The ceiling of the Decimal(12,2) amount column, and the first amount above it.
 const AMOUNT_CEILING = '9999999999.99';
 const AMOUNT_ABOVE_CEILING = '10000000000.00';
@@ -150,6 +155,31 @@ describe('Cost profile routes', () => {
       expect(body.data).toHaveLength(1);
       expect(body.data[0]?.name).toBe('Store A COGS');
     });
+
+    it('filters by role: type=OTHER lists the extra expense profiles and not the COGS one', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      await createCostProfile(org.id, { storeId: store.id, type: CostProfileType.COGS });
+      const extraA = await createCostProfile(org.id, {
+        storeId: store.id,
+        type: CostProfileType.OTHER,
+      });
+      const extraB = await createCostProfile(org.id, {
+        storeId: store.id,
+        type: CostProfileType.OTHER,
+      });
+
+      const res = await app.request(
+        `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&type=${CostProfileType.OTHER}`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+      expect(res.status).toBe(200);
+      const body = ProfileListSchema.parse(await res.json());
+      expect(body.data.map((profile) => profile.id).sort()).toEqual([extraA.id, extraB.id].sort());
+      expect(body.data.every((profile) => profile.type === CostProfileType.OTHER)).toBe(true);
+    });
   });
 
   // ─── POST /v1/organizations/:orgId/cost-profiles ────────────────────────────
@@ -169,7 +199,7 @@ describe('Cost profile routes', () => {
         },
         body: JSON.stringify({
           storeId: store.id,
-          name: 'Hammadde COGS',
+          name: 'Flag 100x150',
           type: 'COGS',
           amountGross: '25.50',
           vatRate: 18,
@@ -177,7 +207,7 @@ describe('Cost profile routes', () => {
       });
       expect(res.status).toBe(201);
       const body = (await res.json()) as { id: string; name: string; amountGross: string };
-      expect(body.name).toBe('Hammadde COGS');
+      expect(body.name).toBe('Flag 100x150');
       expect(body.amountGross).toBe('25.5');
 
       // Verify version was seeded
@@ -198,7 +228,7 @@ describe('Cost profile routes', () => {
       const createBody = JSON.stringify({
         storeId: store.id,
         name: 'Duplicate',
-        type: 'PACKAGING',
+        type: 'OTHER',
         amountGross: '10.00',
       });
 
@@ -508,8 +538,9 @@ describe('Cost profile routes', () => {
       );
     });
 
-    // Role lock (plan D10): a type change may not cross the COGS boundary.
-    describe('role lock', () => {
+    // A role is fixed at creation: the update request has no type field, so a type
+    // sent in a PATCH body is stripped and never reaches the row or a version.
+    describe('the role is fixed', () => {
       async function patchProfile(
         accessToken: string,
         orgId: string,
@@ -523,58 +554,71 @@ describe('Cost profile routes', () => {
         });
       }
 
-      it('refuses COGS -> PACKAGING and PACKAGING -> COGS with 409 COST_PROFILE_ROLE_IMMUTABLE and writes nothing', async () => {
+      it('a PATCH that sends type OTHER on a COGS profile answers 200 with type COGS and writes no row update and no version', async () => {
         const user = await createAuthenticatedTestUser();
         const org = await createOrganization();
         await createMembership(org.id, user.id);
         const cogs = await createCostProfile(org.id, { type: CostProfileType.COGS });
-        const packaging = await createCostProfile(org.id, { type: CostProfileType.PACKAGING });
 
-        const crossings = [
-          { profile: cogs, patchType: CostProfileType.PACKAGING },
-          { profile: packaging, patchType: CostProfileType.COGS },
-        ];
-        for (const { profile, patchType } of crossings) {
-          const res = await patchProfile(user.accessToken, org.id, profile.id, {
-            type: patchType,
-            amountGross: '99.00',
-          });
-          expect(res.status).toBe(409);
-          expect(await res.json()).toMatchObject({
-            status: 409,
-            code: 'COST_PROFILE_ROLE_IMMUTABLE',
-          });
-
-          const stored = await prisma.costProfile.findUniqueOrThrow({
-            where: { id: profile.id },
-          });
-          expect(stored.type).toBe(profile.type);
-          expect(stored.amountGross.toString()).toBe(profile.amountGross.toString());
-          expect(await prisma.costProfileVersion.count({ where: { profileId: profile.id } })).toBe(
-            1,
-          );
-        }
-      });
-
-      it('allows PACKAGING -> SHIPPING with 200', async () => {
-        const user = await createAuthenticatedTestUser();
-        const org = await createOrganization();
-        await createMembership(org.id, user.id);
-        const packaging = await createCostProfile(org.id, { type: CostProfileType.PACKAGING });
-
-        const res = await patchProfile(user.accessToken, org.id, packaging.id, {
-          type: CostProfileType.SHIPPING,
+        const res = await patchProfile(user.accessToken, org.id, cogs.id, {
+          type: CostProfileType.OTHER,
         });
 
         expect(res.status).toBe(200);
-        expect(await res.json()).toMatchObject({ type: CostProfileType.SHIPPING });
+        expect(await res.json()).toMatchObject({ type: CostProfileType.COGS });
+        const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: cogs.id } });
+        expect(stored.type).toBe(CostProfileType.COGS);
+        expect(stored.amountGross.toString()).toBe(cogs.amountGross.toString());
+        expect(stored.updatedAt).toEqual(cogs.updatedAt);
+        expect(await prisma.costProfileVersion.count({ where: { profileId: cogs.id } })).toBe(1);
+      });
+
+      it('a PATCH that sends type with a changed amount applies the amount, keeps the type and writes one version of amountGross', async () => {
+        const user = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, user.id);
+        const cogs = await createCostProfile(org.id, { type: CostProfileType.COGS });
+
+        const res = await patchProfile(user.accessToken, org.id, cogs.id, {
+          type: CostProfileType.OTHER,
+          amountGross: '99.00',
+        });
+
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ type: CostProfileType.COGS, amountGross: '99' });
+        const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: cogs.id } });
+        expect(stored.type).toBe(CostProfileType.COGS);
         const versions = await prisma.costProfileVersion.findMany({
-          where: { profileId: packaging.id },
+          where: { profileId: cogs.id },
           orderBy: { version: 'asc' },
         });
         expect(versions).toHaveLength(2);
-        expect(versions[1]?.type).toBe(CostProfileType.SHIPPING);
-        expect(versions[1]?.changedFields).toEqual(['type']);
+        expect(versions[1]?.type).toBe(CostProfileType.COGS);
+        expect(versions[1]?.changedFields).toEqual(['amountGross']);
+      });
+
+      it('a POST with a retired type answers 422 VALIDATION_ERROR with an issue on type and creates nothing', async () => {
+        const user = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, user.id);
+        const store = await createStore(org.id);
+
+        const res = await app.request(`/v1/organizations/${org.id}/cost-profiles`, {
+          method: 'POST',
+          headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            storeId: store.id,
+            name: 'Retired type',
+            type: 'PACKAGING',
+            amountGross: '10.00',
+          }),
+        });
+
+        expect(res.status).toBe(422);
+        const body = ValidationProblemSchema.parse(await res.json());
+        expect(body.code).toBe('VALIDATION_ERROR');
+        expect((body.errors ?? []).map((issue) => issue.field)).toEqual(['type']);
+        expect(await prisma.costProfile.count({ where: { organizationId: org.id } })).toBe(0);
       });
 
       it('accepts a COGS PATCH without a type, and one that keeps the COGS type, with 200', async () => {
@@ -1085,10 +1129,10 @@ describe('Cost profile routes', () => {
 
     it('keeps the own link pricing the variant when a detach names it next to a shared profile', async () => {
       const fixture = await seedOwnProfile();
-      // PACKAGING: the purchase-source trigger refuses a SHARED COGS link next to an own one.
+      // An extra expense: the purchase-source trigger refuses a SHARED COGS link next to an own one.
       const packaging = await createCostProfile(fixture.orgId, {
         storeId: fixture.storeId,
-        type: 'PACKAGING',
+        type: 'OTHER',
       });
       await prisma.productVariantCostProfile.create({
         data: {
@@ -1126,10 +1170,10 @@ describe('Cost profile routes', () => {
 
     it("leaves the own profile out of the variant's cost profile list", async () => {
       const fixture = await seedOwnProfile();
-      // PACKAGING: the purchase-source trigger refuses a SHARED COGS link next to an own one.
+      // An extra expense: the purchase-source trigger refuses a SHARED COGS link next to an own one.
       const packaging = await createCostProfile(fixture.orgId, {
         storeId: fixture.storeId,
-        type: 'PACKAGING',
+        type: 'OTHER',
       });
       await prisma.productVariantCostProfile.create({
         data: {

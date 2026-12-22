@@ -1,4 +1,4 @@
-import { NextIntlClientProvider } from 'next-intl';
+import { NextIntlClientProvider, createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it } from 'vitest';
 
@@ -30,6 +30,21 @@ function renderWithIntl(ui: React.ReactElement) {
   return render(ui, { wrapper: Wrapper });
 }
 
+// Turkish copy comes from the catalog so the new tests stay ASCII.
+const tTypes = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.types' });
+const tHistory = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.detail.history',
+});
+
+/** The timeline row of the event with this label. */
+function eventRow(label: string): HTMLElement {
+  const row = screen.getByText(label).closest('div.gap-sm.flex.items-start');
+  if (!(row instanceof HTMLElement)) throw new Error(`no timeline row for ${label}`);
+  return row;
+}
+
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 const BASE_VERSION: CostProfileVersion = {
@@ -37,7 +52,7 @@ const BASE_VERSION: CostProfileVersion = {
   profileId: 'profile-1',
   organizationId: 'org-1',
   version: 1,
-  name: 'Hammadde COGS',
+  name: 'Flag 100x150',
   type: 'COGS',
   amountGross: '25.50',
   vatRate: 18,
@@ -83,7 +98,7 @@ describe('CostProfileHistoryList', () => {
     renderWithIntl(<CostProfileHistoryList versions={[BASE_VERSION]} isLoading={false} />);
     // Initial create row shows the field label and the value
     expect(screen.getByText('Ad')).toBeInTheDocument();
-    expect(screen.getByText('Hammadde COGS')).toBeInTheDocument();
+    expect(screen.getByText('Flag 100x150')).toBeInTheDocument();
     expect(screen.getByText('Tutar')).toBeInTheDocument();
     expect(screen.getByText('25.50')).toBeInTheDocument();
   });
@@ -164,5 +179,52 @@ describe('CostProfileHistoryList', () => {
   it('renders "Sistem" for null changedBy', () => {
     renderWithIntl(<CostProfileHistoryList versions={[BASE_VERSION]} isLoading={false} />);
     expect(screen.getByText('Sistem')).toBeInTheDocument();
+  });
+
+  describe('the role field', () => {
+    it('a version-1 row shows the role name, not the enum literal', () => {
+      renderWithIntl(<CostProfileHistoryList versions={[BASE_VERSION]} isLoading={false} />);
+      expect(screen.getByText(tTypes('COGS'))).toBeInTheDocument();
+      expect(screen.queryByText('COGS')).toBeNull();
+    });
+
+    it('an old type change between two retired types shows no diff row', () => {
+      // Both sides were retired types (packaging and shipping, say); the migration made
+      // them OTHER, so the change reads OTHER to OTHER and renders nothing.
+      const created: CostProfileVersion = { ...BASE_VERSION, type: 'OTHER' };
+      const retyped: CostProfileVersion = {
+        ...created,
+        id: 'v2-retyped',
+        version: 2,
+        changedFields: ['type'],
+        changedBy: 'user-abc-123',
+        changedAt: '2026-04-16T10:00:00Z',
+      };
+      renderWithIntl(<CostProfileHistoryList versions={[retyped, created]} isLoading={false} />);
+
+      const updatedRow = within(eventRow(tHistory('event.updated')));
+      expect(updatedRow.queryByText(tHistory('fields.type'))).toBeNull();
+      expect(updatedRow.queryByText(tTypes('OTHER'))).toBeNull();
+      expect(screen.queryByText('OTHER')).toBeNull();
+    });
+
+    it('a role diff with different sides shows both role names', () => {
+      const created: CostProfileVersion = { ...BASE_VERSION, type: 'OTHER' };
+      const retyped: CostProfileVersion = {
+        ...BASE_VERSION,
+        id: 'v2-retyped',
+        version: 2,
+        type: 'COGS',
+        changedFields: ['type'],
+        changedBy: 'user-abc-123',
+        changedAt: '2026-04-16T10:00:00Z',
+      };
+      renderWithIntl(<CostProfileHistoryList versions={[retyped, created]} isLoading={false} />);
+
+      const updatedRow = within(eventRow(tHistory('event.updated')));
+      expect(updatedRow.getByText(tHistory('fields.type'))).toBeInTheDocument();
+      expect(updatedRow.getByText(tTypes('OTHER'))).toHaveClass('line-through');
+      expect(updatedRow.getByText(tTypes('COGS'))).toBeInTheDocument();
+    });
   });
 });

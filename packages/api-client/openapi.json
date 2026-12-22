@@ -3134,7 +3134,7 @@
             ]
           }
         ],
-        "description": "The change to preview: an amount, VAT or type edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), restoring an archived cost profile (COST_PROFILE_RESTORE; the counts describe a restore that keeps its links, so today's orders of the variants still linked to it are recalculated; a profile that is not archived answers 409 COST_PROFILE_NOT_ARCHIVED), detaching cost profiles from variants (COST_DETACH), clearing the seller desi of variants (DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of the store in the list is recalculated and none is left without a cost, also when its purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants that have a quick amount are recalculated, and those left with no other active cost profile are left without a cost).",
+        "description": "The change to preview: an amount or VAT edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), restoring an archived cost profile (COST_PROFILE_RESTORE; the counts describe a restore that keeps its links, so today's orders of the variants still linked to it are recalculated; a profile that is not archived answers 409 COST_PROFILE_NOT_ARCHIVED), detaching cost profiles from variants (COST_DETACH), clearing the seller desi of variants (DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of the store in the list is recalculated and none is left without a cost, also when its purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants that have a quick amount are recalculated, and those left with no other active cost profile are left without a cost).",
         "example": {
           "kind": "COST_PROFILE_EDIT",
           "profileId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
@@ -4542,19 +4542,15 @@
           },
           "name": {
             "type": "string",
-            "example": "Hammadde COGS"
+            "example": "Flag 100x150"
           },
           "type": {
             "type": "string",
             "enum": [
               "COGS",
-              "PACKAGING",
-              "SHIPPING",
-              "SOFTWARE",
-              "MARKETING",
               "OTHER"
             ],
-            "description": "Category of the cost. Used for profitability breakdown by type.",
+            "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
             "example": "COGS"
           },
           "amountGross": {
@@ -4656,19 +4652,15 @@
             "minLength": 1,
             "maxLength": 120,
             "description": "Profile display name. Unique within the store.",
-            "example": "Hammadde COGS"
+            "example": "Flag 100x150"
           },
           "type": {
             "type": "string",
             "enum": [
               "COGS",
-              "PACKAGING",
-              "SHIPPING",
-              "SOFTWARE",
-              "MARKETING",
               "OTHER"
             ],
-            "description": "Category of the cost. Used for profitability breakdown by type.",
+            "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
             "example": "COGS"
           },
           "amountGross": {
@@ -4712,20 +4704,7 @@
             "minLength": 1,
             "maxLength": 120,
             "description": "Profile display name. Unique within the store.",
-            "example": "Hammadde COGS"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "COGS",
-              "PACKAGING",
-              "SHIPPING",
-              "SOFTWARE",
-              "MARKETING",
-              "OTHER"
-            ],
-            "description": "Category of the cost. Used for profitability breakdown by type.",
-            "example": "COGS"
+            "example": "Flag 100x150"
           },
           "amountGross": {
             "type": "string",
@@ -4771,19 +4750,15 @@
           },
           "name": {
             "type": "string",
-            "example": "Hammadde COGS"
+            "example": "Flag 100x150"
           },
           "type": {
             "type": "string",
             "enum": [
               "COGS",
-              "PACKAGING",
-              "SHIPPING",
-              "SOFTWARE",
-              "MARKETING",
               "OTHER"
             ],
-            "description": "Category of the cost. Used for profitability breakdown by type.",
+            "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
             "example": "COGS"
           },
           "amountGross": {
@@ -4917,13 +4892,9 @@
             "type": "string",
             "enum": [
               "COGS",
-              "PACKAGING",
-              "SHIPPING",
-              "SOFTWARE",
-              "MARKETING",
               "OTHER"
             ],
-            "description": "Category of the cost. Used for profitability breakdown by type.",
+            "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
             "example": "COGS"
           },
           "amountGross": {
@@ -5239,7 +5210,7 @@
           "detachPurchaseProfiles": {
             "type": "boolean",
             "default": false,
-            "description": "Detach the targets from their non-archived purchase cost (COGS) profiles. False: a target with such a link answers 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT. Links to archived purchase cost profiles are always removed.",
+            "description": "Detach the targets from their non-archived product cost (COGS) profiles. False: a target with such a link answers 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT. Links to archived product cost profiles are always removed.",
             "example": false
           }
         },
@@ -15467,7 +15438,7 @@
           "CostProfiles"
         ],
         "summary": "List cost profiles for an organization",
-        "description": "Returns cost profiles belonging to the organization. Defaults to active (non-archived) profiles when the `archived` filter is omitted. Supports cursor-based pagination, filtering by type, archive state, and name search.",
+        "description": "Returns cost profiles belonging to the organization. Defaults to active (non-archived) profiles when the `archived` filter is omitted. Supports cursor-based pagination, filtering by role, archive state, and name search.",
         "security": [
           {
             "bearerAuth": []
@@ -15499,17 +15470,13 @@
               "type": "string",
               "enum": [
                 "COGS",
-                "PACKAGING",
-                "SHIPPING",
-                "SOFTWARE",
-                "MARKETING",
                 "OTHER"
               ],
-              "description": "Filter by cost type. Omit to return all types.",
+              "description": "Filter by role. Omit to return both roles.",
               "example": "COGS"
             },
             "required": false,
-            "description": "Filter by cost type. Omit to return all types.",
+            "description": "Filter by role. Omit to return both roles.",
             "name": "type",
             "in": "query"
           },
@@ -15534,7 +15501,7 @@
               "minLength": 1,
               "maxLength": 100,
               "description": "Case-insensitive substring match on profile name.",
-              "example": "hammadde"
+              "example": "flag"
             },
             "required": false,
             "description": "Case-insensitive substring match on profile name.",
@@ -15912,7 +15879,7 @@
           "CostProfiles"
         ],
         "summary": "Update a cost profile",
-        "description": "Partial update. Only the provided fields are changed. Appends a version row with the diff of changed fields. Uses SELECT FOR UPDATE to serialize concurrent PATCHes. A type change that crosses the COGS role boundary (COGS to another type, or another type to COGS) is refused with 409 COST_PROFILE_ROLE_IMMUTABLE; changes among the non-COGS types are allowed. A null note clears the saved note. A patch that changes no field returns the profile unchanged: it writes no version and recomputes nothing.",
+        "description": "Partial update. Only the provided fields are changed. Appends a version row with the diff of changed fields. Uses SELECT FOR UPDATE to serialize concurrent PATCHes. A null note clears the saved note. A patch that changes no field returns the profile unchanged: it writes no version and recomputes nothing.",
         "security": [
           {
             "bearerAuth": []
@@ -16016,7 +15983,7 @@
             }
           },
           "409": {
-            "description": "New name is already taken within the store (COST_PROFILE_NAME_TAKEN), or the type change crosses the COGS role boundary (COST_PROFILE_ROLE_IMMUTABLE)",
+            "description": "New name is already taken within the store (COST_PROFILE_NAME_TAKEN)",
             "content": {
               "application/json": {
                 "schema": {

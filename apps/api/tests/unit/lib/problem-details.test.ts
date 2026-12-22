@@ -10,7 +10,6 @@ import {
   AuthUnavailableError,
   ConflictError,
   CostProfileNotArchivedError,
-  CostProfileRoleImmutableError,
   CostWriteBusyError,
   ForbiddenError,
   ImportBusyError,
@@ -82,21 +81,6 @@ describe('problemDetailsForError — extended error classes', () => {
     const { body, status } = problemDetailsForError(new ConflictError('slug taken'));
     expect(status).toBe(409);
     expect(body.code).toBe('CONFLICT');
-  });
-
-  it('maps CostProfileRoleImmutableError to 409 COST_PROFILE_ROLE_IMMUTABLE', () => {
-    const err = new CostProfileRoleImmutableError('profile-123');
-    const { body, status, headers } = problemDetailsForError(err);
-    expect(status).toBe(409);
-    expect(headers).toBeUndefined();
-    expect(body).toEqual({
-      type: 'https://api.pazarsync.com/errors/cost-profile-role-immutable',
-      title: 'Cost profile role cannot change',
-      status: 409,
-      code: 'COST_PROFILE_ROLE_IMMUTABLE',
-      detail: err.message,
-    });
-    expect(body.detail).toContain('profile-123');
   });
 
   it('maps CostProfileNotArchivedError to 409 COST_PROFILE_NOT_ARCHIVED', () => {

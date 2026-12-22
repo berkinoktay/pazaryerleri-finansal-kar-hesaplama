@@ -7,8 +7,14 @@ import {
 
 describe('costs filter adapters', () => {
   it('round-trips type + archived', () => {
-    const params = { typeFilter: 'SHIPPING' as const, showArchived: true };
+    const params = { typeFilter: 'OTHER' as const, showArchived: true };
     expect(costsFilterParamsFromRows(costsFilterRowsFromParams(params))).toEqual(params);
+  });
+
+  it('degrades a retired type value to "no filter"', () => {
+    expect(
+      costsFilterParamsFromRows([{ id: 't', field: 'type', operator: 'eq', value: 'PACKAGING' }]),
+    ).toEqual({ typeFilter: '', showArchived: false });
   });
 
   it('emits explicit empty values for absent rows', () => {

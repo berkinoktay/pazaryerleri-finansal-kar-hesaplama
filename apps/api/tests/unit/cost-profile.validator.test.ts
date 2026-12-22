@@ -31,7 +31,7 @@ function issueCodes(result: ParseOutcome, field: string): string[] {
 describe('createCostProfileSchema', () => {
   const base = {
     storeId: STORE_ID,
-    name: 'Hammadde COGS',
+    name: 'Flag 100x150',
     type: 'COGS' as const,
     amountGross: '25.50',
     vatRate: 18,
@@ -124,7 +124,7 @@ describe('createCostProfileSchema', () => {
     const minimal = {
       storeId: STORE_ID,
       name: 'Minimal',
-      type: 'PACKAGING' as const,
+      type: 'OTHER' as const,
       amountGross: '10.00',
     };
     const result = createCostProfileSchema.safeParse(minimal);
@@ -132,6 +132,13 @@ describe('createCostProfileSchema', () => {
     if (result.success) {
       expect(result.data.vatRate).toBe(0);
     }
+  });
+
+  it('refuses a retired type with one issue on type', () => {
+    const result = createCostProfileSchema.safeParse({ ...base, type: 'PACKAGING' });
+    expect(result.success).toBe(false);
+    expect(issueCodes(result, 'type')).toHaveLength(1);
+    expect(result.error?.issues).toHaveLength(1);
   });
 });
 
@@ -150,6 +157,20 @@ describe('updateCostProfileSchema', () => {
     expect(empty.success).toBe(true);
     if (empty.success) {
       expect(empty.data).toEqual({});
+    }
+  });
+
+  it('strips type: a role is fixed at creation and is not part of a PATCH', () => {
+    const withAmount = updateCostProfileSchema.safeParse({ type: 'OTHER', amountGross: '30.00' });
+    expect(withAmount.success).toBe(true);
+    if (withAmount.success) {
+      expect(withAmount.data).toEqual({ amountGross: '30.00' });
+    }
+
+    const typeOnly = updateCostProfileSchema.safeParse({ type: 'COGS' });
+    expect(typeOnly.success).toBe(true);
+    if (typeOnly.success) {
+      expect(typeOnly.data).toEqual({});
     }
   });
 

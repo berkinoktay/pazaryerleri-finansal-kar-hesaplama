@@ -28,7 +28,7 @@ const listCostProfilesRoute = createRoute({
   description:
     'Returns cost profiles belonging to the organization. Defaults to active (non-archived) ' +
     'profiles when the `archived` filter is omitted. Supports cursor-based pagination, ' +
-    'filtering by type, archive state, and name search.',
+    'filtering by role, archive state, and name search.',
   security: [{ bearerAuth: [] }],
   request: {
     params: orgIdParam,

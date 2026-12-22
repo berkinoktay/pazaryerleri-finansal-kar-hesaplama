@@ -11,10 +11,9 @@ const VALIDATION_ERROR = 'VALIDATION_ERROR';
 
 /**
  * True when the API refused a cost write in a way that sending the same request again cannot
- * change: a 4xx other than 429 (a field it refused, a type change it does not allow, a profile
- * that is gone). False for a 429, a 5xx (a busy write included) and a request that got no
- * answer at all (status 0), which a retry may get through, and for any error that is not an
- * `ApiError`.
+ * change: a 4xx other than 429 (a field it refused, a name already taken, a profile that is
+ * gone). False for a 429, a 5xx (a busy write included) and a request that got no answer at
+ * all (status 0), which a retry may get through, and for any error that is not an `ApiError`.
  */
 export function isFinalCostWriteRefusal(error: unknown): boolean {
   return (

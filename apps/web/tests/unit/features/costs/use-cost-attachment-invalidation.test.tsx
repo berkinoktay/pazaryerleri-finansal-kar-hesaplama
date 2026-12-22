@@ -259,7 +259,7 @@ describe('attach mirrors the quick amount rule in its optimistic update', () => 
   });
 
   it('attaching a packaging profile keeps the cached quick amount', async () => {
-    const packaging = makeProfile(CostProfileType.PACKAGING);
+    const packaging = makeProfile(CostProfileType.OTHER);
 
     expect(await attachAndReadCache(packaging, seededEntry())).toEqual({
       data: [packaging],
@@ -274,19 +274,17 @@ describe('attach mirrors the quick amount rule in its optimistic update', () => 
 // without one gets none, so no half-shaped entry with a made-up total appears.
 describe('optimistic writers patch existing entries only, never the server facts', () => {
   it('an attach on a variant with no cached entry leaves the cache undefined', async () => {
-    expect(await attachAndReadCache(makeProfile(CostProfileType.PACKAGING), undefined)).toBe(
-      undefined,
-    );
+    expect(await attachAndReadCache(makeProfile(CostProfileType.OTHER), undefined)).toBe(undefined);
   });
 
   it('a replace on a variant with no cached entry leaves the cache undefined', async () => {
-    expect(await replaceAndReadCache(makeProfile(CostProfileType.PACKAGING), undefined)).toBe(
+    expect(await replaceAndReadCache(makeProfile(CostProfileType.OTHER), undefined)).toBe(
       undefined,
     );
   });
 
   it('a replace on a seeded entry keeps currentCostTry and defaultQuickVatRate as seeded', async () => {
-    const packaging = makeProfile(CostProfileType.PACKAGING);
+    const packaging = makeProfile(CostProfileType.OTHER);
 
     expect(await replaceAndReadCache(packaging, seededEntry())).toEqual({
       data: [packaging],
@@ -302,7 +300,7 @@ describe('optimistic writers patch existing entries only, never the server facts
         HttpResponse.json({ detached: 1, changedVariantCount: 1 }),
       ),
     );
-    const client = makeSeededClient(seededEntry([makeProfile(CostProfileType.PACKAGING)]));
+    const client = makeSeededClient(seededEntry([makeProfile(CostProfileType.OTHER)]));
     const { result } = renderHook(() => useDetachCostProfiles(), {
       wrapper: makeWrapper(client),
     });
@@ -347,7 +345,7 @@ describe('a failed attachment write restores the variant cache', () => {
         HttpResponse.json(INTERNAL_PROBLEM, { status: 500 }),
       ),
     );
-    const seed = seededEntry([makeProfile(CostProfileType.PACKAGING)]);
+    const seed = seededEntry([makeProfile(CostProfileType.OTHER)]);
     const client = makeSeededClient(seed);
     const { result } = renderHook(() => useDetachCostProfiles(), {
       wrapper: makeWrapper(client),
@@ -365,7 +363,7 @@ describe('a failed attachment write restores the variant cache', () => {
         HttpResponse.json(INTERNAL_PROBLEM, { status: 500 }),
       ),
     );
-    const seed = seededEntry([makeProfile(CostProfileType.PACKAGING)]);
+    const seed = seededEntry([makeProfile(CostProfileType.OTHER)]);
     const client = makeSeededClient(seed);
     const { result } = renderHook(() => useReplaceCostProfiles(), {
       wrapper: makeWrapper(client),
@@ -429,7 +427,7 @@ describe('attachment writes never pause offline', () => {
 
   it('a detach fails at once offline, restores the profile and never resends on reconnect', async () => {
     const counter = failAtNetwork('detach');
-    const seed = seededEntry([makeProfile(CostProfileType.PACKAGING)]);
+    const seed = seededEntry([makeProfile(CostProfileType.OTHER)]);
     const client = makeSeededClient(seed);
     const { result } = renderHook(() => useDetachCostProfiles(), {
       wrapper: makeWrapper(client),
@@ -451,7 +449,7 @@ describe('attachment writes never pause offline', () => {
 
   it('a replace fails at once offline, restores the profiles and never resends on reconnect', async () => {
     const counter = failAtNetwork('replace');
-    const seed = seededEntry([makeProfile(CostProfileType.PACKAGING)]);
+    const seed = seededEntry([makeProfile(CostProfileType.OTHER)]);
     const client = makeSeededClient(seed);
     const { result } = renderHook(() => useReplaceCostProfiles(), {
       wrapper: makeWrapper(client),

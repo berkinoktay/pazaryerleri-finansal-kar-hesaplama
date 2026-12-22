@@ -50,13 +50,24 @@ export type CursorMeta = components['schemas']['CursorMeta'];
 
 // ─── Profile role ──────────────────────────────────────────────────────
 /**
- * True when the profile carries the purchase cost (its wire `type` is COGS);
- * every other type is an extra expense. The web's profile-shaped entry point to
+ * True when the profile is a product cost, the purchase cost (its wire `type` is
+ * COGS); false for an extra expense (OTHER). The web's profile-shaped entry point to
  * `isPurchaseCostType` from `@pazarsync/utils`, the one role predicate the engine,
  * the API and the web share.
  */
 export function isPurchaseProfile(profile: Pick<CostProfile, 'type'>): boolean {
   return isPurchaseCostType(profile.type);
+}
+
+const COST_PROFILE_TYPE_SET: ReadonlySet<string> = new Set(Object.values(CostProfileType));
+
+/**
+ * True when the text is one of the current profile roles. Guards a value read from
+ * outside the typed client (a URL filter, a version row's stored type) before it is
+ * used as a role.
+ */
+export function isCostProfileType(value: string): value is CostProfileType {
+  return COST_PROFILE_TYPE_SET.has(value);
 }
 
 // ─── List filter shape ─────────────────────────────────────────────────

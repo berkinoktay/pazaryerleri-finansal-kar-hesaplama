@@ -200,7 +200,6 @@
       "UNSUPPORTED_MEDIA_TYPE": "İstek biçimi desteklenmiyor. Sayfayı yenileyip tekrar dene.",
       "IMPORT_BUSY": "Sunucu şu an yoğun, işlem tamamlanamadı. Biraz sonra tekrar dene.",
       "COST_WRITE_BUSY": "Maliyetler şu an başka bir işlemle güncelleniyor. Birkaç saniye sonra tekrar dene.",
-      "COST_PROFILE_ROLE_IMMUTABLE": "Hammadde türündeki bir profil başka bir türe, başka türdeki bir profil de Hammadde türüne çevrilemez. Bunun yerine yeni bir profil oluştur.",
       "QUICK_COST_PURCHASE_PROFILE_CONFLICT": "Bu ürünün alış maliyeti bir profilden geliyor. Yalnız bu ürünü mü yoksa profili mi değiştireceğini seç.",
       "INTERNAL_ERROR": "Beklenmeyen bir hata oluştu. Lütfen tekrar dene.",
       "SERVER_CONFIG_ERROR": "Sunucu yapılandırma hatası. Lütfen destek ekibimize ulaş.",
@@ -3280,8 +3279,8 @@
     },
     "empty": {
       "title": "Henüz maliyet profili yok",
-      "description": "Ürün varyantlarına atamak için maliyet profilleri oluştur. Her profil bir maliyet türünü (hammadde, ambalaj vb.) temsil eder.",
-      "descriptionReadOnly": "Bu mağaza için eklenen maliyet profilleri burada görünür. Her profil bir maliyet türünü (hammadde, ambalaj vb.) temsil eder.",
+      "description": "Ürünlerine bağlamak için maliyet profilleri oluştur. Bir profil ya ürün maliyeti ya da ek giderdir.",
+      "descriptionReadOnly": "Bu mağaza için eklenen maliyet profilleri burada görünür. Bir profil ya ürün maliyeti ya da ek giderdir.",
       "action": "İlk maliyetini oluştur"
     },
     "noStore": {
@@ -3313,12 +3312,8 @@
       "loadMore": "Daha fazla yükle"
     },
     "types": {
-      "COGS": "Hammadde",
-      "PACKAGING": "Ambalaj",
-      "SHIPPING": "Kargo",
-      "SOFTWARE": "Yazılım",
-      "MARKETING": "Pazarlama",
-      "OTHER": "Diğer"
+      "COGS": "Ürün maliyeti",
+      "OTHER": "Ek gider"
     },
     "vatRates": {
       "0": "%0",
@@ -3329,7 +3324,7 @@
     "form": {
       "fields": {
         "name": "Maliyet adı",
-        "namePlaceholder": "ör. Hammadde COGS",
+        "namePlaceholder": "ör. Bayrak 100x150 Raşel",
         "type": "Tür",
         "amountGross": "Maliyet (KDV dahil)",
         "amountGrossHelp": "Tedarikçi faturandaki KDV-dahil tutarı gir.",
@@ -3337,8 +3332,7 @@
         "vatRatePlaceholder": "KDV oranı seç",
         "note": "Not",
         "notePlaceholder": "İsteğe bağlı açıklama…",
-        "typeLockedPurchase": "Hammadde profili başka bir türe çevrilemez. Başka bir tür için yeni bir profil oluştur.",
-        "typeLockedExtra": "Bu profil hammaddeye çevrilemez. Ürün maliyeti girmek için yeni bir hammadde profili oluştur."
+        "typeLocked": "Tür, profil oluşturulurken seçilir ve sonradan değişmez. Diğer tür için yeni bir profil oluştur."
       },
       "validation": {
         "nameRequired": "Maliyet adı zorunludur.",
@@ -3349,13 +3343,17 @@
         "invalidField": "Bu alanı kontrol edip yeniden dene."
       },
       "submit": "Kaydet",
-      "cancel": "Vazgeç"
+      "cancel": "Vazgeç",
+      "typeHelp": {
+        "COGS": "Ürünün alış maliyeti. Aynı malı sattığın bütün ürünlere bağlayabilirsin.",
+        "OTHER": "Alış maliyetinin üstüne eklenen gider. Örneğin kargo poşeti ya da hediye kartı."
+      }
     },
     "createDialog": {
       "title": "Yeni maliyet profili",
       "description": "Ürün varyantlarına atayabileceğin yeniden kullanılabilir bir maliyet profili oluştur.",
       "purchaseTitle": "Yeni ürün maliyeti profili",
-      "purchaseDescription": "Hammadde türünde bir ürün maliyeti profili oluştur. Kaydettiğinde bu ürüne bağlanır.",
+      "purchaseDescription": "Bir ürün maliyeti profili oluştur. Kaydettiğinde bu ürüne bağlanır.",
       "extraTitle": "Yeni ek gider",
       "extraDescription": "Bir ek gider oluştur. Kaydettiğinde bu ürüne bağlanır.",
       "editDescription": "Yaptığın değişiklikler bugünkü siparişlere de gün sonuna (00:00) kadar yansır; kapanmış günlerin maliyeti değişmez."
@@ -3400,7 +3398,7 @@
       },
       "detailTab": {
         "title": "Profil bilgileri",
-        "description": "Tutar, KDV oranı ya da tür değişikliği bugünkü siparişlere de gün sonuna (00:00) kadar yansır; önceki günlerin siparişleri değişmez."
+        "description": "Tutar ya da KDV oranı değişikliği bugünkü siparişlere de gün sonuna (00:00) kadar yansır; önceki günlerin siparişleri değişmez."
       },
       "historyTab": {
         "title": "Değişiklik geçmişi",

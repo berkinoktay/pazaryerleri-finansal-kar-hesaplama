@@ -130,7 +130,7 @@ describe('quick amount schema backstops', () => {
             scope: CostProfileScope.LISTING_OWN,
             name: null,
             ownerVariantId: fx.variantId,
-            type: CostProfileType.PACKAGING,
+            type: CostProfileType.OTHER,
           },
         }),
       ).rejects.toThrow(SHAPE_CHECK);
@@ -186,7 +186,7 @@ describe('quick amount schema backstops', () => {
     it('refuses re-pointing a link to a SHARED COGS profile on a variant that has a quick amount', async () => {
       const fx = await seedStore();
       await createQuickCost(fx.organizationId, fx.storeId, fx.variantId);
-      const packagingId = await linkSharedProfile(fx, fx.variantId, CostProfileType.PACKAGING);
+      const packagingId = await linkSharedProfile(fx, fx.variantId, CostProfileType.OTHER);
       const shared = await createCostProfile(fx.organizationId, {
         storeId: fx.storeId,
         type: CostProfileType.COGS,
@@ -204,10 +204,10 @@ describe('quick amount schema backstops', () => {
       ).rejects.toThrow(QUICK_BLOCKS_SHARED);
     });
 
-    it('allows a SHARED PACKAGING link next to a quick amount', async () => {
+    it('allows a SHARED extra expense link next to a quick amount', async () => {
       const fx = await seedStore();
       const own = await createQuickCost(fx.organizationId, fx.storeId, fx.variantId);
-      const packagingId = await linkSharedProfile(fx, fx.variantId, CostProfileType.PACKAGING);
+      const packagingId = await linkSharedProfile(fx, fx.variantId, CostProfileType.OTHER);
 
       const links = await prisma.productVariantCostProfile.findMany({
         where: { organizationId: fx.organizationId, productVariantId: fx.variantId },

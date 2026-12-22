@@ -52,7 +52,7 @@ const PURCHASE_PROFILE = makeCostProfile({
 const PACKAGING_PROFILE = makeCostProfile({
   id: PACKAGING_PROFILE_ID,
   organizationId: ORG_ID,
-  type: CostProfileType.PACKAGING,
+  type: CostProfileType.OTHER,
 });
 
 function makeClient(): QueryClient {

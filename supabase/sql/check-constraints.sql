@@ -195,10 +195,12 @@ ALTER TABLE own_shipping_tariff_rows ADD CONSTRAINT own_shipping_tariff_rows_pri
 -- convention, not by this check). An own profile whose owner variant was deleted
 -- (owner_variant_id set to NULL by the foreign key) stays valid, because frozen
 -- orders still pin its versions. type::text keeps the check independent of the
--- CostProfileType enum's other labels; the slice that rewrites that enum must
--- re-verify this constraint. The quick-cost service writes only valid rows; this
--- is the backstop for any other writer.
--- Mirror: prisma/migrations/20261206001824_cost_profile_scope_quick_amount.
+-- CostProfileType enum's other labels; it was re-verified by the two-roles
+-- migration, which drops it before the enum conversion and re-adds this text.
+-- The quick-cost service writes only valid rows; this is the backstop for any
+-- other writer.
+-- Mirrors: prisma/migrations/20261206001824_cost_profile_scope_quick_amount and
+-- prisma/migrations/20261221225719_cost_profile_two_roles.
 ALTER TABLE cost_profiles DROP CONSTRAINT IF EXISTS cost_profiles_scope_shape_check;
 ALTER TABLE cost_profiles ADD CONSTRAINT cost_profiles_scope_shape_check
   CHECK ((scope = 'SHARED' AND name IS NOT NULL AND owner_variant_id IS NULL)

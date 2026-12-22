@@ -1,13 +1,6 @@
 'use client';
 
-import {
-  DeliveryTruck01Icon,
-  FactoryIcon,
-  Megaphone01Icon,
-  Package01Icon,
-  SaleTag01Icon,
-  LaptopProgrammingIcon,
-} from 'hugeicons-react';
+import { FactoryIcon, SaleTag01Icon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
@@ -17,7 +10,8 @@ import { CostProfileType } from '../types/cost-profile.types';
 
 // ─── Icon + tone config ──────────────────────────────────────────────────────
 // Static config object over a switch chain (CLAUDE.md: Dynamic Mapping Over
-// Repetition). Enums come from @pazarsync/db/enums — no string literals.
+// Repetition). Enums come from @pazarsync/db/enums — no string literals. The two
+// roles differ in colour as well as icon, so icon-only spots tell them apart.
 
 type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'destructive' | 'primary';
 
@@ -28,11 +22,7 @@ interface TypeConfig {
 
 const COST_PROFILE_TYPE_CONFIG: Record<CostProfileType, TypeConfig> = {
   [CostProfileType.COGS]: { Icon: FactoryIcon, tone: 'neutral' },
-  [CostProfileType.PACKAGING]: { Icon: Package01Icon, tone: 'info' },
-  [CostProfileType.SHIPPING]: { Icon: DeliveryTruck01Icon, tone: 'success' },
-  [CostProfileType.SOFTWARE]: { Icon: LaptopProgrammingIcon, tone: 'primary' },
-  [CostProfileType.MARKETING]: { Icon: Megaphone01Icon, tone: 'warning' },
-  [CostProfileType.OTHER]: { Icon: SaleTag01Icon, tone: 'neutral' },
+  [CostProfileType.OTHER]: { Icon: SaleTag01Icon, tone: 'info' },
 } as const;
 
 export interface CostProfileTypeBadgeProps {
@@ -64,14 +54,4 @@ export function CostProfileTypeBadge({
       {iconOnly ? null : t(type)}
     </Badge>
   );
-}
-
-/**
- * Returns only the Hugeicons component for a given CostProfileType —
- * used in form selects and other places that need the icon without a badge wrapper.
- */
-export function getCostProfileTypeIcon(
-  type: CostProfileType,
-): React.ComponentType<{ className?: string }> {
-  return COST_PROFILE_TYPE_CONFIG[type].Icon;
 }

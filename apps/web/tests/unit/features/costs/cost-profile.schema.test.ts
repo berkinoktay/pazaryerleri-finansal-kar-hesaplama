@@ -10,7 +10,7 @@ import {
 
 const VALID_VALUES: CostProfileFormInput = {
   name: 'Packaging cost',
-  type: CostProfileType.PACKAGING,
+  type: CostProfileType.OTHER,
   amountGross: '10',
   vatRate: 20,
   note: null,
@@ -51,6 +51,19 @@ describe('costProfileFormSchema name', () => {
   it('refuses a name of only whitespace with exactly the nameRequired code', () => {
     expect(nameMessages('   ')).toEqual(['nameRequired']);
     expect(nameMessages('')).toEqual(['nameRequired']);
+  });
+});
+
+describe('costProfileFormSchema type', () => {
+  it("accepts exactly the enum's values and refuses 'PACKAGING'", () => {
+    const accepted = Object.values(CostProfileType).filter(
+      (type) => costProfileFormSchema.safeParse({ ...VALID_VALUES, type }).success,
+    );
+    expect(accepted).toEqual(Object.values(CostProfileType));
+
+    const retired = costProfileFormSchema.safeParse({ ...VALID_VALUES, type: 'PACKAGING' });
+    expect(retired.success).toBe(false);
+    expect(retired.error?.issues.map((issue) => issue.path)).toEqual([['type']]);
   });
 });
 

@@ -192,7 +192,7 @@ describe('GET /products — cost aggregate fields', () => {
     });
     const packaging = await createCostProfile(ctx.orgId, {
       storeId: ctx.storeId,
-      type: CostProfileType.PACKAGING,
+      type: CostProfileType.OTHER,
       amountGross: '2.50',
     });
     await attachProfile(ctx.orgId, packaging.id, variant.id);

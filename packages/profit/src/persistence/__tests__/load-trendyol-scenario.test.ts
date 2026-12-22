@@ -410,7 +410,7 @@ describe('loadTrendyolScenarioBases', () => {
         organizationId: parcel.organizationId,
         storeId: parcel.storeId,
         name: 'No versions',
-        type: 'PACKAGING',
+        type: 'OTHER',
         amountGross: '50.00',
         vatRate: '20',
       },

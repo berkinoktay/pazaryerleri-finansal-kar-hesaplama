@@ -250,7 +250,7 @@ interface TestCostVersionSpec {
 }
 
 /**
- * Links a new packaging profile to the variant with the given versions, numbered
+ * Links a new extra expense profile to the variant with the given versions, numbered
  * 1, 2, ... in the given order. The caller picks the version ids so it can assert
  * on them and steer their sort order. The link's `attachedAt` defaults to
  * COST_FIXTURE_EPOCH (linked before any order date).
@@ -266,7 +266,7 @@ async function attachCostProfileVersions(
       organizationId: parcel.organizationId,
       storeId: parcel.storeId,
       name: `Packaging ${randomUUID().slice(0, 8)}`,
-      type: CostProfileType.PACKAGING,
+      type: CostProfileType.OTHER,
       amountGross: '30.00',
       vatRate: '20',
     },
@@ -279,7 +279,7 @@ async function attachCostProfileVersions(
         organizationId: parcel.organizationId,
         version: index + 1,
         name: profile.name,
-        type: CostProfileType.PACKAGING,
+        type: CostProfileType.OTHER,
         amountGross: spec.amountGross ?? '30.00',
         vatRate: '20',
         changedFields: [],

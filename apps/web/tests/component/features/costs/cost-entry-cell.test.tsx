@@ -1196,7 +1196,7 @@ describe('CostEntryCell read-only breakdown', () => {
     organizationId: ORG_ID,
     storeId: STORE_ID,
     name: 'Gift Box',
-    type: CostProfileType.PACKAGING,
+    type: CostProfileType.OTHER,
     amountGross: '12.00',
     vatRate: 20,
   });
