@@ -2,7 +2,7 @@
 name: debugger
 description: Kök nedeni bilinmeyen bir hatayı, hata günlüğünü ya da ara sıra düşen bir testi teşhis eder ve düzeltir. Önce hatayı yeniden üretir, kök nedeni ve hangi katmanın bozuk olduğunu kanıtla gösterir, sonra en küçük düzeltmeyi yapar.
 tools: Read, Write, Edit, Bash, Glob, Grep
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: xhigh
 ---
 
