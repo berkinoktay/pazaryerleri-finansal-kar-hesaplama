@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builders';
+import { NO_PROFIT_RULE_CUTOVERS } from '../../../__tests__/fixtures/profit-rule-cutovers';
 import {
   makeOwnTariffVersion,
   makeTrendyolAttributes,
@@ -72,6 +73,7 @@ describe('estimateTrendyolParcel', () => {
       reference: trendyolReference(),
       costs: [],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     expect(result.lines).toEqual([]);
@@ -108,6 +110,7 @@ describe('estimateTrendyolParcel', () => {
       // Only item b is costed, so item a surfaces MISSING_COST.
       costs: [tryCogs('b', '50.00')],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     expect(result.lines.map((line) => line.type)).toEqual([
@@ -143,6 +146,7 @@ describe('estimateTrendyolParcel', () => {
       reference: trendyolReference(),
       costs: [tryCogs('a', '40.00')],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     expect(result.lines.every((line) => line.orderItemId !== 'b')).toBe(true);
@@ -168,6 +172,7 @@ describe('estimateTrendyolParcel', () => {
       reference: trendyolReference(),
       costs: [tryCogs('a', '40.00'), tryCogs('b', '60.00')],
       acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     const active = result.allocation.activeItems;
@@ -197,6 +202,7 @@ describe('estimateTrendyolParcel', () => {
       reference: baremReturnsReference(),
       costs: [tryCogs('a', '40.00')],
       acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     const shipping = result.lines.find((line) => line.type === ProfitLineType.SHIPPING);
@@ -224,6 +230,7 @@ describe('estimateTrendyolParcel', () => {
       reference: baremReturnsReference(),
       costs: [tryCogs('a', '40.00')],
       acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     const shipping = result.lines.find((line) => line.type === ProfitLineType.SHIPPING);
@@ -262,6 +269,7 @@ describe('estimateTrendyolParcel', () => {
       }),
       costs: [tryCogs('a', '40.00')],
       acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     const shipping = result.lines.find((line) => line.type === ProfitLineType.SHIPPING);
@@ -297,6 +305,7 @@ describe('estimateTrendyolParcel', () => {
       reference: trendyolReference(),
       costs: [tryCogs('a', '40.00'), tryCogs('b', '50.00')],
       acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     expect(() => selectLines(result.lines, 'BEST_KNOWN')).not.toThrow();
@@ -326,6 +335,7 @@ describe('estimateTrendyolParcel', () => {
       }),
       costs: [tryCogs('a', '40.00')],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     const types = result.lines.map((line) => line.type);
@@ -361,6 +371,7 @@ describe('estimateTrendyolParcel', () => {
       }),
       costs: [tryCogs('a', '40.00')],
       acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     const types = result.lines.map((line) => line.type);
@@ -397,6 +408,7 @@ describe('estimateTrendyolParcel', () => {
       }),
       costs: [tryCogs('a', '40.00')],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     expect(result.lines.map((line) => line.type)).not.toContain(
@@ -423,6 +435,7 @@ describe('estimateTrendyolParcel', () => {
       }),
       costs: [tryCogs('a', '40.00')],
       acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     expect(result.issues).toEqual([
@@ -478,6 +491,7 @@ describe('estimateTrendyolParcel', () => {
       }),
       costs: [tryCogs('a', '40.00')],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     expect(result.issues).toEqual([]);
@@ -511,6 +525,7 @@ describe('estimateTrendyolParcel', () => {
       reference: trendyolReference(),
       costs: [tryCogs('a', '400.00')],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     const types = result.lines.map((line) => line.type);
@@ -539,6 +554,7 @@ describe('estimateTrendyolParcel own tariff legs', () => {
       reference,
       costs: [],
       acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     };
   }
 
@@ -593,6 +609,7 @@ describe('estimateTrendyolParcel own tariff pinning', () => {
         }),
         costs: [],
         acceptedReturns: [{ orderItemId: 'a', acceptedQuantity: 1 }],
+        cutovers: NO_PROFIT_RULE_CUTOVERS,
       });
 
     const alone = run([pricing]);

@@ -52,8 +52,9 @@ export function makeVariantSummary(overrides: Partial<VariantSummary> = {}): Var
     currentCostTry: null,
     profileCount: 0,
     sharedProfileCount: 0,
+    purchaseProfileCount: 0,
     quickAmount: null,
-    costStatus: 'NO_PROFILES',
+    costStatus: 'NO_PURCHASE_COST',
     estimatedShippingNet: null,
     shippingCarrierCode: null,
     shippingTariffApplied: null,
@@ -64,7 +65,7 @@ export function makeVariantSummary(overrides: Partial<VariantSummary> = {}): Var
 
 /**
  * `variantCount` and `missingCostVariantCount` follow `variants` (the latter
- * counts the NO_PROFILES variants, as the backend does) unless the caller
+ * counts the NO_PURCHASE_COST variants, as the backend does) unless the caller
  * overrides them explicitly.
  */
 export function makeProductWithVariants(
@@ -81,7 +82,7 @@ export function makeProductWithVariants(
     color: null,
     imageUrls: [],
     variantCount: variants.length,
-    missingCostVariantCount: variants.filter((v) => v.costStatus === 'NO_PROFILES').length,
+    missingCostVariantCount: variants.filter((v) => v.costStatus === 'NO_PURCHASE_COST').length,
     variants,
     lastSyncedAt: '2026-04-27T12:00:00Z',
     platformModifiedAt: '2026-04-26T12:00:00Z',

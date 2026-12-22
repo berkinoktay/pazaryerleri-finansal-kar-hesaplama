@@ -220,7 +220,8 @@ export const SyncLogListResponseSchema = z
 export const DELISTED_STATUS_FILTER = 'DELISTED';
 export type ProductListStatusFilter = ProductVariantStatus | typeof DELISTED_STATUS_FILTER;
 
-// "cost": the variant has no active (non-archived) cost profile attached.
+// "cost": the variant has no purchase cost: no quick amount and no active product
+// cost (COGS) profile attached; an extra expense alone does not count.
 // "desi": the variant misses desi (MISSING_DESI_VARIANT_WHERE below).
 export const PRODUCT_OVERRIDE_MISSING = ['cost', 'desi'] as const;
 export type ProductOverrideMissing = (typeof PRODUCT_OVERRIDE_MISSING)[number];
@@ -322,8 +323,9 @@ export const ListProductsQuerySchema = TablePaginationQuerySchema.extend({
     .optional()
     .openapi({
       description:
-        'Variant-level filter: "cost" matches variants with no active (non-archived) cost ' +
-        'profile attached; "desi" matches non-digital variants with no desi at all: no ' +
+        'Variant-level filter: "cost" matches variants with no purchase cost (no quick ' +
+        'amount and no active product cost (COGS) profile attached; an extra expense alone ' +
+        'does not count); "desi" matches non-digital variants with no desi at all: no ' +
         'seller desi override and no synced (Trendyol) desi. Any stored desi is not ' +
         'missing (a seller desi is at least 1; a Trendyol 0 is stored as no desi); a ' +
         'digital variant needs no desi. Either ' +
@@ -417,13 +419,14 @@ const VariantStatusSchema = z.enum(ProductVariantStatus).openapi({
   example: 'ON_SALE',
 });
 
-export const COST_STATUSES = ['OK', 'NO_PROFILES'] as const;
+export const COST_STATUSES = ['OK', 'NO_PURCHASE_COST'] as const;
 export type CostStatus = (typeof COST_STATUSES)[number];
 
 const CostStatusSchema = z.enum(COST_STATUSES).openapi({
   description:
-    'Live cost availability status. OK = the variant has at least one active cost profile. ' +
-    'NO_PROFILES = variant has no attached profiles.',
+    'Live cost availability status. OK = the variant has a purchase cost in force: its ' +
+    'quick amount or at least one active product cost (COGS) profile. NO_PURCHASE_COST = ' +
+    'no purchase cost; an extra expense alone does not count.',
   example: 'OK',
 });
 
@@ -601,6 +604,16 @@ const VariantSummarySchema = z
       description: 'Number of active (non-archived) cost profiles attached to this variant.',
       example: 2,
     }),
+    purchaseProfileCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .openapi({
+        description:
+          "Active product cost (COGS) profiles attached to this variant, the quick amount's " +
+          'hidden profile included; costStatus is OK when it is above zero.',
+        example: 1,
+      }),
     sharedProfileCount: z
       .number()
       .int()
@@ -691,8 +704,9 @@ export const ProductWithVariantsSchema = z
       .nonnegative()
       .openapi({
         description:
-          'Variants in `variants[]` whose costStatus is NO_PROFILES (no active cost profile and ' +
-          'no quick amount). Same scope as `variantCount`: what you see is what you count, so ' +
+          'Variants in `variants[]` whose costStatus is NO_PURCHASE_COST (no purchase cost: no ' +
+          'quick amount and no active product cost (COGS) profile; an extra expense alone does ' +
+          'not count). Same scope as `variantCount`: what you see is what you count, so ' +
           'variants hidden by `status`, `overrideMissing` or `vatRateIn` are not counted. 0 ' +
           'when every listed variant is costed; on the overrideMissing=cost list it normally ' +
           'equals `variantCount`, but a cost written while the list is read can make it smaller, ' +
@@ -739,8 +753,9 @@ export const ProductFacetsResponseSchema = z
           .nonnegative()
           .openapi({
             description:
-              'Products with at least one in-scope variant that has no active cost profile. ' +
-              'Equals pagination.total of the overrideMissing=cost list.',
+              'Products with at least one in-scope variant that has no purchase cost (no ' +
+              'quick amount and no active product cost (COGS) profile; an extra expense alone ' +
+              'does not count). Equals pagination.total of the overrideMissing=cost list.',
           }),
         missingDesi: z
           .number()
@@ -785,6 +800,8 @@ type VariantRow = ProductWithRelations['variants'][number];
 export interface VariantCostAggregate {
   currentCostTry: string | null;
   profileCount: number;
+  /** Active purchase cost (COGS) profiles, the quick amount included; decides costStatus. */
+  purchaseProfileCount: number;
   /** Active SHARED profiles only; the quick amount is counted in profileCount. */
   sharedProfileCount: number;
   quickAmount: QuickAmount | null;
@@ -848,6 +865,7 @@ export function toVariantSummary(
     delistedAt: variant.delistedAt?.toISOString() ?? null,
     currentCostTry: cost.currentCostTry,
     profileCount: cost.profileCount,
+    purchaseProfileCount: cost.purchaseProfileCount,
     sharedProfileCount: cost.sharedProfileCount,
     quickAmount: cost.quickAmount,
     costStatus: cost.costStatus,
@@ -866,9 +884,10 @@ export function toProductWithVariantsResponse(
   const defaultCost: VariantCostAggregate = {
     currentCostTry: null,
     profileCount: 0,
+    purchaseProfileCount: 0,
     sharedProfileCount: 0,
     quickAmount: null,
-    costStatus: 'NO_PROFILES',
+    costStatus: 'NO_PURCHASE_COST',
   };
   // Default mirrors the service fn's STORE_NOT_FOUND behaviour: a variant
   // whose row didn't come back from the CTE (extremely rare — the join
@@ -910,7 +929,7 @@ export function toProductWithVariantsResponse(
     variantCount: variants.length,
     // Read off the mapped summaries, so the count always equals the per-variant
     // costStatus (default cost included) with no extra query.
-    missingCostVariantCount: variants.filter((v) => v.costStatus === 'NO_PROFILES').length,
+    missingCostVariantCount: variants.filter((v) => v.costStatus === 'NO_PURCHASE_COST').length,
     variants,
     lastSyncedAt: product.lastSyncedAt.toISOString(),
     platformModifiedAt: product.platformModifiedAt?.toISOString() ?? null,

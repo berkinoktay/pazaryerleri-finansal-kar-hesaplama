@@ -22,8 +22,9 @@ export interface MissingCostWarningBannerProps {
 
 /**
  * Inline warning banner shown above the products table when one or more of the
- * ACTIVE STORE's listed variants (not delisted, not archived) have no attached
- * active cost profile. The title names both units: products (what the
+ * ACTIVE STORE's listed variants (not delisted, not archived) have no purchase
+ * cost: no quick amount and no active product cost profile (an extra expense
+ * alone does not count). The title names both units: products (what the
  * missing-cost tab lists) and variants (what the seller has to fill in).
  * Hidden entirely when the store has no missing-cost variant, so it never
  * taunts the seller with an empty-state widget.

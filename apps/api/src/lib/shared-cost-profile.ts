@@ -13,8 +13,9 @@ import { CostProfileScope } from '@pazarsync/db/enums';
  * listings, the by-id routes, attach/detach/replace and the today-impact preview. An
  * own (LISTING_OWN) profile id is answered exactly like a missing one (404), so its
  * existence never leaks. Readers of a variant's costed status and cost totals (the
- * missing-cost predicates, the cost aggregates, the profit engine) count every scope
- * and must never take this filter: the two predicates are never merged.
+ * missing-cost predicates, the cost aggregates, the profit engine) count every scope,
+ * and only the purchase role decides the status; they must never take this filter: the
+ * two predicates are never merged.
  */
 export const SHARED_COST_PROFILE_WHERE = {
   scope: CostProfileScope.SHARED,

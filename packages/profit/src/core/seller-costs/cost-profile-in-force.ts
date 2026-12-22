@@ -3,8 +3,9 @@ import { getBusinessDayRange } from '@pazarsync/utils';
 import { latestVersionAt } from './cost-version-order';
 
 /**
- * The one cost rule (plan PR-3b, same-day edit window D2): which seller cost links
- * count for an order and which version prices them. Owner rule (Berkin 2026-11-23):
+ * The one cost rule: which seller cost links count for an order and which version
+ * prices them; whether the chosen version's role counts (the purchase cost rule) is
+ * `purchase-cost-rule.ts`. Owner rule (Berkin 2026-11-23):
  * an order's cost is the one in force at the end of its Istanbul business day; a
  * change during the day reaches all of that day's orders.
  *

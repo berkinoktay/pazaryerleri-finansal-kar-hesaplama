@@ -36,9 +36,10 @@ const listVariantCostProfilesResponseSchema = z
       .nullable()
       .openapi({
         description:
-          'Live TL sum of all active cost profiles of the variant, its quick amount included: ' +
-          'the same value and format as the products list field of the same name. Null when ' +
-          'the variant has no active cost link. Decimal string.',
+          'Live TL sum of every active cost profile of the variant, its quick amount and ' +
+          'extra expenses included: the same value and format as the products list field of ' +
+          'the same name. It does not say whether the variant is costed (only a purchase ' +
+          'cost does). Null when the variant has no active cost link. Decimal string.',
         example: '45.75',
       }),
     defaultQuickVatRate: z

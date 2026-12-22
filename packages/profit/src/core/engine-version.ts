@@ -37,5 +37,8 @@
  *     tariff; each own-tariff leg is confirmed by its cycle's payment order (the sale one
  *     the outbound, the return one the return leg); the seller-cargo warning issue is
  *     retired, so its zero shipping lines and settlement exemption are gone.
+ * 14: a line is costed only by a purchase cost (a quick amount or a product cost profile)
+ *     for orders whose business day starts at or after the stored cutover; an extra
+ *     expense alone leaves the item MISSING_COST. Earlier days keep the previous rule.
  */
-export const PROFIT_ENGINE_VERSION = 13;
+export const PROFIT_ENGINE_VERSION = 14;

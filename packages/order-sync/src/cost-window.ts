@@ -2,38 +2,41 @@
  * Cost-window rule (Berkin 2026-11-03): an order enters net profit only when
  * every non-cancelled item had a cost in force at the order's business-day end
  * (Europe/Istanbul midnight): a link attached by then whose profile's latest
- * version by then is not archived (PR-3b; the shared rule is isCostLinkInForce in
- * @pazarsync/profit). Supply prices drift, so a cost entered after that day may not
+ * version by then is not archived (the shared rule is `chooseOrderCostVersion` in
+ * @pazarsync/profit). Under the purchase cost rule that version must also be a
+ * purchase cost (a quick amount or a product cost profile); an extra expense alone
+ * does not count. Supply prices drift, so a cost entered after that day may not
  * reflect the day's real price -- an order that misses the window is permanently
  * excluded from profit (ciro still counts). This module answers that question --
  * did the cost arrive in time? -- for stored orders.
  *
- * See docs/plans/2026-11-03-profit-engine-faz-3e-plan.md (decision 1) and the root
- * CLAUDE.md money/tenant rules. Caller: the operator backfill below
- * (`stampCostWindowExclusions`). The two live exclusion writers -- intake-order's
- * past-day route and the sync-worker buffer graduation -- take the same answer from
- * the day-end gate result they already hold (`resolveOrderCalculability` reports
- * cost_missing exactly when this returns false for the same lines and day end), so
- * they read the cost links once.
+ * See the root CLAUDE.md money/tenant rules. Caller: the operator backfill below
+ * (`stampCostWindowExclusions`), which judges by the role-blind rule on purpose (see
+ * there). The live exclusion writers -- the day-close finaliser, intake-order's
+ * past-day route and the sync-worker buffer graduation -- take the answer from their
+ * own day-end reads (`dayCloseGap` over the captured lists, and the day-end gate
+ * result `resolveOrderCalculability` reports as cost_missing), each applying the
+ * purchase cost rule at the order's own day end.
  *
- * This module asks ONLY about cost timing. The product desi is required too (plan
- * PR-2c), but that gate lives in `resolveOrderCalculability` (`@pazarsync/profit`),
- * fed by `buildCalcCheckLines` with the desi in force at the order's day end. The
- * operator backfill below (`stampCostWindowExclusions`) stays cost-only: there is no
+ * This module asks ONLY about cost timing. The product desi is required too, but
+ * that gate lives in `resolveOrderCalculability` (`@pazarsync/profit`), fed by
+ * `buildCalcCheckLines` with the desi in force at the order's day end. The operator
+ * backfill below (`stampCostWindowExclusions`) stays cost-only: there is no
  * retroactive desi exclusion.
  *
- * Same-day edit window (plan PR-1, Berkin 2026-11-23): the links are the ones in
- * force at the order's day end, read through the one day-end loader
- * (`loadSellerInputsAt` in @pazarsync/profit) that every seller-input gate uses, so a
- * detach stamped after the day end does not take back a cost the day had.
+ * Same-day edit window (Berkin 2026-11-23): the links are the ones in force at the
+ * order's day end, read through the one day-end loader (`loadSellerInputsAt` in
+ * @pazarsync/profit) that every seller-input gate uses, so a detach stamped after the
+ * day end does not take back a cost the day had.
  */
 
 import type { Prisma } from '@pazarsync/db';
 import { OrderStatus, ProfitExclusionReason, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import {
+  chooseOrderCostVersion,
   costDecisionTime,
   enqueueProfitRecompute,
-  isCostLinkInForce,
+  isCostingVersion,
   loadSellerInputsAt,
 } from '@pazarsync/profit';
 import { getBusinessDayRange } from '@pazarsync/utils';
@@ -44,8 +47,8 @@ import { getBusinessDayRange } from '@pazarsync/utils';
  *   - the item's `productVariantId` is set (an unresolved line can never be costed);
  *     and
  *   - the variant had, at the day end, at least one cost link that is in force then
- *     by the shared cost rule (`isCostLinkInForce` in `@pazarsync/profit`, plan
- *     PR-3b): the link was attached on or before the day end, its profile has a
+ *     by the shared cost rule (`chooseOrderCostVersion` in `@pazarsync/profit` picks
+ *     a version): the link was attached on or before the day end, its profile has a
  *     version effective on or before it, and the newest such version (the highest
  *     version number) is not an archive version. The links at the day end are the
  *     live links plus the removed ones that were still attached then
@@ -53,6 +56,10 @@ import { getBusinessDayRange } from '@pazarsync/utils';
  *     profile archived before the day ended (and not restored before it) never counts
  *     (Berkin 2026-11-23: an archived or detached profile is ignored by every later
  *     order); one archived after the day ended still does.
+ *   - with `requirePurchaseCost`, that version is also a purchase cost
+ *     (`isCostingVersion`): a quick amount or a product cost profile, a zero amount
+ *     included. An extra expense alone then leaves the line uncovered. The caller
+ *     decides the rule; this helper reads no cutover.
  *
  * Cancelled items are skipped (a cancelled line needs no cost). An order with no
  * non-cancelled item has nothing to cost, so it qualifies (returns true).
@@ -67,8 +74,8 @@ import { getBusinessDayRange } from '@pazarsync/utils';
  * gate uses: the end of the order's business day from the single APP_TIME_ZONE
  * helper (`getBusinessDayRange(orderDate).end`, the first instant of the next
  * business day). Never the app clock, never a hand-rolled timezone calculation. The
- * rule is inclusive (plan decision 1): a link attached, or a version effective,
- * exactly at that instant still counts; only one strictly after it is too late.
+ * rule is inclusive: a link attached, or a version effective, exactly at that instant
+ * still counts; only one strictly after it is too late.
  *
  * Tenant-scoped: the variant ids are first narrowed to the caller's organization and
  * store, and the loader filters the links, the removals and the profiles on the
@@ -82,6 +89,8 @@ export async function hadCostWithinOrderDay(
     readonly organizationId: string;
     readonly storeId: string;
     readonly orderDate: Date;
+    /** True when the purchase cost rule governs the order's day: only a purchase version covers a line. */
+    readonly requirePurchaseCost: boolean;
     readonly items: readonly {
       readonly productVariantId: string | null;
       readonly isCancelled: boolean;
@@ -126,7 +135,7 @@ export async function hadCostWithinOrderDay(
   // The cost links at the day end from the one day-end loader (live links plus the
   // removals that span it, every read organization-filtered). The in-force decision
   // needs each profile's version in force at the day end, so it runs in memory with
-  // the shared rule.
+  // the shared rule; the chosen version's role decides under the purchase cost rule.
   const inputsByVariant = await loadSellerInputsAt(tx, {
     organizationId: params.organizationId,
     variantIds: scopedVariants.map((variant) => variant.id),
@@ -136,7 +145,10 @@ export async function hadCostWithinOrderDay(
   // Every required id must be covered: one filtered out above (another store or
   // organization) has no inputs, so it fails the window.
   return variantIds.every((id) =>
-    (inputsByVariant.get(id)?.costProfiles ?? []).some((link) => isCostLinkInForce(link, at)),
+    (inputsByVariant.get(id)?.costProfiles ?? []).some((link) => {
+      const version = chooseOrderCostVersion(link, { at });
+      return version !== null && isCostingVersion(params.requirePurchaseCost, version.type);
+    }),
   );
 }
 
@@ -145,17 +157,17 @@ export async function hadCostWithinOrderDay(
 const BACKFILL_CHUNK_SIZE = 500;
 
 /**
- * Operator backfill (Faz 3E, Task 4): stamp the cost-window exclusion on a store's
- * EXISTING orders so historic data obeys the same rule the two live writers enforce.
+ * Operator backfill: stamp the cost-window exclusion on a store's EXISTING orders so
+ * historic data obeys the same timing rule the live writers enforce.
  *
  * A candidate is one of the store's orders that is:
  *   - not CANCELLED (a cancel carries no payout and is never excluded);
  *   - not already excluded (`profit_excluded_at IS NULL`);
- *   - FINAL (`seller_inputs_final_at IS NOT NULL`, same-day edit window plan PR-1,
- *     NB8): a non-final order's captured cost list still follows its day, and its
- *     exclusion belongs to the day-close pass, which decides it behind the settled
- *     cutoff read from the database clock. This function compares with the app clock
- *     (`now`), so it never decides a non-final order; and
+ *   - FINAL (`seller_inputs_final_at IS NOT NULL`, same-day edit window): a non-final
+ *     order's captured cost list still follows its day, and its exclusion belongs to
+ *     the day-close pass, which decides it behind the settled cutoff read from the
+ *     database clock. This function compares with the app clock (`now`), so it never
+ *     decides a non-final order; and
  *   - from a business day that has ENDED relative to `now` -- the SAME past-day
  *     convention intake-order.ts uses for an order's orderDate
  *     (`getBusinessDate(orderDate) < getBusinessDate(now)`), expressed here as the
@@ -166,13 +178,20 @@ const BACKFILL_CHUNK_SIZE = 500;
  * carries a non-empty captured cost list (`hasCapturedCostOnEveryItem`) is skipped:
  * a final order's list is frozen and was last derived from the links in force at the
  * order's day end, so the window was met even if its only profile was archived or
- * detached after that day.
- * A capture made before PR-3b could pin a link attached after the day; such an order
- * is skipped as well (never stamped), the safe direction for an irreversible stamp.
+ * detached after that day. A list holding only extra expenses is skipped too: it was
+ * derived under the rule of its own day, and the day-close finaliser stamps an order
+ * the purchase cost rule governs itself.
+ * A capture made under an older cost rule could pin a link attached after the day;
+ * such an order is skipped as well (never stamped), the safe direction for an
+ * irreversible stamp.
  *
  * For every other candidate every non-cancelled line (order_items carries no
- * per-line cancel flag, so every line counts) is fed to `hadCostWithinOrderDay`. When
- * the window was missed the order is stamped:
+ * per-line cancel flag, so every line counts) is fed to `hadCostWithinOrderDay` with
+ * `requirePurchaseCost: false`. The backfill judges every candidate by the role-blind
+ * rule on purpose: it must never stamp a finalised order because of the purchase cost
+ * rule. That rule is stamped only by the day-close finaliser, by intake of a settled
+ * past day and by buffer graduation, each at the order's own day end. When the window
+ * was missed the order is stamped:
  *   - `LATE_UNCOSTED_ARRIVAL` when our first record of it (`created_at`) is after
  *     the SAME day end the window used (`getBusinessDayRange(orderDate).end`) -- it
  *     arrived after its day had already closed; otherwise
@@ -216,7 +235,7 @@ export async function stampCostWindowExclusions(
       storeId,
       status: { not: OrderStatus.CANCELLED },
       profitExcludedAt: null,
-      // Final orders only: a non-final order is the day-close pass's to decide (NB8).
+      // Final orders only: a non-final order is the day-close pass's to decide.
       sellerInputsFinalAt: { not: null },
       orderDate: { lt: todayStart },
     };
@@ -251,16 +270,21 @@ export async function stampCostWindowExclusions(
     for (const order of candidates) {
       // A captured cost is taken as proof the window was met: the order is final, so
       // its list was derived from the links in force at its day end and is frozen, and
-      // an archive or detach after that day must not stamp it. (A capture made before
-      // PR-3b could pin a late link; such an order is skipped too, the safe direction
-      // for an irreversible stamp.)
+      // an archive or detach after that day must not stamp it. (A capture made under an
+      // older cost rule could pin a late link; such an order is skipped too, the safe
+      // direction for an irreversible stamp.)
       if (hasCapturedCostOnEveryItem(order.items)) {
         continue;
       }
+      // The backfill judges every candidate by the role-blind rule on purpose: it must
+      // never stamp a finalised order because of the purchase cost rule. That rule is
+      // stamped only by the day-close finaliser, by intake of a settled past day and by
+      // buffer graduation, each at the order's own day end.
       const hadTimelyCost = await hadCostWithinOrderDay(tx, {
         organizationId,
         storeId,
         orderDate: order.orderDate,
+        requirePurchaseCost: false,
         items: order.items.map((item) => ({
           productVariantId: item.productVariantId,
           isCancelled: false,

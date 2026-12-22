@@ -103,7 +103,7 @@ const FROM_PROFILE: Partial<VariantSummary> = {
 };
 
 const MISSING: Partial<VariantSummary> = {
-  costStatus: 'NO_PROFILES',
+  costStatus: 'NO_PURCHASE_COST',
   currentCostTry: null,
   profileCount: 0,
   quickAmount: null,

@@ -650,6 +650,17 @@ CREATE POLICY micro_export_return_fee_tier_versions_authenticated_read ON micro_
   FOR SELECT TO authenticated
   USING (true);
 
+-- ─── profit_rule_cutovers — global reference, public read ──────────────────
+-- One row per profit rule: the Istanbul day start from which the rule applies.
+-- Same pattern as fee_definitions: every authenticated user reads the same rows.
+-- Only the release operator script writes (postgres role); no INSERT/UPDATE/DELETE
+-- policy for authenticated → default-deny, so a client can never move a cutover.
+ALTER TABLE profit_rule_cutovers ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS profit_rule_cutovers_authenticated_read ON profit_rule_cutovers;
+CREATE POLICY profit_rule_cutovers_authenticated_read ON profit_rule_cutovers
+  FOR SELECT TO authenticated
+  USING (true);
+
 -- ─── webhook_events — store-scoped read (PR-C1) ───────────────────────────
 -- Trendyol webhook idempotency log + raw audit trail. Composite unique key
 -- (storeId, platformOrderId, platformStatus, platformLastModifiedDate) →

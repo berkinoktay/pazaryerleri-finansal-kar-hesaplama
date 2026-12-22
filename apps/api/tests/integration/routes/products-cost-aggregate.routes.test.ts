@@ -4,15 +4,15 @@
  * Each variant carries:
  *   currentCostTry: string | null
  *   profileCount: number
- *   costStatus: 'OK' | 'NO_PROFILES'
+ *   costStatus: 'OK' | 'NO_PURCHASE_COST'
  *
  * Test matrix:
- *   1. Variant with 0 profiles → NO_PROFILES, currentCostTry null
+ *   1. Variant with 0 profiles → NO_PURCHASE_COST, currentCostTry null
  *   2. 1 profile               → OK, currentCostTry = profile.amount
  *   3. 2 profiles              → OK, currentCostTry = sum
  *
  * Each product carries missingCostVariantCount: its listed variants whose
- * costStatus is NO_PROFILES, in the same scope as variantCount.
+ * costStatus is NO_PURCHASE_COST, in the same scope as variantCount.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -115,6 +115,7 @@ async function setup(): Promise<TestCtx> {
 interface VariantBody {
   id: string;
   profileCount: number;
+  purchaseProfileCount: number;
   sharedProfileCount: number;
   quickAmount: { amountGross: string; vatRate: number } | null;
   costStatus: string;
@@ -157,6 +158,19 @@ async function getProduct(ctx: TestCtx, productId: string, query = ''): Promise<
   return product;
 }
 
+const FacetsMissingCostBodySchema = z.object({
+  overrideCounts: z.object({ missingCost: z.number() }),
+});
+
+async function getFacetsMissingCost(ctx: TestCtx): Promise<number> {
+  const url = `/v1/organizations/${ctx.orgId}/stores/${ctx.storeId}/products/facets`;
+  const res = await app.request(url, {
+    headers: { Authorization: bearer(ctx.accessToken) },
+  });
+  expect(res.status).toBe(200);
+  return FacetsMissingCostBodySchema.parse(await res.json()).overrideCounts.missingCost;
+}
+
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('GET /products — cost aggregate fields', () => {
@@ -168,7 +182,7 @@ describe('GET /products — cost aggregate fields', () => {
     await truncateAll();
   });
 
-  it('variant with 0 profiles → NO_PROFILES, null currentCostTry', async () => {
+  it('variant with 0 profiles → NO_PURCHASE_COST, null currentCostTry', async () => {
     const ctx = await setup();
     const product = await seedProduct(ctx.orgId, ctx.storeId);
     await seedVariant(ctx.orgId, ctx.storeId, product.id);
@@ -176,7 +190,7 @@ describe('GET /products — cost aggregate fields', () => {
     const variants = await getVariants(ctx);
     expect(variants).toHaveLength(1);
     expect(variants[0]?.profileCount).toBe(0);
-    expect(variants[0]?.costStatus).toBe('NO_PROFILES');
+    expect(variants[0]?.costStatus).toBe('NO_PURCHASE_COST');
     expect(variants[0]?.currentCostTry).toBeNull();
     expect(variants[0]?.sharedProfileCount).toBe(0);
     expect(variants[0]?.quickAmount).toBeNull();
@@ -313,8 +327,54 @@ describe('GET /products — cost aggregate fields', () => {
     });
 
     const listed = await getProduct(ctx, product.id);
-    expect(listed.variants.find((v) => v.id === archivedOnly.id)?.costStatus).toBe('NO_PROFILES');
+    expect(listed.variants.find((v) => v.id === archivedOnly.id)?.costStatus).toBe(
+      'NO_PURCHASE_COST',
+    );
     expect(listed.missingCostVariantCount).toBe(1);
+  });
+
+  it('an extra expense alone is NO_PURCHASE_COST on the list, the missing counts, the missing tab and the facets badge; a quick amount removes it from all of them', async () => {
+    const ctx = await setup();
+    const product = await seedProduct(ctx.orgId, ctx.storeId);
+    const extraOnly = await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    const packaging = await createCostProfile(ctx.orgId, {
+      storeId: ctx.storeId,
+      type: CostProfileType.OTHER,
+      amountGross: '2.50',
+    });
+    await attachProfile(ctx.orgId, packaging.id, extraOnly.id);
+
+    const before = (await getVariants(ctx)).find((v) => v.id === extraOnly.id);
+    expect(before).toMatchObject({
+      profileCount: 1,
+      purchaseProfileCount: 0,
+      sharedProfileCount: 1,
+      quickAmount: null,
+      costStatus: 'NO_PURCHASE_COST',
+      // The total still sums the extra expense; it does not make the variant costed.
+      currentCostTry: '2.50',
+    });
+    expect((await getProduct(ctx, product.id)).missingCostVariantCount).toBe(1);
+    const missingTab = await getProduct(ctx, product.id, '?overrideMissing=cost');
+    expect(missingTab.variants.map((v) => v.id)).toEqual([extraOnly.id]);
+    expect(await getFacetsMissingCost(ctx)).toBe(1);
+
+    await createQuickCost(ctx.orgId, ctx.storeId, extraOnly.id, {
+      amountGross: '40.00',
+      vatRate: 20,
+    });
+
+    const after = (await getVariants(ctx)).find((v) => v.id === extraOnly.id);
+    expect(after).toMatchObject({
+      profileCount: 2,
+      purchaseProfileCount: 1,
+      costStatus: 'OK',
+      currentCostTry: '42.50',
+    });
+    expect((await getProduct(ctx, product.id)).missingCostVariantCount).toBe(0);
+    const missingAfter = await getProducts(ctx, '?overrideMissing=cost');
+    expect(missingAfter.find((p) => p.id === product.id)).toBeUndefined();
+    expect(await getFacetsMissingCost(ctx)).toBe(0);
   });
 
   it('a quick amount alone counts as costed', async () => {

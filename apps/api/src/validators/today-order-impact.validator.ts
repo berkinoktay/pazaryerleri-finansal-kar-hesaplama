@@ -107,10 +107,11 @@ export const TodayOrderImpactChangeSchema = z
       'profile that is not archived answers 409 COST_PROFILE_NOT_ARCHIVED), detaching cost ' +
       'profiles from variants (COST_DETACH), clearing the seller desi of variants ' +
       '(DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of ' +
-      'the store in the list is recalculated and none is left without a cost, also when its ' +
-      'purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants ' +
-      'that have a quick amount are recalculated, and those left with no other active cost ' +
-      'profile are left without a cost).',
+      'the store in the list is recalculated and none is left without a purchase cost, also ' +
+      'when its purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the ' +
+      'variants that have a quick amount are recalculated, and those left with no other ' +
+      'active product cost (COGS) profile are left without a purchase cost; an extra expense ' +
+      'left on the variant does not count).',
     example: { kind: COST_PROFILE_EDIT, profileId: EXAMPLE_PROFILE_ID },
   });
 
@@ -133,27 +134,32 @@ export const TodayOrderImpactSchema = z
     }),
     uncalculableOrderCount: countSchema.openapi({
       description:
-        "Today's orders of the store that carry a line the change leaves without a cost or a " +
-        'desi: the stored orders of changedOrderCount that do, plus the buffered (waiting) ' +
-        'orders of today still waiting to become orders (not permanently failed) that do, ' +
-        'so it can exceed changedOrderCount. Unless fixed before the day ends (00:00 Istanbul) ' +
+        "Today's orders of the store that carry a line the change leaves without a purchase " +
+        'cost or a desi: the stored orders of changedOrderCount that do, plus the buffered ' +
+        '(waiting) orders of today still waiting to become orders (not permanently failed) ' +
+        'that do, so it can exceed changedOrderCount. Only a purchase cost (the quick amount ' +
+        'or an active product cost (COGS) profile) makes a line costed, so removing an extra ' +
+        'expense leaves no line without a purchase cost, and an extra expense left on the ' +
+        'variant does not keep it costed. Unless fixed before the day ends (00:00 Istanbul) ' +
         'they stay out of profit for good. COST_PROFILE_RESTORE: an upper bound, the stored and ' +
         'buffered orders of today that carry a line of a linked variant with no other active ' +
-        'cost profile, so without a cost today. A restore that keeps the links gives those ' +
-        'lines their cost back (an order that also misses another cost or a desi stays ' +
-        'uncalculable); a restore that removes the links leaves them without a cost.',
+        'product cost (COGS) profile when the restored profile is one, so without a purchase ' +
+        'cost today (0 for an extra expense). A restore that keeps the links gives those lines ' +
+        'their purchase cost back (an order that also misses another cost or a desi stays ' +
+        'uncalculable); a restore that removes the links leaves them without a purchase cost.',
       example: 0,
     }),
     recalculatedOrderCount: countSchema.openapi({
       description:
         "Today's stored orders of the store (not cancelled) that carry a line of a variant the " +
-        'change reaches and no line it leaves without a cost or a desi: the orders to tell as ' +
-        'recalculated, each order once (the stored orders of uncalculableOrderCount are not ' +
-        'here). Buffered (waiting) orders are not counted. Equals changedOrderCount when the ' +
-        'change leaves no variant without a cost or a desi. COST_PROFILE_RESTORE: ' +
-        "today's stored orders of the linked variants that already have a cost and are " +
-        'repriced by a restore that keeps the links; the orders that get their cost back are ' +
-        'in uncalculableOrderCount only.',
+        'change reaches and no line it leaves without a purchase cost or a desi: the orders to ' +
+        'tell as recalculated, each order once (the stored orders of uncalculableOrderCount ' +
+        'are not here). Also left out: an order with a line that had no purchase cost before ' +
+        'the change and gets none by it, because it has no profit to recalculate. Buffered ' +
+        '(waiting) orders are not counted. ' +
+        "COST_PROFILE_RESTORE: today's stored orders of the linked variants that already have " +
+        'a purchase cost and are repriced by a restore that keeps the links; the orders that ' +
+        'get their purchase cost back are in uncalculableOrderCount only.',
       example: 3,
     }),
     linkedProductCount: countSchema.openapi({

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { prisma } from '@pazarsync/db';
-import { ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { hadCostWithinOrderDay, stampCostWindowExclusions } from '@pazarsync/order-sync';
 import { getBusinessDayRange } from '@pazarsync/utils';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -15,8 +15,10 @@ import {
   createOrder,
   createOrderItem,
   createOrganization,
+  createQuickCost,
   createStore,
 } from '../../helpers/factories';
+import { purchaseCostRuleFrom } from '../../helpers/profit-rule-cutovers';
 import { backdateSellerInputHistory } from '../../helpers/seller-input-history';
 
 // The cost-window helper (Berkin 2026-11-03): true iff every non-cancelled item
@@ -58,18 +60,20 @@ async function createVariant(orgId: string, storeId: string, barcode: string): P
 
 // Attach a cost profile to a variant with an explicit link `attachedAt` and an
 // explicit first-version `effectiveFrom`, so each test can position both timestamps
-// relative to the order's day end.
+// relative to the order's day end. `type` defaults to a product cost (COGS).
 async function attachCost(params: {
   orgId: string;
   storeId: string;
   variantId: string;
   attachedAt: Date;
   versionEffectiveFrom: Date;
+  type?: CostProfileType;
 }): Promise<string> {
   const profile = await createCostProfile(params.orgId, {
     storeId: params.storeId,
     amountGross: '40.00',
     seedVersion: false,
+    ...(params.type !== undefined && { type: params.type }),
   });
   await prisma.productVariantCostProfile.create({
     data: {
@@ -151,6 +155,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(true);
@@ -175,6 +180,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(true);
@@ -196,6 +202,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(false);
@@ -219,6 +226,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(false);
@@ -232,6 +240,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: null, isCancelled: false }],
     });
     expect(result).toBe(false);
@@ -247,6 +256,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: null, isCancelled: true }],
     });
     expect(result).toBe(true);
@@ -271,6 +281,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [
         { productVariantId: costedVariantId, isCancelled: false },
         { productVariantId: uncostedVariantId, isCancelled: false },
@@ -305,6 +316,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(true);
@@ -353,6 +365,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(false);
@@ -384,6 +397,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(false);
@@ -412,6 +426,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(true);
@@ -447,9 +462,119 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(true);
+  });
+
+  // The purchase cost rule: the caller passes the rule; the helper reads no cutover, so
+  // none of these cases stores one. The `false` run of each case is its old-rule twin.
+  describe('requirePurchaseCost', () => {
+    // Attached and effective one minute before the order's day end.
+    const IN_TIME_FOR_RULE = new Date(DAY_END.getTime() - ONE_MINUTE_MS);
+
+    async function coveredUnder(
+      params: { orgId: string; storeId: string; variantId: string },
+      requirePurchaseCost: boolean,
+    ): Promise<boolean> {
+      return hadCostWithinOrderDay(prisma, {
+        organizationId: params.orgId,
+        storeId: params.storeId,
+        orderDate: ORDER_DATE,
+        requirePurchaseCost,
+        items: [{ productVariantId: params.variantId, isCancelled: false }],
+      });
+    }
+
+    it('a timely extra-expense-only link does not meet the window with it, and does without it', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variantId = await createVariant(org.id, store.id, 'EAN13-CW-RULE-EXTRA');
+      await attachCost({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        attachedAt: IN_TIME_FOR_RULE,
+        versionEffectiveFrom: IN_TIME_FOR_RULE,
+        type: CostProfileType.OTHER,
+      });
+      const scope = { orgId: org.id, storeId: store.id, variantId };
+
+      expect(await coveredUnder(scope, true)).toBe(false);
+      expect(await coveredUnder(scope, false)).toBe(true);
+    });
+
+    it('a timely product cost next to an extra expense meets it', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variantId = await createVariant(org.id, store.id, 'EAN13-CW-RULE-BOTH');
+      await attachCost({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        attachedAt: IN_TIME_FOR_RULE,
+        versionEffectiveFrom: IN_TIME_FOR_RULE,
+        type: CostProfileType.OTHER,
+      });
+      await attachCost({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        attachedAt: IN_TIME_FOR_RULE,
+        versionEffectiveFrom: IN_TIME_FOR_RULE,
+        type: CostProfileType.COGS,
+      });
+      const scope = { orgId: org.id, storeId: store.id, variantId };
+
+      expect(await coveredUnder(scope, true)).toBe(true);
+      expect(await coveredUnder(scope, false)).toBe(true);
+    });
+
+    it('a quick amount meets it', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variantId = await createVariant(org.id, store.id, 'EAN13-CW-RULE-QUICK');
+      await createQuickCost(org.id, store.id, variantId);
+      const scope = { orgId: org.id, storeId: store.id, variantId };
+
+      expect(await coveredUnder(scope, true)).toBe(true);
+      expect(await coveredUnder(scope, false)).toBe(true);
+    });
+
+    it('an archived product cost next to an active extra expense does not meet it', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variantId = await createVariant(org.id, store.id, 'EAN13-CW-RULE-ARCHIVED');
+      const productCostId = await attachCost({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        attachedAt: COST_FIXTURE_EPOCH,
+        versionEffectiveFrom: COST_FIXTURE_EPOCH,
+        type: CostProfileType.COGS,
+      });
+      await appendArchiveVersion({
+        orgId: org.id,
+        profileId: productCostId,
+        version: 2,
+        at: new Date(DAY_END.getTime() - ONE_MINUTE_MS),
+        archived: true,
+      });
+      await attachCost({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        attachedAt: COST_FIXTURE_EPOCH,
+        versionEffectiveFrom: COST_FIXTURE_EPOCH,
+        type: CostProfileType.OTHER,
+      });
+      const scope = { orgId: org.id, storeId: store.id, variantId };
+
+      expect(await coveredUnder(scope, true)).toBe(false);
+      // Old rule: the active extra expense is a cost in force at the day end.
+      expect(await coveredUnder(scope, false)).toBe(true);
+    });
   });
 
   // Through the services: a restore that keeps the links puts the cost back for today's
@@ -486,6 +611,7 @@ describe('hadCostWithinOrderDay', () => {
         organizationId: org.id,
         storeId: store.id,
         orderDate: today,
+        requirePurchaseCost: false,
         items: [{ productVariantId, isCancelled: false }],
       });
     expect(await covered(keptVariantId)).toBe(true);
@@ -524,6 +650,7 @@ describe('hadCostWithinOrderDay', () => {
         organizationId: org.id,
         storeId: store.id,
         orderDate: ORDER_DATE,
+        requirePurchaseCost: false,
         items: [{ productVariantId: variantId, isCancelled: false }],
       });
       expect(result, links).toBe(false);
@@ -553,6 +680,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     };
     expect(await hadCostWithinOrderDay(prisma, params)).toBe(true);
@@ -617,6 +745,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: variantId, isCancelled: false }],
     });
     expect(result).toBe(false);
@@ -647,6 +776,7 @@ describe('hadCostWithinOrderDay', () => {
       organizationId: org.id,
       storeId: store.id,
       orderDate: ORDER_DATE,
+      requirePurchaseCost: false,
       items: [{ productVariantId: foreignStampedVariantId, isCancelled: false }],
     });
     expect(stampedResult).toBe(false);
@@ -1080,5 +1210,135 @@ describe('stampCostWindowExclusions', () => {
     expect(
       (await prisma.order.findUniqueOrThrow({ where: { id: otherId } })).profitExcludedAt,
     ).toBeNull();
+  });
+
+  // The backfill judges by the role-blind rule on purpose: it must never stamp a final
+  // order because of the purchase cost rule, whether or not the cutover governs the
+  // order's day. Each case runs once without a cutover row and once with the cutover at
+  // the Istanbul start of the order's business day.
+  describe('the purchase cost rule', () => {
+    it('never stamps a final order whose captured list holds only an extra-expense version, before or after the cutover', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variantId = await createVariant(org.id, store.id, 'EAN13-BF-RULE-CAPTURED');
+      const extraId = await attachCost({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        attachedAt: COST_FIXTURE_EPOCH,
+        versionEffectiveFrom: COST_FIXTURE_EPOCH,
+        type: CostProfileType.OTHER,
+      });
+      const pinned = await prisma.costProfileVersion.findFirstOrThrow({
+        where: { profileId: extraId, organizationId: org.id, version: 1 },
+        select: { id: true },
+      });
+      const orderId = await createPastDayOrder({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        createdAt: IN_TIME,
+      });
+      await prisma.orderItem.updateMany({
+        where: { orderId, organizationId: org.id },
+        data: { snapshotCostProfileVersionIds: [pinned.id], snapshotIsDigital: false },
+      });
+      // The extra expense is archived before the day ended, so the live links no longer
+      // cover the line: only the captured-list skip keeps the order out of the stamp.
+      await appendArchiveVersion({
+        orgId: org.id,
+        profileId: extraId,
+        version: 2,
+        at: IN_TIME,
+        archived: true,
+      });
+
+      expect(await runStamp({ organizationId: org.id, storeId: store.id })).toEqual({
+        costDeadlineMissed: 0,
+        lateUncostedArrival: 0,
+      });
+
+      await purchaseCostRuleFrom(ORDER_DATE);
+      expect(await runStamp({ organizationId: org.id, storeId: store.id, dryRun: true })).toEqual({
+        costDeadlineMissed: 0,
+        lateUncostedArrival: 0,
+      });
+      expect(await runStamp({ organizationId: org.id, storeId: store.id })).toEqual({
+        costDeadlineMissed: 0,
+        lateUncostedArrival: 0,
+      });
+
+      const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+      expect(order.profitExcludedAt).toBeNull();
+      expect(order.profitExclusionReason).toBeNull();
+      expect(await prisma.profitRecomputeRequest.count({ where: { storeId: store.id } })).toBe(0);
+    });
+
+    it('never stamps a final order with empty lists and a timely extra-expense-only link, before or after the cutover, and queues nothing', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variantId = await createVariant(org.id, store.id, 'EAN13-BF-RULE-EXTRA');
+      await attachCost({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        attachedAt: IN_TIME,
+        versionEffectiveFrom: IN_TIME,
+        type: CostProfileType.OTHER,
+      });
+      const orderId = await createPastDayOrder({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        createdAt: IN_TIME,
+      });
+
+      expect(await runStamp({ organizationId: org.id, storeId: store.id, dryRun: true })).toEqual({
+        costDeadlineMissed: 0,
+        lateUncostedArrival: 0,
+      });
+      expect(await runStamp({ organizationId: org.id, storeId: store.id })).toEqual({
+        costDeadlineMissed: 0,
+        lateUncostedArrival: 0,
+      });
+
+      await purchaseCostRuleFrom(ORDER_DATE);
+      expect(await runStamp({ organizationId: org.id, storeId: store.id, dryRun: true })).toEqual({
+        costDeadlineMissed: 0,
+        lateUncostedArrival: 0,
+      });
+      expect(await runStamp({ organizationId: org.id, storeId: store.id })).toEqual({
+        costDeadlineMissed: 0,
+        lateUncostedArrival: 0,
+      });
+
+      const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+      expect(order.profitExcludedAt).toBeNull();
+      expect(order.profitExclusionReason).toBeNull();
+      expect(await prisma.profitRecomputeRequest.count({ where: { storeId: store.id } })).toBe(0);
+    });
+
+    it('still stamps a final order with empty lists and no timely link at all COST_DEADLINE_MISSED after the cutover', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      // A resolved, never-costed variant: the role-blind rule already misses the window.
+      const variantId = await createVariant(org.id, store.id, 'EAN13-BF-RULE-NONE');
+      const orderId = await createPastDayOrder({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        createdAt: IN_TIME,
+      });
+      await purchaseCostRuleFrom(ORDER_DATE);
+
+      const result = await runStamp({ organizationId: org.id, storeId: store.id });
+
+      expect(result).toEqual({ costDeadlineMissed: 1, lateUncostedArrival: 0 });
+      const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+      expect(order.profitExcludedAt).not.toBeNull();
+      expect(order.profitExclusionReason).toBe('COST_DEADLINE_MISSED');
+      const queued = await prisma.profitRecomputeRequest.findUnique({ where: { orderId } });
+      expect(queued?.reason).toBe(ProfitRecomputeReason.MANUAL);
+    });
   });
 });

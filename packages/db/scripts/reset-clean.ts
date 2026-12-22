@@ -58,6 +58,12 @@ try {
   console.log(
     '✓ Blank baseline ready. Next: `pnpm db:seed` (minimal login), then re-sync products before testing orders.',
   );
+  console.log(
+    '! Profit rule cutovers were wiped too. Restore the purchase cost rule with ' +
+      '`cd packages/profit && pnpm exec tsx --env-file=../../.env scripts/set-profit-rule-cutover.ts ' +
+      '--rule PURCHASE_COST_REQUIRED --business-date <today> --apply`. Without that row the engine ' +
+      'and the cost gate apply the old cost rule, while the products list already applies the new one.',
+  );
 } finally {
   await client.end();
 }

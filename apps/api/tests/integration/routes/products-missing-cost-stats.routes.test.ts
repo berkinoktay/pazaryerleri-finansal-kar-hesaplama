@@ -4,8 +4,9 @@
  * Returns { count, missingProductCount, totalVariants, byStore: [{ storeId,
  * missingCount, missingProductCount, totalVariants }] } over the default
  * listing scope (variants still in Trendyol's feed that are not ARCHIVED).
- * A variant misses cost when no active (non-archived) cost profile is
- * attached; missingProductCount counts each such product once.
+ * A variant misses cost when no active (non-archived) product cost (COGS)
+ * profile is attached, the quick amount included; an extra expense alone does
+ * not count. missingProductCount counts each such product once.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -15,6 +16,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
 import type { ProductVariantStatus } from '@pazarsync/db';
+import { CostProfileType } from '@pazarsync/db/enums';
 
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
@@ -71,14 +73,14 @@ async function attachProfile(
   organizationId: string,
   storeId: string,
   variantId: string,
-  opts: { archived?: boolean } = {},
+  opts: { archived?: boolean; type?: CostProfileType } = {},
 ) {
   const profile = await prisma.costProfile.create({
     data: {
       organizationId,
       storeId,
       name: `Profile ${randomUUID().slice(0, 6)}`,
-      type: 'COGS',
+      type: opts.type ?? CostProfileType.COGS,
       amountGross: new Decimal('10.00'),
       vatRate: 0,
       archivedAt: opts.archived === true ? new Date() : null,
@@ -211,6 +213,22 @@ describe('GET /v1/organizations/:orgId/products/missing-cost-stats', () => {
 
     expect(body.count).toBe(1);
     expect(body.missingProductCount).toBe(1);
+  });
+
+  it('an extra-expense-only variant counts as missing', async () => {
+    const { accessToken, orgId } = await setupOrg();
+    const store = await createStore(orgId);
+    const extraOnly = await seedVariant(orgId, store.id);
+    const costed = await seedVariant(orgId, store.id);
+    await attachProfile(orgId, store.id, extraOnly.id, { type: CostProfileType.OTHER });
+    await attachProfile(orgId, store.id, costed.id, { type: CostProfileType.OTHER });
+    await attachProfile(orgId, store.id, costed.id);
+
+    const { body } = await callStats(accessToken, orgId);
+
+    expect(body.count).toBe(1);
+    expect(body.missingProductCount).toBe(1);
+    expect(body.totalVariants).toBe(2);
   });
 
   it('counts a product once when several of its variants miss cost', async () => {

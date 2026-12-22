@@ -16,8 +16,10 @@ const percentString = z.string().regex(/^-?\d+(\.\d{1,4})?$/, 'INVALID_PERCENT_F
 const CostStatusSchema = z.enum(COST_STATUSES).openapi({
   description:
     'Cost availability for this variant, as the scenario engine reads it. OK = the variant ' +
-    'has a cost profile whose version effective at the scenario instant (now) is not archived. ' +
-    'NO_PROFILES = no usable cost (no profile, no version, or the effective version is archived).',
+    'has a purchase cost (its quick amount or a product cost (COGS) profile) whose version ' +
+    'effective at the scenario instant (now) is not archived. NO_PURCHASE_COST = no usable ' +
+    'purchase cost: no quick amount or product cost (COGS) profile, no version, or the ' +
+    'effective version is archived; an extra expense alone does not count.',
   example: 'OK',
 });
 
@@ -57,7 +59,8 @@ export const QuoteReasonSchema = z
       'Why the price could not be solved. NOT_PRICE_SENSITIVE = net profit does not ' +
       'increase with price (commission + fees > margin). UNREACHABLE_TARGET = the ' +
       'requested margin/markup target cannot be reached at any positive price. ' +
-      'NO_COST = the scenario has no usable cost line (same rule as the list NO_PROFILES), ' +
+      'NO_COST = the scenario has no usable purchase cost (same rule as the list ' +
+      'NO_PURCHASE_COST), ' +
       'checked before the solver runs. ' +
       'NOT_CALCULABLE = no price produced a computable statement (shipping or commission missing).',
     example: 'UNREACHABLE_TARGET',

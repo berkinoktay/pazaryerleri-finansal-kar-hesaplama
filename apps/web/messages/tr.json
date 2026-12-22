@@ -464,7 +464,7 @@
     "warning": {
       "missingCost": {
         "title": "Eksik maliyet",
-        "description": "{count} ürün maliyet bekliyor",
+        "description": "{count} ürün alış maliyeti bekliyor",
         "cta": "Tamamla"
       }
     }
@@ -763,7 +763,7 @@
         "cta": "Önceki günlerde gör →"
       },
       "noCostProducts": {
-        "label": "Maliyeti eksik ürünler",
+        "label": "Alış maliyeti eksik ürünler",
         "cta": "Ürünlerde gör →"
       },
       "returnReviews": {
@@ -894,7 +894,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunda yok.",
-      "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
+      "NO_COST": "Alış maliyeti yok — bu ürüne alış maliyeti gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik."
     },
     "reasonShort": {
@@ -1111,7 +1111,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunda yok.",
-      "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
+      "NO_COST": "Alış maliyeti yok — bu ürüne alış maliyeti gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik."
     },
     "reasonShort": {
@@ -1312,7 +1312,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunda yok.",
-      "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
+      "NO_COST": "Alış maliyeti yok — bu ürüne alış maliyeti gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik.",
       "NO_COMMISSION": "Komisyon oranı çözülemedi — bu ürün için komisyon tarifesi bandı veya kategori komisyonu bulunamadı."
     },
@@ -1530,7 +1530,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunda yok.",
-      "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
+      "NO_COST": "Alış maliyeti yok — bu ürüne alış maliyeti gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik."
     },
     "reasonShort": {
@@ -1700,7 +1700,7 @@
     },
     "reason": {
       "NO_PRODUCT": "Ürün eşleşmedi — bu barkod ürün kataloğunda yok.",
-      "NO_COST": "Maliyet yok — bu ürüne maliyet gir.",
+      "NO_COST": "Alış maliyeti yok — bu ürüne alış maliyeti gir.",
       "NO_SHIPPING": "Kargo tahmini yok — kargo firması veya desi ayarı eksik.",
       "NO_COMMISSION": "Komisyon yok — bu ürün için komisyon oranı çözülemedi."
     },
@@ -2258,11 +2258,11 @@
   "exclusionReasons": {
     "COST_DEADLINE_MISSED": {
       "label": "Maliyet girilmedi",
-      "detail": "Gün sonuna kadar maliyet girilmediği için bu sipariş kâr hesabına dahil edilmedi."
+      "detail": "Gün sonuna kadar alış maliyeti girilmediği için bu sipariş kâr hesabına dahil edilmedi."
     },
     "LATE_UNCOSTED_ARRIVAL": {
       "label": "Maliyetsiz gelen sipariş",
-      "detail": "Sipariş geç ulaştığı ve maliyeti girilmediği için kâr hesabına dahil edilmedi."
+      "detail": "Sipariş geç ulaştığı ve alış maliyeti girilmediği için kâr hesabına dahil edilmedi."
     },
     "LEGACY_BACKFILL": {
       "label": "Eski sipariş",
@@ -3069,7 +3069,7 @@
         "cta": "Şimdi senkronize et"
       },
       "filtered": "Filtreyle eşleşen ürün yok.",
-      "missingCostNone": "Tüm ürünler için maliyet girilmiş.",
+      "missingCostNone": "Tüm ürünlerin alış maliyeti girilmiş.",
       "missingDesiNone": "Tüm ürünler için desi girilmiş."
     },
     "pagination": {
@@ -3104,7 +3104,7 @@
       "noneMissing": "Eksik ürün yok"
     },
     "missingCostBanner": {
-      "title": "{products} üründe {variants} varyantın maliyeti eksik. Kâr hesabı yapılamıyor.",
+      "title": "{products} üründe {variants} varyantın alış maliyeti eksik. Kâr hesabı yapılamıyor.",
       "description": "Eksik maliyetleri tamamla.",
       "cta": "Maliyetsiz ürünleri filtrele"
     },
@@ -3116,7 +3116,7 @@
       "addCostAria": "Maliyet ekle: {product}",
       "detailsAria": "{product} ürününün maliyet ayrıntılarını aç",
       "saveAria": "Tutarı kaydet",
-      "missingReadOnly": "Maliyet yok",
+      "missingReadOnly": "Alış maliyeti yok",
       "variantLabel": "{product} ({size})",
       "popover": {
         "title": "Maliyet profilleri",
@@ -3181,7 +3181,7 @@
       "variantCount": "{count} varyant",
       "missingChip": "{count} varyant eksik",
       "popoverTitle": "Varyant maliyetleri",
-      "coverage": "{with} / {total} varyantın maliyeti girilmiş. Seçtiğin profil listelenen tüm varyantlara eklenir.",
+      "coverage": "{with} / {total} varyantın alış maliyeti girilmiş. Seçtiğin profil listelenen tüm varyantlara eklenir.",
       "applyToAllSearch": "Listelenen varyantlara eklemek için profil seç…",
       "applyToAllEmpty": "Profil bulunamadı",
       "purchaseTitle": "Listelenen varyantların alış maliyeti",
@@ -3623,7 +3623,7 @@
           "currentPrice": "Mevcut: {price}"
         },
         "reason": {
-          "noCost": "Bu üründe maliyet yok; önce maliyet gir.",
+          "noCost": "Bu ürünün alış maliyeti yok; önce alış maliyeti gir.",
           "notCalculable": "Kargo/komisyon bilgisi eksik, fiyat hesaplanamıyor.",
           "unreachable": "Bu hedefe ulaşılamıyor.",
           "notPriceSensitive": "Fiyat değişimi kârı bu hedefe taşımıyor."
@@ -4081,7 +4081,7 @@
       "sheetTitle": "Sipariş ayrıntısı",
       "close": "Kapat",
       "buffer": {
-        "pendingNotice": "Maliyet ve desi gün bitmeden girilmeli; biri eksik kalırsa bu sipariş kâr hesabına alınmaz.",
+        "pendingNotice": "Alış maliyeti ve desi gün bitmeden girilmeli; biri eksik kalırsa bu sipariş kâr hesabına alınmaz.",
         "columns": {
           "product": "Ürün",
           "quantity": "Adet",
@@ -4101,7 +4101,7 @@
     "realtime": {
       "newOrderTitle": "Yeni sipariş · {amount}",
       "profitLine": "{profit} net kâr",
-      "costMissingLine": "Maliyeti ya da desisi eksik ürünler var, kâr henüz belirlenemiyor",
+      "costMissingLine": "Alış maliyeti ya da desisi eksik ürünler var, kâr henüz belirlenemiyor",
       "orderNumberLabel": "· Sipariş no {number}",
       "detail": "Detayı gör",
       "burstTitle": "{count} yeni sipariş geldi",
@@ -4133,13 +4133,13 @@
         "other": "Sipariş tarihinde geçerli pazaryeri ücret bilgisi bulunamadı. Bilgi eklenince kâr hesaplanır."
       },
       "MISSING_COMMISSION_RATE": "Siparişin komisyon oranı bulunamadı.",
-      "MISSING_COST": "Siparişteki bir ürünün maliyeti bulunamadı."
+      "MISSING_COST": "Siparişteki bir ürünün alış maliyeti yok."
     }
   },
   "todayImpact": {
     "note": "{count, plural, =0 {Bugünkü hiçbir siparişin kârı yeniden hesaplanmayacak.} other {Bugünkü # siparişin kârı yeniden hesaplanacak.}}",
     "changedOrders": "{count, plural, =0 {Bugünkü hiçbir siparişin kârı yeniden hesaplanmayacak.} other {Bugünkü # siparişin kârı yeniden hesaplanacak.}}",
-    "uncalculableCost": "{count, plural, other {Bugünkü # sipariş maliyetsiz kalacak. Saat 00:00'a kadar maliyet eklenmezse bu siparişler kalıcı olarak kâr hesabının dışında kalır.}}",
+    "uncalculableCost": "{count, plural, other {Bugünkü # sipariş alış maliyetsiz kalacak. Saat 00:00'a kadar alış maliyeti eklenmezse bu siparişler kalıcı olarak kâr hesabının dışında kalır.}}",
     "uncalculableDesi": "{count, plural, other {Bugünkü # sipariş desisiz kalacak. Saat 00:00'a kadar desi girilmezse bu siparişler kalıcı olarak kâr hesabının dışında kalır.}}",
     "pastDaysUnchanged": "Önceki günlerin siparişleri değişmez.",
     "productsHeading": "Bu maliyeti kullanan diğer ürünler",

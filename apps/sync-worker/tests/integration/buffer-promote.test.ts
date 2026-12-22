@@ -4,6 +4,7 @@ import { prisma } from '@pazarsync/db';
 import type { BufferEntryStatus, Prisma } from '@pazarsync/db';
 import {
   CommissionRuleKind,
+  CostProfileType,
   Platform,
   ProfitLineType,
   ProfitRecomputeReason,
@@ -32,6 +33,7 @@ import {
   createOrganization,
   createStore,
 } from '../../../../apps/api/tests/helpers/factories';
+import { purchaseCostRuleFrom } from '../../../../apps/api/tests/helpers/profit-rule-cutovers';
 import { ensureFeeDefinitions } from '../../../../apps/api/tests/helpers/seed-fee-definitions';
 import { clearSellerInputHistory } from '../../../../apps/api/tests/helpers/seller-input-history';
 
@@ -399,17 +401,18 @@ const LONG_AGO = new Date('2000-01-01T00:00:00Z');
 // dates from LONG_AGO. `attachedAt` stamps the link (default LONG_AGO). With
 // `archivedAt` the profile is archived the way the cost-profile service does it: the
 // profile row is stamped and an archive version 2 (archivedAt = effectiveFrom = the
-// archive instant) is appended.
+// archive instant) is appended. `type` is the profile's role (default a product cost).
 async function seedVersionedCostVariant(
   organizationId: string,
   storeId: string,
   barcode: string,
-  options: { archivedAt?: Date; attachedAt?: Date } = {},
+  options: { archivedAt?: Date; attachedAt?: Date; type?: CostProfileType } = {},
 ): Promise<void> {
   const profile = await createCostProfile(organizationId, {
     storeId,
     amountGross: '48.00',
     seedVersion: false,
+    ...(options.type !== undefined && { type: options.type }),
   });
   const versionBase = {
     profileId: profile.id,
@@ -830,6 +833,46 @@ describe('processBufferPromote', () => {
     expect(await prisma.order.count({ where: { storeId: store.id } })).toBe(0);
   });
 
+  it('a today PROMOTING entry whose variant keeps only an extra expense is demoted to PENDING under the rule', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    await seedVersionedCostVariant(org.id, store.id, 'EAN13-PROMOTE-EXTRA-TODAY', {
+      type: CostProfileType.OTHER,
+    });
+    const entry = await createBufferEntry(org.id, store.id, {
+      platformOrderId: 'pkg-demote-extra',
+      orderDate: getBusinessDateAnchor(),
+      status: 'PROMOTING',
+      mappedOrder: buildMappedOrder({
+        platformOrderId: 'pkg-demote-extra',
+        barcode: 'EAN13-PROMOTE-EXTRA-TODAY',
+      }),
+    });
+    // The rule governs today: the cutover is today's Istanbul start.
+    await purchaseCostRuleFrom(new Date());
+
+    await processBufferPromote();
+
+    const after = await prisma.livePerformanceBuffer.findUniqueOrThrow({ where: { id: entry.id } });
+    expect(after.status).toBe('PENDING');
+    expect(await prisma.order.count({ where: { storeId: store.id } })).toBe(0);
+
+    // Twin: with the cutover at today's end (tomorrow's start) today keeps the old rule,
+    // so the extra expense is a cost and the same entry is promoted.
+    await purchaseCostRuleFrom(getBusinessDayRange(new Date()).end);
+    await prisma.livePerformanceBuffer.update({
+      where: { id: entry.id },
+      data: { status: 'PROMOTING' },
+    });
+
+    await processBufferPromote();
+
+    expect(await prisma.livePerformanceBuffer.count({ where: { id: entry.id } })).toBe(0);
+    const order = await prisma.order.findFirstOrThrow({ where: { storeId: store.id } });
+    expect(order.platformOrderId).toBe('pkg-demote-extra');
+    expect(order.profitExcludedAt).toBeNull();
+  });
+
   it('desi removed from a costed today PROMOTING entry → demoted back to PENDING (window still open)', async () => {
     const org = await createOrganization();
     const store = await createStore(org.id);
@@ -1007,6 +1050,53 @@ describe('processBufferPromote', () => {
     expect(order.profitExcludedAt).not.toBeNull();
     expect(order.profitExclusionReason).toBe('COST_DEADLINE_MISSED');
     expect(order.promotedFromBufferAt).not.toBeNull();
+  });
+
+  it('a past-day PROMOTING entry whose variant has an extra expense only graduates COST_DEADLINE_MISSED under the rule and as a normal order before it', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    // The extra expense has been linked and in force long before both orders.
+    await seedVersionedCostVariant(org.id, store.id, 'EAN13-PROMOTE-EXTRA-PAST', {
+      type: CostProfileType.OTHER,
+    });
+    // Two past days of the same variant: the cutover is the Istanbul start of the newer
+    // one, so that day follows the rule and the day before keeps the old rule (its day
+    // end is exactly the cutover).
+    const ruleInstant = new Date(Date.now() - 2 * 24 * 60 * 60_000);
+    const dayBeforeInstant = new Date(Date.now() - 3 * 24 * 60 * 60_000);
+    const cases = [
+      { platformOrderId: 'pkg-extra-rule', instant: ruleInstant },
+      { platformOrderId: 'pkg-extra-before', instant: dayBeforeInstant },
+    ] as const;
+    for (const { platformOrderId, instant } of cases) {
+      await createBufferEntry(org.id, store.id, {
+        platformOrderId,
+        orderDate: getBusinessDateAnchor(instant),
+        status: 'PROMOTING',
+        mappedOrder: buildMappedOrder({
+          platformOrderId,
+          barcode: 'EAN13-PROMOTE-EXTRA-PAST',
+          orderDate: instant.toISOString(),
+        }),
+      });
+    }
+    await purchaseCostRuleFrom(ruleInstant);
+
+    await processBufferPromote();
+
+    expect(await prisma.livePerformanceBuffer.count({ where: { storeId: store.id } })).toBe(0);
+    const underRule = await prisma.order.findFirstOrThrow({
+      where: { storeId: store.id, platformOrderId: 'pkg-extra-rule' },
+    });
+    expect(underRule.profitExcludedAt).not.toBeNull();
+    expect(underRule.profitExclusionReason).toBe('COST_DEADLINE_MISSED');
+    expect(underRule.promotedFromBufferAt).not.toBeNull();
+    const beforeRule = await prisma.order.findFirstOrThrow({
+      where: { storeId: store.id, platformOrderId: 'pkg-extra-before' },
+    });
+    expect(beforeRule.profitExcludedAt).toBeNull();
+    expect(beforeRule.profitExclusionReason).toBeNull();
+    expect(beforeRule.promotedFromBufferAt).not.toBeNull();
   });
 
   it('graduates a past-day FAILED entry whose cost arrived after its day as COST_DEADLINE_MISSED', async () => {

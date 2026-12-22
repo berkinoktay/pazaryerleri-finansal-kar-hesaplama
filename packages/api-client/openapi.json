@@ -2356,7 +2356,7 @@
                     "costed",
                     "missing"
                   ],
-                  "description": "'costed' = variant has an active cost profile; 'missing' = needs a cost",
+                  "description": "'costed' = the variant has a purchase cost in force: its quick amount or an active product cost (COGS) profile. 'missing' = needs a purchase cost; an extra expense alone does not count.",
                   "example": "costed"
                 },
                 "currentCostTry": {
@@ -2364,7 +2364,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "Live TL sum of all active cost profiles (VAT included, per unit): the cost that today's orders of this variant carry until the day ends. Null when profileCount is 0. Decimal string.",
+                  "description": "Live TL sum of all active cost profiles of any role (VAT included, per unit): the cost that today's orders of this variant carry until the day ends. Null when profileCount is 0; non-null on a missing row that has only extra expenses, so it does not say whether the variant is costed. Decimal string.",
                   "example": "42.00"
                 },
                 "profileCount": {
@@ -2680,7 +2680,7 @@
                 },
                 "isCostMissing": {
                   "type": "boolean",
-                  "description": "The line's gap in the calculability gate that holds the order: no cost profile linked, or every linked cost profile is archived (not in force at the order's business-day end), or the barcode resolves to no variant.",
+                  "description": "The line's gap in the calculability gate that holds the order: no cost profile linked, or every linked cost profile is archived (not in force at the order's business-day end), or, for a business day that starts at or after the purchase cost rule's cutover, only extra expenses (no quick amount or product cost), or the barcode resolves to no variant.",
                   "example": false
                 },
                 "vendorMissing": {
@@ -2852,13 +2852,13 @@
           "uncalculableOrderCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "Today's orders of the store that carry a line the change leaves without a cost or a desi: the stored orders of changedOrderCount that do, plus the buffered (waiting) orders of today still waiting to become orders (not permanently failed) that do, so it can exceed changedOrderCount. Unless fixed before the day ends (00:00 Istanbul) they stay out of profit for good. COST_PROFILE_RESTORE: an upper bound, the stored and buffered orders of today that carry a line of a linked variant with no other active cost profile, so without a cost today. A restore that keeps the links gives those lines their cost back (an order that also misses another cost or a desi stays uncalculable); a restore that removes the links leaves them without a cost.",
+            "description": "Today's orders of the store that carry a line the change leaves without a purchase cost or a desi: the stored orders of changedOrderCount that do, plus the buffered (waiting) orders of today still waiting to become orders (not permanently failed) that do, so it can exceed changedOrderCount. Only a purchase cost (the quick amount or an active product cost (COGS) profile) makes a line costed, so removing an extra expense leaves no line without a purchase cost, and an extra expense left on the variant does not keep it costed. Unless fixed before the day ends (00:00 Istanbul) they stay out of profit for good. COST_PROFILE_RESTORE: an upper bound, the stored and buffered orders of today that carry a line of a linked variant with no other active product cost (COGS) profile when the restored profile is one, so without a purchase cost today (0 for an extra expense). A restore that keeps the links gives those lines their purchase cost back (an order that also misses another cost or a desi stays uncalculable); a restore that removes the links leaves them without a purchase cost.",
             "example": 0
           },
           "recalculatedOrderCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "Today's stored orders of the store (not cancelled) that carry a line of a variant the change reaches and no line it leaves without a cost or a desi: the orders to tell as recalculated, each order once (the stored orders of uncalculableOrderCount are not here). Buffered (waiting) orders are not counted. Equals changedOrderCount when the change leaves no variant without a cost or a desi. COST_PROFILE_RESTORE: today's stored orders of the linked variants that already have a cost and are repriced by a restore that keeps the links; the orders that get their cost back are in uncalculableOrderCount only.",
+            "description": "Today's stored orders of the store (not cancelled) that carry a line of a variant the change reaches and no line it leaves without a purchase cost or a desi: the orders to tell as recalculated, each order once (the stored orders of uncalculableOrderCount are not here). Also left out: an order with a line that had no purchase cost before the change and gets none by it, because it has no profit to recalculate. Buffered (waiting) orders are not counted. COST_PROFILE_RESTORE: today's stored orders of the linked variants that already have a purchase cost and are repriced by a restore that keeps the links; the orders that get their purchase cost back are in uncalculableOrderCount only.",
             "example": 3
           },
           "linkedProductCount": {
@@ -3134,7 +3134,7 @@
             ]
           }
         ],
-        "description": "The change to preview: an amount or VAT edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), restoring an archived cost profile (COST_PROFILE_RESTORE; the counts describe a restore that keeps its links, so today's orders of the variants still linked to it are recalculated; a profile that is not archived answers 409 COST_PROFILE_NOT_ARCHIVED), detaching cost profiles from variants (COST_DETACH), clearing the seller desi of variants (DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of the store in the list is recalculated and none is left without a cost, also when its purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants that have a quick amount are recalculated, and those left with no other active cost profile are left without a cost).",
+        "description": "The change to preview: an amount or VAT edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), restoring an archived cost profile (COST_PROFILE_RESTORE; the counts describe a restore that keeps its links, so today's orders of the variants still linked to it are recalculated; a profile that is not archived answers 409 COST_PROFILE_NOT_ARCHIVED), detaching cost profiles from variants (COST_DETACH), clearing the seller desi of variants (DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of the store in the list is recalculated and none is left without a purchase cost, also when its purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants that have a quick amount are recalculated, and those left with no other active product cost (COGS) profile are left without a purchase cost; an extra expense left on the variant does not count).",
         "example": {
           "kind": "COST_PROFILE_EDIT",
           "profileId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
@@ -3527,7 +3527,7 @@
           "missingCostVariantCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "Variants in `variants[]` whose costStatus is NO_PROFILES (no active cost profile and no quick amount). Same scope as `variantCount`: what you see is what you count, so variants hidden by `status`, `overrideMissing` or `vatRateIn` are not counted. 0 when every listed variant is costed; on the overrideMissing=cost list it normally equals `variantCount`, but a cost written while the list is read can make it smaller, so a client never assumes the two are equal."
+            "description": "Variants in `variants[]` whose costStatus is NO_PURCHASE_COST (no purchase cost: no quick amount and no active product cost (COGS) profile; an extra expense alone does not count). Same scope as `variantCount`: what you see is what you count, so variants hidden by `status`, `overrideMissing` or `vatRateIn` are not counted. 0 when every listed variant is costed; on the overrideMissing=cost list it normally equals `variantCount`, but a cost written while the list is read can make it smaller, so a client never assumes the two are equal."
           },
           "variants": {
             "type": "array",
@@ -3690,6 +3690,12 @@
             "description": "Number of active (non-archived) cost profiles attached to this variant.",
             "example": 2
           },
+          "purchaseProfileCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Active product cost (COGS) profiles attached to this variant, the quick amount's hidden profile included; costStatus is OK when it is above zero.",
+            "example": 1
+          },
           "sharedProfileCount": {
             "type": "integer",
             "minimum": 0,
@@ -3710,9 +3716,9 @@
             "type": "string",
             "enum": [
               "OK",
-              "NO_PROFILES"
+              "NO_PURCHASE_COST"
             ],
-            "description": "Live cost availability status. OK = the variant has at least one active cost profile. NO_PROFILES = variant has no attached profiles.",
+            "description": "Live cost availability status. OK = the variant has a purchase cost in force: its quick amount or at least one active product cost (COGS) profile. NO_PURCHASE_COST = no purchase cost; an extra expense alone does not count.",
             "example": "OK"
           },
           "estimatedShippingNet": {
@@ -3779,6 +3785,7 @@
           "delistedAt",
           "currentCostTry",
           "profileCount",
+          "purchaseProfileCount",
           "sharedProfileCount",
           "quickAmount",
           "costStatus",
@@ -3851,7 +3858,7 @@
               "missingCost": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Products with at least one in-scope variant that has no active cost profile. Equals pagination.total of the overrideMissing=cost list."
+                "description": "Products with at least one in-scope variant that has no purchase cost (no quick amount and no active product cost (COGS) profile; an extra expense alone does not count). Equals pagination.total of the overrideMissing=cost list."
               },
               "missingDesi": {
                 "type": "integer",
@@ -3986,7 +3993,7 @@
           "count": {
             "type": "integer",
             "minimum": 0,
-            "description": "Number of variants in the default listing scope (still in Trendyol's feed, not ARCHIVED) with no active (non-archived) cost profile attached.",
+            "description": "Number of variants in the default listing scope (still in Trendyol's feed, not ARCHIVED) with no purchase cost: no quick amount and no active (non-archived) product cost (COGS) profile attached; an extra expense alone does not count.",
             "example": 42
           },
           "missingProductCount": {
@@ -4092,9 +4099,9 @@
             "type": "string",
             "enum": [
               "OK",
-              "NO_PROFILES"
+              "NO_PURCHASE_COST"
             ],
-            "description": "Cost availability for this variant, as the scenario engine reads it. OK = the variant has a cost profile whose version effective at the scenario instant (now) is not archived. NO_PROFILES = no usable cost (no profile, no version, or the effective version is archived).",
+            "description": "Cost availability for this variant, as the scenario engine reads it. OK = the variant has a purchase cost (its quick amount or a product cost (COGS) profile) whose version effective at the scenario instant (now) is not archived. NO_PURCHASE_COST = no usable purchase cost: no quick amount or product cost (COGS) profile, no version, or the effective version is archived; an extra expense alone does not count.",
             "example": "OK"
           },
           "shippingEstimateStatus": {
@@ -5348,7 +5355,7 @@
               "string",
               "null"
             ],
-            "description": "Live TL sum of all active cost profiles of the variant, its quick amount included: the same value and format as the products list field of the same name. Null when the variant has no active cost link. Decimal string.",
+            "description": "Live TL sum of every active cost profile of the variant, its quick amount and extra expenses included: the same value and format as the products list field of the same name. It does not say whether the variant is costed (only a purchase cost does). Null when the variant has no active cost link. Decimal string.",
             "example": "45.75"
           },
           "defaultQuickVatRate": {
@@ -12662,7 +12669,7 @@
           "Live Performance"
         ],
         "summary": "Products that sold today (orders ∪ buffer, per barcode)",
-        "description": "Every product variant that sold today, one row per barcode, merged over the business-day universe (the calculated orders table ∪ today's cost-missing buffer). Each row reports distinct order count, units sold and net revenue (all known without cost) plus a cost-status flag and the current cost (sum of the active cost profiles, VAT included). No per-product profit. Money values are Decimal strings; counts are ints.",
+        "description": "Every product variant that sold today, one row per barcode, merged over the business-day universe (the calculated orders table ∪ today's cost-missing buffer). Each row reports distinct order count, units sold and net revenue (all known without cost) plus a cost-status flag (costed only by a purchase cost: the quick amount or an active product cost profile; an extra expense alone leaves it missing) and the current cost (sum of the active cost profiles of any role, VAT included). No per-product profit. Money values are Decimal strings; counts are ints.",
         "security": [
           {
             "bearerAuth": []
@@ -13220,7 +13227,7 @@
           "Live Performance"
         ],
         "summary": "Preview how many of today's orders a cost or desi change reaches",
-        "description": "Read-only. An order's cost and desi are the values in force at the end of its Istanbul business day, so a change made today reaches every order of today. Answers how many of today's stored orders of the store (not cancelled) the change recalculates, how many of today's orders it leaves without a cost or a desi, and, for a cost profile edit, which other products use the profile. Buffered orders of today still waiting to become orders (not permanently failed) count only toward the orders left without a cost or a desi, never toward the recalculated orders, so that count can exceed the recalculated one. Any member with access to the store may call it (VIEWER included). POST because a bulk selection carries up to 500 variant ids.",
+        "description": "Read-only. An order's cost and desi are the values in force at the end of its Istanbul business day, so a change made today reaches every order of today. Answers how many of today's stored orders of the store (not cancelled) the change recalculates, how many of today's orders it leaves without a purchase cost or a desi, and, for a cost profile edit, which other products use the profile. Buffered orders of today still waiting to become orders (not permanently failed) count only toward the orders left without a purchase cost or a desi, never toward the recalculated orders, so that count can exceed the recalculated one. Any member with access to the store may call it (VIEWER included). POST because a bulk selection carries up to 500 variant ids.",
         "security": [
           {
             "bearerAuth": []
@@ -13880,11 +13887,11 @@
                 "cost",
                 "desi"
               ],
-              "description": "Variant-level filter: \"cost\" matches variants with no active (non-archived) cost profile attached; \"desi\" matches non-digital variants with no desi at all: no seller desi override and no synced (Trendyol) desi. Any stored desi is not missing (a seller desi is at least 1; a Trendyol 0 is stored as no desi); a digital variant needs no desi. Either value composes via AND with the status filter, or with the default listing scope when status is omitted. Parent included if at least one variant matches; response variants[] is filtered to matching variants (consistent with status semantics).",
+              "description": "Variant-level filter: \"cost\" matches variants with no purchase cost (no quick amount and no active product cost (COGS) profile attached; an extra expense alone does not count); \"desi\" matches non-digital variants with no desi at all: no seller desi override and no synced (Trendyol) desi. Any stored desi is not missing (a seller desi is at least 1; a Trendyol 0 is stored as no desi); a digital variant needs no desi. Either value composes via AND with the status filter, or with the default listing scope when status is omitted. Parent included if at least one variant matches; response variants[] is filtered to matching variants (consistent with status semantics).",
               "example": "cost"
             },
             "required": false,
-            "description": "Variant-level filter: \"cost\" matches variants with no active (non-archived) cost profile attached; \"desi\" matches non-digital variants with no desi at all: no seller desi override and no synced (Trendyol) desi. Any stored desi is not missing (a seller desi is at least 1; a Trendyol 0 is stored as no desi); a digital variant needs no desi. Either value composes via AND with the status filter, or with the default listing scope when status is omitted. Parent included if at least one variant matches; response variants[] is filtered to matching variants (consistent with status semantics).",
+            "description": "Variant-level filter: \"cost\" matches variants with no purchase cost (no quick amount and no active product cost (COGS) profile attached; an extra expense alone does not count); \"desi\" matches non-digital variants with no desi at all: no seller desi override and no synced (Trendyol) desi. Any stored desi is not missing (a seller desi is at least 1; a Trendyol 0 is stored as no desi); a digital variant needs no desi. Either value composes via AND with the status filter, or with the default listing scope when status is omitted. Parent included if at least one variant matches; response variants[] is filtered to matching variants (consistent with status semantics).",
             "name": "overrideMissing",
             "in": "query"
           },
@@ -14530,8 +14537,8 @@
         "tags": [
           "Products"
         ],
-        "summary": "Count variants and products with no active cost profile",
-        "description": "Returns how many variants in the default listing scope (still in Trendyol's feed, not ARCHIVED) have zero attached (non-archived) cost profiles, how many products those variants belong to, and a per-store breakdown. Uses the same scope and the same \"missing cost\" rule as the products list overrideMissing=cost view and the facets missingCost badge. Used to populate the missing-cost banner on the products page and the dashboard widget.",
+        "summary": "Count variants and products with no purchase cost",
+        "description": "Returns how many variants in the default listing scope (still in Trendyol's feed, not ARCHIVED) have no purchase cost (no quick amount and no attached non-archived product cost (COGS) profile; an extra expense alone does not count), how many products those variants belong to, and a per-store breakdown. Uses the same scope and the same \"missing cost\" rule as the products list overrideMissing=cost view and the facets missingCost badge. Used to populate the missing-cost banner on the products page and the dashboard widget.",
         "security": [
           {
             "bearerAuth": []

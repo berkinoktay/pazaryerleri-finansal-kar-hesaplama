@@ -506,8 +506,11 @@ export interface TodayProductRow extends VariantDesiFields {
   orderCount: number;
   unitsSold: number;
   revenue: string;
+  /** 'costed' when the variant has a purchase cost in force (its quick amount or an active
+   *  product cost profile); an extra expense alone leaves it 'missing'. */
   costStatus: 'costed' | 'missing';
-  /** Sum of the variant's active cost profiles, VAT included, per unit; null when it has none. */
+  /** Sum of the variant's active cost profiles of any role, VAT included, per unit; null
+   *  when it has none. Non-null on a 'missing' row that has only extra expenses. */
   currentCostTry: string | null;
   /** Number of active (non-archived) cost profiles linked to the variant; 0 on an unresolved row. */
   profileCount: number;
@@ -615,12 +618,14 @@ function identityForBarcode(
  * `orders`(today) ∪ `buffer`(today). Volume (orderCount / unitsSold / revenue) is
  * known the moment the order arrives — no cost required. The cost fields come from the
  * live cost aggregate (fetchCostAggregates, the products page's own sum):
- * currentCostTry is the sum of the variant's active (non-archived) cost profiles, VAT
- * included, per unit -- the cost today's orders of the variant carry until the day ends
- * (the cost rule prices an open day's orders with the current links and versions);
- * profileCount counts those profiles and costStatus is 'costed' when it is above zero.
- * The variant's quick amount is one of them; sharedProfileCount and quickAmount split it
- * out. No profit line or estimate statement is read for this table, so a product shows its
+ * currentCostTry is the sum of the variant's active (non-archived) cost profiles of any
+ * role, VAT included, per unit -- the cost today's orders of the variant carry until the
+ * day ends (the cost rule prices an open day's orders with the current links and
+ * versions); profileCount counts those profiles. costStatus is the aggregate's own
+ * status: 'costed' only when the variant has a purchase cost (its quick amount or an
+ * active product cost profile), so an extra expense alone leaves it 'missing' with a
+ * non-null currentCostTry. The variant's quick amount is one of the profiles;
+ * sharedProfileCount and quickAmount split it out. No profit line or estimate statement is read for this table, so a product shows its
  * cost before any of its orders is calculated. An unresolved row is 'missing' with a
  * null cost and a zero count. There is NO per-product profit (an order's net profit
  * can't be cleanly attributed to one line). Rows are returned sorted by unitsSold desc
@@ -783,10 +788,11 @@ export async function getTodayProducts(args: {
     for (const item of items) addOrderItem(acc, item);
   }
 
-  // Current cost: the live cost aggregate (sum and count of the active cost profiles),
-  // authoritative and independent of buffer/orders presence; scoped by organizationId +
-  // storeId. Fallback rows carry no variant id (their map key is `barcode:`-prefixed),
-  // so they never reach the aggregate and stay 'missing'.
+  // Current cost: the live cost aggregate (sum and count of the active cost profiles,
+  // and its purchase-cost status), authoritative and independent of buffer/orders
+  // presence; scoped by organizationId + storeId. Fallback rows carry no variant id
+  // (their map key is `barcode:`-prefixed), so they never reach the aggregate and stay
+  // 'missing'.
   const variantIds = [...byVariant.values()].flatMap((acc) =>
     acc.variantId === null ? [] : [acc.variantId],
   );
@@ -808,6 +814,8 @@ export async function getTodayProducts(args: {
     .map((acc) => {
       const aggregate = acc.variantId === null ? undefined : costByVariantId.get(acc.variantId);
       const profileCount = aggregate?.profileCount ?? 0;
+      // One derivation of "costed": the aggregate's purchase-cost status.
+      const costStatus = aggregate?.costStatus === 'OK' ? 'costed' : 'missing';
       const row: TodayProductRow = {
         variantId: acc.variantId,
         barcode: acc.barcode,
@@ -817,7 +825,7 @@ export async function getTodayProducts(args: {
         orderCount: acc.orderIds.size + acc.bufferEntryCount,
         unitsSold: acc.unitsSold,
         revenue: acc.revenue.toFixed(2),
-        costStatus: profileCount > 0 ? 'costed' : 'missing',
+        costStatus,
         currentCostTry: aggregate?.currentCostTry ?? null,
         profileCount,
         sharedProfileCount: aggregate?.sharedProfileCount ?? 0,
@@ -1056,10 +1064,11 @@ export interface BufferDetailLine extends VariantDesiFields {
   lineSaleGross: string;
   /**
    * The line's gap in the calculability gate that holds the order in the buffer
-   * (buildCalcCheckLines): no cost profile link in force at the order's business-day
-   * end (none linked, or every linked profile archived), or the barcode resolves to
-   * no variant. Deliberately the gate's own check, not the products page's
-   * active-profile rule, so it names exactly what keeps this order waiting.
+   * (buildCalcCheckLines): no cost in force at the order's business-day end (none
+   * linked, every linked profile archived, or, from the purchase cost rule's
+   * cutover on, only extra expenses), or the barcode resolves to no variant.
+   * Deliberately the gate's own check, not the products page's active-profile rule, so
+   * it names exactly what keeps this order waiting.
    */
   isCostMissing: boolean;
   /** Unresolved line (variantId null) whose barcode is a CONFIRMED catalog gap

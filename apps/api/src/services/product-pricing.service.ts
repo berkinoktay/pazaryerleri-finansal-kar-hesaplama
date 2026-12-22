@@ -10,7 +10,7 @@
 //
 // Rows are ALWAYS returned, calculable or not, so the user sees which input is
 // missing. The three independent statuses are read from the statement's issues
-// (MISSING_COST -> NO_PROFILES, SHIPPING_ESTIMATE_UNAVAILABLE -> the shipping status,
+// (MISSING_COST -> NO_PURCHASE_COST, SHIPPING_ESTIMATE_UNAVAILABLE -> the shipping status,
 // MISSING_COMMISSION_RATE -> NO_RULE); a variant is calculable only when all three are
 // OK (deriveCalculable). When not calculable, profit/margin fields are null. A variant
 // whose sale price is 0 is not scored at all (noPriceRow): not calculable, empty profit.
@@ -720,8 +720,8 @@ interface ScenarioStatuses {
 }
 
 /**
- * Reads the three independent statuses from a statement's issues. A missing cost line
- * raises MISSING_COST (-> NO_PROFILES), a missing commission rate raises
+ * Reads the three independent statuses from a statement's issues. A missing purchase
+ * cost raises MISSING_COST (-> NO_PURCHASE_COST), a missing commission rate raises
  * MISSING_COMMISSION_RATE (-> NO_RULE) and an unresolvable shipping tariff raises
  * SHIPPING_ESTIMATE_UNAVAILABLE (its detail -> the shipping status). The absence of a
  * kind of issue leaves that status OK, so a digital variant (which raises no shipping
@@ -734,7 +734,7 @@ function statusesFromIssues(issues: readonly ProfitIssue[]): ScenarioStatuses {
   for (const issue of issues) {
     switch (issue.code) {
       case ProfitIssueCode.MISSING_COST:
-        costStatus = 'NO_PROFILES';
+        costStatus = 'NO_PURCHASE_COST';
         break;
       case ProfitIssueCode.MISSING_COMMISSION_RATE:
         commissionStatus = 'NO_RULE';

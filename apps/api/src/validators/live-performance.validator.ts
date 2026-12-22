@@ -161,7 +161,10 @@ const TodayProductRowSchema = z.object({
     example: '3600.00',
   }),
   costStatus: z.enum(['costed', 'missing']).openapi({
-    description: "'costed' = variant has an active cost profile; 'missing' = needs a cost",
+    description:
+      "'costed' = the variant has a purchase cost in force: its quick amount or an active " +
+      "product cost (COGS) profile. 'missing' = needs a purchase cost; an extra expense " +
+      'alone does not count.',
     example: 'costed',
   }),
   currentCostTry: z
@@ -169,9 +172,10 @@ const TodayProductRowSchema = z.object({
     .nullable()
     .openapi({
       description:
-        'Live TL sum of all active cost profiles (VAT included, per unit): the cost that ' +
-        "today's orders of this variant carry until the day ends. Null when profileCount is 0. " +
-        'Decimal string.',
+        'Live TL sum of all active cost profiles of any role (VAT included, per unit): the ' +
+        "cost that today's orders of this variant carry until the day ends. Null when " +
+        'profileCount is 0; non-null on a missing row that has only extra expenses, so it ' +
+        'does not say whether the variant is costed. Decimal string.',
       example: '42.00',
     }),
   profileCount: z
@@ -330,7 +334,8 @@ const BufferDetailLineSchema = z.object({
     description:
       "The line's gap in the calculability gate that holds the order: no cost profile linked, " +
       "or every linked cost profile is archived (not in force at the order's business-day end), " +
-      'or the barcode resolves to no variant.',
+      "or, for a business day that starts at or after the purchase cost rule's cutover, only " +
+      'extra expenses (no quick amount or product cost), or the barcode resolves to no variant.',
     example: false,
   }),
   vendorMissing: z.boolean().openapi({

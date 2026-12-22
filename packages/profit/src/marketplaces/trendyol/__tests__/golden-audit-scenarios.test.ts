@@ -3,6 +3,7 @@ import { CostProfileType, ProfitLineType } from '@pazarsync/db/enums';
 import { type ResolvedProfitSettings } from '@pazarsync/utils';
 import { describe, expect, it } from 'vitest';
 
+import { NO_PROFIT_RULE_CUTOVERS } from '../../../__tests__/fixtures/profit-rule-cutovers';
 import { arasmpScenarioReference } from '../../../__tests__/fixtures/trendyol-reference';
 import { type ProfitLine } from '../../../core/profit-line';
 import { type ProfitStatement } from '../../../core/profit-statement';
@@ -93,6 +94,7 @@ function scenarioBase(overrides: ScenarioOverrides = {}): TrendyolScenarioBase {
     reference: arasmpScenarioReference(),
     costs: overrides.costs ?? cogsProfiles('150'),
     settings: INCLUDE_NEGATIVE,
+    cutovers: NO_PROFIT_RULE_CUTOVERS,
   };
 }
 

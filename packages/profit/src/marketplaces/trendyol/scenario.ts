@@ -9,6 +9,7 @@ import {
   type ScenarioSolveResult,
 } from '../../core/scenario/solve-scenario-price';
 import { type ItemCostProfileInput } from '../../core/seller-costs/build-seller-cost-lines';
+import { type ProfitRuleCutovers } from '../../core/seller-costs/purchase-cost-rule';
 import { ceilToKurus, floorToKurus, KURUS_DECIMALS, ONE_KURUS } from '../../money';
 import {
   selectTrendyolBaremTier,
@@ -57,6 +58,7 @@ export interface TrendyolScenarioInput {
   readonly reference: TrendyolReferenceData;
   readonly costs: readonly ItemCostProfileInput[];
   readonly settings: ResolvedProfitSettings;
+  readonly cutovers: ProfitRuleCutovers; // stored profit rule cutovers, judged at the scenario date's day end
 }
 
 /** The scenario question without its unit price; the price axis the solver varies. */
@@ -161,6 +163,7 @@ export function buildTrendyolScenarioParcel(input: TrendyolScenarioInput): Trend
     reference: input.reference,
     costs: [{ orderItemId: TRENDYOL_SCENARIO_ITEM_ID, profiles: input.costs }],
     acceptedReturns: [],
+    cutovers: input.cutovers,
   };
 }
 

@@ -41,6 +41,7 @@ import {
   upsertCarrierWithTariffVersions,
   upsertMelontikCarrier,
 } from './helpers/melontik-parcel';
+import { purchaseCostRuleFrom } from './helpers/profit-rule-cutovers';
 
 /**
  * Wraps a transaction client so every model-delegate method call (`tx.store.findMany`,
@@ -799,6 +800,69 @@ describe('loadTrendyolScenarioBases', () => {
       code: ProfitIssueCode.MISSING_COST,
       orderItemId: TRENDYOL_SCENARIO_ITEM_ID,
       detail: null,
+    });
+  });
+
+  describe('the purchase cost rule', () => {
+    const MISSING_COST_ISSUE = {
+      code: ProfitIssueCode.MISSING_COST,
+      orderItemId: TRENDYOL_SCENARIO_ITEM_ID,
+      detail: null,
+    };
+
+    /** A priced variant whose only cost link is an extra expense, scored at `scenarioDate`. */
+    async function evaluateExtraExpenseOnly(
+      scenarioDate: Date,
+    ): Promise<ReturnType<typeof evaluateTrendyolScenario>> {
+      const carrierId = await upsertMelontikCarrier();
+      await seedMelontikFeeDefinitions();
+      const { organizationId, storeId } = await createTrendyolOrg({ carrierId });
+      const variantId = await createPricedVariant(organizationId, storeId, 0);
+      await attachCostProfile({
+        organizationId,
+        storeId,
+        productVariantId: variantId,
+        amountGross: '12.00',
+        vatRate: '20',
+        type: CostProfileType.OTHER,
+      });
+
+      const bases = await loadTrendyolScenarioBases(prisma, {
+        organizationId,
+        storeId,
+        scenarioDate,
+        variants: [{ variantId }],
+      });
+      const result = bases.get(variantId);
+      if (result?.kind !== 'ready') {
+        throw new Error('expected the scenario base to be ready');
+      }
+      return evaluateTrendyolScenario({ ...result.base, unitPrice: new Decimal('100') });
+    }
+
+    function sellerCostLineTypes(
+      evaluated: ReturnType<typeof evaluateTrendyolScenario>,
+    ): ProfitLineType[] {
+      return evaluated.estimate.lines
+        .filter((line) => line.source === ProfitLineSource.SELLER_INPUT)
+        .map((line) => line.type);
+    }
+
+    it('a variant with an extra expense only evaluates to MISSING_COST once the rule is in force', async () => {
+      // A cutover far in the past: the scenario date (now) is long after it.
+      await purchaseCostRuleFrom(new Date('2026-01-05T09:00:00Z'));
+
+      const evaluated = await evaluateExtraExpenseOnly(new Date());
+
+      expect(evaluated.estimate.issues).toContainEqual(MISSING_COST_ISSUE);
+      expect(sellerCostLineTypes(evaluated)).toEqual([ProfitLineType.COST_OTHER]);
+    });
+
+    it('a variant with an extra expense only evaluates to a cost line and no MISSING_COST while no cutover row exists', async () => {
+      const evaluated = await evaluateExtraExpenseOnly(new Date());
+
+      expect(evaluated.estimate.issues).not.toContainEqual(MISSING_COST_ISSUE);
+      expect(sellerCostLineTypes(evaluated)).toEqual([ProfitLineType.COST_OTHER]);
     });
   });
 

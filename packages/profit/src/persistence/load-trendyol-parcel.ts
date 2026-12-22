@@ -43,6 +43,7 @@ import {
 } from '../marketplaces/trendyol/trendyol-inputs';
 import { ParcelNotFoundError, UnsupportedPlatformError } from './errors';
 import { normalizeCargoProviderName } from './normalize-cargo-provider-name';
+import { loadProfitRuleCutovers } from './profit-rule-cutovers';
 import { loadSellerInputsAt, resolveDesiAtDayEnd, type SellerInputsAt } from './seller-inputs-at';
 import {
   dec,
@@ -316,6 +317,9 @@ export async function loadTrendyolParcel(
     fastDeliveryType: order.fastDeliveryType,
     issues: loadIssues,
   });
+  // The stored profit rule cutovers (global reference data, one row per rule); the cost
+  // module judges them at the order's business-day end.
+  const cutovers = await loadProfitRuleCutovers(tx);
   // The order's own carrier (the one Trendyol assigned, named by cargoProviderName)
   // drives the shipping estimate; the store default is never used on an order. When the
   // name is not recognized the carrier is null and a Trendyol-contract estimate records
@@ -404,6 +408,7 @@ export async function loadTrendyolParcel(
     reference: { fees, shipping, commission },
     costs,
     acceptedReturns,
+    cutovers,
   };
 
   return {
@@ -555,6 +560,8 @@ function capturedCostVersionIds(ids: readonly string[] | null): readonly string[
  * pinned in its capture, each as a one-version profile, in the stored order. Read in
  * one org-filtered query for every item. An item with no pinned version is omitted;
  * the cost module raises MISSING_COST itself, as for an uncaptured item without cost.
+ * An item pinned to extra-expense versions only is MISSING_COST under the purchase
+ * cost rule (the cost module decides that from the cutovers, not this loader).
  */
 async function loadCapturedItemCosts(
   tx: Prisma.TransactionClient,
@@ -609,7 +616,9 @@ async function loadCommissionRules(
  * `chooseOrderCostVersion` picks at that day end `at`, as a one-version profile (the
  * shape `loadCapturedItemCosts` produces). A profile not in force then (linked later,
  * or archived) contributes nothing; an item without a variant or without such a
- * profile is omitted, and the cost module raises MISSING_COST itself.
+ * profile is omitted, and the cost module raises MISSING_COST itself. An item whose
+ * profiles in force are all extra expenses is MISSING_COST under the purchase cost rule
+ * (the cost module decides that from the cutovers, not this loader).
  */
 function uncapturedItemCosts(params: {
   readonly orderItems: readonly {

@@ -1,0 +1,31 @@
+import { prisma } from '@pazarsync/db';
+import { ProfitRule } from '@pazarsync/db/enums';
+import { getBusinessDayRange } from '@pazarsync/utils';
+
+/**
+ * Profit rule cutovers for the persistence tests (the profit package does not import
+ * the API test helpers). `truncateAll` empties `profit_rule_cutovers`, so every test
+ * starts with no rule in force (the old cost rule) and a test of a rule opts in here,
+ * after `truncateAll`.
+ */
+
+/** Stores `effectiveFrom` as the cutover of `rule`, inserting the row or moving it. */
+export async function setProfitRuleCutover(rule: ProfitRule, effectiveFrom: Date): Promise<void> {
+  await prisma.profitRuleCutover.upsert({
+    where: { rule },
+    create: { rule, effectiveFrom },
+    update: { effectiveFrom },
+  });
+}
+
+/**
+ * Puts the purchase cost rule in force from the Istanbul start of the business day
+ * that contains `businessDate`: orders of that day and later follow it, orders of
+ * earlier days keep the old rule.
+ */
+export async function purchaseCostRuleFrom(businessDate: Date): Promise<void> {
+  await setProfitRuleCutover(
+    ProfitRule.PURCHASE_COST_REQUIRED,
+    getBusinessDayRange(businessDate).start,
+  );
+}

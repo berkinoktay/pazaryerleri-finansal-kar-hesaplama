@@ -36,6 +36,7 @@
 
 import type { Prisma } from '@pazarsync/db';
 import {
+  type CostProfileType,
   OrderStatus,
   Platform,
   type ProfitExclusionReason,
@@ -43,10 +44,13 @@ import {
 } from '@pazarsync/db/enums';
 import {
   captureOrderProfitSnapshot,
+  costDecisionTime,
   enqueueProfitRecompute,
+  loadProfitRuleCutovers,
+  purchaseCostRequiredAt,
   tryAcquireParcelProfitLock,
 } from '@pazarsync/profit';
-import { getBusinessDayRange, isDaySettled } from '@pazarsync/utils';
+import { isDaySettled, isPurchaseCostType } from '@pazarsync/utils';
 
 import { type PastDayGap, pastDayGapReason } from './past-day-gap';
 
@@ -56,18 +60,31 @@ export const DAY_CLOSE_STAMPS_MISSING_DESI = true;
 /** One order item as the day-close gap check reads it, after its re-derive at T. */
 export interface DayCloseLine {
   readonly productVariantId: string | null;
-  readonly costVersionIds: readonly string[] | null;
+  /** The roles of the item's pinned cost versions; null for a null column. */
+  readonly costVersionTypes: readonly CostProfileType[] | null;
   readonly unitDesi: Prisma.Decimal | null;
   readonly isDigital: boolean | null;
 }
 
-/** An item without a cost at T: unmatched, or an empty (or null) cost list. */
-function lacksCost(line: DayCloseLine): boolean {
-  return (
+/** The rule the gap check judges the order's cost by. */
+export interface DayCloseGapOptions {
+  /** True when the purchase cost rule governs the order's day. */
+  readonly requirePurchaseCost: boolean;
+}
+
+/**
+ * An item without a cost at T: unmatched, or an empty (or null) cost list, or, under
+ * the purchase cost rule, a list without a purchase version (only extra expenses).
+ */
+function lacksCost(line: DayCloseLine, opts: DayCloseGapOptions): boolean {
+  if (
     line.productVariantId === null ||
-    line.costVersionIds === null ||
-    line.costVersionIds.length === 0
-  );
+    line.costVersionTypes === null ||
+    line.costVersionTypes.length === 0
+  ) {
+    return true;
+  }
+  return opts.requirePurchaseCost && !line.costVersionTypes.some(isPurchaseCostType);
 }
 
 /**
@@ -78,9 +95,15 @@ function lacksDesi(line: DayCloseLine): boolean {
   return line.productVariantId !== null && line.isDigital !== true && line.unitDesi === null;
 }
 
-/** Pure: the gap the re-derived items show at T. Cost wins; an unmatched line is a cost gap. */
-export function dayCloseGap(lines: readonly DayCloseLine[]): PastDayGap | null {
-  if (lines.some(lacksCost)) {
+/**
+ * Pure: the gap the re-derived items show at T. Cost wins; an unmatched line is a cost
+ * gap. `opts.requirePurchaseCost` is the purchase cost rule at the order's day end.
+ */
+export function dayCloseGap(
+  lines: readonly DayCloseLine[],
+  opts: DayCloseGapOptions,
+): PastDayGap | null {
+  if (lines.some((line) => lacksCost(line, opts))) {
     return 'cost';
   }
   if (lines.some(lacksDesi)) {
@@ -155,9 +178,42 @@ async function lockOrderRow(
 }
 
 /**
+ * One item's pinned version ids; a null column reads as none. The column is nullable in
+ * the database although Prisma reads it as a list.
+ */
+function pinnedIdsOf(ids: readonly string[] | null): readonly string[] {
+  return ids ?? [];
+}
+
+/**
+ * The roles of one item's pinned versions, in list order. An id without a row in
+ * `typeById` contributes no role, as the engine's pinned loader omits it; a null column
+ * stays null, so it is still read as an empty list by the gap check.
+ */
+function pinnedVersionTypes(
+  ids: readonly string[] | null,
+  typeById: ReadonlyMap<string, CostProfileType>,
+): readonly CostProfileType[] | null {
+  if (ids === null) {
+    return null;
+  }
+  return ids.flatMap((id) => {
+    const type = typeById.get(id);
+    return type === undefined ? [] : [type];
+  });
+}
+
+/**
  * The exclusion the order's items earn at T, read after their re-derive: the gap
  * (`dayCloseGap`, through the B2 switch) and how the order arrived -- stored by T is the
  * deadline reason, first stored after T the late reason.
+ *
+ * The purchase cost rule is judged at T (`costDecisionTime(orderDate)`) against the
+ * stored cutover, the same instant the engine and the gate use: an order of a day that
+ * started at or after the cutover needs a purchase version among its pinned versions; an
+ * order of an earlier day keeps the role-blind rule. The roles come from one read of the
+ * pinned versions, filtered on the caller's organization, so a version id of another
+ * tenant never lends its role.
  */
 async function dayCloseExclusion(
   tx: Prisma.TransactionClient,
@@ -170,6 +226,7 @@ async function dayCloseExclusion(
   },
 ): Promise<ProfitExclusionReason | null> {
   const { organizationId, orderId, orderDate, createdAt, stampMissingDesi } = params;
+  const dayEnd = costDecisionTime(orderDate);
   const items = await tx.orderItem.findMany({
     where: { orderId, organizationId },
     orderBy: { id: 'asc' },
@@ -180,23 +237,37 @@ async function dayCloseExclusion(
       snapshotIsDigital: true,
     },
   });
+  const pinnedIds = [
+    ...new Set(items.flatMap((item) => pinnedIdsOf(item.snapshotCostProfileVersionIds))),
+  ];
+  const versions =
+    pinnedIds.length === 0
+      ? []
+      : await tx.costProfileVersion.findMany({
+          where: { id: { in: pinnedIds }, organizationId },
+          select: { id: true, type: true },
+        });
+  const typeById = new Map(versions.map((version) => [version.id, version.type]));
+  const cutovers = await loadProfitRuleCutovers(tx);
+  const requirePurchaseCost = purchaseCostRequiredAt(cutovers, dayEnd);
+
   // Every item is captured by now, so its captured variant is the one it is priced
   // with; a variant deleted from the catalogue later keeps its captured inputs.
   const gap = dayCloseStampedGap(
     dayCloseGap(
       items.map((item) => ({
         productVariantId: item.snapshotProductVariantId,
-        costVersionIds: item.snapshotCostProfileVersionIds,
+        costVersionTypes: pinnedVersionTypes(item.snapshotCostProfileVersionIds, typeById),
         unitDesi: item.snapshotUnitDesi,
         isDigital: item.snapshotIsDigital,
       })),
+      { requirePurchaseCost },
     ),
     { stampMissingDesi },
   );
   if (gap === null) {
     return null;
   }
-  const dayEnd = getBusinessDayRange(orderDate).end;
   return pastDayGapReason(gap, createdAt.getTime() > dayEnd.getTime() ? 'direct' : 'graduated');
 }
 

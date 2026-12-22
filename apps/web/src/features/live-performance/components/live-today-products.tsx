@@ -76,7 +76,10 @@ interface CostActionProps {
   orgId: string;
   storeId: string;
   variantId: string;
-  /** Mapped from the row's backend status field (`costStatus === 'missing'`). */
+  /**
+   * Mapped from the row's backend status field (`costStatus === 'missing'`): the variant has
+   * no purchase cost, even when an extra expense alone gives it a cost total.
+   */
   isMissing: boolean;
   /** The backend's current cost total of the row; shown only when the cost is not missing. */
   currentCostTry: string | null;

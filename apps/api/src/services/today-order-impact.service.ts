@@ -2,7 +2,8 @@ import { isOnSaleVariant } from '@pazarsync/catalog-sync';
 import { prisma } from '@pazarsync/db';
 import type { Prisma } from '@pazarsync/db';
 import { CostProfileScope, OrderStatus } from '@pazarsync/db/enums';
-import type { ProductVariantStatus } from '@pazarsync/db/enums';
+import type { CostProfileType, ProductVariantStatus } from '@pazarsync/db/enums';
+import { isPurchaseCostType } from '@pazarsync/utils';
 
 import { completedDaysScope } from '../lib/completed-days';
 import {
@@ -14,7 +15,10 @@ import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { MISSING_DESI_VARIANT_WHERE } from '../validators/product.validator';
 import { readLineBarcodes } from './live-performance-buffer-flip.service';
 import { FINALIZING_BUFFER_STATUSES } from './order.service';
-import { ACTIVE_COST_PROFILE_WHERE } from './products-list.service';
+import {
+  ACTIVE_COST_PROFILE_WHERE,
+  ACTIVE_PURCHASE_COST_PROFILE_WHERE,
+} from './products-list.service';
 
 const MALFORMED_ENTRY_LOG =
   '[today-order-impact] skipped a buffer entry with malformed mapped order lines';
@@ -77,20 +81,21 @@ export interface TodayOrderImpact {
   /** Today's stored orders whose profit is recalculated by the change. */
   changedOrderCount: number;
   /**
-   * Today's orders that carry a line left without a cost or a desi by the change: stored
-   * orders plus buffered orders still waiting to graduate (can exceed changedOrderCount).
-   * For a restore it is the reverse, an upper bound of the orders without a cost today
-   * that a restore keeping the links can make calculable (see resolveProfileRestore).
+   * Today's orders that carry a line left without a purchase cost or a desi by the
+   * change: stored orders plus buffered orders still waiting to graduate (can exceed
+   * changedOrderCount). For a restore it is the reverse, an upper bound of the orders
+   * without a purchase cost today that a restore keeping the links can make calculable
+   * (see resolveProfileRestore).
    */
   uncalculableOrderCount: number;
   /**
    * Today's stored, non-cancelled orders that carry a line of a changed variant and no
-   * line the change leaves without a cost or a desi: the orders the confirm tells as
-   * recalculated, each order once. For COST_PROFILE_RESTORE, the linked orders that
-   * already have a cost and are repriced; the orders that get their cost back stay in
-   * uncalculableOrderCount only. While the bare variants stay a subset of the changed
-   * ones, changedOrderCount = recalculatedOrderCount + the stored part of
-   * uncalculableOrderCount.
+   * line the change leaves without a purchase cost or a desi: the orders the confirm
+   * tells as recalculated, each order once. An order with a changed line that had no
+   * purchase cost before the change and gets none by it has no profit to recalculate, so
+   * it is left out too. For COST_PROFILE_RESTORE, the linked orders that already have a
+   * purchase cost and are repriced; the orders that get their purchase cost back stay in
+   * uncalculableOrderCount only.
    */
   recalculatedOrderCount: number;
   /** Distinct products of the variants the change reaches (cost edit and restore only, else 0). */
@@ -131,11 +136,17 @@ interface ProductImpact {
 
 /**
  * The variant ids a change reaches: `changed` (their orders are recalculated) and
- * `bare` (the subset left without a cost or a desi).
+ * `bare` (the subset left without a purchase cost or a desi).
  */
 interface ResolvedChange {
   changed: string[];
+  /** Changed variants the change leaves without a purchase cost or a desi (restore: the reverse). */
   bare: string[];
+  /**
+   * Changed variants that have no purchase cost with or without the change. Their orders
+   * have no profit to recalculate, and the change is not what keeps it away.
+   */
+  alreadyUncosted: string[];
   products: ProductImpact;
 }
 
@@ -280,7 +291,7 @@ async function countTodayWaitingBufferEntriesForVariants(
 async function findStoreProfile(
   scope: StoreScope,
   profileId: string,
-): Promise<{ archivedAt: Date | null }> {
+): Promise<{ archivedAt: Date | null; type: CostProfileType }> {
   const profile = await prisma.costProfile.findFirst({
     where: {
       id: profileId,
@@ -288,7 +299,7 @@ async function findStoreProfile(
       storeId: scope.storeId,
       ...SHARED_COST_PROFILE_WHERE,
     },
-    select: { archivedAt: true },
+    select: { archivedAt: true, type: true },
   });
   if (profile === null) {
     throw new CostProfileNotFoundError(profileId);
@@ -332,14 +343,15 @@ async function linkedStoreVariants(
 }
 
 /**
- * Of `variantIds`, the ones left with ZERO active cost profiles once the profiles in
- * `removedProfileIds` stop counting (a variant that keeps another active profile is
- * changed, not bare).
+ * Of `variantIds`, the ones with ZERO active purchase cost profiles (product cost, any
+ * scope, the quick amount included) when `ignoredProfileIds` do not count. Only a
+ * purchase cost makes a variant costed, so an extra expense never keeps one out of this
+ * list.
  */
-async function variantsLeftWithoutCost(
+async function variantsWithoutPurchaseCost(
   scope: StoreScope,
   variantIds: readonly string[],
-  removedProfileIds: readonly string[],
+  ignoredProfileIds: readonly string[] = [],
 ): Promise<string[]> {
   if (variantIds.length === 0) {
     return [];
@@ -352,11 +364,11 @@ async function variantsLeftWithoutCost(
       costProfileLinks: {
         none: {
           organizationId: scope.organizationId,
-          profileId: { notIn: [...removedProfileIds] },
+          profileId: { notIn: [...ignoredProfileIds] },
           profile: {
             organizationId: scope.organizationId,
             storeId: scope.storeId,
-            ...ACTIVE_COST_PROFILE_WHERE,
+            ...ACTIVE_PURCHASE_COST_PROFILE_WHERE,
           },
         },
       },
@@ -364,6 +376,23 @@ async function variantsLeftWithoutCost(
     select: { id: true },
   });
   return rows.map((row) => row.id);
+}
+
+/**
+ * Splits the variants that have no purchase cost once `removedProfileIds` stop counting:
+ * `bare` loses its last purchase cost by this change, `alreadyUncosted` had none before it.
+ */
+async function splitUncostedByRemoval(
+  scope: StoreScope,
+  variantIds: readonly string[],
+  removedProfileIds: readonly string[],
+): Promise<Pick<ResolvedChange, 'bare' | 'alreadyUncosted'>> {
+  const [after, alreadyUncosted] = await Promise.all([
+    variantsWithoutPurchaseCost(scope, variantIds, removedProfileIds),
+    variantsWithoutPurchaseCost(scope, variantIds),
+  ]);
+  const before = new Set(alreadyUncosted);
+  return { bare: after.filter((id) => !before.has(id)), alreadyUncosted };
 }
 
 type LinkedCounts = Pick<
@@ -435,9 +464,11 @@ async function resolveProfileEdit(
   // An archived profile prices no order, so editing it changes none.
   const changed =
     profile.archivedAt === null ? await linkedStoreVariants(scope, change.profileId) : [];
+  const changedIds = changed.map((variant) => variant.id);
   return {
-    changed: changed.map((variant) => variant.id),
+    changed: changedIds,
     bare: [],
+    alreadyUncosted: await variantsWithoutPurchaseCost(scope, changedIds),
     products: await productImpact(scope, changed, originProductId),
   };
 }
@@ -448,12 +479,12 @@ async function resolveProfileArchive(
 ): Promise<ResolvedChange> {
   const profile = await findStoreProfile(scope, change.profileId);
   if (profile.archivedAt !== null) {
-    return { changed: [], bare: [], products: noProductImpact() };
+    return { changed: [], bare: [], alreadyUncosted: [], products: noProductImpact() };
   }
   const changed = (await linkedStoreVariants(scope, change.profileId)).map((variant) => variant.id);
   return {
     changed,
-    bare: await variantsLeftWithoutCost(scope, changed, [change.profileId]),
+    ...(await splitUncostedByRemoval(scope, changed, [change.profileId])),
     products: noProductImpact(),
   };
 }
@@ -462,10 +493,11 @@ async function resolveProfileArchive(
  * What a restore of an archived profile does to today's orders, counted for the KEEP
  * mode (the REMOVE mode changes none). `changed`: every linked variant of the store,
  * whose today's orders get the profile's cost back (counted as archive counts its own).
- * `bare`: those with no other active cost profile, so they have no cost today. Their
- * orders are an upper bound: a KEEP restore gives those lines their cost back (an order
- * that also misses another cost or a desi stays uncalculable), and a REMOVE leaves them
- * without a cost.
+ * `bare`: when the profile is a purchase cost, those with no other active purchase
+ * profile, so they have no purchase cost today (restoring an extra expense makes no
+ * variant costed, so then they are `alreadyUncosted` instead). Their orders are an upper bound: a KEEP restore gives
+ * those lines their purchase cost back (an order that also misses another cost or a
+ * desi stays uncalculable), and a REMOVE leaves them without a purchase cost.
  * A profile that is not archived cannot be restored, so it is refused like the write.
  */
 async function resolveProfileRestore(
@@ -478,9 +510,13 @@ async function resolveProfileRestore(
   }
   const linked = await linkedStoreVariants(scope, change.profileId);
   const changed = linked.map((variant) => variant.id);
+  // The profile itself is archived, so it does not count as an active purchase cost here.
+  const uncosted = await variantsWithoutPurchaseCost(scope, changed);
+  const givesPurchaseCost = isPurchaseCostType(profile.type);
   return {
     changed,
-    bare: await variantsLeftWithoutCost(scope, changed, [change.profileId]),
+    bare: givesPurchaseCost ? uncosted : [],
+    alreadyUncosted: givesPurchaseCost ? [] : uncosted,
     // A restore has no origin product, so nothing is "another product": the confirm
     // shows the linked counts only and lists no product.
     products: {
@@ -497,8 +533,10 @@ async function resolveDetach(
   change: ChangeOfKind<'COST_DETACH'>,
 ): Promise<ResolvedChange> {
   // Ids outside the store are dropped and contribute nothing. Only an active profile
-  // prices an order, so detaching an archived one changes none. A detach addresses
-  // SHARED profiles only, so an own (quick amount) profile id is dropped too.
+  // prices an order, so detaching an archived one changes none. An active profile of any
+  // role prices today's orders, so detaching an extra expense is a change too (it leaves
+  // nothing bare). A detach addresses SHARED profiles only, so an own (quick amount)
+  // profile id is dropped too.
   const rows = await prisma.productVariant.findMany({
     where: {
       organizationId: scope.organizationId,
@@ -522,7 +560,8 @@ async function resolveDetach(
   const changed = rows.map((row) => row.id);
   // Only the store's SHARED ids stop counting: an own (quick amount) profile id is
   // answered like a missing id here too, so the own link it names keeps pricing the
-  // variant. variantsLeftWithoutCost counts every scope and takes no SHARED filter.
+  // variant. variantsWithoutPurchaseCost counts every scope and takes no SHARED
+  // filter.
   const sharedProfiles = await prisma.costProfile.findMany({
     where: {
       id: { in: [...change.profileIds] },
@@ -534,11 +573,11 @@ async function resolveDetach(
   });
   return {
     changed,
-    bare: await variantsLeftWithoutCost(
+    ...(await splitUncostedByRemoval(
       scope,
       changed,
       sharedProfiles.map((profile) => profile.id),
-    ),
+    )),
     products: noProductImpact(),
   };
 }
@@ -568,6 +607,7 @@ async function resolveDesiClear(
         (row) => row.syncedDimensionalWeight === MISSING_DESI_VARIANT_WHERE.syncedDimensionalWeight,
       )
       .map((row) => row.id),
+    alreadyUncosted: [],
     products: noProductImpact(),
   };
 }
@@ -576,7 +616,7 @@ async function resolveQuickCostSet(
   scope: StoreScope,
   change: ChangeOfKind<'QUICK_COST_SET'>,
 ): Promise<ResolvedChange> {
-  // Every variant of the store in the list changes, and none is left without a cost:
+  // Every variant of the store in the list changes, and none is left without a purchase cost:
   // the quick amount is its own purchase cost (also when it replaces a purchase profile).
   // The preview is an upper bound: a variant resubmitted with the amount and VAT its
   // quick amount already holds is counted here, though the real write may leave it
@@ -589,7 +629,12 @@ async function resolveQuickCostSet(
     },
     select: { id: true },
   });
-  return { changed: rows.map((row) => row.id), bare: [], products: noProductImpact() };
+  return {
+    changed: rows.map((row) => row.id),
+    bare: [],
+    alreadyUncosted: [],
+    products: noProductImpact(),
+  };
 }
 
 async function resolveQuickCostClear(
@@ -597,9 +642,10 @@ async function resolveQuickCostClear(
   change: ChangeOfKind<'QUICK_COST_CLEAR'>,
 ): Promise<ResolvedChange> {
   // Only a variant of the store with an own (quick amount) link changes: the clear
-  // deletes that link. The variant is bare when no other active profile remains
-  // (variantsLeftWithoutCost counts every scope). The link row carries no store, so
-  // both of its relations are filtered by the store.
+  // deletes that link. The variant is bare when no other active purchase profile
+  // remains (variantsWithoutPurchaseCost counts every scope); an extra expense left
+  // on the variant does not keep it costed. The link row carries no store, so both of
+  // its relations are filtered by the store.
   const ownLinks = await prisma.productVariantCostProfile.findMany({
     where: {
       organizationId: scope.organizationId,
@@ -616,11 +662,12 @@ async function resolveQuickCostClear(
   const changed = ownLinks.map((ownLink) => ownLink.productVariantId);
   return {
     changed,
-    bare: await variantsLeftWithoutCost(
+    bare: await variantsWithoutPurchaseCost(
       scope,
       changed,
       ownLinks.map((ownLink) => ownLink.profileId),
     ),
+    alreadyUncosted: [], // the own link being cleared is a purchase cost
     products: noProductImpact(),
   };
 }
@@ -650,7 +697,7 @@ function resolveChange(scope: StoreScope, change: TodayOrderImpactChange): Promi
 
 /**
  * How many of today's orders of the store `change` reaches, and how many of them it
- * leaves without a cost or a desi. Every read is filtered by the organization and the
+ * leaves without a purchase cost or a desi. Every read is filtered by the organization and the
  * store. A profile id outside the store is a 404 (CostProfileNotFoundError), as is an
  * origin variant outside it (NotFoundError); in the list kinds, ids outside the store
  * are dropped. COST_PROFILE_RESTORE describes restoring an archived profile with its
@@ -665,6 +712,7 @@ export async function getTodayOrderImpact(args: {
   const scope: StoreScope = { organizationId: args.organizationId, storeId: args.storeId };
   const { cutoff, openBusinessDate, openDayAnchor } = completedDaysScope(args.now);
   const resolved = await resolveChange(scope, args.change);
+  const withoutProfit = [...resolved.bare, ...resolved.alreadyUncosted];
 
   // Separate reads: an entry promoted between them can be seen on both sides or on
   // neither for that one preview (a display risk only; nothing is written here).
@@ -677,14 +725,14 @@ export async function getTodayOrderImpact(args: {
         variantIds: resolved.bare,
         openDayAnchor,
       }),
-      // Without a bare variant the where clause equals the changed count's: no extra read.
-      resolved.bare.length === 0
+      // Without such a variant the where clause equals the changed count's: no extra read.
+      withoutProfit.length === 0
         ? null
         : countTodayOrdersForVariants(prisma, {
             ...scope,
             variantIds: resolved.changed,
             cutoff,
-            excludingVariantIds: resolved.bare,
+            excludingVariantIds: withoutProfit,
           }),
     ]);
 

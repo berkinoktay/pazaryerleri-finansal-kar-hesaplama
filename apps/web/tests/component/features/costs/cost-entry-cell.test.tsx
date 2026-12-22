@@ -287,9 +287,17 @@ describe('CostEntryCell display', () => {
     expect(queryCellInput()).toBeNull();
 
     unmount();
-    renderCell({ ...MISSING, canWrite: false });
+    const missing = renderCell({ ...MISSING, canWrite: false });
     expect(screen.getByText(tCostCell('missingReadOnly'))).toBeInTheDocument();
     expect(screen.getAllByRole('button')).toHaveLength(1); // the harness's Outside button
+    missing.unmount();
+
+    // An extra expense alone: the backend sends its total, yet the row has no purchase
+    // cost, so the viewer reads the missing text and never the total.
+    renderCell({ ...MISSING, canWrite: false, currentCostTry: '4.00', profileCount: 1 });
+    expect(screen.getByText(tCostCell('missingReadOnly'))).toBeInTheDocument();
+    expect(screen.queryByText(formatCurrency('4.00'))).toBeNull();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
   });
 
   it('a member who cannot write sees the count chip as a writer does', () => {

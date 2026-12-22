@@ -190,7 +190,7 @@ describe('Tenant isolation — GET /products + /facets', () => {
     const leaked = await listVariantCost(a, variantA.id);
     expect(leaked.currentCostTry).toBeNull();
     expect(leaked.profileCount).toBe(0);
-    expect(leaked.costStatus).toBe('NO_PROFILES');
+    expect(leaked.costStatus).toBe('NO_PURCHASE_COST');
 
     // Positive control: org A's own profile on the same variant is summed.
     const profileA = await createCostProfile(a.orgId, {

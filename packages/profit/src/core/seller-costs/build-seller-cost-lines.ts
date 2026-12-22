@@ -12,7 +12,13 @@ import { activeItems, type ParcelItemSnapshot, type ParcelSnapshot } from '../pa
 import { createProfitLine, type LineMoney, type ProfitLine } from '../profit-line';
 import { type ProfitIssue } from '../profit-issue';
 import { vatFromGross } from '../../tax/tr/vat';
+import { costDecisionTime } from './cost-profile-in-force';
 import { latestVersionAt, versionPrecedes } from './cost-version-order';
+import {
+  isCostingVersion,
+  purchaseCostRequiredAt,
+  type ProfitRuleCutovers,
+} from './purchase-cost-rule';
 
 /** One version of a seller cost profile, as it stood at a point in time. All amounts are in Turkish lira. */
 export interface CostProfileVersionInput {
@@ -104,27 +110,36 @@ function indexCosts(
   return byItemId;
 }
 
-/** Builds the cost lines for one active item. */
+/**
+ * Builds the cost lines for one active item. `requirePurchaseCost` is the purchase cost
+ * rule for this order: when true only a purchase version makes the item costed.
+ */
 function buildItemCostLines(params: {
   readonly item: ParcelItemSnapshot;
   readonly entry: ItemCostInput;
   readonly snapshot: ParcelSnapshot;
+  readonly requirePurchaseCost: boolean;
 }): { readonly lines: ProfitLine[]; readonly costed: boolean } {
-  const { item, entry, snapshot } = params;
+  const { item, entry, snapshot, requirePurchaseCost } = params;
   const lines: ProfitLine[] = [];
   let costed = false;
 
   for (const profile of entry.profiles) {
-    // For an order the profile carries the one version chosen at its day end.
+    // For an order the profile carries the one version chosen at its day end. An
+    // archived version contributes nothing. A usable version always writes its line
+    // (an extra expense is a real expense), but under the purchase cost rule only a
+    // purchase version makes the item costed.
     const version = chooseCostVersion(profile.versions, snapshot.orderDate);
     if (version.archivedAt !== null) {
       continue; // archived in the chosen version: not usable, contributes nothing
     }
-    costed = true;
+    if (isCostingVersion(requirePurchaseCost, version.type)) {
+      costed = true;
+    }
 
     const gross = version.amountGross.mul(item.quantity);
     if (gross.isZero()) {
-      continue; // a zero-amount profile still counts as costed but writes no line
+      continue; // a zero amount writes no line; a zero purchase cost still counts as costed
     }
     const amount: LineMoney = {
       gross,
@@ -159,16 +174,24 @@ function buildItemCostLines(params: {
  * the single version its loader chose at the order's business-day end), its type
  * (the line type) and archived state are read from that version, never from the
  * profile row, and the amount is the version's per-unit lira amount times the item
- * quantity. An active item with no cost entry,
- * or whose every chosen version is archived, yields a `MISSING_COST` issue. Lines
- * come in snapshot item order then profile input order; issues come in item order.
+ * quantity. An active item with no cost entry, or whose every chosen version is
+ * archived, or, under the purchase cost rule, whose every usable chosen version is an
+ * extra expense, yields a `MISSING_COST` issue; its extra-expense lines are still
+ * written. The rule applies when the order's business-day end
+ * (`costDecisionTime(orderDate)`) falls after its cutover in `cutovers`. Lines come in
+ * snapshot item order then profile input order; issues come in item order.
  */
 export function buildSellerCostLines(params: {
   readonly snapshot: ParcelSnapshot;
   readonly costs: readonly ItemCostInput[];
+  readonly cutovers: ProfitRuleCutovers;
 }): { readonly lines: ProfitLine[]; readonly issues: ProfitIssue[] } {
-  const { snapshot, costs } = params;
+  const { snapshot, costs, cutovers } = params;
   const costByItemId = indexCosts(snapshot, costs);
+  const requirePurchaseCost = purchaseCostRequiredAt(
+    cutovers,
+    costDecisionTime(snapshot.orderDate),
+  );
 
   const lines: ProfitLine[] = [];
   const issues: ProfitIssue[] = [];
@@ -184,7 +207,7 @@ export function buildSellerCostLines(params: {
       continue;
     }
 
-    const result = buildItemCostLines({ item, entry, snapshot });
+    const result = buildItemCostLines({ item, entry, snapshot, requirePurchaseCost });
     lines.push(...result.lines);
     if (!result.costed) {
       issues.push({

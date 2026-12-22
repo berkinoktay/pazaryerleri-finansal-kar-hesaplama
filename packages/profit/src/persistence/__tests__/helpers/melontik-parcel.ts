@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { prisma, type Prisma } from '@pazarsync/db';
-import { type BaremTier, type OrderStatus } from '@pazarsync/db/enums';
+import { CostProfileType, type BaremTier, type OrderStatus } from '@pazarsync/db/enums';
 
 import { TRENDYOL_CARGO_OUTBOUND_ITEM_TYPE } from '../../../marketplaces/trendyol/settlement-records';
 
@@ -64,7 +64,9 @@ export async function ensureDbReachable(): Promise<void> {
 /**
  * Truncates every tenant table the persistence tests touch, including the four
  * Phase 3A tables. Shipping reference tables and the micro-export tiers are NOT
- * truncated: they are read-only fixtures seeded once by globalSetup.
+ * truncated: they are read-only fixtures seeded once by globalSetup. The profit rule
+ * cutovers are, so every test starts with no rule in force (the old cost rule) and
+ * opts in with `helpers/profit-rule-cutovers.ts`.
  */
 export async function truncateAll(): Promise<void> {
   await prisma.$executeRawUnsafe(
@@ -92,6 +94,7 @@ export async function truncateAll(): Promise<void> {
        own_shipping_tariff_versions,
        marketplace_commission_rate,
        fee_definitions,
+       profit_rule_cutovers,
        member_store_access,
        stores,
        organization_members,
@@ -895,8 +898,9 @@ export async function backdateSellerInputHistory(organizationId: string, at: Dat
 }
 
 /**
- * Attaches an extra single-version COGS profile to a variant and returns the profile
- * id. The version's `effectiveFrom` and the link's `attachedAt` default to
+ * Attaches an extra single-version profile to a variant and returns the profile id. The
+ * role defaults to COGS (a product cost); `type: CostProfileType.OTHER` makes it an extra
+ * expense. The version's `effectiveFrom` and the link's `attachedAt` default to
  * COST_FIXTURE_EPOCH.
  */
 export async function attachCostProfile(params: {
@@ -905,16 +909,18 @@ export async function attachCostProfile(params: {
   readonly productVariantId: string;
   readonly amountGross: string;
   readonly vatRate: string;
+  readonly type?: CostProfileType;
   readonly changedAt?: Date;
   readonly effectiveFrom?: Date;
   readonly attachedAt?: Date;
 }): Promise<string> {
+  const type = params.type ?? CostProfileType.COGS;
   const profile = await prisma.costProfile.create({
     data: {
       organizationId: params.organizationId,
       storeId: params.storeId,
-      name: `COGS ${randomUUID().slice(0, 8)}`,
-      type: 'COGS',
+      name: `${type} ${randomUUID().slice(0, 8)}`,
+      type,
       amountGross: params.amountGross,
       vatRate: params.vatRate,
     },
@@ -925,7 +931,7 @@ export async function attachCostProfile(params: {
       organizationId: params.organizationId,
       version: 1,
       name: profile.name,
-      type: 'COGS',
+      type,
       amountGross: params.amountGross,
       vatRate: params.vatRate,
       changedFields: [],

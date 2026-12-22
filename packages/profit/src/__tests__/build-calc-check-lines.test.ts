@@ -12,16 +12,23 @@
 import { randomUUID } from 'node:crypto';
 
 import { prisma } from '@pazarsync/db';
-import { getBusinessDayRange } from '@pazarsync/utils';
+import { CostProfileType, ProfitRule } from '@pazarsync/db/enums';
+import { getBusinessDayRange, getBusinessDayRangeOfDate } from '@pazarsync/utils';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildCalcCheckLines } from '../build-calc-check-lines';
+import { costDecisionTime } from '../core/seller-costs/cost-profile-in-force';
 import {
   attachCostProfile,
+  attachQuickCost,
   createAdditionalStore,
   ensureDbReachable,
   truncateAll,
 } from '../persistence/__tests__/helpers/melontik-parcel';
+import {
+  purchaseCostRuleFrom,
+  setProfitRuleCutover,
+} from '../persistence/__tests__/helpers/profit-rule-cutovers';
 
 async function createOrg(): Promise<string> {
   const org = await prisma.organization.create({
@@ -101,6 +108,7 @@ function todayDecisionTime(): Date {
 
 // A fixed past business day's end, for the attach/archive timing cases.
 const PAST_AT = getBusinessDayRange(new Date('2026-06-05T08:00:00Z')).end;
+const ONE_SECOND_MS = 1000;
 const ONE_MINUTE_MS = 60 * 1000;
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -465,6 +473,155 @@ describe('buildCalcCheckLines', () => {
       });
 
       expect(line?.unitCostSnapshotNet).toBe('40');
+    });
+  });
+
+  // The purchase cost rule: from the stored cutover on, only a purchase version (a quick
+  // amount or a product cost profile) gives the line a cost. PAST_AT is the end of the
+  // business day PAST_DAY; a cutover at that day's start puts it under the rule, a cutover
+  // at the next day's start (PAST_AT itself) leaves it on the old rule.
+  describe('purchase cost rule', () => {
+    const PAST_DAY = new Date('2026-06-05T08:00:00Z');
+    const NEXT_DAY = new Date(PAST_DAY.getTime() + ONE_DAY_MS);
+
+    async function seedStoreVariant(
+      barcode: string,
+    ): Promise<{ organizationId: string; storeId: string; variantId: string }> {
+      const organizationId = await createOrg();
+      const storeId = await createAdditionalStore({ organizationId, name: 'Store A' });
+      const variantId = await createVariant({
+        organizationId,
+        storeId,
+        barcode,
+        syncedDimensionalWeight: '1',
+      });
+      return { organizationId, storeId, variantId };
+    }
+
+    async function costAt(
+      scope: { organizationId: string; storeId: string },
+      barcode: string,
+      at: Date,
+    ): Promise<string | null> {
+      const [line] = await buildCalcCheckLines(prisma, {
+        organizationId: scope.organizationId,
+        storeId: scope.storeId,
+        lines: [{ barcode }],
+        at,
+      });
+      return line?.unitCostSnapshotNet ?? null;
+    }
+
+    it('under the rule a line whose only link is an extra expense has no cost; the same line has a cost when the cutover is the next day', async () => {
+      const scope = await seedStoreVariant('EXTRA-ONLY');
+      await attachCostProfile({
+        ...scope,
+        productVariantId: scope.variantId,
+        amountGross: '12.00',
+        vatRate: '20',
+        type: CostProfileType.OTHER,
+      });
+
+      await purchaseCostRuleFrom(PAST_DAY);
+      expect(await costAt(scope, 'EXTRA-ONLY', PAST_AT)).toBeNull();
+
+      await purchaseCostRuleFrom(NEXT_DAY);
+      expect(await costAt(scope, 'EXTRA-ONLY', PAST_AT)).toBe('12');
+    });
+
+    it('under the rule the newest purchase link prices the line when a newer extra-expense link exists', async () => {
+      const scope = await seedStoreVariant('PURCHASE-AND-EXTRA');
+      await attachCostProfile({
+        ...scope,
+        productVariantId: scope.variantId,
+        amountGross: '30.00',
+        vatRate: '20',
+        attachedAt: new Date('2026-01-01T00:00:00Z'),
+      });
+      await attachCostProfile({
+        ...scope,
+        productVariantId: scope.variantId,
+        amountGross: '50.00',
+        vatRate: '20',
+        type: CostProfileType.OTHER,
+        attachedAt: new Date('2026-02-01T00:00:00Z'),
+      });
+
+      await purchaseCostRuleFrom(PAST_DAY);
+      expect(await costAt(scope, 'PURCHASE-AND-EXTRA', PAST_AT)).toBe('30');
+
+      // The old rule takes the newest link whatever its role.
+      await purchaseCostRuleFrom(NEXT_DAY);
+      expect(await costAt(scope, 'PURCHASE-AND-EXTRA', PAST_AT)).toBe('50');
+    });
+
+    it('under the rule a quick amount (own profile) counts', async () => {
+      const scope = await seedStoreVariant('QUICK-AND-EXTRA');
+      await attachQuickCost({
+        ...scope,
+        productVariantId: scope.variantId,
+        amountGross: '45.00',
+        vatRate: '20',
+      });
+      await attachCostProfile({
+        ...scope,
+        productVariantId: scope.variantId,
+        amountGross: '50.00',
+        vatRate: '20',
+        type: CostProfileType.OTHER,
+        attachedAt: new Date('2026-02-01T00:00:00Z'),
+      });
+
+      await purchaseCostRuleFrom(PAST_DAY);
+      expect(await costAt(scope, 'QUICK-AND-EXTRA', PAST_AT)).toBe('45');
+    });
+
+    it('under the rule an archived product cost next to an active extra expense has no cost', async () => {
+      const scope = await seedStoreVariant('ARCHIVED-PURCHASE');
+      const purchaseProfileId = await attachCostProfile({
+        ...scope,
+        productVariantId: scope.variantId,
+        amountGross: '30.00',
+        vatRate: '20',
+        attachedAt: new Date('2026-01-01T00:00:00Z'),
+      });
+      await attachCostProfile({
+        ...scope,
+        productVariantId: scope.variantId,
+        amountGross: '12.00',
+        vatRate: '20',
+        type: CostProfileType.OTHER,
+        attachedAt: new Date('2026-01-01T00:00:00Z'),
+      });
+      await archiveProfile(purchaseProfileId, new Date(PAST_AT.getTime() - ONE_DAY_MS));
+
+      await purchaseCostRuleFrom(PAST_DAY);
+      expect(await costAt(scope, 'ARCHIVED-PURCHASE', PAST_AT)).toBeNull();
+
+      // The old rule: the active extra expense still gives the line a cost.
+      await purchaseCostRuleFrom(NEXT_DAY);
+      expect(await costAt(scope, 'ARCHIVED-PURCHASE', PAST_AT)).toBe('12');
+    });
+
+    it('a past-day line keeps the old rule when its day end equals the cutover', async () => {
+      const scope = await seedStoreVariant('BOUNDARY');
+      await attachCostProfile({
+        ...scope,
+        productVariantId: scope.variantId,
+        amountGross: '12.00',
+        vatRate: '20',
+        type: CostProfileType.OTHER,
+      });
+      // The cutover is the start of 2026-06-06 (Istanbul). An order placed in the last
+      // second of 2026-06-05 has its day end exactly at the cutover: the old rule. An
+      // order placed at the first second of 2026-06-06 is under the rule.
+      const cutoverDay = getBusinessDayRangeOfDate('2026-06-06');
+      await setProfitRuleCutover(ProfitRule.PURCHASE_COST_REQUIRED, cutoverDay.start);
+      const lastOrderBefore = new Date(cutoverDay.start.getTime() - ONE_SECOND_MS);
+
+      expect(costDecisionTime(lastOrderBefore).getTime()).toBe(cutoverDay.start.getTime());
+      expect(await costAt(scope, 'BOUNDARY', costDecisionTime(lastOrderBefore))).toBe('12');
+      expect(await costAt(scope, 'BOUNDARY', costDecisionTime(cutoverDay.start))).toBeNull();
     });
   });
 

@@ -9,6 +9,7 @@ import {
 import { type ResolvedProfitSettings } from '@pazarsync/utils';
 import { describe, expect, it } from 'vitest';
 
+import { NO_PROFIT_RULE_CUTOVERS } from '../../../__tests__/fixtures/profit-rule-cutovers';
 import { arasmpScenarioReference } from '../../../__tests__/fixtures/trendyol-reference';
 import { type ProfitLine } from '../../../core/profit-line';
 import { type ItemCostProfileInput } from '../../../core/seller-costs/build-seller-cost-lines';
@@ -105,6 +106,7 @@ function scenarioInput(
     reference: overrides.reference ?? arasmpScenarioReference(),
     costs: overrides.costs ?? cogsProfiles('130'),
     settings: overrides.settings ?? INCLUDE_NEGATIVE,
+    cutovers: NO_PROFIT_RULE_CUTOVERS,
   };
 }
 
