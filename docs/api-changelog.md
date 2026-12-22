@@ -188,7 +188,7 @@ section "Versioning" for details.
 
 - **Cost profile search** (`GET /v1/organizations/{orgId}/cost-profiles`). Cost profile search
   (`q`) folds Turkish letters (İ, I, ı, i match one another) and treats `%` and `_` as literal
-  characters. `q` accepts up to 120 characters (was 100), the longest name a profile can hold, so
+  characters. `q` accepts up to 120 characters (was 100); profiles whose whole name is the term open the first page, and letters written with combining marks match, the longest name a profile can hold, so
   a full pasted name searches. No response shape change.
 - **Nullable version name** (`GET /v1/organizations/{orgId}/cost-profiles/{id}/versions`).
   `CostProfileVersion.name` is nullable: null for a version written while the profile was a quick

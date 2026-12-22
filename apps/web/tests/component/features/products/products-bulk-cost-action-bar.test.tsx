@@ -947,7 +947,9 @@ describe('<ProductsBulkCostActionBar>', () => {
       const trigger = await within(dialog).findByRole('button', { name: copy.placeholder });
       await user.click(trigger);
       await screen.findByRole('option', { name: new RegExp(PACKAGING_PROFILE.name) });
-      return { dialog, trigger, search: screen.getByPlaceholderText(copy.search) };
+      const search = screen.getByPlaceholderText(copy.search);
+      expect(search).toHaveAttribute('maxlength', '120');
+      return { dialog, trigger, search };
     }
 
     beforeEach(() => {

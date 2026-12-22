@@ -10,7 +10,11 @@ import {
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
-import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
+import {
+  COST_PROFILE_NAME_MAX_LENGTH,
+  COST_WRITE_MAX_VARIANT_IDS,
+  formatCurrency,
+} from '@pazarsync/utils';
 
 import {
   BulkActionBar,
@@ -567,7 +571,11 @@ export function ProductsBulkCostActionBar({
               }
               loading={dialog.loading}
               disabled={dialog.disabled}
-              search={{ value: pickerSearch, onChange: setPickerSearch }}
+              search={{
+                value: pickerSearch,
+                onChange: setPickerSearch,
+                maxLength: COST_PROFILE_NAME_MAX_LENGTH,
+              }}
               footer={
                 profilesQuery.data?.meta.hasMore === true ? (
                   <p className="text-muted-foreground px-md py-xs text-xs">
