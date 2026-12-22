@@ -196,11 +196,11 @@ AS $$
 $$;
 
 -- ─── user_profiles ─────────────────────────────────────────────────────
--- SELECT is self-only. INSERT is usually handled by the on_auth_user_created
--- trigger (see supabase/sql/triggers.sql), but we allow a self-INSERT path
--- for defensive `ensureExists()` upserts when the trigger missed (legacy
--- users pre-trigger, or cold-restore scenarios). UPDATE lets the account
--- settings screen change own timezone/language/fullName/avatar.
+-- SELECT is self-only. Writes are API-only, like every other table: the signup
+-- trigger (supabase/sql/triggers.sql) and the backend write through connections
+-- that bypass RLS. A self-write policy would let any signed-in user set their own
+-- email or full_name through PostgREST, and the roster and the cost profile history
+-- show those values to other members as an identity.
 ALTER TABLE user_profiles ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS user_profiles_self_read ON user_profiles;
@@ -208,16 +208,10 @@ CREATE POLICY user_profiles_self_read ON user_profiles
   FOR SELECT TO authenticated
   USING (id = auth.uid());
 
+-- Dropped without a replacement (default deny); the DROPs clear them from databases
+-- where an earlier version of this file created them.
 DROP POLICY IF EXISTS user_profiles_self_insert ON user_profiles;
-CREATE POLICY user_profiles_self_insert ON user_profiles
-  FOR INSERT TO authenticated
-  WITH CHECK (id = auth.uid());
-
 DROP POLICY IF EXISTS user_profiles_self_update ON user_profiles;
-CREATE POLICY user_profiles_self_update ON user_profiles
-  FOR UPDATE TO authenticated
-  USING (id = auth.uid())
-  WITH CHECK (id = auth.uid());
 
 -- ─── organizations ─────────────────────────────────────────────────────
 -- Writes are API-only. The Hono backend uses Prisma with the postgres

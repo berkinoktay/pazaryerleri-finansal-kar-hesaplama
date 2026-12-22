@@ -9,8 +9,8 @@
  * DATABASE_URL at the database the operator named.
  *
  * Rules pinned by tests/integration/services/platform-admin.service.test.ts:
- *   - Identity comes from `auth.users` only, never `user_profiles` (a user can rewrite
- *     their own profile email). Email matches are case-insensitive, exactly one row.
+ *   - Identity comes from `auth.users` only, never `user_profiles` (a profile email is a
+ *     copy that can be out of date). Email matches are case-insensitive, exactly one row.
  *   - Grant requires a verified TOTP factor in `auth.mfa_factors`: with zero verified
  *     factors a password-only session may enroll its own authenticator and reach
  *     AAL2, so the admin gate would be single-factor for that account.
