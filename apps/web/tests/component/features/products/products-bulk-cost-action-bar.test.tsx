@@ -19,6 +19,7 @@ import type {
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError } from '../../../helpers/api-error';
 import { makeCostProfile } from '../../../helpers/cost-fixtures';
+import { hold } from '../../../helpers/hold';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 import { setOnlineInAct, whileOfflineRendered } from '../../../helpers/offline';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
@@ -82,7 +83,8 @@ const messages = {
       },
       replaceConfirm: {
         title: 'Maliyetleri değiştir',
-        description: 'Bu işlem {count} varyantın...',
+        // The catalog's copy: it names the picked profile.
+        description: trMessages.products.bulkCost.replaceConfirm.description,
         confirm: 'Evet, değiştir',
       },
       // The quick cost action and its dialog read the catalog's copy.
@@ -138,6 +140,12 @@ const tPopover = createTranslator({
 });
 
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
+
+const tBulkCost = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'products.bulkCost',
+});
 
 const PROFILES_URL = 'http://localhost:3001/v1/organizations/org-1/cost-profiles';
 
@@ -897,6 +905,180 @@ describe('<ProductsBulkCostActionBar>', () => {
 
         await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
       });
+    });
+  });
+
+  describe('the pickers search on the server', () => {
+    const BAYRAK = makeCostProfile({ id: 'profile-uuid-003', name: 'Bayrak 100x150' });
+    const twoRows = (): ProductRow[] => [makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])];
+
+    /** The `q` of every profile list request; null for a request without one. */
+    interface PickerTraffic {
+      searches: (string | null)[];
+    }
+
+    // The store list answers PACKAGING_PROFILE; a search for "bayrak" answers BAYRAK, held by `gate`.
+    function servePicker(options: { gate?: Promise<void> } = {}): PickerTraffic {
+      const traffic: PickerTraffic = { searches: [] };
+      server.use(
+        http.get(PROFILES_URL, async ({ request }) => {
+          const q = new URL(request.url).searchParams.get('q');
+          traffic.searches.push(q);
+          if (q === 'bayrak' && options.gate !== undefined) await options.gate;
+          return HttpResponse.json({
+            data: q === 'bayrak' ? [BAYRAK] : [PACKAGING_PROFILE],
+            meta: { nextCursor: null, hasMore: false },
+          });
+        }),
+      );
+      return traffic;
+    }
+
+    type PickerCopy = typeof bulkCopy.attachDialog;
+
+    /** Opens a picker dialog and its list; returns the dialog, its trigger and the search box. */
+    async function openPicker(
+      user: ReturnType<typeof render>['user'],
+      action: string,
+      copy: PickerCopy,
+    ): Promise<{ dialog: HTMLElement; trigger: HTMLElement; search: HTMLElement }> {
+      await user.click(screen.getByRole('button', { name: action }));
+      const dialog = await screen.findByRole('dialog', { name: copy.title });
+      const trigger = await within(dialog).findByRole('button', { name: copy.placeholder });
+      await user.click(trigger);
+      await screen.findByRole('option', { name: new RegExp(PACKAGING_PROFILE.name) });
+      return { dialog, trigger, search: screen.getByPlaceholderText(copy.search) };
+    }
+
+    beforeEach(() => {
+      writes.attach.mockClear();
+      writes.replace.mockClear();
+    });
+
+    it('typing in the attach picker sends q to the list endpoint', async () => {
+      const traffic = servePicker();
+      const { user } = renderBar(twoRows());
+      const { search } = await openPicker(user, bulkCopy.attach, bulkCopy.attachDialog);
+
+      await user.type(search, 'bayrak');
+
+      expect(await screen.findByRole('option', { name: /Bayrak 100x150/ })).toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: new RegExp(PACKAGING_PROFILE.name) })).toBeNull();
+      expect(traffic.searches).toEqual([null, 'bayrak']);
+    });
+
+    it('a search that follows an empty answer says loading, not that no profile was found', async () => {
+      const gate = hold();
+      servePicker({ gate: gate.promise });
+      // A search for "bayrakx" finds nothing; "bayrak" waits for `gate`.
+      server.use(
+        http.get(PROFILES_URL, ({ request }) => {
+          if (new URL(request.url).searchParams.get('q') !== 'bayrakx') return undefined;
+          return HttpResponse.json({ data: [], meta: { nextCursor: null, hasMore: false } });
+        }),
+      );
+      const { user } = renderBar(twoRows());
+      const { search } = await openPicker(user, bulkCopy.attach, bulkCopy.attachDialog);
+
+      await user.type(search, 'bayrakx');
+      expect(await screen.findByText(bulkCopy.attachDialog.empty)).toBeInTheDocument();
+
+      await user.type(search, '{Backspace}');
+      expect(screen.queryByText(bulkCopy.attachDialog.empty)).toBeNull();
+      expect(
+        within(screen.getByRole('listbox')).getByText(messages.common.loading),
+      ).toBeInTheDocument();
+      // Past the debounce too, while the answer is on its way.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(screen.queryByText(bulkCopy.attachDialog.empty)).toBeNull();
+
+      gate.release();
+      expect(await screen.findByRole('option', { name: /Bayrak 100x150/ })).toBeInTheDocument();
+    });
+
+    it('Enter pressed before the new results land attaches nothing', async () => {
+      const gate = hold();
+      const traffic = servePicker({ gate: gate.promise });
+      const { user } = renderBar(twoRows());
+      const { trigger, search } = await openPicker(user, bulkCopy.attach, bulkCopy.attachDialog);
+
+      await user.type(search, 'bayrak{Enter}');
+
+      expect(
+        screen.getByRole('option', { name: new RegExp(PACKAGING_PROFILE.name) }),
+      ).toHaveAttribute('aria-disabled', 'true');
+      // The trigger shows its spinner while the search settles.
+      expect(within(trigger).getByRole('status')).toBeInTheDocument();
+      // Past the debounce too, the old row still cannot be picked.
+      await waitFor(() => expect(traffic.searches).toContain('bayrak'));
+      await user.keyboard('{Enter}');
+      expect(writes.attach).not.toHaveBeenCalled();
+
+      gate.release();
+      const bayrak = await screen.findByRole('option', { name: /Bayrak 100x150/ });
+      await waitFor(() => expect(bayrak).toHaveAttribute('aria-selected', 'true'));
+      await user.keyboard('{Enter}');
+
+      expect(writes.attach).toHaveBeenCalledTimes(1);
+      expect(writes.attach).toHaveBeenCalledWith(
+        {
+          orgId: 'org-1',
+          profileIds: [BAYRAK.id],
+          variantIds: ['v1', 'v2'],
+          optimisticProfiles: [BAYRAK],
+        },
+        expect.anything(),
+      );
+    });
+
+    it('the replace confirm names the picked profile and sends it as optimistic data', async () => {
+      servePicker();
+      const { user } = renderBar(twoRows());
+      const { search } = await openPicker(user, bulkCopy.replace, bulkCopy.replaceDialog);
+
+      await user.type(search, 'bayrak');
+      await user.click(await screen.findByRole('option', { name: /Bayrak 100x150/ }));
+      const confirm = await screen.findByRole('alertdialog');
+
+      expect(
+        within(confirm).getByText(
+          tBulkCost('replaceConfirm.description', { count: 2, name: BAYRAK.name }),
+        ),
+      ).toBeInTheDocument();
+
+      // The picker (and its list) is gone by now: the confirm sends the profile it picked.
+      await user.click(
+        within(confirm).getByRole('button', { name: bulkCopy.replaceConfirm.confirm }),
+      );
+
+      expect(writes.replace).toHaveBeenCalledWith(
+        {
+          orgId: 'org-1',
+          profileIds: [BAYRAK.id],
+          variantIds: ['v1', 'v2'],
+          optimisticProfiles: [BAYRAK],
+        },
+        expect.anything(),
+      );
+    });
+
+    it('closing a picker clears its search', async () => {
+      const traffic = servePicker();
+      const { user } = renderBar(twoRows());
+      const first = await openPicker(user, bulkCopy.attach, bulkCopy.attachDialog);
+      await user.type(first.search, 'bayrak');
+      await screen.findByRole('option', { name: /Bayrak 100x150/ });
+
+      // The first Escape closes the list, the second the dialog.
+      await user.keyboard('{Escape}');
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const requestsBeforeReopen = traffic.searches.length;
+
+      const reopened = await openPicker(user, bulkCopy.attach, bulkCopy.attachDialog);
+
+      expect(reopened.search).toHaveValue('');
+      expect(traffic.searches.slice(requestsBeforeReopen)).toEqual([null]);
     });
   });
 

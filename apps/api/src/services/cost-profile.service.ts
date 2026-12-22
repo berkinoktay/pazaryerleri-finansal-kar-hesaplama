@@ -11,6 +11,7 @@ import {
   CostProfileNotArchivedError,
   CostProfileNotFoundError,
 } from '../lib/errors';
+import { foldedLikePattern, SEARCH_FOLD_FROM, SEARCH_FOLD_TO } from '../lib/search-like';
 import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { runStoreCostWrite } from '../lib/store-cost-write';
 import type {
@@ -80,6 +81,27 @@ function encodeCursor(id: string): string {
 
 function decodeCursor(cursor: string): string {
   return Buffer.from(cursor, 'base64url').toString('utf-8');
+}
+
+/**
+ * The ids of the store's SHARED profiles whose name contains the search term, both
+ * sides folded the same way (Turkish letters, letter case), so `ip` finds `İp` and
+ * `ışık` finds `IŞIK`. The term's `%`, `_` and `\` match only themselves.
+ */
+async function foldedNameMatches(orgId: string, storeId: string, q: string): Promise<string[]> {
+  // No ESCAPE clause: backslash is the default LIKE escape character, which
+  // foldedLikePattern relies on. Written inside this template literal, `ESCAPE '\'`
+  // would be cooked to `ESCAPE ''`, which turns escaping off and leaves `%` and `_`
+  // in the term as wildcards.
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT id FROM cost_profiles
+    WHERE organization_id = ${orgId}::uuid
+      AND store_id = ${storeId}::uuid
+      AND scope = ${CostProfileScope.SHARED}::"CostProfileScope"
+      AND name IS NOT NULL
+      AND lower(translate(name, ${SEARCH_FOLD_FROM}, ${SEARCH_FOLD_TO})) LIKE ${foldedLikePattern(q)}
+  `;
+  return rows.map((row) => row.id);
 }
 
 /**
@@ -279,6 +301,12 @@ export async function listCostProfiles(
   // Decode cursor: the id of the last item on the previous page
   const cursorId = filters.cursor !== undefined ? decodeCursor(filters.cursor) : undefined;
 
+  const matchedIds =
+    filters.q !== undefined ? await foldedNameMatches(orgId, storeId, filters.q) : undefined;
+  if (matchedIds?.length === 0) {
+    return { items: [], nextCursor: null };
+  }
+
   const rows = await prisma.costProfile.findMany({
     where: {
       organizationId: orgId,
@@ -292,7 +320,7 @@ export async function listCostProfiles(
         : filters.archived === false
           ? { archivedAt: null }
           : { archivedAt: null }),
-      ...(filters.q !== undefined ? { name: { contains: filters.q, mode: 'insensitive' } } : {}),
+      ...(matchedIds !== undefined ? { id: { in: matchedIds } } : {}),
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
     take: limit + 1, // fetch one extra to determine if there's a next page

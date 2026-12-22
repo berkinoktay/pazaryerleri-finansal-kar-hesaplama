@@ -4893,7 +4893,11 @@
             "type": "integer"
           },
           "name": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null for a version written while the profile was a quick amount, before it was turned into a named profile."
           },
           "type": {
             "type": "string",
@@ -15528,12 +15532,12 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 100,
-              "description": "Case-insensitive substring match on profile name.",
+              "maxLength": 120,
+              "description": "Case-insensitive substring match on the name with Turkish letter folding (İ, I, ı and i match one another).",
               "example": "flag"
             },
             "required": false,
-            "description": "Case-insensitive substring match on profile name.",
+            "description": "Case-insensitive substring match on the name with Turkish letter folding (İ, I, ı and i match one another).",
             "name": "q",
             "in": "query"
           },

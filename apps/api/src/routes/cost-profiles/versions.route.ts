@@ -3,7 +3,6 @@ import { can, CAPABILITIES } from '@pazarsync/utils';
 
 import { requireCostProfileStoreAccess } from '../../lib/cost-profile-store-access';
 import { createSubApp } from '../../lib/create-hono-app';
-import { requireSharedProfileName } from '../../lib/shared-cost-profile';
 import { Common429Response, ProblemDetailsSchema, RateLimitHeaders } from '../../openapi';
 import * as costProfileService from '../../services/cost-profile.service';
 import {
@@ -86,7 +85,7 @@ app.openapi(listVersionsRoute, async (c) => {
       profileId: v.profileId,
       organizationId: v.organizationId,
       version: v.version,
-      name: requireSharedProfileName({ id: v.profileId, name: v.name }),
+      name: v.name,
       type: v.type,
       amountGross: v.amountGross.toString(),
       vatRate: Number(v.vatRate),

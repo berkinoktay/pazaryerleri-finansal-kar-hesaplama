@@ -40,6 +40,11 @@ const VersionListSchema = z.object({
   ),
 });
 
+// The parts of a list body the search test reads.
+const ProfileIdListSchema = z.object({
+  data: z.array(z.object({ id: z.string() })),
+});
+
 describe('Tenant isolation — cost-profile routes', () => {
   const app = createApp();
 
@@ -116,6 +121,23 @@ describe('Tenant isolation — cost-profile routes', () => {
     // Only Org A's profile should appear
     expect(body.data).toHaveLength(1);
     expect(body.data[0]?.name).toBe('Org A COGS');
+  });
+
+  it("Org A's search never lists Org B's profile of the same name", async () => {
+    const { userA, orgA } = await setupOrgAUser();
+    const storeA = await createStore(orgA.id);
+    const orgB = await createOrganization();
+    const storeB = await createStore(orgB.id);
+    const profileA = await createCostProfile(orgA.id, { storeId: storeA.id, name: 'Ortak' });
+    await createCostProfile(orgB.id, { storeId: storeB.id, name: 'Ortak' });
+
+    const res = await app.request(
+      `/v1/organizations/${orgA.id}/cost-profiles?storeId=${storeA.id}&q=ortak`,
+      { headers: { Authorization: bearer(userA.accessToken) } },
+    );
+    expect(res.status).toBe(200);
+    const body = ProfileIdListSchema.parse(await res.json());
+    expect(body.data.map((profile) => profile.id)).toEqual([profileA.id]);
   });
 
   // ─── GET /cost-profiles/:id — 404, not 403 ───────────────────────────────────

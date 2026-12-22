@@ -1,4 +1,4 @@
-import { formatCurrency } from '@pazarsync/utils';
+import { foldSearchText, formatCurrency } from '@pazarsync/utils';
 import { onlineManager, type QueryClient } from '@tanstack/react-query';
 import { type JsonBodyType } from 'msw';
 import { createTranslator } from 'next-intl';
@@ -1598,8 +1598,12 @@ interface VariantReply {
 interface QuickServeOptions {
   /** The variant route's answers in order; the last one repeats. */
   variant: VariantReply[];
-  /** The store's non-archived profiles (the picker). */
+  /** The store's non-archived profiles (the picker). A search lists those whose name matches. */
   profiles?: CostProfile[];
+  /** The answer to one search (`q`), held until its gate resolves; replaces the name match. */
+  searches?: Record<string, { profiles: CostProfile[]; gate?: Promise<void> }>;
+  /** The picker list's `meta.hasMore`. */
+  profilesHaveMore?: boolean;
   /** The quick-cost PUT's answers in order; the last one repeats. */
   puts?: WriteReply[];
   /** Holds every attach until the promise resolves. */
@@ -1610,6 +1614,8 @@ interface QuickTraffic {
   puts: unknown[];
   clears: unknown[];
   attaches: unknown[];
+  /** The `q` of every picker list request; null for a request without one. */
+  profileSearches: (string | null)[];
   variantReads: () => number;
 }
 
@@ -1620,10 +1626,23 @@ function replyAt<T>(replies: readonly T[], index: number): T {
   return reply;
 }
 
+/** The server's name search: every profile when there is no `q`. */
+function profilesMatching(profiles: readonly CostProfile[], q: string | null): CostProfile[] {
+  if (q === null) return [...profiles];
+  const term = foldSearchText(q);
+  return profiles.filter((profile) => foldSearchText(profile.name).includes(term));
+}
+
 // Serves the variant route, the picker, the quick-cost writes, the attach and
 // the single-profile read of the conflict dialog, and records every write.
 function serveQuick(options: QuickServeOptions): QuickTraffic {
-  const traffic: QuickTraffic = { puts: [], clears: [], attaches: [], variantReads: () => 0 };
+  const traffic: QuickTraffic = {
+    puts: [],
+    clears: [],
+    attaches: [],
+    profileSearches: [],
+    variantReads: () => 0,
+  };
   let variantReads = 0;
   traffic.variantReads = () => variantReads;
   const puts = options.puts ?? [SAVED];
@@ -1634,12 +1653,16 @@ function serveQuick(options: QuickServeOptions): QuickTraffic {
       if (reply.gate !== undefined) await reply.gate;
       return HttpResponse.json(reply.body);
     }),
-    http.get(ALL_PROFILES_URL, () =>
-      HttpResponse.json({
-        data: options.profiles ?? [],
-        meta: { nextCursor: null, hasMore: false },
-      }),
-    ),
+    http.get(ALL_PROFILES_URL, async ({ request }) => {
+      const q = new URL(request.url).searchParams.get('q');
+      traffic.profileSearches.push(q);
+      const search = q === null ? undefined : options.searches?.[q];
+      if (search?.gate !== undefined) await search.gate;
+      return HttpResponse.json({
+        data: search?.profiles ?? profilesMatching(options.profiles ?? [], q),
+        meta: { nextCursor: null, hasMore: options.profilesHaveMore ?? false },
+      });
+    }),
     http.get(PROFILE_URL, () => HttpResponse.json(COGS_PROFILE)),
     http.put(QUICK_COSTS_URL, async ({ request }) => {
       traffic.puts.push(await request.json());
@@ -2717,6 +2740,14 @@ describe('CostCellPopover quick purchase form', () => {
       const search = await screen.findByPlaceholderText(tPopover('searchPlaceholder'));
       await screen.findByRole('option', { name: /Paketleme/ });
       await user.type(search, 'Paket');
+      // The server's answer: the row that was already listed stays and becomes pickable.
+      await waitFor(() => expect(screen.queryByRole('option', { name: /Tedarik/ })).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByRole('option', { name: /Paketleme/ })).not.toHaveAttribute(
+          'aria-disabled',
+          'true',
+        ),
+      );
       if (how === 'Enter') {
         await user.keyboard('{Enter}');
       } else {
@@ -2733,6 +2764,156 @@ describe('CostCellPopover quick purchase form', () => {
       expect(screen.queryByText(tPopover('noResults'))).toBeNull();
     },
   );
+
+  describe('the picker searches on the server', () => {
+    const TEDARIK = makeCostProfile({
+      id: 'profile-uuid-003',
+      name: 'Tedarik',
+      type: CostProfileType.COGS,
+      amountGross: '40.00',
+    });
+    const BAYRAK = makeCostProfile({
+      id: 'profile-uuid-004',
+      name: 'Bayrak 100x150',
+      type: CostProfileType.COGS,
+      amountGross: '55.00',
+    });
+    const searchBox = (): HTMLElement => screen.getByPlaceholderText(tPopover('searchPlaceholder'));
+
+    it('typing sends the search to the list endpoint after the debounce and lists the answer', async () => {
+      // The answer for "bayrak" comes only from the server: the store list does not hold it.
+      const traffic = serveQuick({
+        variant: [{ body: makeVariantCostProfilesResponse() }],
+        profiles: [TEDARIK, PACKAGING_PROFILE],
+        searches: { bayrak: { profiles: [BAYRAK] } },
+      });
+      const { user } = renderPopover();
+      await openPopover(user);
+      await screen.findByRole('option', { name: /Tedarik/ });
+
+      await user.type(searchBox(), 'bayrak');
+
+      expect(await screen.findByRole('option', { name: /Bayrak 100x150/ })).toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: /Tedarik/ })).toBeNull();
+      expect(screen.queryByRole('option', { name: /Paketleme/ })).toBeNull();
+      // One request without a search, then one for the settled text; none per keystroke.
+      expect(traffic.profileSearches).toEqual([null, 'bayrak']);
+    });
+
+    it('the old results stay visible while a new search loads', async () => {
+      const gate = hold();
+      serveQuick({
+        variant: [{ body: makeVariantCostProfilesResponse() }],
+        profiles: [TEDARIK, PACKAGING_PROFILE],
+        searches: { bayrak: { profiles: [BAYRAK], gate: gate.promise } },
+      });
+      const { user } = renderPopover();
+      await openPopover(user);
+      await screen.findByRole('option', { name: /Tedarik/ });
+
+      await user.type(searchBox(), 'bayrak');
+      // Past the debounce, the request for "bayrak" is waiting for its answer.
+      await waitFor(() =>
+        expect(within(screen.getByRole('listbox')).getByRole('status')).toBeInTheDocument(),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(screen.getByRole('option', { name: /Tedarik/ })).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: /Paketleme/ })).toBeInTheDocument();
+      expect(screen.queryByText(tPopover('noResults'))).toBeNull();
+      // No skeleton rows on top: they would push the listed rows out of view on every search.
+      expect(within(screen.getByRole('listbox')).getByRole('status')).toBeEmptyDOMElement();
+
+      gate.release();
+      expect(await screen.findByRole('option', { name: /Bayrak 100x150/ })).toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: /Tedarik/ })).toBeNull();
+    });
+
+    it('selecting a searched profile attaches it and shows it in the attached list at once', async () => {
+      const attachGate = hold();
+      const traffic = serveQuick({
+        variant: [{ body: makeVariantCostProfilesResponse() }],
+        profiles: [TEDARIK],
+        searches: { bayrak: { profiles: [BAYRAK] } },
+        attachGate: attachGate.promise,
+      });
+      const { user } = renderPopover();
+      await openPopover(user);
+      await screen.findByRole('option', { name: /Tedarik/ });
+
+      await user.type(searchBox(), 'bayrak');
+      await user.click(await screen.findByRole('option', { name: /Bayrak 100x150/ }));
+
+      await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+      expect(traffic.attaches[0]).toEqual({
+        profileIds: ['profile-uuid-004'],
+        variantIds: [VARIANT_ID],
+      });
+      // The attach is still unanswered: the row comes from the picked profile itself.
+      expect(
+        screen.getByRole('button', { name: removeLabel('Bayrak 100x150') }),
+      ).toBeInTheDocument();
+      attachGate.release();
+    });
+
+    it.each([true, false])(
+      'a hint invites typing only when the first page is not the whole list (hasMore %s)',
+      async (hasMore) => {
+        serveQuick({
+          variant: [{ body: makeVariantCostProfilesResponse() }],
+          profiles: [TEDARIK],
+          profilesHaveMore: hasMore,
+        });
+        const { user } = renderPopover();
+        await openPopover(user);
+        await screen.findByRole('option', { name: /Tedarik/ });
+
+        if (hasMore) {
+          expect(screen.getByText(tPopover('pickerMoreHint'))).toBeInTheDocument();
+        } else {
+          expect(screen.queryByText(tPopover('pickerMoreHint'))).toBeNull();
+        }
+      },
+    );
+
+    it('Enter pressed before the new results land attaches nothing', async () => {
+      const gate = hold();
+      const traffic = serveQuick({
+        variant: [{ body: makeVariantCostProfilesResponse() }],
+        profiles: [TEDARIK, PACKAGING_PROFILE],
+        searches: { bayrak: { profiles: [BAYRAK], gate: gate.promise } },
+      });
+      const { user } = renderPopover();
+      await openPopover(user);
+      await screen.findByRole('option', { name: /Tedarik/ });
+
+      await user.type(searchBox(), 'bayrak{Enter}');
+
+      expect(screen.getByRole('option', { name: /Tedarik/ })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+      expect(screen.getByRole('option', { name: /Paketleme/ })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+      expect(within(screen.getByRole('listbox')).getByRole('status')).toBeInTheDocument();
+      // Past the debounce too, the old rows still cannot be picked.
+      await waitFor(() => expect(traffic.profileSearches).toContain('bayrak'));
+      await user.keyboard('{Enter}');
+      expect(traffic.attaches).toHaveLength(0);
+
+      gate.release();
+      const bayrak = await screen.findByRole('option', { name: /Bayrak 100x150/ });
+      await waitFor(() => expect(bayrak).toHaveAttribute('aria-selected', 'true'));
+      await user.keyboard('{Enter}');
+
+      await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+      expect(traffic.attaches[0]).toEqual({
+        profileIds: ['profile-uuid-004'],
+        variantIds: [VARIANT_ID],
+      });
+    });
+  });
 
   it.each([
     ['newPurchaseProfile', CostProfileType.COGS, trMessages.costs.createDialog.purchaseTitle],

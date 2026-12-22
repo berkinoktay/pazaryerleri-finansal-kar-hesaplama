@@ -33,13 +33,16 @@ import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-pr
 import { useReplaceCostProfiles } from '@/features/costs/hooks/use-replace-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
 import { isCostWriteValidationRefusal } from '@/features/costs/lib/cost-write-refusal';
+import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import {
   type TodayImpactRunResult,
   useTodayImpactGate,
 } from '@/lib/today-order-impact/use-today-impact-gate';
+import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { useIsOnline } from '@/lib/use-is-online';
+import { SEARCH_DEBOUNCE_MS } from '@/lib/use-url-search-draft';
 
 import { useBulkUpdateVariantDimensionalWeight } from '../hooks/use-bulk-update-variant-dimensional-weight';
 import { announceBulkWrite } from '../lib/bulk-write-toast';
@@ -138,6 +141,7 @@ export function ProductsBulkCostActionBar({
   const tDesi = useTranslations('products.bulkDesi');
   const tDetachConfirm = useTranslations('costs.detachConfirm');
   const tPopover = useTranslations('products.costCell.popover');
+  const tCommon = useTranslations('common');
 
   const [activeDialog, setActiveDialog] = React.useState<ActiveDialog>(null);
   // The variant ids the open (or closing) dialog acts on, taken when its action
@@ -146,8 +150,17 @@ export function ProductsBulkCostActionBar({
   // previewing and writing what the seller opened it with, never an empty list
   // the API would refuse as invalid (a 422).
   const [dialogVariantIds, setDialogVariantIds] = React.useState<string[]>([]);
-  const [replaceProfileId, setReplaceProfileId] = React.useState<string | null>(null);
+  // The profile the replace picker picked, taken as it was listed: its confirm names it and
+  // sends it as the optimistic profile after the picker (and its search) is gone.
+  const [replaceProfile, setReplaceProfile] = React.useState<CostProfile | null>(null);
   const [replaceConfirmOpen, setReplaceConfirmOpen] = React.useState(false);
+  // The search box of the three pickers (one is open at a time), searched on the server once
+  // typing pauses. Opening or closing a picker clears it.
+  const [pickerSearch, setPickerSearch] = React.useState('');
+  const debouncedPickerSearch = useDebouncedValue(pickerSearch, SEARCH_DEBOUNCE_MS);
+  // A cleared box lists the store's profiles at once: a picker opened right after another was
+  // closed never waits on, or shows, the closed one's search.
+  const pickerQuery = pickerSearch.trim() === '' ? '' : debouncedPickerSearch;
   // One page of parent rows can expand past the cost write cap: the picker
   // dialogs then say so and send nothing (no write, no detach preview, not even
   // the profile list of a picker that cannot be used), as the quick cost dialog
@@ -156,13 +169,18 @@ export function ProductsBulkCostActionBar({
   const profilePickerUsable = PROFILE_PICKER_DIALOGS.has(activeDialog) && !costOverLimit;
 
   const profilesQuery = useCostProfiles(
-    profilePickerUsable ? { orgId, storeId, filters: { archived: 'false' } } : null,
+    profilePickerUsable ? { orgId, storeId, filters: { archived: 'false', q: pickerQuery } } : null,
   );
+  // The listed rows do not answer the typed text yet: they stay on screen but cannot be
+  // picked, since cmdk highlights the first row after every keystroke and a fast Enter would
+  // pick a profile that does not match what was typed. The trigger shows its spinner meanwhile.
+  const searchSettling =
+    pickerSearch.trim() !== pickerQuery.trim() || profilesQuery.isPlaceholderData;
   // A failed list is not an empty catalog: the dialog shows the load error with
   // a retry, and the picker says it did not load. Closing and reopening the
   // dialog fetches it again too: the observer moves back to the failed query,
   // which has no data, so React Query refetches it.
-  const profilesPickerState = pickerStateOf(profilesQuery);
+  const profilesPickerState = searchSettling ? 'loading' : pickerStateOf(profilesQuery);
   const profilesFailed = profilePickerUsable && profilesPickerState === 'error';
   // Gated on an open, usable picker dialog: a closing dialog stays mounted for its exit
   // animation while the query already moved to the disabled key, which is pending without
@@ -208,7 +226,8 @@ export function ProductsBulkCostActionBar({
     desiMutation.isPending ||
     detachGate.isChecking;
 
-  // Build combobox options from the non-archived profiles list.
+  // Build combobox options from the non-archived profiles list (the server's answer to the
+  // search), not selectable while the search settles.
   const profileOptions: ComboboxOption[] = React.useMemo(() => {
     const all = profilesQuery.data?.data ?? [];
     return all.map((p) => ({
@@ -216,8 +235,9 @@ export function ProductsBulkCostActionBar({
       label: p.name,
       description: formatCurrency(p.amountGross),
       icon: <CostProfileTypeBadge type={p.type} iconOnly />,
+      disabled: searchSettling,
     }));
-  }, [profilesQuery.data]);
+  }, [profilesQuery.data, searchSettling]);
 
   // ─── Action handlers ────────────────────────────────────────────────────────
 
@@ -229,6 +249,7 @@ export function ProductsBulkCostActionBar({
     detachMutation.reset();
     replaceMutation.reset();
     setDialogVariantIds(variantIds);
+    setPickerSearch('');
     setActiveDialog(dialog);
   }
 
@@ -249,6 +270,7 @@ export function ProductsBulkCostActionBar({
 
   function closePicker(): void {
     dropCheckingDetach();
+    setPickerSearch('');
     setActiveDialog(null);
   }
 
@@ -262,15 +284,14 @@ export function ProductsBulkCostActionBar({
     returnFocusOnClose(event, barRef.current?.actionControl(dialog), selectAllRef?.current);
   }
 
-  function handleAttach(profileId: string | null) {
-    if (profileId === null || costOverLimit || !isOnline) return;
-    const profile = profilesQuery.data?.data.find((p) => p.id === profileId);
+  function handleAttach(profile: CostProfile): void {
+    if (costOverLimit || !isOnline) return;
     attachMutation.mutate(
       {
         orgId,
-        profileIds: [profileId],
+        profileIds: [profile.id],
         variantIds: dialogVariantIds,
-        ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
+        optimisticProfiles: [profile],
       },
       {
         onSuccess: (data) => {
@@ -336,24 +357,23 @@ export function ProductsBulkCostActionBar({
     if (runResult === 'ASKED') setActiveDialog(null);
   }
 
-  function handleReplacePick(profileId: string | null) {
+  function handleReplacePick(profile: CostProfile): void {
     // Over the cap or offline the replace confirm never opens.
-    if (profileId === null || costOverLimit || !isOnline) return;
-    setReplaceProfileId(profileId);
+    if (costOverLimit || !isOnline) return;
+    setReplaceProfile(profile);
     setActiveDialog(null);
     setReplaceConfirmOpen(true);
   }
 
   async function handleReplaceConfirm(): Promise<void> {
-    if (replaceProfileId === null) return;
-    const profile = profilesQuery.data?.data.find((p) => p.id === replaceProfileId);
+    if (replaceProfile === null) return;
     return new Promise<void>((resolve, reject) => {
       replaceMutation.mutate(
         {
           orgId,
-          profileIds: [replaceProfileId],
+          profileIds: [replaceProfile.id],
           variantIds: dialogVariantIds,
-          ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
+          optimisticProfiles: [replaceProfile],
         },
         {
           onSuccess: (data) => {
@@ -361,7 +381,8 @@ export function ProductsBulkCostActionBar({
               changed: t('toast.replaced', { count: data.changedVariantCount }),
               unchanged: t('toast.replaceUnchanged'),
             });
-            setReplaceProfileId(null);
+            // The picked profile stays: the closing confirm still names it while it fades out,
+            // and the next pick replaces it.
             setReplaceConfirmOpen(false);
             onClearSelection();
             resolve();
@@ -416,17 +437,21 @@ export function ProductsBulkCostActionBar({
   ];
 
   // A picked profile goes to its dialog's handler, dispatched by the dialog id, so
-  // the dialog config mapped during render holds data only, no handler.
+  // the dialog config mapped during render holds data only, no handler. The attach and the
+  // replace take the profile as it is listed now: the list changes with the search, and the
+  // replace confirm outlives the picker.
   function handlePick(dialog: PickerDialog, profileId: string | null): void {
+    const profile =
+      profileId === null ? undefined : profilesQuery.data?.data.find((p) => p.id === profileId);
     switch (dialog) {
       case 'attach':
-        handleAttach(profileId);
+        if (profile !== undefined) handleAttach(profile);
         return;
       case 'detach':
         void handleDetach(profileId);
         return;
       case 'replace':
-        handleReplacePick(profileId);
+        if (profile !== undefined) handleReplacePick(profile);
         return;
       default: {
         const _exhaustive: never = dialog;
@@ -531,9 +556,25 @@ export function ProductsBulkCostActionBar({
               options={profileOptions}
               placeholder={t(dialog.placeholderKey)}
               searchPlaceholder={t(dialog.searchKey)}
-              emptyMessage={profilesFailed ? tPopover('profilesLoadError') : t(dialog.emptyKey)}
+              // An empty list while the profiles load or a search settles is not "no profile":
+              // the earlier answer may have been empty, the new one need not be.
+              emptyMessage={
+                profilesLoading
+                  ? tCommon('loading')
+                  : profilesFailed
+                    ? tPopover('profilesLoadError')
+                    : t(dialog.emptyKey)
+              }
               loading={dialog.loading}
               disabled={dialog.disabled}
+              search={{ value: pickerSearch, onChange: setPickerSearch }}
+              footer={
+                profilesQuery.data?.meta.hasMore === true ? (
+                  <p className="text-muted-foreground px-md py-xs text-xs">
+                    {tPopover('pickerMoreHint')}
+                  </p>
+                ) : null
+              }
             />
             <OfflineSendNote />
             {dialog.refused ? <BulkWriteRefusedLine /> : null}
@@ -548,7 +589,10 @@ export function ProductsBulkCostActionBar({
         open={replaceConfirmOpen}
         onOpenChange={setReplaceConfirmOpen}
         title={t('replaceConfirm.title')}
-        description={t('replaceConfirm.description', { count: dialogVariantIds.length })}
+        description={t('replaceConfirm.description', {
+          count: dialogVariantIds.length,
+          name: replaceProfile?.name ?? '',
+        })}
         confirmLabel={t('replaceConfirm.confirm')}
         tone="destructive"
         onConfirm={handleReplaceConfirm}

@@ -29,22 +29,28 @@ export interface CostProfilePickerStatusProps {
   state: CostProfilePickerState;
   /** The "no matching profile" text of the picker, shown only once the list loaded. */
   emptyLabel: string;
+  /** Rows are listed below: loading then adds no skeletons, which would push those rows down. */
+  hasRows: boolean;
 }
 
 /**
  * The non-option rows of a cost profile picker's CommandList: skeleton rows while
- * the list loads and the empty text (CommandEmpty) once it loaded. A failed list
+ * the first list loads (a search over listed rows is told to assistive tech only) and the empty text (CommandEmpty) once it loaded. A failed list
  * renders nothing here: its alert lives outside the listbox, in
  * CostProfilePickerLoadError.
  */
 export function CostProfilePickerStatus({
   state,
   emptyLabel,
+  hasRows,
 }: CostProfilePickerStatusProps): React.ReactElement | null {
   const tCommon = useTranslations('common');
 
   switch (state) {
     case 'loading':
+      if (hasRows) {
+        return <div role="status" aria-busy aria-label={tCommon('loading')} className="sr-only" />;
+      }
       return (
         // Loading is NOT an empty catalog: skeleton option rows keep
         // CommandEmpty ("no results") for genuinely empty responses.

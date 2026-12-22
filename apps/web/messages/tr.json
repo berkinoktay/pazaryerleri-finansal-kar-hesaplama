@@ -3124,6 +3124,7 @@
         "searchPlaceholder": "Profil ara veya seç…",
         "noResults": "Eşleşen profil yok",
         "profilesLoadError": "Profiller yüklenemedi.",
+        "pickerMoreHint": "Daha fazlası için ada göre ara.",
         "removeLabel": "{name} profilini kaldır",
         "editAmountLabel": "{name} tutarını düzenle",
         "amountInputLabel": "Tutar (KDV dahil)",
@@ -3219,7 +3220,7 @@
       },
       "replaceConfirm": {
         "title": "Maliyetleri değiştir",
-        "description": "Bu işlem {count} varyantın mevcut tüm maliyet profillerini silerek sadece seçilen profili ekleyecek. Bu işlem geri alınamaz.",
+        "description": "Bu işlem {count} varyantın mevcut tüm maliyet profillerini silerek yalnız «{name}» profilini ekleyecek. Bu işlem geri alınamaz.",
         "confirm": "Evet, değiştir"
       },
       "toast": {

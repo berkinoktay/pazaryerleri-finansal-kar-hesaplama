@@ -32,7 +32,9 @@ import { cn } from '@/lib/utils';
  *
  * The cmdk `value` prop in CommandItem is what cmdk filters against,
  * so we pass `${option.value} ${option.label}` to support matching
- * either the stored id or the visible label.
+ * either the stored id or the visible label. With `search` the caller
+ * runs the search (on the server, say): cmdk neither filters nor sorts,
+ * and the options are shown as given.
  *
  * @useWhen rendering a searchable single-select picker over a finite list of options (use Select for short fixed lists, RadioGroup for 2-7 visible options, future MultiCombobox for multi-select)
  */
@@ -40,7 +42,7 @@ import { cn } from '@/lib/utils';
 export interface ComboboxOption {
   /** Stored value committed via onChange. Must be unique. */
   value: string;
-  /** Visible label. Searched against the cmdk filter. */
+  /** Visible label. Searched against the cmdk filter, unless the caller runs the search. */
   label: string;
   /** Optional secondary line under the label (sub-text, code, slug). */
   description?: string;
@@ -77,6 +79,14 @@ export interface ComboboxProps {
   contentClassName?: string;
   /** className forwarded to the trigger Button. */
   className?: string;
+  /**
+   * A search the caller runs. The input is controlled by it, every keystroke reaches
+   * `onChange`, and cmdk's own filter is off: `options` are shown as given. A caller whose
+   * results lag the typed text disables the options until they land.
+   */
+  search?: { value: string; onChange: (next: string) => void };
+  /** Rendered under the option list, inside the dropdown (a hint, a note). */
+  footer?: React.ReactNode;
 }
 
 export function Combobox({
@@ -93,6 +103,8 @@ export function Combobox({
   align = 'start',
   contentClassName,
   className,
+  search,
+  footer,
 }: ComboboxProps): React.ReactElement {
   const t = useTranslations('common.combobox');
   const [open, setOpen] = React.useState(false);
@@ -100,6 +112,18 @@ export function Combobox({
     () => options.find((option) => option.value === value) ?? null,
     [options, value],
   );
+
+  // With a caller's search the highlighted option is controlled. cmdk highlights the first
+  // enabled option only when the search text changes or an option mounts, so an option that
+  // stayed listed while disabled would stay unhighlighted once enabled, and Enter would pick
+  // nothing. The highlight is the option cmdk last moved to (keys, pointer) while it is
+  // enabled, else the first enabled option.
+  const [movedTo, setMovedTo] = React.useState('');
+  const highlightedValue = options.some(
+    (option) => option.value === movedTo && option.disabled !== true,
+  )
+    ? movedTo
+    : (options.find((option) => option.disabled !== true)?.value ?? '');
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -150,14 +174,24 @@ export function Combobox({
         className={cn('w-[var(--radix-popover-trigger-width)] p-0', contentClassName)}
       >
         <Command
-          // Default cmdk filter is case-insensitive substring match against
-          // the per-item `value` prop; we set value=`${id} ${label}` below
-          // so search hits either the id or the visible label.
-          filter={(itemValue, search) =>
-            itemValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0
-          }
+          {...(search !== undefined
+            ? // The caller answers the search, so cmdk's filter is off and the highlight is
+              // controlled (see highlightedValue).
+              { shouldFilter: false, value: highlightedValue, onValueChange: setMovedTo }
+            : {
+                // Default cmdk filter is case-insensitive substring match against
+                // the per-item `value` prop; we set value=`${id} ${label}` below
+                // so search hits either the id or the visible label.
+                filter: (itemValue: string, typed: string) =>
+                  itemValue.toLowerCase().includes(typed.toLowerCase()) ? 1 : 0,
+              })}
         >
-          <CommandInput placeholder={searchPlaceholder ?? t('searchPlaceholder')} />
+          <CommandInput
+            placeholder={searchPlaceholder ?? t('searchPlaceholder')}
+            {...(search !== undefined
+              ? { value: search.value, onValueChange: search.onChange }
+              : {})}
+          />
           <CommandList>
             <CommandEmpty>{emptyMessage ?? t('empty')}</CommandEmpty>
             <CommandGroup>
@@ -166,7 +200,8 @@ export function Combobox({
                 return (
                   <CommandItem
                     key={option.value}
-                    value={`${option.value} ${option.label}`}
+                    // Without a filter the value only identifies the option.
+                    value={search !== undefined ? option.value : `${option.value} ${option.label}`}
                     disabled={option.disabled}
                     onSelect={() => {
                       onChange?.(isSelected ? null : option.value);
@@ -198,6 +233,7 @@ export function Combobox({
               })}
             </CommandGroup>
           </CommandList>
+          {footer}
         </Command>
       </PopoverContent>
     </Popover>
