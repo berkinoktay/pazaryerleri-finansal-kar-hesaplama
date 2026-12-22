@@ -14,6 +14,7 @@ export {
 } from './desi';
 export { requireEnv } from './env';
 export { OWN_SHIPPING_TARIFF_MAX_REPORTED_ERRORS } from './own-shipping-tariff';
+export { foldSearchText } from './search-fold';
 export {
   clockSettledCutoff,
   isDaySettled,

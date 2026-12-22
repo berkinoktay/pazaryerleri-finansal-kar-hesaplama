@@ -1,6 +1,6 @@
 'use client';
 
-import { CAPABILITIES } from '@pazarsync/utils';
+import { CAPABILITIES, foldSearchText } from '@pazarsync/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { type ColumnDef, type Table as TanstackTable } from '@tanstack/react-table';
 import {
@@ -31,7 +31,7 @@ import {
 } from '@/features/products/components/desi-cell-popover';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { formatTrDecimal } from '@/lib/parse-tr-decimal';
-import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
+import { normalizeSearchTerm } from '@/lib/search-term';
 import { useCan } from '@/providers/current-scope';
 
 import type { TodayProductRow } from '../api/get-live-today-products.api';

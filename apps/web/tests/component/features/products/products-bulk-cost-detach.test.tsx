@@ -381,7 +381,9 @@ describe('ProductsBulkCostActionBar keeps the selection a dialog was opened with
 
     const confirm = await screen.findByRole('alertdialog');
     expect(
-      within(confirm).getByText(tBulk('replaceConfirm.description', { count: VARIANT_IDS.length })),
+      within(confirm).getByText(
+        tBulk('replaceConfirm.description', { count: VARIANT_IDS.length, name: PROFILE.name }),
+      ),
     ).toBeInTheDocument();
     await user.click(
       within(confirm).getByRole('button', { name: tBulk('replaceConfirm.confirm') }),

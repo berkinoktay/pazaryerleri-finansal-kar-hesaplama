@@ -1,6 +1,10 @@
 'use client';
 
-import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
+import {
+  COST_PROFILE_NAME_MAX_LENGTH,
+  COST_WRITE_MAX_VARIANT_IDS,
+  formatCurrency,
+} from '@pazarsync/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import { MoreHorizontalIcon, PlusSignIcon, Tick02Icon } from 'hugeicons-react';
@@ -61,7 +65,10 @@ import {
   type AmountRefusal,
 } from '@/features/costs/lib/quick-amount-draft';
 import type { QuickCostFieldCode } from '@/features/costs/lib/quick-cost-error';
+import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import { isFocusLost, returnFocusOnClose } from '@/lib/is-focus-lost';
+import { useDebouncedValue } from '@/lib/use-debounced-value';
+import { SEARCH_DEBOUNCE_MS } from '@/lib/use-url-search-draft';
 import { cn } from '@/lib/utils';
 
 import type { ProductWithVariants, VariantSummary } from '../api/list-products.api';
@@ -352,6 +359,11 @@ function WritableParentCost({
   // The picker's search box: a retry takes the focus there, since the retry button leaves the
   // DOM with the error row and the non-modal popover would drop the focus on the body.
   const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
+  // The picker's search text, searched on the server once typing pauses.
+  const [pickerSearch, setPickerSearch] = React.useState('');
+  const debouncedPickerSearch = useDebouncedValue(pickerSearch, SEARCH_DEBOUNCE_MS);
+  // Every opening starts with an empty search, whichever way the popover was closed.
+  if (!popoverOpen && pickerSearch !== '') setPickerSearch('');
 
   // The differ-confirm has no trigger, so its close returns the focus nowhere: once it has
   // unmounted, the field it opened from takes the focus back (a DOM focus, nothing else).
@@ -377,11 +389,30 @@ function WritableParentCost({
   const seedAmountGross = React.useMemo(() => parentQuickSeedAmount(variants), [variants]);
 
   const allProfilesQuery = useCostProfiles(
-    popoverOpen ? { orgId, storeId, filters: { archived: 'false' } } : null,
+    popoverOpen
+      ? { orgId, storeId, filters: { archived: 'false', q: debouncedPickerSearch } }
+      : null,
   );
-  const pickerState = pickerStateOf(allProfilesQuery);
+  // The listed rows do not answer the typed text yet: they stay on screen but cannot be
+  // picked, since cmdk highlights the first row after every keystroke and a fast Enter would
+  // attach a profile that does not match what was typed.
+  const searchSettling =
+    pickerSearch.trim() !== debouncedPickerSearch.trim() || allProfilesQuery.isPlaceholderData;
+  const pickerState = searchSettling ? 'loading' : pickerStateOf(allProfilesQuery);
   const attachMutation = useAttachCostProfiles();
   const availableProfiles = allProfilesQuery.data?.data ?? [];
+  // The highlighted option (its profile id). Controlled so the first row of a settled search
+  // is highlighted: cmdk highlights the first row only when the search text changes or a row
+  // mounts, and while the search settles every row is disabled, so a row that was already
+  // listed would stay unhighlighted and Enter would pick nothing.
+  const [activePickerOption, setActivePickerOption] = React.useState('');
+  // A closed picker forgets it, so the next opening highlights its first row again.
+  if (!popoverOpen && activePickerOption !== '') setActivePickerOption('');
+  const [pickerWasSettling, setPickerWasSettling] = React.useState(false);
+  if (pickerWasSettling !== searchSettling) {
+    setPickerWasSettling(searchSettling);
+    if (!searchSettling) setActivePickerOption(availableProfiles[0]?.id ?? '');
+  }
 
   const amountButtonRef = React.useCallback((node: HTMLButtonElement | null): void => {
     amountButtonNodeRef.current = node;
@@ -631,20 +662,20 @@ function WritableParentCost({
   /**
    * Attaches the profile to the listed variants (deduped, as the quick write sends them).
    * Over the write cap it sends nothing: the popover closes and the cell shows the cap
-   * message, the same one the quick amount write shows.
+   * message, the same one the quick amount write shows. The picked row is taken as it was
+   * listed, never looked up again once the popover (and its search) is gone.
    */
-  function handleAttachToAll(profileId: string): void {
+  function handleAttachToAll(profile: CostProfile): void {
     if (overLimit) {
       handlePopoverOpenChange(false);
       setError({ kind: 'TOO_MANY_VARIANTS' });
       return;
     }
-    const profile = availableProfiles.find((p) => p.id === profileId);
     attachMutation.mutate({
       orgId,
-      profileIds: [profileId],
+      profileIds: [profile.id],
       variantIds: ids,
-      ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
+      optimisticProfiles: [profile],
     });
     handlePopoverOpenChange(false);
   }
@@ -824,10 +855,19 @@ function WritableParentCost({
             />
           </CostPopoverSection>
 
-          {/* Inline cmdk: attach a profile to every listed variant */}
-          <Command className="border-border border-t">
+          {/* Inline cmdk: attach a profile to every listed variant. The server answers the
+              search, so cmdk's own filter is off. */}
+          <Command
+            className="border-border border-t"
+            shouldFilter={false}
+            value={activePickerOption}
+            onValueChange={setActivePickerOption}
+          >
             <CommandInput
               ref={pickerInputRef}
+              value={pickerSearch}
+              onValueChange={setPickerSearch}
+              maxLength={COST_PROFILE_NAME_MAX_LENGTH}
               placeholder={tParent('applyToAllSearch')}
               className="text-sm"
               wrapperClassName="border-0 shadow-none rounded-none m-0 border-b border-border h-9 px-md"
@@ -843,6 +883,7 @@ function WritableParentCost({
             <CommandList className="max-h-56">
               <CostProfilePickerStatus
                 state={pickerState}
+                hasRows={availableProfiles.length > 0}
                 emptyLabel={tParent('applyToAllEmpty')}
               />
               {availableProfiles.length > 0 ? (
@@ -850,10 +891,11 @@ function WritableParentCost({
                   {availableProfiles.map((profile) => (
                     <CommandItem
                       key={profile.id}
-                      value={`${profile.name} ${profile.amountGross}`}
-                      onSelect={() => handleAttachToAll(profile.id)}
+                      // cmdk does not filter here, so the value only identifies the row.
+                      value={profile.id}
+                      onSelect={() => handleAttachToAll(profile)}
                       className="gap-sm flex items-center"
-                      disabled={attachMutation.isPending}
+                      disabled={attachMutation.isPending || searchSettling}
                     >
                       <CostProfileTypeIconSquare type={profile.type} />
                       <span className="text-foreground min-w-0 flex-1 truncate text-sm">
@@ -868,6 +910,11 @@ function WritableParentCost({
                 </CommandGroup>
               ) : null}
             </CommandList>
+            {allProfilesQuery.data?.meta.hasMore === true ? (
+              <p className="text-muted-foreground px-md py-xs text-xs">
+                {tPopover('pickerMoreHint')}
+              </p>
+            ) : null}
           </Command>
         </PopoverContent>
       </Popover>

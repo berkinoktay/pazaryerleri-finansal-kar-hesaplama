@@ -1,4 +1,6 @@
-import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
+import { foldSearchText } from '@pazarsync/utils';
+
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import type { MarketplaceCampaignListItem } from '../api/list-marketplace-campaigns.api';
 

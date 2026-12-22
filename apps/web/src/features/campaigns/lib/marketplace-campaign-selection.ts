@@ -1,6 +1,7 @@
+import { foldSearchText } from '@pazarsync/utils';
 import { Decimal } from 'decimal.js';
 
-import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import type { EstimateCampaignItemResult } from '../api/estimate-campaign-item.api';
 import type { TargetMarginResult } from '../api/suggest-target-margin.api';

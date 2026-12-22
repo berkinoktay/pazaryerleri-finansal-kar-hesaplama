@@ -1,5 +1,6 @@
 'use client';
 
+import { COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
 import { useIsMutating } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import { Cancel01Icon, Edit01Icon, PlusSignIcon } from 'hugeicons-react';
@@ -62,7 +63,9 @@ import {
   type TodayImpactRunResult,
   useTodayImpactGate,
 } from '@/lib/today-order-impact/use-today-impact-gate';
+import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { useIsMounted } from '@/lib/use-is-mounted';
+import { SEARCH_DEBOUNCE_MS } from '@/lib/use-url-search-draft';
 import { cn } from '@/lib/utils';
 
 import { CostCellCreateBridge } from './cost-cell-create-bridge';
@@ -259,6 +262,9 @@ export function CostCellPopover({
  * live in the same layer as the panel. Borders between sections come
  * from the panel's own divider rule, not from the CommandInput's wrapper
  * (which is stripped to avoid the "input floating inside panel" look).
+ * The typed text is searched on the server (debounced); cmdk does not
+ * filter. Until the list for the typed text lands, the previous rows stay
+ * visible but cannot be picked.
  *
  * Lives in the `costs` feature — a costs-domain primitive consumed
  * cross-feature (products cost cell, live-performance missing-cost). The
@@ -315,11 +321,18 @@ export function CostCellPopoverView({
   // DOM with the error row and the non-modal popover would drop the focus on the body.
   const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
 
+  const debouncedPickerSearch = useDebouncedValue(pickerSearch, SEARCH_DEBOUNCE_MS);
+
   const attachedQuery = useVariantCostProfiles(open ? { orgId, variantId } : null);
   const allProfilesQuery = useCostProfiles(
-    open ? { orgId, storeId, filters: { archived: 'false' } } : null,
+    open ? { orgId, storeId, filters: { archived: 'false', q: debouncedPickerSearch } } : null,
   );
-  const pickerState = pickerStateOf(allProfilesQuery);
+  // The listed rows do not answer the typed text yet: they stay on screen but cannot be
+  // picked, since cmdk highlights the first row after every keystroke and a fast Enter would
+  // attach a profile that does not match what was typed.
+  const searchSettling =
+    pickerSearch.trim() !== debouncedPickerSearch.trim() || allProfilesQuery.isPlaceholderData;
+  const pickerState = searchSettling ? 'loading' : pickerStateOf(allProfilesQuery);
 
   const attachMutation = useAttachCostProfiles({ onSuccess: onChanged });
   const detachMutation = useDetachCostProfiles({ onSuccess: onChanged });
@@ -387,6 +400,20 @@ export function CostCellPopoverView({
   }, [allProfilesQuery.data, attachedIds]);
   const availablePurchase = availableProfiles.filter(isPurchaseProfile);
   const availableExtras = availableProfiles.filter((profile) => !isPurchaseProfile(profile));
+  // The highlighted option (its profile id). Controlled so the first row of a settled search
+  // is highlighted: cmdk highlights the first row only when the search text changes or a row
+  // mounts, and while the search settles every row is disabled, so a row that was already
+  // listed would stay unhighlighted and Enter would pick nothing.
+  const [activePickerOption, setActivePickerOption] = React.useState('');
+  // A closed picker forgets it, so the next opening highlights its first row again.
+  if (!open && activePickerOption !== '') setActivePickerOption('');
+  const [pickerWasSettling, setPickerWasSettling] = React.useState(false);
+  if (pickerWasSettling !== searchSettling) {
+    setPickerWasSettling(searchSettling);
+    if (!searchSettling) {
+      setActivePickerOption(availablePurchase[0]?.id ?? availableExtras[0]?.id ?? '');
+    }
+  }
 
   function setOpen(next: boolean): void {
     // Every opening starts on the lists, whichever way the popover was closed.
@@ -398,18 +425,19 @@ export function CostCellPopoverView({
     onOpenChange?.(next);
   }
 
-  function handleAttach(profileId: string) {
+  function handleAttach(profile: CostProfile) {
     // Both the click and the Enter path land here; the popover stays open for the next attach.
+    // The picked row is taken as it was listed: once the search is cleared the list that held
+    // it is gone, so it is never looked up afterwards.
     setPickerSearch('');
-    const profile = allProfilesQuery.data?.data.find((p) => p.id === profileId);
-    const purchase = profile !== undefined && isPurchaseProfile(profile);
+    const purchase = isPurchaseProfile(profile);
     if (purchase) setPurchaseAttachCount((count) => count + 1);
     attachMutation.mutate(
       {
         orgId,
-        profileIds: [profileId],
+        profileIds: [profile.id],
         variantIds: [variantId],
-        ...(profile !== undefined ? { optimisticProfiles: [profile] } : {}),
+        optimisticProfiles: [profile],
       },
       {
         // Runs after the hook restored the cache: the bump is undone (never below the 0 a
@@ -687,12 +715,19 @@ export function CostCellPopoverView({
             </>
           )}
 
-          {/* Inline cmdk — flat input integrates with the panel via wrapperClassName override */}
-          <Command className="border-border border-t">
+          {/* Inline cmdk — flat input integrates with the panel via wrapperClassName override.
+              The server answers the search, so cmdk's own filter is off. */}
+          <Command
+            className="border-border border-t"
+            shouldFilter={false}
+            value={activePickerOption}
+            onValueChange={setActivePickerOption}
+          >
             <CommandInput
               ref={pickerInputRef}
               value={pickerSearch}
               onValueChange={setPickerSearch}
+              maxLength={COST_PROFILE_NAME_MAX_LENGTH}
               placeholder={t('searchPlaceholder')}
               className="text-sm"
               wrapperClassName="border-0 shadow-none rounded-none m-0 border-b border-border h-9 px-md"
@@ -706,15 +741,19 @@ export function CostCellPopoverView({
               />
             ) : null}
             <CommandList className="max-h-48">
-              <CostProfilePickerStatus state={pickerState} emptyLabel={t('noResults')} />
+              <CostProfilePickerStatus
+                state={pickerState}
+                emptyLabel={t('noResults')}
+                hasRows={availableProfiles.length > 0}
+              />
               {availablePurchase.length > 0 ? (
                 <CommandGroup heading={t('pickerPurchaseGroup')} className="p-xs">
                   {availablePurchase.map((profile) => (
                     <PickerItem
                       key={profile.id}
                       profile={profile}
-                      onSelect={() => handleAttach(profile.id)}
-                      disabled={attachMutation.isPending}
+                      onSelect={() => handleAttach(profile)}
+                      disabled={attachMutation.isPending || searchSettling}
                     />
                   ))}
                 </CommandGroup>
@@ -725,13 +764,16 @@ export function CostCellPopoverView({
                     <PickerItem
                       key={profile.id}
                       profile={profile}
-                      onSelect={() => handleAttach(profile.id)}
-                      disabled={attachMutation.isPending}
+                      onSelect={() => handleAttach(profile)}
+                      disabled={attachMutation.isPending || searchSettling}
                     />
                   ))}
                 </CommandGroup>
               ) : null}
             </CommandList>
+            {allProfilesQuery.data?.meta.hasMore === true ? (
+              <p className="text-muted-foreground px-md py-xs text-xs">{t('pickerMoreHint')}</p>
+            ) : null}
           </Command>
 
           {/* Footer: a new profile for either section */}
@@ -968,7 +1010,8 @@ interface PickerItemProps {
 function PickerItem({ profile, onSelect, disabled }: PickerItemProps): React.ReactElement {
   return (
     <CommandItem
-      value={`${profile.name} ${profile.amountGross}`}
+      // cmdk does not filter here (the server searches), so the value only identifies the row.
+      value={profile.id}
       onSelect={onSelect}
       className="gap-sm flex items-center"
       disabled={disabled}

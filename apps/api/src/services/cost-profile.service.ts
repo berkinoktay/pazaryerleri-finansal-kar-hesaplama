@@ -4,13 +4,14 @@ import { prisma } from '@pazarsync/db';
 import type { CostProfile, CostProfileVersion, Prisma } from '@pazarsync/db';
 import { CostProfileScope, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
-import { SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
+import { foldSearchText, SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
 
 import {
   CostProfileNameTakenError,
   CostProfileNotArchivedError,
   CostProfileNotFoundError,
 } from '../lib/errors';
+import { foldedLikePattern, SEARCH_FOLD_FROM, SEARCH_FOLD_TO } from '../lib/search-like';
 import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { runStoreCostWrite } from '../lib/store-cost-write';
 import type {
@@ -80,6 +81,38 @@ function encodeCursor(id: string): string {
 
 function decodeCursor(cursor: string): string {
   return Buffer.from(cursor, 'base64url').toString('utf-8');
+}
+
+/**
+ * The ids of the store's SHARED profiles whose name contains the search term, both
+ * sides folded the same way (Turkish letters, letter case), so `ip` finds `İp` and
+ * `ışık` finds `IŞIK`. The term's `%`, `_` and `\` match only themselves.
+ */
+async function foldedNameMatches(
+  orgId: string,
+  storeId: string,
+  q: string,
+): Promise<{ exactIds: string[]; partialIds: string[] }> {
+  // No ESCAPE clause: backslash is the default LIKE escape character, which
+  // foldedLikePattern relies on. Written inside this template literal, `ESCAPE '\'`
+  // would be cooked to `ESCAPE ''`, which turns escaping off and leaves `%` and `_`
+  // in the term as wildcards.
+  const rows = await prisma.$queryRaw<{ id: string; exact: boolean }[]>`
+    SELECT id, folded_name = ${foldSearchText(q)} AS exact
+    FROM cost_profiles
+    CROSS JOIN LATERAL (
+      SELECT lower(translate(normalize(name, NFC), ${SEARCH_FOLD_FROM}, ${SEARCH_FOLD_TO})) AS folded_name
+    ) AS folded
+    WHERE organization_id = ${orgId}::uuid
+      AND store_id = ${storeId}::uuid
+      AND scope = ${CostProfileScope.SHARED}::"CostProfileScope"
+      AND name IS NOT NULL
+      AND folded_name LIKE ${foldedLikePattern(q)}
+  `;
+  return {
+    exactIds: rows.filter((row) => row.exact).map((row) => row.id),
+    partialIds: rows.filter((row) => !row.exact).map((row) => row.id),
+  };
 }
 
 /**
@@ -268,6 +301,9 @@ async function applyRestoreLinks(
  * pagination. Returns active (non-archived) profiles by default when the
  * `archived` filter is omitted. Lists SHARED profiles only: an own (quick amount)
  * profile never appears, whatever the filters.
+ *
+ * With a search, profiles whose whole name is the term open the first page: a name
+ * contained in many newer names could otherwise not be reached by typing it in full.
  */
 export async function listCostProfiles(
   orgId: string,
@@ -279,23 +315,44 @@ export async function listCostProfiles(
   // Decode cursor: the id of the last item on the previous page
   const cursorId = filters.cursor !== undefined ? decodeCursor(filters.cursor) : undefined;
 
+  const matches =
+    filters.q !== undefined ? await foldedNameMatches(orgId, storeId, filters.q) : undefined;
+  if (matches?.exactIds.length === 0 && matches.partialIds.length === 0) {
+    return { items: [], nextCursor: null };
+  }
+
+  const where: Prisma.CostProfileWhereInput = {
+    organizationId: orgId,
+    // Cost profiles are store-scoped: list only the active store's profiles.
+    storeId,
+    ...SHARED_COST_PROFILE_WHERE,
+    ...(filters.type !== undefined ? { type: filters.type } : {}),
+    // archived filter: undefined → only active (archivedAt IS NULL)
+    ...(filters.archived === true
+      ? { archivedAt: { not: null } }
+      : filters.archived === false
+        ? { archivedAt: null }
+        : { archivedAt: null }),
+  };
+  const orderBy: Prisma.CostProfileOrderByWithRelationInput[] = [
+    { createdAt: 'desc' },
+    { id: 'asc' },
+  ];
+
+  const exactRows =
+    cursorId === undefined && matches !== undefined && matches.exactIds.length > 0
+      ? await prisma.costProfile.findMany({
+          where: { ...where, id: { in: matches.exactIds } },
+          orderBy,
+        })
+      : [];
+  // At least one row of the ordered list, so the cursor always has a row to stand on.
+  const orderedLimit = Math.max(1, limit - exactRows.length);
+
   const rows = await prisma.costProfile.findMany({
-    where: {
-      organizationId: orgId,
-      // Cost profiles are store-scoped: list only the active store's profiles.
-      storeId,
-      ...SHARED_COST_PROFILE_WHERE,
-      ...(filters.type !== undefined ? { type: filters.type } : {}),
-      // archived filter: undefined → only active (archivedAt IS NULL)
-      ...(filters.archived === true
-        ? { archivedAt: { not: null } }
-        : filters.archived === false
-          ? { archivedAt: null }
-          : { archivedAt: null }),
-      ...(filters.q !== undefined ? { name: { contains: filters.q, mode: 'insensitive' } } : {}),
-    },
-    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-    take: limit + 1, // fetch one extra to determine if there's a next page
+    where: { ...where, ...(matches !== undefined ? { id: { in: matches.partialIds } } : {}) },
+    orderBy,
+    take: orderedLimit + 1, // fetch one extra to determine if there's a next page
     ...(cursorId !== undefined
       ? {
           cursor: { id: cursorId },
@@ -304,12 +361,12 @@ export async function listCostProfiles(
       : {}),
   });
 
-  const hasMore = rows.length > limit;
-  const items = hasMore ? rows.slice(0, limit) : rows;
+  const hasMore = rows.length > orderedLimit;
+  const items = hasMore ? rows.slice(0, orderedLimit) : rows;
   const lastItem = items[items.length - 1];
   const nextCursor = hasMore && lastItem !== undefined ? encodeCursor(lastItem.id) : null;
 
-  return { items: items.map(toWireProfile), nextCursor };
+  return { items: [...exactRows, ...items].map(toWireProfile), nextCursor };
 }
 
 /**

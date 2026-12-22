@@ -5,7 +5,9 @@ import { createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { costsKeys } from '@/features/costs/hooks/costs-keys';
 import type { VatRateLabelKey } from '@/features/costs/lib/quick-amount-draft';
+import type { ListVariantCostProfilesResponse } from '@/features/costs/types/cost-profile.types';
 import type {
   ProductWithVariants,
   VariantSummary,
@@ -18,7 +20,7 @@ import { productKeys } from '@/features/products/query-keys';
 
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
-import { makeCostProfile } from '../../../helpers/cost-fixtures';
+import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
 import { hold } from '../../../helpers/hold';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 import { makeProductWithVariants, makeVariantSummary } from '../../../helpers/product-fixtures';
@@ -1344,5 +1346,169 @@ describe('ParentRowCostCell conflict and VAT', () => {
     expect(field).toHaveAttribute('aria-invalid', 'true');
     expect(field).toHaveAccessibleDescription(tQuickErrors('AMOUNT_TOO_LARGE'));
     expect(traffic.puts).toHaveLength(0);
+  });
+});
+
+describe('ParentRowCostCell picker searches on the server', () => {
+  const BAYRAK = makeCostProfile({
+    id: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+    organizationId: ORG_ID,
+    storeId: STORE_ID,
+    name: 'Bayrak 100x150',
+    amountGross: '55.00',
+    vatRate: 20,
+  });
+
+  interface PickerTraffic {
+    /** The `q` of every picker list request; null for a request without one. */
+    searches: (string | null)[];
+    attaches: unknown[];
+  }
+
+  // The store list answers PROFILE; a search for "bayrak" answers BAYRAK, held by `gate`.
+  function servePicker(
+    options: { gate?: Promise<void>; attachGate?: Promise<void>; hasMore?: boolean } = {},
+  ): PickerTraffic {
+    serve();
+    const traffic: PickerTraffic = { searches: [], attaches: [] };
+    server.use(
+      http.get(ALL_PROFILES_URL, async ({ request }) => {
+        const q = new URL(request.url).searchParams.get('q');
+        traffic.searches.push(q);
+        if (q === 'bayrak' && options.gate !== undefined) await options.gate;
+        return HttpResponse.json({
+          data: q === 'bayrak' ? [BAYRAK] : [PROFILE],
+          meta: { nextCursor: null, hasMore: options.hasMore ?? false },
+        });
+      }),
+      http.post(ATTACH_URL, async ({ request }) => {
+        traffic.attaches.push(await request.json());
+        if (options.attachGate !== undefined) await options.attachGate;
+        return HttpResponse.json({ attached: 2, changedVariantCount: 2 });
+      }),
+    );
+    return traffic;
+  }
+
+  const searchBox = (): HTMLElement => screen.getByPlaceholderText(tParent('applyToAllSearch'));
+
+  it("typing sends q to the list endpoint and lists the server's results", async () => {
+    const traffic = servePicker();
+    const { user } = renderCell(makeProduct(MISSING, MISSING));
+
+    await user.click(detailsButton());
+    await screen.findByRole('option', { name: /Supplier price/ });
+    expect(searchBox()).toHaveAttribute('maxlength', '120');
+    await user.type(searchBox(), 'bayrak');
+
+    expect(await screen.findByRole('option', { name: /Bayrak 100x150/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Supplier price/ })).toBeNull();
+    expect(traffic.searches).toEqual([null, 'bayrak']);
+  });
+
+  it('selecting a searched profile attaches it to the listed variants with the picked profile as optimistic data', async () => {
+    const attachGate = hold();
+    const traffic = servePicker({ attachGate: attachGate.promise });
+    // The variants' cost lists are cached (a variant popover was open before): the attach
+    // grafts the picked profile into them before the server answers.
+    const queryClient = createTestQueryClient();
+    for (const variantId of [VARIANT_A, VARIANT_B]) {
+      const key = costsKeys.variantAttachments(variantId);
+      // No observer holds these entries: kept, not collected at once.
+      queryClient.setQueryDefaults(key, { gcTime: 60_000 });
+      queryClient.setQueryData(key, makeVariantCostProfilesResponse());
+    }
+    const { user } = render(cellTree(makeProduct(MISSING, MISSING)), { queryClient });
+
+    await user.click(detailsButton());
+    await screen.findByRole('option', { name: /Supplier price/ });
+    await user.type(searchBox(), 'bayrak');
+    await user.click(await screen.findByRole('option', { name: /Bayrak 100x150/ }));
+
+    await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+    expect(traffic.attaches[0]).toEqual({
+      profileIds: [BAYRAK.id],
+      variantIds: [VARIANT_A, VARIANT_B],
+    });
+    for (const variantId of [VARIANT_A, VARIANT_B]) {
+      expect(
+        queryClient.getQueryData<ListVariantCostProfilesResponse>(
+          costsKeys.variantAttachments(variantId),
+        )?.data,
+      ).toEqual([BAYRAK]);
+    }
+    attachGate.release();
+  });
+
+  it.each([true, false])(
+    'the hint shows only when the list has more pages (hasMore %s)',
+    async (hasMore) => {
+      servePicker({ hasMore });
+      const { user } = renderCell(makeProduct(MISSING, MISSING));
+
+      await user.click(detailsButton());
+      await screen.findByRole('option', { name: /Supplier price/ });
+
+      if (hasMore) {
+        expect(screen.getByText(tPopover('pickerMoreHint'))).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText(tPopover('pickerMoreHint'))).toBeNull();
+      }
+    },
+  );
+
+  it('Enter pressed before the new results land attaches nothing', async () => {
+    const gate = hold();
+    const traffic = servePicker({ gate: gate.promise });
+    const { user } = renderCell(makeProduct(MISSING, MISSING));
+
+    await user.click(detailsButton());
+    await screen.findByRole('option', { name: /Supplier price/ });
+    await user.type(searchBox(), 'bayrak{Enter}');
+
+    expect(screen.getByRole('option', { name: /Supplier price/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    expect(within(screen.getByRole('listbox')).getByRole('status')).toBeInTheDocument();
+    // Past the debounce too, the old row still cannot be picked.
+    await waitFor(() => expect(traffic.searches).toContain('bayrak'));
+    await user.keyboard('{Enter}');
+    expect(traffic.attaches).toHaveLength(0);
+
+    gate.release();
+    const bayrak = await screen.findByRole('option', { name: /Bayrak 100x150/ });
+    await waitFor(() => expect(bayrak).toHaveAttribute('aria-selected', 'true'));
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+    expect(traffic.attaches[0]).toEqual({
+      profileIds: [BAYRAK.id],
+      variantIds: [VARIANT_A, VARIANT_B],
+    });
+  });
+
+  it('a row the answer keeps listed is highlighted again once the search settles', async () => {
+    // Any search but "bayrak" answers the store list again, so its row stays on screen.
+    const traffic = servePicker();
+    const { user } = renderCell(makeProduct(MISSING, MISSING));
+
+    await user.click(detailsButton());
+    await screen.findByRole('option', { name: /Supplier price/ });
+    await user.type(searchBox(), 'supplier');
+    await waitFor(() => expect(traffic.searches).toContain('supplier'));
+
+    await waitFor(() => {
+      const supplier = screen.getByRole('option', { name: /Supplier price/ });
+      expect(supplier).not.toHaveAttribute('aria-disabled', 'true');
+      expect(supplier).toHaveAttribute('aria-selected', 'true');
+    });
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+    expect(traffic.attaches[0]).toEqual({
+      profileIds: [PROFILE.id],
+      variantIds: [VARIANT_A, VARIANT_B],
+    });
   });
 });

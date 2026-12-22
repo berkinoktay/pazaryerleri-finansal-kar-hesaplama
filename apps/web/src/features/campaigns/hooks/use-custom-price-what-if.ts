@@ -1,11 +1,12 @@
 'use client';
 
+import { useDebouncedValue } from '@/lib/use-debounced-value';
+
 import type { EstimateCampaignItemResult } from '../api/estimate-campaign-item.api';
 import type { MarketplaceCampaignRow } from '../lib/adapt-marketplace-campaign';
 import { customPriceStatus } from '../lib/marketplace-campaign-selection';
 import { useTariffScope } from '../lib/tariff-scope';
 import { useCustomPriceEstimate } from './use-custom-price-estimate';
-import { useDebouncedValue } from './use-debounced-value';
 
 const DEBOUNCE_MS = 400;
 

@@ -1,4 +1,6 @@
-import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
+import { foldSearchText } from '@pazarsync/utils';
+
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import type { PlusTariffListItem } from '../api/list-plus-tariffs.api';
 import type { PlusTariffValidity } from '../types';

@@ -3124,6 +3124,7 @@
         "attachedCount": "{count} attached",
         "noResults": "No matching profile",
         "profilesLoadError": "Couldn't load the profiles.",
+        "pickerMoreHint": "Type a name to search more profiles.",
         "removeLabel": "Remove the {name} profile",
         "editAmountLabel": "Edit the amount of {name}",
         "amountInputLabel": "Amount (VAT included)",
@@ -3219,7 +3220,7 @@
       },
       "replaceConfirm": {
         "title": "Replace costs",
-        "description": "This will remove all existing cost profiles from {count} variants and attach only the selected profile. This cannot be undone.",
+        "description": "This removes every cost profile of {count} variants and attaches only \"{name}\". It cannot be undone.",
         "confirm": "Yes, replace"
       },
       "toast": {

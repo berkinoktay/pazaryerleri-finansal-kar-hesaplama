@@ -6,6 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
 import { CostProfileType } from '@pazarsync/db/enums';
+import { COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
 
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
@@ -36,6 +37,17 @@ const ValidationProblemSchema = z.object({
 // The parts of a list body the role filter test reads.
 const ProfileListSchema = z.object({
   data: z.array(z.object({ id: z.string(), type: z.string() })),
+});
+
+// The parts of a list page the search tests read.
+const ProfileSearchPageSchema = z.object({
+  data: z.array(z.object({ id: z.string() })),
+  meta: z.object({ nextCursor: z.string().nullable() }),
+});
+
+// The parts of a version history body the version name tests read.
+const VersionNameListSchema = z.object({
+  data: z.array(z.object({ version: z.number(), name: z.string().nullable() })),
 });
 
 // The parts of a version history body the changedByName tests read.
@@ -194,6 +206,181 @@ describe('Cost profile routes', () => {
       const body = ProfileListSchema.parse(await res.json());
       expect(body.data.map((profile) => profile.id).sort()).toEqual([extraA.id, extraB.id].sort());
       expect(body.data.every((profile) => profile.type === CostProfileType.OTHER)).toBe(true);
+    });
+
+    it('finds İp by ip, IŞIK by ışık and Şapka by şapka', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const dottedI = await seedProfile(org.id, { storeId: store.id, name: 'İp' });
+      const capitalI = await seedProfile(org.id, { storeId: store.id, name: 'IŞIK' });
+      const cedilla = await seedProfile(org.id, { storeId: store.id, name: 'Şapka' });
+
+      const cases = [
+        { q: 'ip', id: dottedI.id },
+        { q: 'ışık', id: capitalI.id },
+        { q: 'şapka', id: cedilla.id },
+      ];
+      for (const { q, id } of cases) {
+        const res = await app.request(
+          `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=${encodeURIComponent(q)}`,
+          { headers: { Authorization: bearer(user.accessToken) } },
+        );
+        expect(res.status).toBe(200);
+        const body = ProfileSearchPageSchema.parse(await res.json());
+        expect(body.data.map((profile) => profile.id)).toEqual([id]);
+      }
+    });
+
+    it('a percent sign matches only a literal percent', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const percent = await seedProfile(org.id, { storeId: store.id, name: '%10 indirim' });
+      await seedProfile(org.id, { storeId: store.id, name: 'A10 kutu' });
+
+      // A raw `%10` in a URL decodes to the control character U+0010, so the term is
+      // encoded (`q=%2510`) to reach the server as a percent sign.
+      const percentRes = await app.request(
+        `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=${encodeURIComponent('%10')}`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+      expect(percentRes.status).toBe(200);
+      const percentBody = ProfileSearchPageSchema.parse(await percentRes.json());
+      expect(percentBody.data.map((profile) => profile.id)).toEqual([percent.id]);
+
+      const underscoreRes = await app.request(
+        `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=_10`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+      expect(underscoreRes.status).toBe(200);
+      const underscoreBody = ProfileSearchPageSchema.parse(await underscoreRes.json());
+      expect(underscoreBody.data).toEqual([]);
+    });
+
+    it('cursor paging keeps the search', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const flags = [
+        await seedProfile(org.id, { storeId: store.id, name: 'Bayrak A' }),
+        await seedProfile(org.id, { storeId: store.id, name: 'Bayrak B' }),
+        await seedProfile(org.id, { storeId: store.id, name: 'Bayrak C' }),
+      ];
+      await seedProfile(org.id, { storeId: store.id, name: 'Kutu' });
+
+      const listUrl = `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=bayrak&limit=2`;
+      const firstRes = await app.request(listUrl, {
+        headers: { Authorization: bearer(user.accessToken) },
+      });
+      expect(firstRes.status).toBe(200);
+      const first = ProfileSearchPageSchema.parse(await firstRes.json());
+      expect(first.data).toHaveLength(2);
+      expect(first.meta.nextCursor).not.toBeNull();
+
+      const secondRes = await app.request(
+        `${listUrl}&cursor=${encodeURIComponent(first.meta.nextCursor ?? '')}`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+      expect(secondRes.status).toBe(200);
+      const second = ProfileSearchPageSchema.parse(await secondRes.json());
+      expect(second.data).toHaveLength(1);
+      expect(second.meta.nextCursor).toBeNull();
+
+      const listedIds = [...first.data, ...second.data].map((profile) => profile.id).sort();
+      expect(listedIds).toEqual(flags.map((profile) => profile.id).sort());
+    });
+
+    it('the profile named exactly as typed comes first, once, whatever its age', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const exact = await seedProfile(org.id, { storeId: store.id, name: 'Bayrak' });
+      const newer = [
+        await seedProfile(org.id, { storeId: store.id, name: 'Bayrak A' }),
+        await seedProfile(org.id, { storeId: store.id, name: 'Bayrak B' }),
+        await seedProfile(org.id, { storeId: store.id, name: 'Bayrak C' }),
+      ];
+
+      const listUrl = `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=BAYRAK&limit=2`;
+      const headers = { Authorization: bearer(user.accessToken) };
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const res: Response = await app.request(
+          cursor === null ? listUrl : `${listUrl}&cursor=${encodeURIComponent(cursor)}`,
+          { headers },
+        );
+        expect(res.status).toBe(200);
+        const page = ProfileSearchPageSchema.parse(await res.json());
+        expect(page.data.length).toBeLessThanOrEqual(2);
+        seen.push(...page.data.map((profile) => profile.id));
+        cursor = page.meta.nextCursor;
+      } while (cursor !== null);
+
+      expect(seen[0]).toBe(exact.id);
+      expect([...seen].sort()).toEqual([exact, ...newer].map((profile) => profile.id).sort());
+    });
+
+    it('a name saved with combining marks is found by the typed letters', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const name = 'İp Şapka'.normalize('NFD');
+      const profile = await seedProfile(org.id, { storeId: store.id, name });
+
+      for (const q of ['ip', 'şapka', name]) {
+        const res = await app.request(
+          `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=${encodeURIComponent(q)}`,
+          { headers: { Authorization: bearer(user.accessToken) } },
+        );
+        expect(res.status).toBe(200);
+        const page = ProfileSearchPageSchema.parse(await res.json());
+        expect(page.data.map((row) => row.id)).toEqual([profile.id]);
+      }
+    });
+
+    it('a search of only spaces is a 422', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+
+      const res = await app.request(
+        `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=%20%20`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+      expect(res.status).toBe(422);
+      const body = ValidationProblemSchema.parse(await res.json());
+      expect(body.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('a search as long as the longest allowed name finds that profile', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const longestName = 'Bayrak 100x150 '.padEnd(COST_PROFILE_NAME_MAX_LENGTH, 'x');
+      const longest = await seedProfile(org.id, { storeId: store.id, name: longestName });
+
+      const res = await app.request(
+        `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=${encodeURIComponent(longestName)}`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+      expect(res.status).toBe(200);
+      const body = ProfileSearchPageSchema.parse(await res.json());
+      expect(body.data.map((profile) => profile.id)).toEqual([longest.id]);
+
+      const tooLongRes = await app.request(
+        `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=${encodeURIComponent(`${longestName}x`)}`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+      expect(tooLongRes.status).toBe(422);
     });
   });
 
@@ -899,9 +1086,38 @@ describe('Cost profile routes', () => {
         { headers: { Authorization: bearer(user.accessToken) } },
       );
       expect(res.status).toBe(200);
-      const body = (await res.json()) as { data: { version: number }[] };
+      const body = VersionNameListSchema.parse(await res.json());
       expect(body.data.length).toBeGreaterThan(0);
       expect(body.data[0]?.version).toBe(1);
+      expect(body.data[0]?.name).toBe(profile.name);
+    });
+
+    it('returns null for the name of a version written as a quick amount', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const profile = await seedProfile(org.id);
+      await prisma.costProfileVersion.create({
+        data: {
+          profileId: profile.id,
+          organizationId: org.id,
+          version: 1,
+          name: null,
+          type: profile.type,
+          amountGross: profile.amountGross,
+          vatRate: profile.vatRate,
+          changedFields: [],
+        },
+      });
+
+      const res = await app.request(
+        `/v1/organizations/${org.id}/cost-profiles/${profile.id}/versions`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+      expect(res.status).toBe(200);
+      const body = VersionNameListSchema.parse(await res.json());
+      expect(body.data).toHaveLength(1);
+      expect(body.data[0]?.name).toBeNull();
     });
 
     it('returns 404 for a profile that does not belong to the org', async () => {

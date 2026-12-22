@@ -1,6 +1,7 @@
+import { foldSearchText } from '@pazarsync/utils';
 import { Decimal } from 'decimal.js';
 
-import { foldSearchText, normalizeSearchTerm } from '@/lib/search-term';
+import { normalizeSearchTerm } from '@/lib/search-term';
 
 import type { CommissionTariffRow, PriceBand } from '../types';
 

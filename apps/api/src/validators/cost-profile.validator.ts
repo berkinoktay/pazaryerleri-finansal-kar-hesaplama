@@ -153,8 +153,10 @@ export const listCostProfilesQuerySchema = z
         description: 'Filter by archive state. Omit to return only active (non-archived) profiles.',
         example: 'false',
       }),
-    q: z.string().trim().min(1).max(100).optional().openapi({
-      description: 'Case-insensitive substring match on profile name.',
+    // As long as the longest name a profile can hold, so a pasted full name still searches.
+    q: z.string().trim().min(1).max(COST_PROFILE_NAME_MAX_LENGTH).optional().openapi({
+      description:
+        'Case-insensitive substring match on the name with Turkish letter folding (İ, I, ı and i match one another).',
       example: 'flag',
     }),
     cursor: z
@@ -271,7 +273,10 @@ export const CostProfileVersionSchema = z
     profileId: z.string().uuid(),
     organizationId: z.string().uuid(),
     version: z.number().int(),
-    name: z.string(),
+    name: z.string().nullable().openapi({
+      description:
+        'Null for a version written while the profile was a quick amount, before it was turned into a named profile.',
+    }),
     type: CostProfileTypeSchema,
     amountGross: z.string().openapi({ description: 'KDV-dahil tutar (decimal string)' }),
     vatRate: z.number(),
