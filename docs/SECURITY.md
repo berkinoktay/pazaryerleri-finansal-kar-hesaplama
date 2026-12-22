@@ -420,7 +420,7 @@ USING (EXISTS (
     AND is_org_member(<parent>.organization_id)
 ))
 
--- Self-scoped (user_profiles):
+-- Self-scoped, read only (user_profiles; writes go through the API):
 USING (id = auth.uid())
 ```
 
