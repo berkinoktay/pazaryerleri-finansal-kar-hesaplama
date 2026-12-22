@@ -56,6 +56,9 @@ const TENANT_TABLES = [
   'organizations',
   'marketplace_commission_rate',
   'fee_definitions',
+  // Global reference: every test starts with no profit rule in force (the old cost
+  // rule) and opts in with tests/helpers/profit-rule-cutovers.ts.
+  'profit_rule_cutovers',
   // Platform tables (not tenant-scoped, listed because a test may dirty them).
   // Pooled auth users survive truncateAll, so a platform_admins row left behind
   // would turn a later test's non-admin into an admin. TRUNCATE does not fire

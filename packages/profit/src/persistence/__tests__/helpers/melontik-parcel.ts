@@ -64,7 +64,9 @@ export async function ensureDbReachable(): Promise<void> {
 /**
  * Truncates every tenant table the persistence tests touch, including the four
  * Phase 3A tables. Shipping reference tables and the micro-export tiers are NOT
- * truncated: they are read-only fixtures seeded once by globalSetup.
+ * truncated: they are read-only fixtures seeded once by globalSetup. The profit rule
+ * cutovers are, so every test starts with no rule in force (the old cost rule) and
+ * opts in with `helpers/profit-rule-cutovers.ts`.
  */
 export async function truncateAll(): Promise<void> {
   await prisma.$executeRawUnsafe(
@@ -92,6 +94,7 @@ export async function truncateAll(): Promise<void> {
        own_shipping_tariff_versions,
        marketplace_commission_rate,
        fee_definitions,
+       profit_rule_cutovers,
        member_store_access,
        stores,
        organization_members,

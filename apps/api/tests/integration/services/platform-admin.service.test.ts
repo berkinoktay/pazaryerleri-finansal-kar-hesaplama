@@ -339,8 +339,8 @@ describe('platform admin service', () => {
     it("a profile that claims the owner's email does not receive the grant", async () => {
       const owner = await authUserWithVerifiedTotp(uniqueEmail('owner'));
       const attacker = await authUserWithVerifiedTotp(uniqueEmail('attacker'));
-      // What user_profiles_self_update lets a user do to their own row; the
-      // unique index on user_profiles.email is case-sensitive, so this is allowed.
+      // A profile email is a copy that can drift from auth.users; the unique index
+      // on user_profiles.email is case-sensitive, so this row is allowed.
       await prisma.userProfile.update({
         where: { id: attacker.id },
         data: { email: owner.email.toUpperCase() },

@@ -117,9 +117,9 @@ async function mintAuthenticatedTestUser(overrides: {
 /**
  * Reset a reused pooled user's `user_profiles` row to the exact state a freshly
  * minted user would have. `truncateAll` deliberately leaves `user_profiles`
- * alone (so pooled logins survive), which means ANY column a prior test wrote —
- * `preferences` via /me/preferences, `timezone` / `preferred_language` via the
- * RLS test — would otherwise leak into the next reuse.
+ * alone (so pooled logins survive), which means ANY column a prior test wrote
+ * (`preferences` via /me/preferences) would otherwise leak into the next reuse.
+ * A prior test may also have deleted the row, hence `deleteMany` below.
  *
  * Mechanism is delete-then-recreate, NOT a column-by-column upsert, ON PURPOSE:
  * recreating the row makes Postgres reapply the schema DEFAULT for every column
@@ -153,9 +153,8 @@ async function resetPooledProfile(user: AuthenticatedTestUser): Promise<void> {
  *     `truncateAll` wipes, so each test still sees a clean slate.
  *   - The `user_profiles` row is reset to a full clean baseline on EVERY reuse
  *     (see `resetPooledProfile`): `truncateAll` does NOT wipe `user_profiles`,
- *     so any column a prior test mutated (`preferences` via /me/preferences,
- *     `timezone` / `preferred_language` via the RLS test) would otherwise leak
- *     into the next test that reuses the same physical user — under concurrent
+ *     so any column a prior test mutated (`preferences` via /me/preferences)
+ *     would otherwise leak into the next test that reuses the same physical user — under concurrent
  *     mint the pool order isn't fixed, so a patched user can resurface as a
  *     different test's "untouched" user. The reset (a delete+create, two
  *     statements) replaces the two GoTrue round-trips (~180ms) for the ~90% of

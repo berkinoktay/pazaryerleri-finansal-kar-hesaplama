@@ -114,6 +114,16 @@ export {
   type CostVersionState,
   type LinkedCostProfile,
 } from './core/seller-costs/cost-profile-in-force';
+// The purchase cost rule and its stored cutover: only a purchase cost makes a line costed
+export {
+  cutoverWriteRefusal,
+  isCostingVersion,
+  NO_PROFIT_RULE_CUTOVERS,
+  purchaseCostRequiredAt,
+  type CutoverWriteRefusal,
+  type ProfitRuleCutovers,
+} from './core/seller-costs/purchase-cost-rule';
+export { loadProfitRuleCutovers } from './persistence/profit-rule-cutovers';
 export { buildCostReturnLines } from './core/seller-costs/build-cost-return-lines';
 export {
   itemsForAllocation,

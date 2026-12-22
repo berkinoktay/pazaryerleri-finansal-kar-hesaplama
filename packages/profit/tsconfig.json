@@ -10,6 +10,8 @@
     "scripts/enqueue-profit-recompute.ts",
     "scripts/drain-profit-recompute.ts",
     "scripts/enqueue-non-final-orders.ts",
+    "scripts/set-profit-rule-cutover.ts",
+    "scripts/count-purchase-cost-rule-impact.ts",
     "vitest.config.ts",
     "vitest.unit.config.ts"
   ]
