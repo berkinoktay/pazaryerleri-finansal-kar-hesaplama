@@ -1041,6 +1041,40 @@ describe('Quick cost routes', () => {
       expect(body.quickAmount).toBeNull();
     });
 
+    it('after a convert, a new quick amount without a request rate keeps the rate of the converted one', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariant(fx, 10);
+      await createQuickCost(fx.orgId, fx.storeId, variantId, {
+        amountGross: '120.00',
+        vatRate: 20,
+      });
+      await convertedProfileId(fx, variantId);
+
+      const readRes = await getJson(fx, `variants/${variantId}/cost-profiles`);
+      expect(readRes.status).toBe(200);
+      expect(await readRes.json()).toMatchObject({ defaultQuickVatRate: 20 });
+
+      const res = await putQuickCost(fx, {
+        target: variantsTarget(variantId),
+        amountGross: '130.00',
+        detachPurchaseProfiles: true,
+      });
+
+      expect(res.status).toBe(200);
+      const [fresh] = await ownProfilesOf(variantId);
+      expect(fresh?.vatRate.toString()).toBe('20');
+    });
+
+    it('a purchase profile that never was a quick amount does not lend its rate', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariant(fx, 1);
+      const profile = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+      await linkProfile(fx, variantId, profile.id);
+
+      const readRes = await getJson(fx, `variants/${variantId}/cost-profiles`);
+      expect(await readRes.json()).toMatchObject({ defaultQuickVatRate: 1 });
+    });
+
     it('a later quick amount on that variant is refused with 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT and, with detachPurchaseProfiles, creates a new own profile', async () => {
       const fx = await seedOwner();
       const variantId = await seedTwoVersionQuickAmount(fx);

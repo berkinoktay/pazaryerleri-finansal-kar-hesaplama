@@ -272,8 +272,9 @@ async function lockOwnProfiles(
 /**
  * The VAT rate a quick-cost set without a request rate applies to each variant: the
  * rate of the variant's own (LISTING_OWN) profile, found by its owner variant whether or
- * not it is linked (a clear keeps the profile), else the variant's marketplace sale VAT
- * rate, else null. Keyed by the database's variant id; a variant outside the
+ * not it is linked (a clear keeps the profile), else the rate of a linked profile that
+ * once was a quick amount (a convert takes the own profile away, not the seller's rate),
+ * else the variant's marketplace sale VAT rate, else null. Keyed by the database's variant id; a variant outside the
  * (orgId, storeId) scope is absent. The one resolver of that precedence: the set
  * (`resolveTargetVatRates`, inside its transaction, where the own profiles are already
  * row-locked) and the variant cost-profile read (`defaultQuickVatRate`) both call it,
@@ -300,27 +301,47 @@ export async function readDefaultQuickVatRates(
     },
     select: { ownerVariantId: true, vatRate: true },
   });
+  const convertedLinks = await client.productVariantCostProfile.findMany({
+    where: {
+      organizationId: orgId,
+      productVariantId: { in: ids },
+      profile: {
+        organizationId: orgId,
+        storeId,
+        type: CostProfileType.COGS,
+        scope: CostProfileScope.SHARED,
+        // A version without a name was written while the profile was a quick amount.
+        versions: { some: { name: null } },
+      },
+    },
+    // Oldest first, so the latest attached profile wins below.
+    orderBy: [{ attachedAt: 'asc' }, { id: 'asc' }],
+    select: { productVariantId: true, profile: { select: { vatRate: true } } },
+  });
   const variants = await client.productVariant.findMany({
     where: { id: { in: ids }, organizationId: orgId, storeId },
     select: { id: true, vatRate: true },
   });
 
-  const ownRateByVariant = new Map<string, Prisma.Decimal>();
+  const quickRateByVariant = new Map<string, Prisma.Decimal>();
+  for (const link of convertedLinks) {
+    quickRateByVariant.set(link.productVariantId, link.profile.vatRate);
+  }
   for (const profile of ownProfiles) {
     if (profile.ownerVariantId !== null) {
-      ownRateByVariant.set(profile.ownerVariantId, profile.vatRate);
+      quickRateByVariant.set(profile.ownerVariantId, profile.vatRate);
     }
   }
   for (const variant of variants) {
-    const ownRate = ownRateByVariant.get(variant.id);
-    rates.set(variant.id, ownRate !== undefined ? ownRate.toNumber() : variant.vatRate);
+    const quickRate = quickRateByVariant.get(variant.id);
+    rates.set(variant.id, quickRate !== undefined ? quickRate.toNumber() : variant.vatRate);
   }
   return rates;
 }
 
 /**
  * The VAT rate each target's quick amount takes: the request's rate, else the default of
- * `readDefaultQuickVatRates` (own profile rate, else marketplace sale VAT rate). Throws
+ * `readDefaultQuickVatRates` (quick amount rate, else marketplace sale VAT rate). Throws
  * a 422 on `vatRate` when any target resolves to none.
  */
 async function resolveTargetVatRates(

@@ -72,7 +72,8 @@ export const SetQuickCostInputSchema = z
     vatRate: vatRateSchema.optional().openapi({
       description:
         'VAT rate of the amount as a whole-number percentage (0-100). Omitted: each target ' +
-        'takes the rate of its own quick amount profile, also after that amount was cleared, ' +
+        'takes the rate of its own quick amount profile, also after that amount was cleared ' +
+        'or turned into a named profile that is still attached, ' +
         'else its marketplace sale VAT rate; a target with neither answers 422 ' +
         'QUICK_COST_VAT_RATE_REQUIRED on `vatRate`. The variant cost-profile read returns ' +
         'this rate as `defaultQuickVatRate`.',
