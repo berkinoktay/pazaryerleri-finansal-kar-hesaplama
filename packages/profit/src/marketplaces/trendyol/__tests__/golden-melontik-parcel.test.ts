@@ -3,6 +3,7 @@ import { CostProfileType, ProfitLineType, ProfitStatus } from '@pazarsync/db/enu
 import { describe, expect, it } from 'vitest';
 
 import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builders';
+import { NO_PROFIT_RULE_CUTOVERS } from '../../../__tests__/fixtures/profit-rule-cutovers';
 import {
   makeTrendyolAttributes,
   makeTrendyolItemAttributes,
@@ -203,6 +204,7 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
       reference: melontikReference(),
       costs: [tryCogs('a', '233.00'), tryCogs('b', '165.00')],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     expect(result.issues).toEqual([]);
@@ -249,6 +251,7 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
       reference: melontikReference(),
       costs: [tryCogs('a', '233.00'), tryCogs('b', '165.00')],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     const withNegative = computeProfitStatement({
@@ -282,6 +285,7 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
       reference: melontikReference(),
       costs: [tryCogs('a', '233.00'), tryCogs('b', '165.00')],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     const shipping = requireLine(result.lines, ProfitLineType.SHIPPING, null);
@@ -303,6 +307,7 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
       reference,
       costs: [tryCogs('a', '233.00'), tryCogs('b', '165.00')],
       acceptedReturns: [],
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
     });
 
     // The sale payment order confirms the service fee and stoppage, but the shipping

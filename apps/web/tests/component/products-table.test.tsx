@@ -596,7 +596,7 @@ describe('ProductsTable cost entry cell', () => {
       makeProduct({
         id: 'p-multi',
         title: 'Multi Shirt',
-        variantCount: 2,
+        variantCount: 3,
         variants: [
           makeVariant({
             id: 'v-costed',
@@ -612,8 +612,18 @@ describe('ProductsTable cost entry cell', () => {
             id: 'v-missing',
             size: 'M',
             stockCode: 'STK-MISSING',
-            costStatus: 'NO_PROFILES',
+            costStatus: 'NO_PURCHASE_COST',
             currentCostTry: null,
+            profileCount: 1,
+          }),
+          // An extra expense alone: the backend sends its total, yet the variant has no
+          // purchase cost, so the cell shows the add-cost face and hides the total.
+          makeVariant({
+            id: 'v-extra-only',
+            size: 'L',
+            stockCode: 'STK-EXTRA-ONLY',
+            costStatus: 'NO_PURCHASE_COST',
+            currentCostTry: '4.00',
             profileCount: 1,
           }),
         ],
@@ -640,6 +650,14 @@ describe('ProductsTable cost entry cell', () => {
     });
     expect(missingButton).toHaveTextContent(tCostCell('addCost'));
     expect(missingButton).not.toHaveTextContent(formatCurrency('80.00'));
+
+    const sizeL = tCostCell('variantLabel', { product: 'Multi Shirt', size: 'L' });
+    const extraOnlyRow = rowOf('STK-EXTRA-ONLY');
+    expect(
+      within(extraOnlyRow).getByRole('button', { name: addCostButtonName(sizeL) }),
+    ).toHaveTextContent(tCostCell('addCost'));
+    expect(within(extraOnlyRow).queryByRole('button', { name: editButtonName(sizeL) })).toBeNull();
+    expect(extraOnlyRow).not.toHaveTextContent(formatCurrency('4.00'));
   });
 
   it('both cost call sites align their digits to the details button', async () => {

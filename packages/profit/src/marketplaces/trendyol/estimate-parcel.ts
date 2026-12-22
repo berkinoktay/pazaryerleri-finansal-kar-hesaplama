@@ -13,6 +13,7 @@ import {
   buildSellerCostLines,
   type ItemCostInput,
 } from '../../core/seller-costs/build-seller-cost-lines';
+import { type ProfitRuleCutovers } from '../../core/seller-costs/purchase-cost-rule';
 import { buildStoppageLines } from '../../tax/tr/stoppage-lines';
 import { estimateInternationalServiceLine } from './estimate-export-fees';
 import { estimateReturnLines } from './estimate-returns';
@@ -29,6 +30,8 @@ export interface TrendyolEstimateInput {
   readonly reference: TrendyolReferenceData;
   readonly costs: readonly ItemCostInput[];
   readonly acceptedReturns: readonly AcceptedReturn[];
+  // The stored profit rule cutovers; the cost module judges them at the order's day end.
+  readonly cutovers: ProfitRuleCutovers;
 }
 
 /** The lines, issues and allocation item sets for one estimated parcel. */
@@ -63,7 +66,7 @@ const NO_OWN_TARIFF_LEG: OwnTariffLegs = { shipping: false, returnShipping: fals
  * and the returned items (for return-leg allocation).
  */
 export function estimateTrendyolParcel(input: TrendyolEstimateInput): EstimateResult {
-  const { snapshot, attributes, reference, costs, acceptedReturns } = input;
+  const { snapshot, attributes, reference, costs, acceptedReturns, cutovers } = input;
 
   assertParcelSnapshot(snapshot);
   assertAcceptedReturns(snapshot, acceptedReturns);
@@ -98,7 +101,7 @@ export function estimateTrendyolParcel(input: TrendyolEstimateInput): EstimateRe
   lines.push(...commission.lines);
 
   // 3. Seller cost lines.
-  const sellerCost = buildSellerCostLines({ snapshot, costs });
+  const sellerCost = buildSellerCostLines({ snapshot, costs, cutovers });
   lines.push(...sellerCost.lines);
 
   // 4. Stoppage lines (from the sale lines). A missing STOPPAGE definition (a null rate;

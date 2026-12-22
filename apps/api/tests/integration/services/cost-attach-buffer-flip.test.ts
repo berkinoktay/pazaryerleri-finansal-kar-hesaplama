@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { prisma } from '@pazarsync/db';
 import type { Prisma } from '@pazarsync/db';
-import { getBusinessDateAnchor } from '@pazarsync/utils';
+import { CostProfileType } from '@pazarsync/db/enums';
+import { getBusinessDateAnchor, getBusinessDayRange } from '@pazarsync/utils';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -10,6 +11,7 @@ import {
   replaceCostProfilesForVariants,
 } from '../../../src/services/cost-profile-attachment.service';
 import { archiveCostProfile, restoreCostProfile } from '../../../src/services/cost-profile.service';
+import { setQuickCost } from '../../../src/services/quick-cost.service';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
   COST_FIXTURE_EPOCH,
@@ -18,6 +20,7 @@ import {
   createOrganization,
   createStore,
 } from '../../helpers/factories';
+import { purchaseCostRuleFrom } from '../../helpers/profit-rule-cutovers';
 
 /** Minimal MappedOrder-shaped buffer payload — the flip only reads lines[].barcode. */
 function buildMappedOrder(barcodes: string[]): Prisma.InputJsonValue {
@@ -87,6 +90,121 @@ describe('cost attach — Live Performance buffer flip (full-calculability)', ()
     expect(result.bufferEntriesPromoted).toBe(3);
     const entries = await prisma.livePerformanceBuffer.findMany({ where: { storeId: store.id } });
     expect(entries.every((e) => e.status === 'PROMOTING')).toBe(true);
+  });
+
+  // The purchase cost rule: today's entries are judged at today's end, so a cutover at
+  // today's start puts them under the rule and one at tomorrow's start does not.
+  describe('the purchase cost rule', () => {
+    it('attaching an extra expense to a waiting variant does not flip its entry; attaching a product cost next to it does', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variant = await seedVariant(org.id, store.id, 'BC-EXTRA');
+      const extra = await createCostProfile(org.id, {
+        storeId: store.id,
+        type: CostProfileType.OTHER,
+        amountGross: '5.00',
+      });
+      const productCost = await createCostProfile(org.id, {
+        storeId: store.id,
+        amountGross: '50.00',
+      });
+      const entry = await createBufferEntry(org.id, store.id, {
+        platformOrderId: 'pkg-extra',
+        status: 'PENDING',
+        mappedOrder: buildMappedOrder(['BC-EXTRA']),
+      });
+      await purchaseCostRuleFrom(new Date());
+      const statusOf = async (): Promise<string | undefined> =>
+        (await prisma.livePerformanceBuffer.findUnique({ where: { id: entry.id } }))?.status;
+
+      const extraResult = await attachCostProfiles(
+        org.id,
+        [extra.id],
+        [variant.id],
+        randomUUID(),
+        null,
+      );
+
+      expect(extraResult.bufferEntriesPromoted).toBe(0);
+      expect(await statusOf()).toBe('PENDING');
+
+      const productResult = await attachCostProfiles(
+        org.id,
+        [productCost.id],
+        [variant.id],
+        randomUUID(),
+        null,
+      );
+
+      expect(productResult.bufferEntriesPromoted).toBe(1);
+      expect(await statusOf()).toBe('PROMOTING');
+    });
+
+    it('before the cutover attaching an extra expense flips the waiting entry', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variant = await seedVariant(org.id, store.id, 'BC-EXTRA-BEFORE');
+      const extra = await createCostProfile(org.id, {
+        storeId: store.id,
+        type: CostProfileType.OTHER,
+        amountGross: '5.00',
+      });
+      const entry = await createBufferEntry(org.id, store.id, {
+        platformOrderId: 'pkg-extra-before',
+        status: 'PENDING',
+        mappedOrder: buildMappedOrder(['BC-EXTRA-BEFORE']),
+      });
+      // Tomorrow's start: today ends exactly at the cutover, so today keeps the old rule.
+      await purchaseCostRuleFrom(getBusinessDayRange(new Date()).end);
+
+      const result = await attachCostProfiles(org.id, [extra.id], [variant.id], randomUUID(), null);
+
+      expect(result.bufferEntriesPromoted).toBe(1);
+      expect(
+        (await prisma.livePerformanceBuffer.findUniqueOrThrow({ where: { id: entry.id } })).status,
+      ).toBe('PROMOTING');
+    });
+
+    it('a quick amount flips a waiting entry whose variant has only an extra expense', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const variant = await seedVariant(org.id, store.id, 'BC-EXTRA-QUICK');
+      const extra = await createCostProfile(org.id, {
+        storeId: store.id,
+        type: CostProfileType.OTHER,
+        amountGross: '5.00',
+      });
+      await prisma.productVariantCostProfile.create({
+        data: {
+          organizationId: org.id,
+          productVariantId: variant.id,
+          profileId: extra.id,
+          attachedAt: COST_FIXTURE_EPOCH,
+        },
+      });
+      const entry = await createBufferEntry(org.id, store.id, {
+        platformOrderId: 'pkg-extra-quick',
+        status: 'PENDING',
+        mappedOrder: buildMappedOrder(['BC-EXTRA-QUICK']),
+      });
+      await purchaseCostRuleFrom(new Date());
+
+      const result = await setQuickCost({
+        orgId: org.id,
+        actorId: randomUUID(),
+        accessibleStoreIds: null,
+        target: { kind: 'VARIANTS', variantIds: [variant.id] },
+        amountGross: '0.00',
+        vatRate: 20,
+        detachPurchaseProfiles: false,
+      });
+
+      // A zero quick amount is a purchase cost too.
+      expect(result.bufferEntriesPromoted).toBe(1);
+      expect(
+        (await prisma.livePerformanceBuffer.findUniqueOrThrow({ where: { id: entry.id } })).status,
+      ).toBe('PROMOTING');
+    });
   });
 
   it('skips a malformed buffer entry instead of failing the cost attach', async () => {

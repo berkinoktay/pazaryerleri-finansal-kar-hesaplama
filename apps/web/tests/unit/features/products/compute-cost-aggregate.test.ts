@@ -81,7 +81,7 @@ describe('computeCostAggregate', () => {
   it('counts the variants with profiles correctly', () => {
     const variants = [
       makeVariant({ profileCount: 1, currentCostTry: '50.00', costStatus: 'OK' }),
-      makeVariant({ profileCount: 0, currentCostTry: null, costStatus: 'NO_PROFILES' }),
+      makeVariant({ profileCount: 0, currentCostTry: null, costStatus: 'NO_PURCHASE_COST' }),
       makeVariant({ profileCount: 2, currentCostTry: '75.00', costStatus: 'OK' }),
     ];
     const result = computeCostAggregate(variants);
@@ -92,8 +92,9 @@ describe('computeCostAggregate', () => {
   it('follows the cost status field, not the profile count', () => {
     const variants = [
       makeVariant({ profileCount: 1, currentCostTry: '50.00', costStatus: 'OK' }),
-      // A link the backend does not count as a cost: the status field decides.
-      makeVariant({ profileCount: 1, currentCostTry: '75.00', costStatus: 'NO_PROFILES' }),
+      // An extra expense alone: the backend sums it into the total but reports no
+      // purchase cost, so the status field leaves the variant out of the range.
+      makeVariant({ profileCount: 1, currentCostTry: '75.00', costStatus: 'NO_PURCHASE_COST' }),
     ];
     const result = computeCostAggregate(variants);
     expect(result).not.toBeNull();

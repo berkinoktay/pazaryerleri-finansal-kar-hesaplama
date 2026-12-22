@@ -17,6 +17,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
 import {
+  CostProfileType,
   OrderStatus,
   ProfitExclusionReason,
   ProfitLineType,
@@ -54,6 +55,7 @@ import {
   createOrganization,
   createStore,
 } from '../../../../apps/api/tests/helpers/factories';
+import { purchaseCostRuleFrom } from '../../../../apps/api/tests/helpers/profit-rule-cutovers';
 import { ensureFeeDefinitions } from '../../../../apps/api/tests/helpers/seed-fee-definitions';
 import { backdateSellerInputHistory } from '../../../../apps/api/tests/helpers/seller-input-history';
 
@@ -197,6 +199,22 @@ async function seedCalculableYesterdayOrder(
     select: { productVariantId: true, profileId: true },
   });
   return { orderId, variantId: link.productVariantId, profileId: link.profileId };
+}
+
+/**
+ * Turns the profile, and every version of it, into an extra expense in place, so the
+ * variant's only cost link is an extra expense from the fixture epoch on. No link or
+ * removal is written, so the seller-input history is untouched.
+ */
+async function retypeAsExtraExpense(tenant: Tenant, profileId: string): Promise<void> {
+  await prisma.costProfile.updateMany({
+    where: { id: profileId, organizationId: tenant.orgId },
+    data: { type: CostProfileType.OTHER },
+  });
+  await prisma.costProfileVersion.updateMany({
+    where: { profileId, organizationId: tenant.orgId },
+    data: { type: CostProfileType.OTHER },
+  });
 }
 
 async function detachCost(tenant: Tenant, variantId: string, profileId: string): Promise<void> {
@@ -541,6 +559,101 @@ describe('day-close tick', () => {
         },
       }),
     ).toBe(1);
+  });
+
+  // The purchase cost rule: an order of a business day that started at or after the
+  // stored cutover needs a purchase cost at its day end; an extra expense alone is a cost
+  // gap. An order of an earlier day keeps the role-blind rule. Yesterday's orders end at
+  // T, so a cutover at yesterday's start governs them and one at T does not.
+  describe('the purchase cost rule', () => {
+    /**
+     * Yesterday's calculable order whose only cost link is an extra expense, stored
+     * inside its day, and a second order of the same variant first stored after T.
+     */
+    async function seedExtraExpenseOnlyOrders(tenant: Tenant): Promise<{
+      readonly inTimeId: string;
+      readonly lateId: string;
+      readonly orderDate: Date;
+    }> {
+      const seeded = await seedCalculableYesterdayOrder(tenant);
+      await retypeAsExtraExpense(tenant, seeded.profileId);
+      const lateId = await seedOrder(tenant, seeded.variantId, {
+        createdAt: afterDayEnd(30_000),
+      });
+      const order = await prisma.order.findUniqueOrThrow({
+        where: { id: seeded.orderId },
+        select: { orderDate: true },
+      });
+      return { inTimeId: seeded.orderId, lateId, orderDate: order.orderDate };
+    }
+
+    async function costLineCount(
+      tenant: Tenant,
+      orderId: string,
+      type: ProfitLineType,
+    ): Promise<number> {
+      return prisma.profitLine.count({
+        where: { orderId, organizationId: tenant.orgId, type },
+      });
+    }
+
+    it('an order whose only pinned version is an extra expense is finalised with COST_DEADLINE_MISSED under the rule', async () => {
+      const tenant = await seedTenant();
+      const orders = await seedExtraExpenseOnlyOrders(tenant);
+      // The cutover is the Istanbul start of the orders' own business day.
+      await purchaseCostRuleFrom(orders.orderDate);
+      const dbNow = afterDayEnd(SELLER_INPUT_SETTLE_MS);
+
+      const result = await processDayClose({ dbNow });
+      await drainQueue();
+
+      expect(result).toMatchObject({ finalized: 2, excluded: 2, busy: 0, failed: 0 });
+      expect(await readOrder(orders.inTimeId)).toEqual({
+        sellerInputsFinalAt: dbNow,
+        profitExcludedAt: dbNow,
+        profitExclusionReason: ProfitExclusionReason.COST_DEADLINE_MISSED,
+      });
+      expect(await readOrder(orders.lateId)).toEqual({
+        sellerInputsFinalAt: dbNow,
+        profitExcludedAt: dbNow,
+        profitExclusionReason: ProfitExclusionReason.LATE_UNCOSTED_ARRIVAL,
+      });
+      // The pinned list still holds the extra expense: the stamp comes from its role.
+      const item = await prisma.orderItem.findFirstOrThrow({
+        where: { orderId: orders.inTimeId, organizationId: tenant.orgId },
+        select: { snapshotCostProfileVersionIds: true },
+      });
+      expect(item.snapshotCostProfileVersionIds).toHaveLength(1);
+      // The DAY_CLOSE recompute leaves no net profit.
+      expect(await bestKnown(orders.inTimeId)).toEqual({
+        status: ProfitStatus.EXCLUDED,
+        netProfit: null,
+      });
+    });
+
+    it('the same orders of the day before the cutover are finalised without a stamp and keep their cost line', async () => {
+      const tenant = await seedTenant();
+      const orders = await seedExtraExpenseOnlyOrders(tenant);
+      // The cutover is T itself: the orders' day ends exactly at it, so their day
+      // started before it and keeps the role-blind rule.
+      await purchaseCostRuleFrom(dayEnd());
+      const dbNow = afterDayEnd(SELLER_INPUT_SETTLE_MS);
+
+      const result = await processDayClose({ dbNow });
+      await drainQueue();
+
+      expect(result).toMatchObject({ finalized: 2, excluded: 0, busy: 0, failed: 0 });
+      for (const orderId of [orders.inTimeId, orders.lateId]) {
+        expect(await readOrder(orderId)).toEqual({
+          sellerInputsFinalAt: dbNow,
+          profitExcludedAt: null,
+          profitExclusionReason: null,
+        });
+      }
+      expect((await bestKnown(orders.inTimeId)).netProfit).not.toBeNull();
+      expect(await costLineCount(tenant, orders.inTimeId, ProfitLineType.COST_OTHER)).toBe(1);
+      expect(await costLineCount(tenant, orders.inTimeId, ProfitLineType.COST_COGS)).toBe(0);
+    });
   });
 
   it('a stamped order loses its net profit after its DAY_CLOSE recompute', async () => {

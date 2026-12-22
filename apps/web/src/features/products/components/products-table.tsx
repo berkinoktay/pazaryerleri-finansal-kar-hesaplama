@@ -112,7 +112,8 @@ function isLastVariant(row: Row<ProductRow>): boolean {
 
 /**
  * The row facts the cost entry cell reads, as plain props. Missing is read from
- * the backend status field, never from the profile count.
+ * the backend status field, never from the profile count: an extra expense alone
+ * is a linked profile with a total, yet it leaves the variant without a purchase cost.
  */
 function variantCostFacts(
   v: VariantSummary,
@@ -122,7 +123,7 @@ function variantCostFacts(
 > {
   return {
     variantId: v.id,
-    isMissing: v.costStatus === 'NO_PROFILES',
+    isMissing: v.costStatus === 'NO_PURCHASE_COST',
     currentCostTry: v.currentCostTry,
     profileCount: v.profileCount,
     quickAmount: v.quickAmount,

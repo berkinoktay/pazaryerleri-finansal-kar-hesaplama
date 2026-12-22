@@ -3,9 +3,9 @@
 // they were computed with; a rule without a row is not in force.
 //
 // Safety: the decision is the pure `cutoverWriteRefusal`, judged by the database
-// clock (the clock the day close settles with). It refuses a business date before
-// the current Istanbul business day, and it refuses to move a cutover that already
-// governs closed days, because either would change the rule of a closed day.
+// clock (the clock the day close settles with). It accepts only the current Istanbul
+// business day, and it refuses to move a cutover that already governs closed days,
+// because that would change the rule of a closed day.
 // `--after-rollback` allows the second one: only for a re-release after the code was
 // rolled back, when those days were recomputed under the old rule. The script also
 // refuses to run between 23:50 and 00:15 Istanbul, while the day close finalises the day.
@@ -52,8 +52,8 @@ const PROFIT_RULES: readonly string[] = Object.values(ProfitRule);
 
 /** One sentence per refusal of `cutoverWriteRefusal`. */
 const REFUSAL_REASONS: Readonly<Record<CutoverWriteRefusal, string>> = {
-  TARGET_BEFORE_TODAY:
-    'the target starts a business day that has already closed; a closed day keeps the rule it was computed with',
+  TARGET_NOT_TODAY:
+    'the business date must be the current Istanbul business day: a closed day keeps its rule, and a later day would leave today under the old rule while the product screens already apply the new one',
   CURRENT_GOVERNS_CLOSED_DAYS:
     'the stored cutover already governs closed days, and moving it would return them to the old rule; pass --after-rollback only when the code was rolled back and those days were recomputed',
 };

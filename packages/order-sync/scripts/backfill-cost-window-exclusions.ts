@@ -16,6 +16,12 @@
 // exclusion behind the settled cutoff (database clock), and this script, which
 // compares with the app clock, never stamps or counts it.
 //
+// ROLE-BLIND ON PURPOSE (purchase cost rule): the backfill judges every candidate by
+// the role-blind rule on purpose: it must never stamp a finalised order because of the
+// purchase cost rule. That rule is stamped only by the day-close finaliser, by intake
+// of a settled past day and by buffer graduation, each at the order's own day end. An
+// extra expense in force at the day end therefore still covers a line here.
+//
 // WARNING (order profit snapshot): a final order is priced from its frozen cost list.
 // The script skips an order whose every line (digital ones too) already carries a
 // non-empty captured cost list. Every other order is judged from the cost links in

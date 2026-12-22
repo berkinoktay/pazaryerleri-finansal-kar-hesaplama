@@ -1,5 +1,5 @@
 import { prisma } from '@pazarsync/db';
-import { ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { encryptCredentials } from '@pazarsync/sync-core';
 import { getBusinessDayRange } from '@pazarsync/utils';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,10 +8,13 @@ import { createApp } from '../../../../src/app';
 import { _resetRateLimitStoreForTests } from '../../../../src/middleware/rate-limit.middleware';
 import { ensureDbReachable, truncateAll } from '../../../helpers/db';
 import {
+  COST_FIXTURE_EPOCH,
+  createCostProfile,
   createMembership,
   createOrganization,
   createUserProfile,
 } from '../../../helpers/factories';
+import { purchaseCostRuleFrom } from '../../../helpers/profit-rule-cutovers';
 import { ensureFeeDefinitions } from '../../../helpers/seed-fee-definitions';
 
 /**
@@ -138,6 +141,27 @@ async function setupStore(): Promise<{ orgId: string; storeId: string }> {
   return { orgId: org.id, storeId: store.id };
 }
 
+/**
+ * Links an extra-expense profile (in force since the fixture epoch) to the store's
+ * variant, so its only cost is an extra expense: costed before the purchase cost rule,
+ * cost_missing under it.
+ */
+async function attachExtraExpenseOnly(orgId: string, storeId: string): Promise<void> {
+  const variant = await prisma.productVariant.findFirstOrThrow({
+    where: { organizationId: orgId, storeId, barcode: BARCODE_COST_MISSING },
+    select: { id: true },
+  });
+  const profile = await createCostProfile(orgId, { storeId, type: CostProfileType.OTHER });
+  await prisma.productVariantCostProfile.create({
+    data: {
+      organizationId: orgId,
+      productVariantId: variant.id,
+      profileId: profile.id,
+      attachedAt: COST_FIXTURE_EPOCH,
+    },
+  });
+}
+
 function basicAuthHeader(user: string, pass: string): string {
   return `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
 }
@@ -196,6 +220,53 @@ describe('POST /v1/webhooks/orders/:storeId — Live Performance buffer rule (PR
     expect(entries[0]!.organizationId).toBe(orgId);
     expect(entries[0]!.platformOrderId).toBe('700000001');
     expect(entries[0]!.platformOrderNumber).toBe('buf-ord-1');
+  });
+
+  it("an extra-expense-only variant on today's order writes a PENDING buffer entry under the purchase cost rule", async () => {
+    const { orgId, storeId } = await setupStore();
+    await attachExtraExpenseOnly(orgId, storeId);
+    // The rule governs today: the cutover is today's Istanbul start.
+    await purchaseCostRuleFrom(new Date());
+
+    const res = await postWebhook(
+      storeId,
+      makeWebhookPayload({ shipmentPackageId: 700000020, orderNumber: 'buf-extra-rule' }),
+      authOk,
+    );
+    expect(res.status).toBe(200);
+
+    const entries = await prisma.livePerformanceBuffer.findMany({ where: { storeId } });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.status).toBe('PENDING');
+    expect(entries[0]!.platformOrderId).toBe('700000020');
+    expect(await prisma.order.count({ where: { storeId } })).toBe(0);
+  });
+
+  it("an extra-expense-only variant on today's order persists with profit before the cutover", async () => {
+    const { orgId, storeId } = await setupStore();
+    await attachExtraExpenseOnly(orgId, storeId);
+    // The cutover is tomorrow's start: today's day ends exactly at it, so today keeps
+    // the old rule and the extra expense is a cost.
+    await purchaseCostRuleFrom(getBusinessDayRange().end);
+
+    const res = await postWebhook(
+      storeId,
+      makeWebhookPayload({ shipmentPackageId: 700000021, orderNumber: 'buf-extra-before' }),
+      authOk,
+    );
+    expect(res.status).toBe(200);
+
+    expect(await prisma.livePerformanceBuffer.count({ where: { storeId } })).toBe(0);
+    const order = await prisma.order.findFirstOrThrow({ where: { storeId } });
+    expect(order.organizationId).toBe(orgId);
+    expect(order.platformOrderId).toBe('700000021');
+    expect(order.profitExcludedAt).toBeNull();
+    expect(order.profitExclusionReason).toBeNull();
+    // The write queues the recompute that prices it.
+    const queued = await prisma.profitRecomputeRequest.findUnique({
+      where: { orderId: order.id },
+    });
+    expect(queued?.reason).toBe(ProfitRecomputeReason.ORDER_CHANGED);
   });
 
   it('cost-missing + previous-day orderDate → persists PROFIT-EXCLUDED, no buffer write', async () => {

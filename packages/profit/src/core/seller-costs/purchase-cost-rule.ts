@@ -35,18 +35,20 @@ export function isCostingVersion(required: boolean, type: CostProfileType): bool
   return !required || isPurchaseCostType(type);
 }
 
-/** Why a cutover must not be stored: either way an already closed day would change its rule. */
-export type CutoverWriteRefusal = 'TARGET_BEFORE_TODAY' | 'CURRENT_GOVERNS_CLOSED_DAYS';
+/** Why a cutover must not be stored. */
+export type CutoverWriteRefusal = 'TARGET_NOT_TODAY' | 'CURRENT_GOVERNS_CLOSED_DAYS';
 
 /**
  * Null when `target` may be stored as a cutover, else the refusal. `todayStart` is the
- * Istanbul start of the current business day by the database clock. A closed day keeps the
- * rule it was computed with, so a target before today is refused, and so is moving a
- * cutover that already governs closed days: they would fall back to the old rule. A cutover
- * of today or later has closed no day yet and moves freely in both directions.
+ * Istanbul start of the current business day by the database clock, the only target
+ * accepted. An earlier one would change the rule of closed days, which keep the rule they
+ * were computed with. A later one would leave the open day under the old rule while the
+ * screens that describe the present (product list, today impact) already apply the new
+ * one. Moving a cutover that already governs closed days is refused as well: they would
+ * fall back to the old rule.
  *
- * `afterRollback` allows the second case: the days since `current` were recomputed under
- * the old rule by the rolled-back code and have to keep it.
+ * `afterRollback` allows that move: the days since `current` were recomputed under the
+ * old rule by the rolled-back code and have to keep it.
  */
 export function cutoverWriteRefusal(args: {
   readonly target: Date;
@@ -55,7 +57,7 @@ export function cutoverWriteRefusal(args: {
   readonly afterRollback: boolean;
 }): CutoverWriteRefusal | null {
   const today = args.todayStart.getTime();
-  if (args.target.getTime() < today) return 'TARGET_BEFORE_TODAY';
+  if (args.target.getTime() !== today) return 'TARGET_NOT_TODAY';
   if (args.current !== null && args.current.getTime() < today && !args.afterRollback) {
     return 'CURRENT_GOVERNS_CLOSED_DAYS';
   }

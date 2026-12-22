@@ -168,6 +168,17 @@ section "Versioning" for details.
 
 ### Changed
 
+- **Cost status is the purchase cost.** `VariantSummary.costStatus`, `ProductPricingItem.costStatus`
+  and the cost aggregate answer `OK` only when the variant has a purchase cost in force (its quick
+  amount or an active product cost (COGS) profile); `NO_PROFILES` is renamed `NO_PURCHASE_COST` and
+  an extra expense alone no longer makes a variant costed. The `overrideMissing=cost` list,
+  `missingCostVariantCount`, `facets.missingCost`, the missing-cost stats, the live-performance
+  `costStatus` and the today-order-impact uncalculable counts follow the same rule. `recalculatedOrderCount` leaves out orders whose changed line had no purchase cost before the change and gets none by it. `VariantSummary`
+  gains `purchaseProfileCount`. For stored orders the rule applies from the release day's Istanbul
+  start; earlier days keep their results. The buffer detail
+  (`GET /v1/organizations/{orgId}/stores/{storeId}/live-performance/buffer/{bufferId}`,
+  `lines[].isCostMissing`) follows the gate: for an order whose business day starts at or after the
+  cutover, a line whose only in-force links are extra expenses is `true`. No response shape change.
 - **Cost profile roles** (`POST /v1/organizations/{orgId}/cost-profiles`,
   `PATCH /v1/organizations/{orgId}/cost-profiles/{id}`, `GET /v1/organizations/{orgId}/cost-profiles`
   and every response that carries a cost profile or its versions). `CostProfile.type`,

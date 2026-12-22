@@ -36,7 +36,10 @@ export interface CostEntryCellProps {
   orgId: string;
   storeId: string;
   variantId: string;
-  /** Mapped by the caller from its backend status field ('NO_PROFILES' / 'missing'). */
+  /**
+   * Mapped by the caller from its backend status field ('NO_PURCHASE_COST' / 'missing'):
+   * true when the variant has no purchase cost, even if an extra expense gives it a total.
+   */
   isMissing: boolean;
   /** Backend total. The only number the cell ever shows as the cost. */
   currentCostTry: string | null;

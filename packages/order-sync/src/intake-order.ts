@@ -29,9 +29,10 @@
  *   - cost/desi_missing + today + new → live_performance_buffer (PENDING, same-day cost/desi window)
  *
  * The "already in orders" guard prevents a phantom buffer row for an order that
- * was costed earlier then had its cost profile archived or detached: the gate then
- * reports the cost missing (plan PR-3b), and the order would otherwise live in
- * BOTH orders and buffer → double-count on the Live Performance page.
+ * was costed earlier then had its cost profile archived or detached, or, under the
+ * purchase cost rule, was left with only an extra expense: the gate then reports the
+ * cost missing, and the order would otherwise live in BOTH orders and buffer →
+ * double-count on the Live Performance page.
  *
  * Buffer graduation on persist (Faz 4A, Gorev 8): a cost-missing order parks in the
  * buffer and drops its stock there; once its cost is attached (cost-attach service) or
@@ -47,10 +48,13 @@
  *
  * Cost-window rule (Berkin 2026-11-03): an order enters net profit only if every
  * non-cancelled item had a cost in force at the end of the order's business day
- * (Europe/Istanbul midnight). Supply prices drift, so a cost entered after that day
- * may not reflect the day's real price. A past-day order that arrives without a
- * timely cost -- or one whose cost was entered only after its day (the day-end gate
- * reports cost_missing) -- is persisted but PERMANENTLY excluded from profit; its ciro
+ * (Europe/Istanbul midnight). For an order whose business day started at or after the
+ * purchase cost rule's stored cutover that cost must be a purchase cost (a quick amount
+ * or a product cost profile); an extra expense alone counts as no cost. Supply prices
+ * drift, so a cost entered after that day may not reflect the day's real price. A
+ * past-day order that arrives without a timely cost -- or one whose cost was entered
+ * only after its day (the day-end gate reports cost_missing) -- is persisted but
+ * PERMANENTLY excluded from profit; its ciro
  * still counts, its net profit never shows. The exclusion reason is derived from whether
  * a live-performance buffer row for the same order is graduated in the persisting
  * transaction: a coexisting buffer row proves the order ARRIVED within its business day
@@ -310,8 +314,9 @@ export async function intakeOrder(args: IntakeOrderArgs): Promise<OrderIntakeOut
       ? await resolveSettledCutoff(prisma, { dbNow: args.dbNow })
       : null;
 
-  // The cost rule judges links at the end of the order's business day (plan PR-3b):
-  // the current state for today's order, that day's end for a past-day one.
+  // The cost rule, the purchase cost rule included, judges links at the end of the
+  // order's business day: the current state for today's order, that day's end for a
+  // past-day one.
   const calc = resolveOrderCalculability(
     await buildCalcCheckLines(prisma, {
       organizationId,
@@ -331,7 +336,8 @@ export async function intakeOrder(args: IntakeOrderArgs): Promise<OrderIntakeOut
   // all, or a cost entered only after the day (decision 2), is a cost gap; a timely cost
   // with an item that had no desi at the day end is a desi gap. Both come from the one
   // gate result: it reports cost_missing exactly when some line had no cost link in
-  // force at the day end, and it checks the cost before the desi. The exclusion reason
+  // force at the day end, or, under the purchase cost rule, no purchase cost (an extra
+  // expense alone), and it checks the cost before the desi. The exclusion reason
   // is derived in persistWithBufferGraduation from the gap and from whether a buffer row
   // is graduated. The order is never cancelled here (the CANCELLED branch returned
   // above), so every line is non-cancelled.

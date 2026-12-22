@@ -4,11 +4,13 @@ import { Platform } from '@pazarsync/db/enums';
 import { resolveProfitSettings, type ResolvedProfitSettings } from '@pazarsync/utils';
 
 import { type ItemCostProfileInput } from '../core/seller-costs/build-seller-cost-lines';
+import { type ProfitRuleCutovers } from '../core/seller-costs/purchase-cost-rule';
 import { isTrendyolBaremEligible } from '../marketplaces/trendyol/barem-eligibility';
 import { type TrendyolScenarioBase } from '../marketplaces/trendyol/scenario';
 import { type TrendyolReferenceData } from '../marketplaces/trendyol/trendyol-inputs';
 import { loadShippingTariffVersion } from '../shipping/tariff-version';
 import { UnsupportedPlatformError } from './errors';
+import { loadProfitRuleCutovers } from './profit-rule-cutovers';
 import {
   buildShippingTariff,
   decOrNull,
@@ -69,6 +71,7 @@ function buildScenarioBase(params: {
   readonly reference: TrendyolReferenceData;
   readonly settings: ResolvedProfitSettings;
   readonly costs: readonly ItemCostProfileInput[];
+  readonly cutovers: ProfitRuleCutovers;
 }): TrendyolScenarioBase {
   const { variant, scenarioDate, carrierMaxBaremDurationDays, reference, settings, costs } = params;
 
@@ -97,6 +100,7 @@ function buildScenarioBase(params: {
     reference,
     costs,
     settings,
+    cutovers: params.cutovers,
   };
 }
 
@@ -104,8 +108,8 @@ function buildScenarioBase(params: {
  * Builds the scenario input (`TrendyolScenarioBase`) for many variants of one store
  * in one pass, sharing the order loader's sub-loaders. Reads only, with a constant
  * number of queries regardless of how many variants are passed: the store, the
- * variants, their cost profiles, the commission rules and the fee + shipping reference
- * are each read once.
+ * variants, their cost profiles, the commission rules, the fee + shipping reference and
+ * the profit rule cutovers are each read once.
  *
  * Each variant's base prices one unit (`quantity: 1`) at the given `scenarioDate`,
  * with no commission override and as a domestic (non-export) sale; the screen that
@@ -206,6 +210,9 @@ export async function loadTrendyolScenarioBases(
     organizationId,
     variantIds: foundVariants.map((variant) => variant.id),
   });
+  // The stored profit rule cutovers, judged at the scenario date's business-day end like
+  // an order of that date.
+  const cutovers = await loadProfitRuleCutovers(tx);
 
   const reference: TrendyolReferenceData = { fees, shipping, commission };
   const settings = resolveProfitSettings(store.profitSettings);
@@ -223,6 +230,7 @@ export async function loadTrendyolScenarioBases(
       reference,
       settings,
       costs: costProfilesByVariant.get(variant.id) ?? [],
+      cutovers,
     });
     result.set(request.variantId, { kind: 'ready', base });
   }

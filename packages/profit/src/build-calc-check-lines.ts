@@ -2,6 +2,8 @@ import type { Prisma } from '@pazarsync/db';
 
 import { compareText } from './core/compare-text';
 import { chooseOrderCostVersion } from './core/seller-costs/cost-profile-in-force';
+import { isCostingVersion, purchaseCostRequiredAt } from './core/seller-costs/purchase-cost-rule';
+import { loadProfitRuleCutovers } from './persistence/profit-rule-cutovers';
 import {
   loadSellerInputsAt,
   resolveDesiAtDayEnd,
@@ -15,10 +17,10 @@ interface InputLine {
 
 /**
  * Resolve order-line variants by barcode within a store and attach each
- * variant's cost presence, its effective desi and its digital flag. Two reads, never
- * per line: the barcode -> variant query below, then one `loadSellerInputsAt` for
- * the resolved variants. Returns the shape the calculability gate
- * (`resolveOrderCalculability`) consumes.
+ * variant's cost presence, its effective desi and its digital flag. Three reads, never
+ * per line: the barcode -> variant query below, one `loadSellerInputsAt` for the
+ * resolved variants and one `loadProfitRuleCutovers` (a one-row reference table).
+ * Returns the shape the calculability gate (`resolveOrderCalculability`) consumes.
  *
  * Seller inputs at `at` (same-day edit window, plan PR-1; Berkin 2026-11-23): the
  * cost links and the desi are the ones in force at `at`, rebuilt by the one day-end
@@ -28,12 +30,16 @@ interface InputLine {
  * end does not reach the line, while every change during the day does. For today's
  * order `at` is still ahead, so the line reads the live state.
  *
- * Cost rule (plan PR-3b): a variant has a cost when one of its links at `at` is in
- * force (`chooseOrderCostVersion` picks a version): attached on or before `at`, with
- * a profile version in force at `at` that is not an archive version. An archived or
+ * Cost rule: a variant has a cost when one of its links at `at` is in force
+ * (`chooseOrderCostVersion` picks a version): attached on or before `at`, with a
+ * profile version in force at `at` that is not an archive version. An archived or
  * detached profile, a link attached after `at` and a profile without any version row
- * never count. `unitCostSnapshotNet` is the gross amount of that version, of the
- * newest such link, used only as a presence signal.
+ * never count. Under the purchase cost rule (`purchaseCostRequiredAt(cutovers, at)`:
+ * the order's business day started at or after the stored cutover) the chosen version
+ * must also be a purchase cost (a quick amount or a product cost profile); an extra
+ * expense alone leaves the line without a cost. The engine (`buildSellerCostLines`)
+ * applies the same rule at the same `at`. `unitCostSnapshotNet` is the gross amount of
+ * that version, of the newest such link, used only as a presence signal.
  *
  * Tenant scope: the variant query filters on BOTH `organizationId` and `storeId`
  * (SECURITY.md), so a store id or barcode of another organization never resolves;
@@ -83,6 +89,8 @@ export async function buildCalcCheckLines(
       .map((variant) => variant.id),
     at: args.at,
   });
+  const cutovers = await loadProfitRuleCutovers(db);
+  const requirePurchaseCost = purchaseCostRequiredAt(cutovers, args.at);
 
   return args.lines.map((inputLine, index) => {
     const variant = variantByLine[index];
@@ -99,7 +107,7 @@ export async function buildCalcCheckLines(
     return {
       barcode: inputLine.barcode,
       variantId: variant.id,
-      unitCostSnapshotNet: costAmountAt(inputs, args.at),
+      unitCostSnapshotNet: costAmountAt(inputs, args.at, requirePurchaseCost),
       unitDesi: inputs === undefined ? null : desiText(inputs),
       isDigital: variant.isDigital,
     };
@@ -109,16 +117,22 @@ export async function buildCalcCheckLines(
 /**
  * The gross amount, as a decimal string, of the version in force at `at` of the
  * newest link in force at `at` (latest `attachedAt`, then profile id, so the pick
- * never depends on read order); null when no link is in force then.
+ * never depends on read order) whose version counts as a cost: any role under the
+ * old rule, only a purchase version when `requirePurchaseCost`. Null when no link
+ * qualifies.
  */
-function costAmountAt(inputs: SellerInputsAt | undefined, at: Date): string | null {
+function costAmountAt(
+  inputs: SellerInputsAt | undefined,
+  at: Date,
+  requirePurchaseCost: boolean,
+): string | null {
   const links = [...(inputs?.costProfiles ?? [])].sort(
     (a, b) =>
       b.attachedAt.getTime() - a.attachedAt.getTime() || compareText(a.profileId, b.profileId),
   );
   for (const link of links) {
     const version = chooseOrderCostVersion(link, { at });
-    if (version !== null) {
+    if (version !== null && isCostingVersion(requirePurchaseCost, version.type)) {
       return version.amountGross.toString();
     }
   }

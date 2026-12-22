@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { prisma, type Prisma } from '@pazarsync/db';
-import { type BaremTier, type OrderStatus } from '@pazarsync/db/enums';
+import { CostProfileType, type BaremTier, type OrderStatus } from '@pazarsync/db/enums';
 
 import { TRENDYOL_CARGO_OUTBOUND_ITEM_TYPE } from '../../../marketplaces/trendyol/settlement-records';
 
@@ -898,8 +898,9 @@ export async function backdateSellerInputHistory(organizationId: string, at: Dat
 }
 
 /**
- * Attaches an extra single-version COGS profile to a variant and returns the profile
- * id. The version's `effectiveFrom` and the link's `attachedAt` default to
+ * Attaches an extra single-version profile to a variant and returns the profile id. The
+ * role defaults to COGS (a product cost); `type: CostProfileType.OTHER` makes it an extra
+ * expense. The version's `effectiveFrom` and the link's `attachedAt` default to
  * COST_FIXTURE_EPOCH.
  */
 export async function attachCostProfile(params: {
@@ -908,16 +909,18 @@ export async function attachCostProfile(params: {
   readonly productVariantId: string;
   readonly amountGross: string;
   readonly vatRate: string;
+  readonly type?: CostProfileType;
   readonly changedAt?: Date;
   readonly effectiveFrom?: Date;
   readonly attachedAt?: Date;
 }): Promise<string> {
+  const type = params.type ?? CostProfileType.COGS;
   const profile = await prisma.costProfile.create({
     data: {
       organizationId: params.organizationId,
       storeId: params.storeId,
-      name: `COGS ${randomUUID().slice(0, 8)}`,
-      type: 'COGS',
+      name: `${type} ${randomUUID().slice(0, 8)}`,
+      type,
       amountGross: params.amountGross,
       vatRate: params.vatRate,
     },
@@ -928,7 +931,7 @@ export async function attachCostProfile(params: {
       organizationId: params.organizationId,
       version: 1,
       name: profile.name,
-      type: 'COGS',
+      type,
       amountGross: params.amountGross,
       vatRate: params.vatRate,
       changedFields: [],

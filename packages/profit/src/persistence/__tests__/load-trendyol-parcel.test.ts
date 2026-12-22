@@ -41,6 +41,7 @@ import { computeParcelProfit } from '../compute-parcel-profit';
 import { ParcelNotFoundError, UnsupportedPlatformError } from '../errors';
 import { loadTrendyolParcel } from '../load-trendyol-parcel';
 import {
+  attachCostProfile,
   backdateSellerInputHistory,
   clearSellerInputHistory,
   COST_FIXTURE_EPOCH,
@@ -56,6 +57,7 @@ import {
   upsertCarrierWithTariffs,
   upsertCarrierWithTariffVersions,
 } from './helpers/melontik-parcel';
+import { purchaseCostRuleFrom } from './helpers/profit-rule-cutovers';
 
 /** The melontik order's business-day end: the own tariff decision time (like the cost rule). */
 const MELONTIK_DAY_END = costDecisionTime(MELONTIK.orderDate);
@@ -1705,6 +1707,103 @@ describe('loadTrendyolParcel', () => {
       data: { type: CostProfileType.OTHER },
     });
     expect(await costLineTypesOfItemA(versionChanged)).toEqual([ProfitLineType.COST_OTHER]);
+  });
+
+  describe('the purchase cost rule', () => {
+    // The melontik order's business day starts at the cutover set from its own date and
+    // ends exactly at the cutover set from the next day (the old rule).
+    const NEXT_DAY = new Date(MELONTIK.orderDate.getTime() + 24 * ONE_HOUR_MS);
+
+    /** Item A's MISSING_COST flag and seller cost line types, estimated from a fresh load. */
+    async function itemACost(
+      parcel: MelontikParcel,
+    ): Promise<{ readonly missingCost: boolean; readonly lineTypes: ProfitLineType[] }> {
+      const loaded = await loadTrendyolParcel(prisma, {
+        organizationId: parcel.organizationId,
+        orderId: parcel.orderId,
+      });
+      const result = estimateTrendyolParcel(loaded.estimateInput);
+      return {
+        missingCost: result.issues.some(
+          (issue) =>
+            issue.code === ProfitIssueCode.MISSING_COST && issue.orderItemId === parcel.itemA,
+        ),
+        lineTypes: result.lines
+          .filter(
+            (line) =>
+              line.orderItemId === parcel.itemA &&
+              (line.type === ProfitLineType.COST_COGS || line.type === ProfitLineType.COST_OTHER),
+          )
+          .map((line) => line.type),
+      };
+    }
+
+    it('an uncaptured item linked to an extra expense only is MISSING_COST when its day is on or after the cutover and costed when the cutover is the next day', async () => {
+      const parcel = await seedMelontikParcel();
+      // Item A's only profile becomes an extra expense (row and version), so its one
+      // link in force at the day end is an extra expense.
+      const link = await prisma.productVariantCostProfile.findFirstOrThrow({
+        where: { organizationId: parcel.organizationId, productVariantId: parcel.variantA },
+        select: { profileId: true },
+      });
+      await prisma.costProfile.update({
+        where: { id: link.profileId, organizationId: parcel.organizationId },
+        data: { type: CostProfileType.OTHER },
+      });
+      await prisma.costProfileVersion.updateMany({
+        where: { profileId: link.profileId, organizationId: parcel.organizationId },
+        data: { type: CostProfileType.OTHER },
+      });
+
+      await purchaseCostRuleFrom(MELONTIK.orderDate);
+      expect(await itemACost(parcel)).toEqual({
+        missingCost: true,
+        lineTypes: [ProfitLineType.COST_OTHER],
+      });
+
+      await purchaseCostRuleFrom(NEXT_DAY);
+      expect(await itemACost(parcel)).toEqual({
+        missingCost: false,
+        lineTypes: [ProfitLineType.COST_OTHER],
+      });
+    });
+
+    it('a captured item pinned to an extra-expense version only is MISSING_COST when its day is on or after the cutover and costed when the cutover is the next day', async () => {
+      const parcel = await seedMelontikParcel();
+      // The live variant keeps its product cost and gains an extra expense; the capture
+      // pins the extra expense only, so the result can come from the pin alone.
+      const extraProfileId = await attachCostProfile({
+        organizationId: parcel.organizationId,
+        storeId: parcel.storeId,
+        productVariantId: parcel.variantA,
+        amountGross: '12.00',
+        vatRate: '20',
+        type: CostProfileType.OTHER,
+      });
+      const extraVersion = await prisma.costProfileVersion.findFirstOrThrow({
+        where: { profileId: extraProfileId, organizationId: parcel.organizationId },
+        select: { id: true },
+      });
+      await prisma.orderItem.update({
+        where: { id: parcel.itemA, organizationId: parcel.organizationId },
+        data: {
+          profitSnapshotAt: MELONTIK_DAY_END,
+          snapshotCostProfileVersionIds: [extraVersion.id],
+        },
+      });
+
+      await purchaseCostRuleFrom(MELONTIK.orderDate);
+      expect(await itemACost(parcel)).toEqual({
+        missingCost: true,
+        lineTypes: [ProfitLineType.COST_OTHER],
+      });
+
+      await purchaseCostRuleFrom(NEXT_DAY);
+      expect(await itemACost(parcel)).toEqual({
+        missingCost: false,
+        lineTypes: [ProfitLineType.COST_OTHER],
+      });
+    });
   });
 
   it('an uncaptured item ignores an archived-only link', async () => {

@@ -75,8 +75,9 @@ async function resolveGraduationWindow(dbNow: Date | undefined): Promise<Graduat
  * built at the entry's OWN business day end, `costDecisionTime(entry.orderDate)`), so a
  * cost attached before that end still counts even when this tick runs after midnight,
  * and the cost and the desi are read once. The gate reports cost_missing exactly when
- * some line had no cost link in force at that day end, and it checks the cost before
- * the desi, so the cost reason wins. Tenant-scoped via the entry's organization +
+ * some line had no cost link in force at that day end, or, under the purchase cost rule,
+ * no purchase cost (an extra expense alone), and it checks the cost before the desi, so
+ * the cost reason wins. Tenant-scoped via the entry's organization +
  * store (the calc lines' reads). A buffer snapshot carries no per-line cancel flag, so
  * every line is treated as non-cancelled (the order-level CANCELLED check owns the
  * cancelled case).
@@ -219,10 +220,11 @@ async function promoteOne(id: string, now: Date, window: GraduationWindow): Prom
         // falls onto this path through FAILED, the profile may have been archived or
         // detached after the flip, and a product desi may have been emptied. So
         // calculability (cost + desi, plan PR-2c) is re-resolved here and routed: a
-        // SAME-DAY entry whose cost or desi is still missing is demoted to PENDING so the
+        // SAME-DAY entry whose cost or desi is still missing (under the purchase cost
+        // rule an extra expense alone is a missing cost) is demoted to PENDING so the
         // day's window can still catch it; every other entry graduates into orders below.
-        // The cost links are judged at the entry's business-day end (plan PR-3b), never
-        // at this tick's clock, so a link stamped while the tick runs still counts.
+        // The cost links are judged at the entry's business-day end, never at this tick's
+        // clock, so a link stamped while the tick runs still counts.
         const calcLines = await buildCalcCheckLines(tx, {
           organizationId: entry.organizationId,
           storeId: entry.storeId,
@@ -254,9 +256,10 @@ async function promoteOne(id: string, now: Date, window: GraduationWindow): Prom
         // (COST_DEADLINE_MISSED) or whose product had no desi (DESI_DEADLINE_MISSED),
         // and no-ops for a same-day or cancelled entry. The gate above is judged at the
         // entry's day end, so a past-day entry whose cost was attached only after that
-        // day reports cost_missing and is still excluded, while a same-day calculable
-        // promote is not. The gate result above is reused (no second read of the cost
-        // links).
+        // day, or that the purchase cost rule governs and that had only an extra expense
+        // at that day end, reports cost_missing and is still excluded, while a same-day
+        // calculable promote is not. The gate result above is reused (no second read of
+        // the cost links).
         // Same tx -> order write + buffer delete commit atomically; marked as a buffer
         // graduation so the realtime toast suppresses a duplicate ding for an order the
         // seller already saw as a waiting buffer entry. profitExclusion and the

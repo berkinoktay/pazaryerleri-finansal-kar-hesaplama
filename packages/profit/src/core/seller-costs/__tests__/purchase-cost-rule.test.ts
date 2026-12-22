@@ -89,29 +89,27 @@ describe('isCostingVersion', () => {
 describe('cutoverWriteRefusal', () => {
   const base = { current: null, todayStart: CUTOVER_DAY.start, afterRollback: false };
 
-  it('allows today or a later day when no cutover is stored', () => {
+  it('allows today when no cutover is stored or today is stored already', () => {
     expect(cutoverWriteRefusal({ ...base, target: CUTOVER_DAY.start })).toBeNull();
-    expect(cutoverWriteRefusal({ ...base, target: DAY_AFTER.start })).toBeNull();
-  });
-
-  it.each([false, true])('refuses a closed day (afterRollback %s)', (afterRollback) => {
-    for (const current of [null, DAY_BEFORE.start, DAY_AFTER.start]) {
-      expect(
-        cutoverWriteRefusal({ ...base, afterRollback, current, target: DAY_BEFORE.start }),
-      ).toBe('TARGET_BEFORE_TODAY');
-    }
-  });
-
-  it('moves a cutover that has closed no day yet in both directions', () => {
-    expect(
-      cutoverWriteRefusal({ ...base, current: DAY_AFTER.start, target: CUTOVER_DAY.start }),
-    ).toBeNull();
-    expect(
-      cutoverWriteRefusal({ ...base, current: CUTOVER_DAY.start, target: DAY_AFTER.start }),
-    ).toBeNull();
     expect(
       cutoverWriteRefusal({ ...base, current: CUTOVER_DAY.start, target: CUTOVER_DAY.start }),
     ).toBeNull();
+  });
+
+  it('lets today replace a stored later day, which has closed no day yet', () => {
+    expect(
+      cutoverWriteRefusal({ ...base, current: DAY_AFTER.start, target: CUTOVER_DAY.start }),
+    ).toBeNull();
+  });
+
+  it.each([false, true])('refuses any other day than today (afterRollback %s)', (afterRollback) => {
+    for (const target of [DAY_BEFORE.start, DAY_AFTER.start]) {
+      for (const current of [null, DAY_BEFORE.start, DAY_AFTER.start]) {
+        expect(cutoverWriteRefusal({ ...base, afterRollback, current, target })).toBe(
+          'TARGET_NOT_TODAY',
+        );
+      }
+    }
   });
 
   it('refuses moving a cutover that governs closed days, except after a rollback', () => {

@@ -851,6 +851,58 @@ describe('GET /v1/.../live-performance/today-products', () => {
     expect(variantBody.quickAmount).toEqual(expectedQuickAmount);
   });
 
+  it('an extra expense alone leaves the row missing with its amount as the current cost; a quick amount next to it makes it costed', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+
+    const variantId = await createVariant(org.id, store.id, {
+      title: 'Extra Expense Only Variant',
+      barcode: 'BC-EXTRA-ONLY',
+      seq: 32,
+    });
+    const packaging = await createCostProfile(org.id, {
+      storeId: store.id,
+      type: CostProfileType.OTHER,
+      amountGross: '6.75',
+    });
+    await attachProfile(org.id, variantId, packaging.id);
+    await sellInOrders(org.id, store.id, variantId, { count: 1, lineSaleGross: '100.00' });
+
+    const before = await fetchTodayProducts(app, {
+      orgId: org.id,
+      storeId: store.id,
+      accessToken: user.accessToken,
+    });
+    expect(before).toHaveLength(1);
+    expect(before[0]).toMatchObject({
+      variantId,
+      costStatus: 'missing',
+      currentCostTry: '6.75',
+      profileCount: 1,
+      sharedProfileCount: 1,
+      quickAmount: null,
+    });
+
+    await createQuickCost(org.id, store.id, variantId, { amountGross: '40.00', vatRate: 20 });
+
+    const after = await fetchTodayProducts(app, {
+      orgId: org.id,
+      storeId: store.id,
+      accessToken: user.accessToken,
+    });
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({
+      variantId,
+      costStatus: 'costed',
+      currentCostTry: '46.75',
+      profileCount: 2,
+      sharedProfileCount: 1,
+      quickAmount: { amountGross: '40.00', vatRate: 20 },
+    });
+  });
+
   it('an archived profile is not summed and does not make the variant costed', async () => {
     const user = await createAuthenticatedTestUser();
     const org = await createOrganization();

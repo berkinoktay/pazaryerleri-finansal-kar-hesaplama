@@ -7,7 +7,7 @@ describe('deriveCalculable', () => {
     expect(deriveCalculable('OK', 'OK', 'OK')).toBe(true);
   });
   it('false when any input is not OK', () => {
-    expect(deriveCalculable('NO_PROFILES', 'OK', 'OK')).toBe(false);
+    expect(deriveCalculable('NO_PURCHASE_COST', 'OK', 'OK')).toBe(false);
     expect(deriveCalculable('OK', 'NO_CARRIER', 'OK')).toBe(false);
     expect(deriveCalculable('OK', 'OK', 'NO_RULE')).toBe(false);
   });

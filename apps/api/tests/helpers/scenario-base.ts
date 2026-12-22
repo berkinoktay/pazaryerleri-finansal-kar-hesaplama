@@ -17,10 +17,11 @@
 
 import { Decimal } from 'decimal.js';
 import { CostProfileType, ShippingTariffSource } from '@pazarsync/db/enums';
-import type {
-  ItemCostProfileInput,
-  TrendyolReferenceData,
-  TrendyolScenarioBase,
+import {
+  NO_PROFIT_RULE_CUTOVERS,
+  type ItemCostProfileInput,
+  type TrendyolReferenceData,
+  type TrendyolScenarioBase,
 } from '@pazarsync/profit';
 import type { ResolvedProfitSettings } from '@pazarsync/utils';
 
@@ -138,5 +139,7 @@ export function makeDiscountScenarioBase(
       overrides.cogsVatRatePct ?? new Decimal('20'),
     ),
     settings: overrides.settings ?? SETTINGS,
+    // No profit rule in force: the old cost rule, so no expected number moves.
+    cutovers: NO_PROFIT_RULE_CUTOVERS,
   };
 }

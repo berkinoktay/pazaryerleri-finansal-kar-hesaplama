@@ -23,7 +23,7 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
-import { ProductVariantStatus } from '@pazarsync/db/enums';
+import { CostProfileType, ProductVariantStatus } from '@pazarsync/db/enums';
 
 import { createApp } from '@/app';
 import { listProductPricing } from '@/services/product-pricing.service';
@@ -31,7 +31,14 @@ import { listProductPricing } from '@/services/product-pricing.service';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { countingTransactionClient } from '../../helpers/counting-transaction-client';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
-import { createMembership, createOrganization, createQuickCost } from '../../helpers/factories';
+import {
+  COST_FIXTURE_EPOCH,
+  createCostProfile,
+  createMembership,
+  createOrganization,
+  createQuickCost,
+} from '../../helpers/factories';
+import { purchaseCostRuleFrom } from '../../helpers/profit-rule-cutovers';
 import { ensureFeeDefinitions } from '../../helpers/seed-fee-definitions';
 
 const app = createApp();
@@ -74,7 +81,7 @@ interface FullySetupCtx {
  *   - `calculableVariantId`: cost OK (TRY profile) + shipping OK (desi 3 on a
  *     SENDEOMP / TRENDYOL_CONTRACT store) + commission OK (category rule)
  *   - `noCostVariantId`: same product/category (commission + shipping OK) but
- *     NO cost profile attached → costStatus NO_PROFILES, calculable false
+ *     NO cost profile attached → costStatus NO_PURCHASE_COST, calculable false
  *
  * Uses ensureFeeDefinitions() (shared helper that reads the real migration SQL)
  * instead of an inline seed to avoid the DRY violation and ensure the test
@@ -456,7 +463,7 @@ describe('GET /v1/organizations/:orgId/stores/:storeId/product-pricing — fully
     expect(row?.costMarkupPct).toBe('28.93');
   });
 
-  it('returns a not-calculable row (costStatus NO_PROFILES, null profit) for the no-cost variant', async () => {
+  it('returns a not-calculable row (costStatus NO_PURCHASE_COST, null profit) for the no-cost variant', async () => {
     const res = await app.request(
       `/v1/organizations/${ctx.orgId}/stores/${ctx.storeId}/product-pricing`,
       { headers: { Authorization: bearer(ctx.accessToken) } },
@@ -469,7 +476,7 @@ describe('GET /v1/organizations/:orgId/stores/:storeId/product-pricing — fully
     // Shipping + commission are OK (same product/store), only cost is missing.
     expect(row?.shippingEstimateStatus).toBe('OK');
     expect(row?.commissionStatus).toBe('OK');
-    expect(row?.costStatus).toBe('NO_PROFILES');
+    expect(row?.costStatus).toBe('NO_PURCHASE_COST');
     expect(row?.calculable).toBe(false);
     expect(row?.netProfit).toBeNull();
     expect(row?.saleMarginPct).toBeNull();
@@ -857,7 +864,7 @@ describe('GET .../product-pricing — in-memory filter/sort/paginate + image/cos
     expect(profitable?.cost).toBe('200.00');
 
     const noCost = body.data.find((r) => r.variantId === ctx.variants.aNoCost);
-    expect(noCost?.costStatus).toBe('NO_PROFILES');
+    expect(noCost?.costStatus).toBe('NO_PURCHASE_COST');
     expect(noCost?.cost).toBeNull();
   });
 
@@ -1469,7 +1476,7 @@ describe('GET .../product-pricing -- large catalog (constant query count)', () =
 // profile (so the old quote pre-gate saw cost OK and ran the solver, which then returned
 // NOT_COMPUTABLE -> NOT_CALCULABLE), but the scenario loader DROPS a version-less profile
 // so the base carries no cost and the engine raises MISSING_COST. The list already reads
-// that (costStatus NO_PROFILES); the quote now reads the same base, so both agree the
+// that (costStatus NO_PURCHASE_COST); the quote now reads the same base, so both agree the
 // cost is missing. Built once in beforeAll; both requests are reads.
 
 interface VersionlessCostCtx {
@@ -1566,7 +1573,7 @@ describe('.../product-pricing -- version-less cost profile (list + quote agree)'
   });
 
   it('reports a version-less cost profile as missing cost on both the list and the quote', async () => {
-    // List: the loader drops the version-less profile, so the row reads NO_PROFILES.
+    // List: the loader drops the version-less profile, so the row reads NO_PURCHASE_COST.
     const listRes = await app.request(
       `/v1/organizations/${vctx.orgId}/stores/${vctx.storeId}/product-pricing?perPage=25`,
       { headers: { Authorization: bearer(vctx.accessToken) } },
@@ -1575,7 +1582,7 @@ describe('.../product-pricing -- version-less cost profile (list + quote agree)'
     const listBody = (await listRes.json()) as ListResponseWire;
     const row = listBody.data.find((r) => r.variantId === vctx.versionlessVariantId);
     expect(row).toBeDefined();
-    expect(row?.costStatus).toBe('NO_PROFILES');
+    expect(row?.costStatus).toBe('NO_PURCHASE_COST');
     expect(row?.calculable).toBe(false);
 
     // Quote: the cost gate now reads the same base, so it agrees -- NO_COST, not
@@ -1811,5 +1818,134 @@ describe('.../product-pricing -- quick amount', () => {
     expect(body.breakdown?.costGross).toBe('200.00');
     // Same inputs as the calculable variant's golden margin case.
     expect(body.price).toBe('588.74');
+  });
+});
+
+// -- Extra expense only: the purchase cost rule -------------------------------
+//
+// A variant whose only cost is an extra expense (an OTHER profile). The scenario date
+// is now, so the scenario path follows the purchase cost rule when its cutover is in
+// the past: the list reads NO_PURCHASE_COST and the quote NO_COST. With the cutover at
+// tomorrow's start, today is before it and the extra expense still prices the variant
+// (the old rule). Built on the fully-configured store; each test sets its own cutover.
+
+interface ExtraOnlyCtx extends FullySetupCtx {
+  extraOnlyVariantId: string;
+}
+
+async function setupExtraOnlyFixture(): Promise<ExtraOnlyCtx> {
+  const base = await setupFullyConfiguredStore();
+
+  const calculable = await prisma.productVariant.findFirst({
+    where: { id: base.calculableVariantId, organizationId: base.orgId, storeId: base.storeId },
+    select: { productId: true },
+  });
+  if (calculable === null) {
+    throw new Error('fully-configured fixture is missing the calculable variant');
+  }
+
+  const extraOnly = await prisma.productVariant.create({
+    data: {
+      organizationId: base.orgId,
+      storeId: base.storeId,
+      productId: calculable.productId,
+      platformVariantId: 80014n,
+      barcode: 'BC-EXTRA-ONLY',
+      stockCode: 'STK-EXTRA-ONLY',
+      salePrice: new Decimal('500.00'),
+      listPrice: new Decimal('500.00'),
+      vatRate: 20,
+      dimensionalWeightOverride: new Decimal('3.0'),
+    },
+  });
+  const packaging = await createCostProfile(base.orgId, {
+    storeId: base.storeId,
+    type: CostProfileType.OTHER,
+    amountGross: '4.25',
+  });
+  await prisma.productVariantCostProfile.create({
+    data: {
+      organizationId: base.orgId,
+      profileId: packaging.id,
+      productVariantId: extraOnly.id,
+      attachedAt: COST_FIXTURE_EPOCH,
+    },
+  });
+
+  return { ...base, extraOnlyVariantId: extraOnly.id };
+}
+
+const ExtraOnlyListBodySchema = z.object({
+  data: z.array(
+    z.object({ variantId: z.string(), costStatus: z.string(), calculable: z.boolean() }),
+  ),
+});
+
+const ExtraOnlyQuoteBodySchema = z.object({
+  calculable: z.boolean(),
+  variantId: z.string(),
+  reason: z.string().optional(),
+});
+
+describe('.../product-pricing -- extra expense only (purchase cost rule)', () => {
+  let ectx: ExtraOnlyCtx;
+
+  beforeAll(async () => {
+    await truncateAll();
+    ectx = await setupExtraOnlyFixture();
+  });
+
+  async function listRow(): Promise<{ costStatus: string; calculable: boolean } | undefined> {
+    const res = await app.request(
+      `/v1/organizations/${ectx.orgId}/stores/${ectx.storeId}/product-pricing?perPage=25`,
+      { headers: { Authorization: bearer(ectx.accessToken) } },
+    );
+    expect(res.status).toBe(200);
+    const body = ExtraOnlyListBodySchema.parse(await res.json());
+    return body.data.find((row) => row.variantId === ectx.extraOnlyVariantId);
+  }
+
+  async function quote(): Promise<z.infer<typeof ExtraOnlyQuoteBodySchema>> {
+    const res = await app.request(
+      `/v1/organizations/${ectx.orgId}/stores/${ectx.storeId}/product-pricing/quote`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: bearer(ectx.accessToken),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          variantId: ectx.extraOnlyVariantId,
+          target: { type: 'margin', value: '20' },
+        }),
+      },
+    );
+    expect(res.status).toBe(200);
+    return ExtraOnlyQuoteBodySchema.parse(await res.json());
+  }
+
+  it('a variant with an extra expense only is NO_PURCHASE_COST on the list and NO_COST on the quote', async () => {
+    await purchaseCostRuleFrom(new Date('2020-01-01T12:00:00Z'));
+
+    const row = await listRow();
+    expect(row).toMatchObject({ costStatus: 'NO_PURCHASE_COST', calculable: false });
+
+    const body = await quote();
+    expect(body).toMatchObject({
+      calculable: false,
+      variantId: ectx.extraOnlyVariantId,
+      reason: 'NO_COST',
+    });
+  });
+
+  it('before the cutover the extra expense still prices the variant on the list and the quote', async () => {
+    await purchaseCostRuleFrom(new Date(Date.now() + 24 * 60 * 60 * 1000));
+
+    const row = await listRow();
+    expect(row).toMatchObject({ costStatus: 'OK', calculable: true });
+
+    const body = await quote();
+    expect(body.calculable).toBe(true);
+    expect(body.variantId).toBe(ectx.extraOnlyVariantId);
   });
 });

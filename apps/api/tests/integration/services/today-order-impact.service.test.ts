@@ -946,6 +946,136 @@ describe('today-order impact service', () => {
     expect(impact.recalculatedOrderCount).toBe(1); // the order of the variant that keeps a cost
   });
 
+  it('archiving an extra-expense profile reports no bare variant and no uncalculable order', async () => {
+    const shop = await newStore();
+    const packaging = await createCostProfile(shop.orgId, {
+      storeId: shop.storeId,
+      type: CostProfileType.OTHER,
+    });
+    const a = await productWithVariant(shop);
+    await link(shop.orgId, packaging.id, a.variantId);
+    await sellVariantToday(shop, a.variantId);
+    await bufferOrder(shop, [await barcodeOf(a.variantId)]);
+
+    const impact = await impactOf(shop, { kind: 'COST_PROFILE_ARCHIVE', profileId: packaging.id });
+
+    // The extra expense never made the variant costed: the change leaves nothing without a
+    // purchase cost, and the order had no profit to recalculate either.
+    expect(impact.changedOrderCount).toBe(1);
+    expect(impact.uncalculableOrderCount).toBe(0);
+    expect(impact.recalculatedOrderCount).toBe(0);
+  });
+
+  it.each(['COST_PROFILE_EDIT', 'COST_PROFILE_RESTORE', 'COST_DETACH'] as const)(
+    '%s of an extra expense tells only the orders that have a purchase cost as recalculated',
+    async (kind) => {
+      const shop = await newStore();
+      const packaging = await createCostProfile(shop.orgId, {
+        storeId: shop.storeId,
+        type: CostProfileType.OTHER,
+      });
+      const purchase = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+      const uncosted = await productWithVariant(shop, 'Extra expense only');
+      const costed = await productWithVariant(shop, 'With a purchase cost');
+      await link(shop.orgId, packaging.id, uncosted.variantId);
+      await link(shop.orgId, packaging.id, costed.variantId);
+      await link(shop.orgId, purchase.id, costed.variantId);
+      await sellVariantToday(shop, uncosted.variantId);
+      await sellVariantToday(shop, costed.variantId);
+      if (kind === 'COST_PROFILE_RESTORE') await archiveProfile(packaging.id);
+
+      const impact = await impactOf(
+        shop,
+        kind === 'COST_DETACH'
+          ? {
+              kind,
+              profileIds: [packaging.id],
+              variantIds: [uncosted.variantId, costed.variantId],
+            }
+          : { kind, profileId: packaging.id },
+      );
+
+      expect(impact.changedOrderCount).toBe(2);
+      expect(impact.uncalculableOrderCount).toBe(0);
+      expect(impact.recalculatedOrderCount).toBe(1);
+    },
+  );
+
+  it('a detach blames only the variant that loses its purchase cost', async () => {
+    const shop = await newStore();
+    const purchase = await createCostProfile(shop.orgId, { storeId: shop.storeId });
+    const packaging = await createCostProfile(shop.orgId, {
+      storeId: shop.storeId,
+      type: CostProfileType.OTHER,
+    });
+    const loses = await productWithVariant(shop, 'Loses its purchase cost');
+    const hadNone = await productWithVariant(shop, 'Had no purchase cost');
+    await link(shop.orgId, purchase.id, loses.variantId);
+    await link(shop.orgId, packaging.id, hadNone.variantId);
+    await sellVariantToday(shop, loses.variantId);
+    await sellVariantToday(shop, hadNone.variantId);
+
+    const impact = await impactOf(shop, {
+      kind: 'COST_DETACH',
+      profileIds: [purchase.id, packaging.id],
+      variantIds: [loses.variantId, hadNone.variantId],
+    });
+
+    expect(impact.changedOrderCount).toBe(2);
+    expect(impact.uncalculableOrderCount).toBe(1);
+    expect(impact.recalculatedOrderCount).toBe(0);
+  });
+
+  it('archiving the only product cost profile of a variant that also has an extra expense reports the variant bare', async () => {
+    const shop = await newStore();
+    const purchase = await createCostProfile(shop.orgId, {
+      storeId: shop.storeId,
+      type: CostProfileType.COGS,
+    });
+    const packaging = await createCostProfile(shop.orgId, {
+      storeId: shop.storeId,
+      type: CostProfileType.OTHER,
+    });
+    const a = await productWithVariant(shop);
+    await link(shop.orgId, purchase.id, a.variantId);
+    await link(shop.orgId, packaging.id, a.variantId);
+    await sellVariantToday(shop, a.variantId);
+
+    const impact = await impactOf(shop, { kind: 'COST_PROFILE_ARCHIVE', profileId: purchase.id });
+
+    expect(impact.changedOrderCount).toBe(1);
+    expect(impact.uncalculableOrderCount).toBe(1);
+    expect(impact.recalculatedOrderCount).toBe(0);
+  });
+
+  it('detaching an extra expense from a variant that has a product cost reports nothing bare', async () => {
+    const shop = await newStore();
+    const purchase = await createCostProfile(shop.orgId, {
+      storeId: shop.storeId,
+      type: CostProfileType.COGS,
+    });
+    const packaging = await createCostProfile(shop.orgId, {
+      storeId: shop.storeId,
+      type: CostProfileType.OTHER,
+    });
+    const a = await productWithVariant(shop);
+    await link(shop.orgId, purchase.id, a.variantId);
+    await link(shop.orgId, packaging.id, a.variantId);
+    await sellVariantToday(shop, a.variantId);
+
+    const impact = await impactOf(shop, {
+      kind: 'COST_DETACH',
+      profileIds: [packaging.id],
+      variantIds: [a.variantId],
+    });
+
+    // The detach still reprices the order (the extra expense priced it), and the product
+    // cost keeps the variant costed.
+    expect(impact.changedOrderCount).toBe(1);
+    expect(impact.uncalculableOrderCount).toBe(0);
+    expect(impact.recalculatedOrderCount).toBe(1);
+  });
+
   it('detach: an order carrying a bare line and a kept line is told once', async () => {
     const shop = await newStore();
     const detached = await createCostProfile(shop.orgId, { storeId: shop.storeId });
@@ -1260,7 +1390,7 @@ describe('today-order impact service', () => {
     expect(control.uncalculableOrderCount).toBe(1);
   });
 
-  it('quick clear: a variant that keeps a shared packaging profile is changed, not bare', async () => {
+  it('quick clear: a variant that keeps only a shared packaging profile is left bare', async () => {
     const shop = await newStore();
     const packaging = await createCostProfile(shop.orgId, {
       storeId: shop.storeId,
@@ -1273,12 +1403,14 @@ describe('today-order impact service', () => {
     await bufferOrder(shop, [await barcodeOf(a.variantId)]);
     const change: TodayOrderImpactChange = { kind: 'QUICK_COST_CLEAR', variantIds: [a.variantId] };
 
+    // An extra expense is no purchase cost, so the active packaging profile does not
+    // keep the variant costed once its quick amount is cleared.
     const keptActive = await impactOf(shop, change);
     expect(keptActive.changedOrderCount).toBe(1);
-    expect(keptActive.uncalculableOrderCount).toBe(0);
-    expect(keptActive.recalculatedOrderCount).toBe(1);
+    expect(keptActive.uncalculableOrderCount).toBe(2); // 1 stored order + 1 waiting entry
+    expect(keptActive.recalculatedOrderCount).toBe(0);
 
-    // The packaging profile is already archived: it covers nothing.
+    // Archiving the packaging profile changes nothing: it never made the variant costed.
     await prisma.costProfile.update({
       where: { id: packaging.id },
       data: { archivedAt: new Date() },

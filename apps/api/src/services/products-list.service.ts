@@ -9,6 +9,7 @@ import { LISTED_VARIANT_WHERE, ON_SALE_VARIANT_WHERE } from '@pazarsync/catalog-
 import { prisma } from '@pazarsync/db';
 import type { Prisma } from '@pazarsync/db';
 import { ProductVariantStatus } from '@pazarsync/db/enums';
+import { PURCHASE_COST_PROFILE_TYPE } from '@pazarsync/utils';
 
 import { enumInWhere, rangeWhere } from '../lib/where-builders';
 import { fetchCostAggregates } from './cost-aggregate.service';
@@ -35,22 +36,35 @@ type FacetsResponse = z.infer<typeof ProductFacetsResponseSchema>;
 // ─── Where-clause builders ─────────────────────────────────────────────
 
 /**
- * A cost profile that is not archived; only such a profile prices an order. The
- * missing-cost predicate below and the today-order impact preview both build on it.
+ * A cost profile that is not archived; only such a profile prices an order. An active
+ * profile of any role prices the day's orders; whether the variant counts as costed is
+ * the purchase filter below. The today-order impact preview reads this one to find the
+ * variants a detach reprices.
  */
 export const ACTIVE_COST_PROFILE_WHERE = {
   archivedAt: null,
 } as const satisfies Prisma.CostProfileWhereInput;
 
-// A variant "misses cost" when no ACTIVE (non-archived) cost profile is
-// attached. One predicate for the overrideMissing=cost list, the facets
-// missingCost badge and the missing-cost stats, so the three always agree.
-// The fourth reader is the per-product missingCostVariantCount on the list:
-// it counts the listed variants whose costStatus is NO_PROFILES, the per-row
-// reading of this rule (cost-aggregate.service.ts, active profiles of any
-// scope, the quick amount included).
+/**
+ * An active purchase cost: a non-archived product cost (COGS) profile of any scope, the
+ * quick amount's own profile included. Only such a profile makes a variant costed; an
+ * extra expense alone does not. The missing-cost predicate below and the today-order
+ * impact preview's "left without a purchase cost" check build on it.
+ */
+export const ACTIVE_PURCHASE_COST_PROFILE_WHERE = {
+  archivedAt: null,
+  type: PURCHASE_COST_PROFILE_TYPE,
+} as const satisfies Prisma.CostProfileWhereInput;
+
+// A variant "misses cost" when no active product cost (COGS) profile is attached;
+// an extra expense alone does not count. One predicate for the overrideMissing=cost
+// list, the facets missingCost badge and the missing-cost stats, so the three always
+// agree. The fourth reader is the per-product missingCostVariantCount on the list:
+// it counts the listed variants whose costStatus is NO_PURCHASE_COST, and the
+// per-row reading is cost-aggregate.service.ts's purchase_profile_count (active
+// purchase profiles of any scope, the quick amount included).
 const MISSING_COST_VARIANT_WHERE = {
-  costProfileLinks: { none: { profile: ACTIVE_COST_PROFILE_WHERE } },
+  costProfileLinks: { none: { profile: ACTIVE_PURCHASE_COST_PROFILE_WHERE } },
 } satisfies Prisma.ProductVariantWhereInput;
 
 // A variant "misses desi" per MISSING_DESI_VARIANT_WHERE (product.validator.ts):

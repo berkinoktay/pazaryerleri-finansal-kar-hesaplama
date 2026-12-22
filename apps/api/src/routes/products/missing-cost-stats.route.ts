@@ -25,7 +25,8 @@ const MissingCostStatsResponseSchema = z
       .openapi({
         description:
           "Number of variants in the default listing scope (still in Trendyol's feed, not " +
-          'ARCHIVED) with no active (non-archived) cost profile attached.',
+          'ARCHIVED) with no purchase cost: no quick amount and no active (non-archived) ' +
+          'product cost (COGS) profile attached; an extra expense alone does not count.',
         example: 42,
       }),
     missingProductCount: z
@@ -67,10 +68,11 @@ const missingCostStatsRoute = createRoute({
   method: 'get',
   path: '/organizations/{orgId}/products/missing-cost-stats',
   tags: ['Products'],
-  summary: 'Count variants and products with no active cost profile',
+  summary: 'Count variants and products with no purchase cost',
   description:
     "Returns how many variants in the default listing scope (still in Trendyol's feed, not " +
-    'ARCHIVED) have zero attached (non-archived) cost profiles, how many products those ' +
+    'ARCHIVED) have no purchase cost (no quick amount and no attached non-archived product ' +
+    'cost (COGS) profile; an extra expense alone does not count), how many products those ' +
     'variants belong to, and a per-store breakdown. Uses the same scope and the same ' +
     '"missing cost" rule as the products list overrideMissing=cost view and the facets ' +
     'missingCost badge. Used to populate the missing-cost banner on the products page and ' +
