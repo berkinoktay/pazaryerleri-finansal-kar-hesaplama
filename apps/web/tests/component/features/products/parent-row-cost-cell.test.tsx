@@ -1398,6 +1398,7 @@ describe('ParentRowCostCell picker searches on the server', () => {
 
     await user.click(detailsButton());
     await screen.findByRole('option', { name: /Supplier price/ });
+    expect(searchBox()).toHaveAttribute('maxlength', '120');
     await user.type(searchBox(), 'bayrak');
 
     expect(await screen.findByRole('option', { name: /Bayrak 100x150/ })).toBeInTheDocument();

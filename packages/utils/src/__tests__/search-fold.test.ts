@@ -13,6 +13,11 @@ describe('foldSearchText', () => {
     expect(foldSearchText('iPhone 15 Kılıf').includes(foldSearchText('IPHONE'))).toBe(true);
   });
 
+  it('reads a letter written with a combining mark as the single letter', () => {
+    expect(foldSearchText('İp'.normalize('NFD'))).toBe('ip');
+    expect(foldSearchText('Şapka'.normalize('NFD'))).toBe('şapka');
+  });
+
   it('keeps a Turkish capital I matching its dotless ı', () => {
     expect(foldSearchText('Işıklı Ayna').includes(foldSearchText('IŞIKLI'))).toBe(true);
   });

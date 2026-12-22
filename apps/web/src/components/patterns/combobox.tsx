@@ -84,7 +84,7 @@ export interface ComboboxProps {
    * `onChange`, and cmdk's own filter is off: `options` are shown as given. A caller whose
    * results lag the typed text disables the options until they land.
    */
-  search?: { value: string; onChange: (next: string) => void };
+  search?: { value: string; onChange: (next: string) => void; maxLength?: number };
   /** Rendered under the option list, inside the dropdown (a hint, a note). */
   footer?: React.ReactNode;
 }
@@ -189,7 +189,11 @@ export function Combobox({
           <CommandInput
             placeholder={searchPlaceholder ?? t('searchPlaceholder')}
             {...(search !== undefined
-              ? { value: search.value, onValueChange: search.onChange }
+              ? {
+                  value: search.value,
+                  onValueChange: search.onChange,
+                  maxLength: search.maxLength,
+                }
               : {})}
           />
           <CommandList>

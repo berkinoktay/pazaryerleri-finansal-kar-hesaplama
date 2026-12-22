@@ -2811,6 +2811,8 @@ describe('CostCellPopover quick purchase form', () => {
       await openPopover(user);
       await screen.findByRole('option', { name: /Tedarik/ });
 
+      // A longer text would be refused by the API, no name can match it.
+      expect(searchBox()).toHaveAttribute('maxlength', '120');
       await user.type(searchBox(), 'bayrak');
       // Past the debounce, the request for "bayrak" is waiting for its answer.
       await waitFor(() =>

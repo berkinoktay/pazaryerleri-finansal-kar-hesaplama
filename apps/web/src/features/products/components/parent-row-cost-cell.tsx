@@ -1,6 +1,10 @@
 'use client';
 
-import { COST_WRITE_MAX_VARIANT_IDS, formatCurrency } from '@pazarsync/utils';
+import {
+  COST_PROFILE_NAME_MAX_LENGTH,
+  COST_WRITE_MAX_VARIANT_IDS,
+  formatCurrency,
+} from '@pazarsync/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import { MoreHorizontalIcon, PlusSignIcon, Tick02Icon } from 'hugeicons-react';
@@ -863,6 +867,7 @@ function WritableParentCost({
               ref={pickerInputRef}
               value={pickerSearch}
               onValueChange={setPickerSearch}
+              maxLength={COST_PROFILE_NAME_MAX_LENGTH}
               placeholder={tParent('applyToAllSearch')}
               className="text-sm"
               wrapperClassName="border-0 shadow-none rounded-none m-0 border-b border-border h-9 px-md"

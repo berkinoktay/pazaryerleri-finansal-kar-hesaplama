@@ -294,6 +294,57 @@ describe('Cost profile routes', () => {
       expect(listedIds).toEqual(flags.map((profile) => profile.id).sort());
     });
 
+    it('the profile named exactly as typed comes first, once, whatever its age', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const exact = await seedProfile(org.id, { storeId: store.id, name: 'Bayrak' });
+      const newer = [
+        await seedProfile(org.id, { storeId: store.id, name: 'Bayrak A' }),
+        await seedProfile(org.id, { storeId: store.id, name: 'Bayrak B' }),
+        await seedProfile(org.id, { storeId: store.id, name: 'Bayrak C' }),
+      ];
+
+      const listUrl = `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=BAYRAK&limit=2`;
+      const headers = { Authorization: bearer(user.accessToken) };
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const res: Response = await app.request(
+          cursor === null ? listUrl : `${listUrl}&cursor=${encodeURIComponent(cursor)}`,
+          { headers },
+        );
+        expect(res.status).toBe(200);
+        const page = ProfileSearchPageSchema.parse(await res.json());
+        expect(page.data.length).toBeLessThanOrEqual(2);
+        seen.push(...page.data.map((profile) => profile.id));
+        cursor = page.meta.nextCursor;
+      } while (cursor !== null);
+
+      expect(seen[0]).toBe(exact.id);
+      expect([...seen].sort()).toEqual([exact, ...newer].map((profile) => profile.id).sort());
+    });
+
+    it('a name saved with combining marks is found by the typed letters', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const name = 'İp Şapka'.normalize('NFD');
+      const profile = await seedProfile(org.id, { storeId: store.id, name });
+
+      for (const q of ['ip', 'şapka', name]) {
+        const res = await app.request(
+          `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=${encodeURIComponent(q)}`,
+          { headers: { Authorization: bearer(user.accessToken) } },
+        );
+        expect(res.status).toBe(200);
+        const page = ProfileSearchPageSchema.parse(await res.json());
+        expect(page.data.map((row) => row.id)).toEqual([profile.id]);
+      }
+    });
+
     it('a search of only spaces is a 422', async () => {
       const user = await createAuthenticatedTestUser();
       const org = await createOrganization();

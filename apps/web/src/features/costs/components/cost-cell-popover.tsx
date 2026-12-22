@@ -1,5 +1,6 @@
 'use client';
 
+import { COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
 import { useIsMutating } from '@tanstack/react-query';
 import Decimal from 'decimal.js';
 import { Cancel01Icon, Edit01Icon, PlusSignIcon } from 'hugeicons-react';
@@ -726,6 +727,7 @@ export function CostCellPopoverView({
               ref={pickerInputRef}
               value={pickerSearch}
               onValueChange={setPickerSearch}
+              maxLength={COST_PROFILE_NAME_MAX_LENGTH}
               placeholder={t('searchPlaceholder')}
               className="text-sm"
               wrapperClassName="border-0 shadow-none rounded-none m-0 border-b border-border h-9 px-md"
