@@ -4928,7 +4928,8 @@
               "string",
               "null"
             ],
-            "format": "uuid"
+            "format": "uuid",
+            "description": "User id of the changer. Null when changedByKind is SYSTEM or UNDISCLOSED."
           },
           "changedByKind": {
             "type": "string",

@@ -143,7 +143,7 @@ section "Versioning" for details.
   `SELF` (the caller), and for a caller with `members:read` (OWNER, ADMIN) `MEMBER` or
   `FORMER_MEMBER`; any other caller gets `UNDISCLOSED` for someone else. `changedByName` (string or
   null) is set only for `MEMBER`: the full name, or the email when the full name is missing or blank,
-  the same data the roster already gives those roles. `changedBy` is unchanged.
+  the same data the roster already gives those roles. `changedBy` is now null for `UNDISCLOSED`.
 
 ### Removed
 

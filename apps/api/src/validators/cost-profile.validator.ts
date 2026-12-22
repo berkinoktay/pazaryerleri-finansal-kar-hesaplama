@@ -278,7 +278,9 @@ export const CostProfileVersionSchema = z
     note: z.string().nullable(),
     archivedAt: z.string().datetime().nullable(),
     changedFields: z.array(z.string()),
-    changedBy: z.string().uuid().nullable(),
+    changedBy: z.string().uuid().nullable().openapi({
+      description: 'User id of the changer. Null when changedByKind is SYSTEM or UNDISCLOSED.',
+    }),
     changedByKind: VersionChangerKindSchema,
     changedByName: z
       .string()

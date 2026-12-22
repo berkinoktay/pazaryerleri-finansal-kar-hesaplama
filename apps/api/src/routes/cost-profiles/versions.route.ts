@@ -93,7 +93,8 @@ app.openapi(listVersionsRoute, async (c) => {
       note: v.note,
       archivedAt: v.archivedAt?.toISOString() ?? null,
       changedFields: v.changedFields,
-      changedBy: v.changedBy,
+      // The id would let a reader without members:read tell the other changers apart.
+      changedBy: v.changedByKind === 'UNDISCLOSED' ? null : v.changedBy,
       changedByKind: v.changedByKind,
       changedByName: v.changedByName,
       changedAt: v.changedAt.toISOString(),

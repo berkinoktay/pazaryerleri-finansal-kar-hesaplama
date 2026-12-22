@@ -1005,6 +1005,8 @@ describe('Cost profile routes', () => {
             } = await readVersions(org.id, profile.id, reader.accessToken);
             expect(version?.changedByKind).toBe('UNDISCLOSED');
             expect(version?.changedByName).toBeNull();
+            expect(version?.changedBy).toBeNull();
+            expect(raw).not.toContain(changer.id);
             expect(raw).not.toContain('Hidden');
             expect(raw).not.toContain(changer.email);
           }
