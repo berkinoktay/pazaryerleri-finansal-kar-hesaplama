@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import { createAuthenticatedTestUser, type AuthenticatedTestUser } from './auth';
+import { createClockSkewFetch } from './clock-skew-fetch';
 
 /**
  * Build a Supabase JS client scoped to a real user's JWT.
@@ -37,7 +38,10 @@ export async function createRlsScopedClient(
     throw new Error('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY is required for RLS-scoped client');
   }
   const client = createClient(url, publishableKey, {
-    global: { headers: { Authorization: `Bearer ${user.accessToken}` } },
+    global: {
+      headers: { Authorization: `Bearer ${user.accessToken}` },
+      fetch: createClockSkewFetch(),
+    },
     auth: { persistSession: false, autoRefreshToken: false },
   });
   return { user, client };
