@@ -3429,7 +3429,10 @@
           "archived": "Archived",
           "restored": "Restored"
         },
-        "changedBy": "Changed by: {userId}",
+        "changedBy": "Changed by: {name}",
+        "changedBySelf": "Changed by: you",
+        "changedByTeamMember": "Changed by: a team member",
+        "changedByFormerMember": "Changed by: a former team member",
         "system": "System",
         "fields": {
           "name": "Name",

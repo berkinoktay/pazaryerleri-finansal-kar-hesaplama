@@ -16,6 +16,7 @@ import { runStoreCostWrite } from '../lib/store-cost-write';
 import type {
   CreateCostProfileInput,
   UpdateCostProfileInput,
+  VersionChangerKind,
 } from '../validators/cost-profile.validator';
 import { deleteLinks } from './cost-profile-attachment.service';
 import { flipBufferForVariants } from './live-performance-buffer-flip.service';
@@ -635,15 +636,69 @@ export async function restoreCostProfile(
   };
 }
 
+/** Who reads a version history: decides what the reader may learn about the changers. */
+export interface VersionHistoryReader {
+  userId: string;
+  /** True for a role that holds members:read, the roster permission. */
+  canReadMembers: boolean;
+}
+
+interface VersionChanger {
+  changedByKind: VersionChangerKind;
+  changedByName: string | null;
+}
+
+/** A version row with who wrote it, as far as the reader may know. */
+export type CostProfileVersionWithChanger = CostProfileVersion & VersionChanger;
+
+/**
+ * Describes the writer of each version for `reader`. The roster (names, emails, who is a
+ * member) is management information behind members:read, so a reader without it learns
+ * only which changes are their own. With it, a current member of `organizationId` is
+ * named by full name, or by email when they have no (non-blank) full name; a user who is
+ * not a member of this organization is never named. One query per page of versions.
+ */
+async function describeChangers(
+  organizationId: string,
+  reader: VersionHistoryReader,
+  versions: readonly CostProfileVersion[],
+): Promise<(changedBy: string | null) => VersionChanger> {
+  const otherIds = new Set(
+    versions.flatMap(({ changedBy }) =>
+      changedBy !== null && changedBy !== reader.userId ? [changedBy] : [],
+    ),
+  );
+  const members =
+    reader.canReadMembers && otherIds.size > 0
+      ? await prisma.userProfile.findMany({
+          where: { id: { in: [...otherIds] }, memberships: { some: { organizationId } } },
+          select: { id: true, fullName: true, email: true },
+        })
+      : [];
+  const nameById = new Map(members.map((m) => [m.id, m.fullName?.trim() || m.email]));
+
+  return (changedBy) => {
+    if (changedBy === null) return { changedByKind: 'SYSTEM', changedByName: null };
+    if (changedBy === reader.userId) return { changedByKind: 'SELF', changedByName: null };
+    if (!reader.canReadMembers) return { changedByKind: 'UNDISCLOSED', changedByName: null };
+    const name = nameById.get(changedBy);
+    return name !== undefined
+      ? { changedByKind: 'MEMBER', changedByName: name }
+      : { changedByKind: 'FORMER_MEMBER', changedByName: null };
+  };
+}
+
 /**
  * Paginate through version history for a cost profile. Ordered by version
- * descending (newest first). Cursor is the version row id.
+ * descending (newest first). Cursor is the version row id. Each row says who wrote
+ * it, as far as `reader` may know (see describeChangers).
  */
 export async function getCostProfileVersions(
   orgId: string,
   profileId: string,
+  reader: VersionHistoryReader,
   opts: PaginationOpts,
-): Promise<{ items: CostProfileVersion[]; nextCursor: string | null }> {
+): Promise<{ items: CostProfileVersionWithChanger[]; nextCursor: string | null }> {
   // Verify org ownership first (non-disclosure; an own profile id is a 404 too)
   const profileExists = await prisma.costProfile.findFirst({
     where: { id: profileId, organizationId: orgId, ...SHARED_COST_PROFILE_WHERE },
@@ -668,7 +723,11 @@ export async function getCostProfileVersions(
   const lastItem = items[items.length - 1];
   const nextCursor = hasMore && lastItem !== undefined ? encodeCursor(lastItem.id) : null;
 
-  return { items, nextCursor };
+  const describeChanger = await describeChangers(orgId, reader, items);
+  return {
+    items: items.map((v) => ({ ...v, ...describeChanger(v.changedBy) })),
+    nextCursor,
+  };
 }
 
 /**

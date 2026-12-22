@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { z } from '@hono/zod-openapi';
 import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -21,6 +23,7 @@ import {
   createProductVariant,
   createQuickCost,
   createStore,
+  createUserProfile,
   type MemberRole,
 } from '../../helpers/factories';
 
@@ -33,6 +36,18 @@ const ValidationProblemSchema = z.object({
 // The parts of a list body the role filter test reads.
 const ProfileListSchema = z.object({
   data: z.array(z.object({ id: z.string(), type: z.string() })),
+});
+
+// The parts of a version history body the changedByName tests read.
+const VersionListSchema = z.object({
+  data: z.array(
+    z.object({
+      version: z.number(),
+      changedBy: z.string().nullable(),
+      changedByName: z.string().nullable(),
+      changedByKind: z.string(),
+    }),
+  ),
 });
 
 // The ceiling of the Decimal(12,2) amount column, and the first amount above it.
@@ -899,6 +914,167 @@ describe('Cost profile routes', () => {
         { headers: { Authorization: bearer(user.accessToken) } },
       );
       expect(res.status).toBe(404);
+    });
+
+    describe('changer', () => {
+      // Seeds one version of a fresh profile in `orgId`, written by `changedBy`.
+      async function seedVersionBy(orgId: string, changedBy: string | null, storeId?: string) {
+        const profile = await seedProfile(orgId, { storeId, name: `Profile ${randomUUID()}` });
+        await prisma.costProfileVersion.create({
+          data: {
+            profileId: profile.id,
+            organizationId: orgId,
+            version: 1,
+            name: profile.name,
+            type: profile.type,
+            amountGross: profile.amountGross,
+            vatRate: profile.vatRate,
+            changedFields: [],
+            changedBy,
+          },
+        });
+        return profile;
+      }
+
+      async function readVersions(orgId: string, profileId: string, accessToken: string) {
+        const res = await app.request(
+          `/v1/organizations/${orgId}/cost-profiles/${profileId}/versions`,
+          { headers: { Authorization: bearer(accessToken) } },
+        );
+        expect(res.status).toBe(200);
+        const raw = await res.text();
+        return { versions: VersionListSchema.parse(JSON.parse(raw)).data, raw };
+      }
+
+      it('names a current member by their full name and keeps changedBy', async () => {
+        const reader = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, reader.id);
+        const changer = await createUserProfile({ fullName: 'Ayse Yilmaz' });
+        await createMembership(org.id, changer.id, 'MEMBER');
+        const profile = await seedVersionBy(org.id, changer.id);
+
+        const {
+          versions: [version],
+        } = await readVersions(org.id, profile.id, reader.accessToken);
+        expect(version?.changedBy).toBe(changer.id);
+        expect(version?.changedByName).toBe('Ayse Yilmaz');
+        expect(version?.changedByKind).toBe('MEMBER');
+      });
+
+      it('names a member without a full name by email for an owner', async () => {
+        const reader = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, reader.id);
+        // The factory turns a null override into its default name, so clear it after.
+        const noName = await createUserProfile({ email: `no-name-${randomUUID()}@test.local` });
+        await prisma.userProfile.update({ where: { id: noName.id }, data: { fullName: null } });
+        const blankName = await createUserProfile({
+          email: `blank-name-${randomUUID()}@test.local`,
+          fullName: '   ',
+        });
+
+        for (const changer of [noName, blankName]) {
+          await createMembership(org.id, changer.id, 'MEMBER');
+          const profile = await seedVersionBy(org.id, changer.id);
+          const {
+            versions: [version],
+          } = await readVersions(org.id, profile.id, reader.accessToken);
+          expect(version?.changedByKind).toBe('MEMBER');
+          expect(version?.changedByName).toBe(changer.email);
+        }
+      });
+
+      it.each(['MEMBER', 'VIEWER'] as const)(
+        'tells a %s neither the name nor the membership of another changer',
+        async (role) => {
+          const reader = await createAuthenticatedTestUser();
+          const org = await createOrganization();
+          const readerMembership = await createMembership(org.id, reader.id, role);
+          const store = await createStore(org.id);
+          await createMemberStoreAccess(org.id, readerMembership.id, store.id);
+          const member = await createUserProfile({ fullName: 'Hidden Member' });
+          await createMembership(org.id, member.id, 'ADMIN');
+          const former = await createUserProfile({ fullName: 'Hidden Former' });
+
+          for (const changer of [member, former]) {
+            const profile = await seedVersionBy(org.id, changer.id, store.id);
+            const {
+              versions: [version],
+              raw,
+            } = await readVersions(org.id, profile.id, reader.accessToken);
+            expect(version?.changedByKind).toBe('UNDISCLOSED');
+            expect(version?.changedByName).toBeNull();
+            expect(version?.changedBy).toBeNull();
+            expect(raw).not.toContain(changer.id);
+            expect(raw).not.toContain('Hidden');
+            expect(raw).not.toContain(changer.email);
+          }
+
+          const own = await seedVersionBy(org.id, reader.id, store.id);
+          const { versions } = await readVersions(org.id, own.id, reader.accessToken);
+          expect(versions[0]?.changedByKind).toBe('SELF');
+        },
+      );
+
+      it('yields null for a former member and keeps changedBy', async () => {
+        const reader = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, reader.id);
+        // The profile row stays after the member leaves the organization.
+        const former = await createUserProfile({ fullName: 'Former Member' });
+        const profile = await seedVersionBy(org.id, former.id);
+
+        const {
+          versions: [version],
+        } = await readVersions(org.id, profile.id, reader.accessToken);
+        expect(version?.changedBy).toBe(former.id);
+        expect(version?.changedByName).toBeNull();
+        expect(version?.changedByKind).toBe('FORMER_MEMBER');
+      });
+
+      it('yields null for a system change', async () => {
+        const reader = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, reader.id);
+        const profile = await seedVersionBy(org.id, null);
+
+        const {
+          versions: [version],
+        } = await readVersions(org.id, profile.id, reader.accessToken);
+        expect(version?.changedBy).toBeNull();
+        expect(version?.changedByName).toBeNull();
+        expect(version?.changedByKind).toBe('SYSTEM');
+      });
+
+      // A changer who belongs only to another organization: tenant-isolation/cost-profiles.test.ts.
+
+      it('names each changer of a page, newest first', async () => {
+        const reader = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, reader.id);
+        const first = await createUserProfile({ fullName: 'First Changer' });
+        const second = await createUserProfile({ fullName: 'Second Changer' });
+        await createMembership(org.id, first.id, 'MEMBER');
+        await createMembership(org.id, second.id, 'ADMIN');
+        const profile = await seedVersionBy(org.id, first.id);
+        await prisma.costProfileVersion.create({
+          data: {
+            profileId: profile.id,
+            organizationId: org.id,
+            version: 2,
+            name: profile.name,
+            type: profile.type,
+            amountGross: new Decimal('30.00'),
+            vatRate: profile.vatRate,
+            changedFields: ['amountGross'],
+            changedBy: second.id,
+          },
+        });
+
+        const { versions } = await readVersions(org.id, profile.id, reader.accessToken);
+        expect(versions.map((v) => v.changedByName)).toEqual(['Second Changer', 'First Changer']);
+      });
     });
   });
 

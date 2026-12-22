@@ -253,6 +253,18 @@ export const ListCostProfilesResponseSchema = z
 
 // ─── Version response ────────────────────────────────────────────────────────
 
+export const VersionChangerKindSchema = z
+  .enum(['SYSTEM', 'SELF', 'MEMBER', 'FORMER_MEMBER', 'UNDISCLOSED'])
+  .openapi({
+    description:
+      'Who made the change, as far as the caller may know. SYSTEM = no user. SELF = the caller. ' +
+      'For a caller with members:read: MEMBER = a current member of this organization, ' +
+      'FORMER_MEMBER = a user who is not a member (any more). For any other caller: ' +
+      'UNDISCLOSED = someone else.',
+  });
+
+export type VersionChangerKind = z.infer<typeof VersionChangerKindSchema>;
+
 export const CostProfileVersionSchema = z
   .object({
     id: z.string().uuid(),
@@ -266,7 +278,19 @@ export const CostProfileVersionSchema = z
     note: z.string().nullable(),
     archivedAt: z.string().datetime().nullable(),
     changedFields: z.array(z.string()),
-    changedBy: z.string().uuid().nullable(),
+    changedBy: z.string().uuid().nullable().openapi({
+      description: 'User id of the changer. Null when changedByKind is SYSTEM or UNDISCLOSED.',
+    }),
+    changedByKind: VersionChangerKindSchema,
+    changedByName: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          'Full name of the changer, or their email when they have no full name. Set only when ' +
+          'changedByKind is MEMBER.',
+        example: 'Ayse Yilmaz',
+      }),
     changedAt: z.string().datetime(),
     changeReason: z.string().nullable(),
   })

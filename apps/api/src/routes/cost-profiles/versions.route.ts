@@ -1,4 +1,5 @@
 import { createRoute, z } from '@hono/zod-openapi';
+import { can, CAPABILITIES } from '@pazarsync/utils';
 
 import { requireCostProfileStoreAccess } from '../../lib/cost-profile-store-access';
 import { createSubApp } from '../../lib/create-hono-app';
@@ -35,7 +36,9 @@ const listVersionsRoute = createRoute({
   summary: 'List version history for a cost profile',
   description:
     'Returns all version snapshots for the profile, ordered newest-first. Each version ' +
-    'records which fields changed (changedFields[]) and who made the change (changedBy).',
+    'records which fields changed (changedFields[]) and who made the change (changedBy). ' +
+    'changedByKind says who that is for the caller; changedByName is set only for a current ' +
+    'member, and only for a caller who can read the member roster (members:read).',
   security: [{ bearerAuth: [] }],
   request: {
     params: profileParams,
@@ -69,9 +72,10 @@ app.openapi(listVersionsRoute, async (c) => {
   const { cursor, limit } = c.req.valid('query');
   // Membership → 403; store-access → 404 for a profile in an ungranted store
   // (cost profiles are store-scoped; non-disclosure).
-  await requireCostProfileStoreAccess(userId, orgId, id);
+  const role = await requireCostProfileStoreAccess(userId, orgId, id);
+  const reader = { userId, canReadMembers: can(role, CAPABILITIES.MEMBERS_READ) };
 
-  const { items, nextCursor } = await costProfileService.getCostProfileVersions(orgId, id, {
+  const { items, nextCursor } = await costProfileService.getCostProfileVersions(orgId, id, reader, {
     cursor,
     limit,
   });
@@ -89,7 +93,10 @@ app.openapi(listVersionsRoute, async (c) => {
       note: v.note,
       archivedAt: v.archivedAt?.toISOString() ?? null,
       changedFields: v.changedFields,
-      changedBy: v.changedBy,
+      // The id would let a reader without members:read tell the other changers apart.
+      changedBy: v.changedByKind === 'UNDISCLOSED' ? null : v.changedBy,
+      changedByKind: v.changedByKind,
+      changedByName: v.changedByName,
       changedAt: v.changedAt.toISOString(),
       changeReason: v.changeReason,
     }),

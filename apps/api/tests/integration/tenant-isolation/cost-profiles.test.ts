@@ -9,6 +9,7 @@
  * profiles from the org derived from the URL + membership check).
  */
 
+import { z } from '@hono/zod-openapi';
 import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -25,7 +26,19 @@ import {
   createProductVariant,
   createQuickCost,
   createStore,
+  createUserProfile,
 } from '../../helpers/factories';
+
+// The parts of a version history body the changer-name test reads.
+const VersionListSchema = z.object({
+  data: z.array(
+    z.object({
+      changedBy: z.string().nullable(),
+      changedByName: z.string().nullable(),
+      changedByKind: z.string(),
+    }),
+  ),
+});
 
 describe('Tenant isolation — cost-profile routes', () => {
   const app = createApp();
@@ -262,6 +275,41 @@ describe('Tenant isolation — cost-profile routes', () => {
       { headers: { Authorization: bearer(userA.accessToken) } },
     );
     expect(res.status).toBe(404);
+  });
+
+  it("Org A's version history never names a user who belongs only to Org B", async () => {
+    const { userA, orgA } = await setupOrgAUser();
+    const orgB = await createOrganization();
+    const outsider = await createUserProfile({ fullName: 'Org B Only' });
+    await createMembership(orgB.id, outsider.id, 'OWNER');
+    const profileA = await createCostProfile(orgA.id, { seedVersion: false });
+    await prisma.costProfileVersion.create({
+      data: {
+        profileId: profileA.id,
+        organizationId: orgA.id,
+        version: 1,
+        name: profileA.name,
+        type: profileA.type,
+        amountGross: profileA.amountGross,
+        vatRate: profileA.vatRate,
+        changedFields: [],
+        changedBy: outsider.id,
+      },
+    });
+
+    const res = await app.request(
+      `/v1/organizations/${orgA.id}/cost-profiles/${profileA.id}/versions`,
+      { headers: { Authorization: bearer(userA.accessToken) } },
+    );
+    expect(res.status).toBe(200);
+    const raw = await res.text();
+    const body = VersionListSchema.parse(JSON.parse(raw));
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0]?.changedBy).toBe(outsider.id);
+    expect(body.data[0]?.changedByName).toBeNull();
+    expect(body.data[0]?.changedByKind).toBe('FORMER_MEMBER');
+    expect(raw).not.toContain('Org B Only');
+    expect(raw).not.toContain(outsider.email);
   });
 
   // ─── GET /cost-profiles/:id/attached-variants — 404 for cross-org ────────────

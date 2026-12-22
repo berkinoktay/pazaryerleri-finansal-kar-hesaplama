@@ -146,6 +146,8 @@ const MOCK_VERSIONS_RESPONSE = {
       archivedAt: null,
       changedFields: [],
       changedBy: null,
+      changedByName: null,
+      changedByKind: 'SYSTEM',
       changedAt: '2026-04-01T10:00:00Z',
       changeReason: null,
     },

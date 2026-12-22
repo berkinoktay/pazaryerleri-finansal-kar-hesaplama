@@ -2,6 +2,8 @@ import { NextIntlClientProvider, createTranslator } from 'next-intl';
 import * as React from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { formatCurrency } from '@pazarsync/utils';
+
 import { CostProfileHistoryList } from '@/features/costs/components/cost-profile-history-list';
 
 import type { CostProfileVersion } from '@/features/costs/types/cost-profile.types';
@@ -60,9 +62,13 @@ const BASE_VERSION: CostProfileVersion = {
   archivedAt: null,
   changedFields: [],
   changedBy: null,
+  changedByName: null,
+  changedByKind: 'SYSTEM',
   changedAt: '2026-04-01T10:00:00Z',
   changeReason: null,
 };
+
+const CHANGER_ID = '7f3c2a10-5b4e-4c1d-9a8e-2f6b1c3d4e5f';
 
 const V2_VERSION: CostProfileVersion = {
   ...BASE_VERSION,
@@ -100,7 +106,7 @@ describe('CostProfileHistoryList', () => {
     expect(screen.getByText('Ad')).toBeInTheDocument();
     expect(screen.getByText('Flag 100x150')).toBeInTheDocument();
     expect(screen.getByText('Tutar')).toBeInTheDocument();
-    expect(screen.getByText('25.50')).toBeInTheDocument();
+    expect(screen.getByText(formatCurrency('25.50'))).toBeInTheDocument();
   });
 
   it('renders inline before → after diff for an UPDATED event', () => {
@@ -110,14 +116,12 @@ describe('CostProfileHistoryList', () => {
     // "25.50" appears twice in the timeline — once as the v2 diff's "before"
     // value, and once as v1's initial-create amount. Scope to the UPDATED row
     // so we assert the before → after diff specifically, not the whole list.
-    const updatedRow = screen.getByText('Düzenlendi').closest('div.gap-sm.flex.items-start');
-    expect(updatedRow).not.toBeNull();
-    const within_updated = within(updatedRow as HTMLElement);
+    const within_updated = within(eventRow(tHistory('event.updated')));
     // amount diff on v2's row: "25.50" (struck-through old) → "30.00" (new)
-    const beforeValue = within_updated.getByText('25.50');
+    const beforeValue = within_updated.getByText(formatCurrency('25.50'));
     expect(beforeValue).toBeInTheDocument();
     expect(beforeValue).toHaveClass('line-through');
-    expect(within_updated.getByText('30.00')).toBeInTheDocument();
+    expect(within_updated.getByText(formatCurrency('30.00'))).toBeInTheDocument();
   });
 
   it('ignores a removed changed field (currency) and renders only the amount change', () => {
@@ -136,14 +140,12 @@ describe('CostProfileHistoryList', () => {
     renderWithIntl(
       <CostProfileHistoryList versions={[legacyUpdate, BASE_VERSION]} isLoading={false} />,
     );
-    const updatedRow = screen.getByText('Düzenlendi').closest('div.gap-sm.flex.items-start');
-    expect(updatedRow).not.toBeNull();
-    const within_updated = within(updatedRow as HTMLElement);
+    const within_updated = within(eventRow(tHistory('event.updated')));
     // The removed 'currency' field has no label, so it renders no diff row.
     expect(within_updated.queryByText('Para birimi')).toBeNull();
     // Only the amount change renders.
     expect(within_updated.getByText('Tutar')).toBeInTheDocument();
-    expect(within_updated.getByText('30.00')).toBeInTheDocument();
+    expect(within_updated.getByText(formatCurrency('30.00'))).toBeInTheDocument();
   });
 
   it('classifies archive event when only archivedAt was set', () => {
@@ -176,9 +178,101 @@ describe('CostProfileHistoryList', () => {
     expect(screen.getByText('Geri yüklendi')).toBeInTheDocument();
   });
 
-  it('renders "Sistem" for null changedBy', () => {
-    renderWithIntl(<CostProfileHistoryList versions={[BASE_VERSION]} isLoading={false} />);
-    expect(screen.getByText('Sistem')).toBeInTheDocument();
+  describe('the changer', () => {
+    it('shows the system text for a null changedBy', () => {
+      renderWithIntl(<CostProfileHistoryList versions={[BASE_VERSION]} isLoading={false} />);
+      expect(screen.getByText(tHistory('system'))).toBeInTheDocument();
+    });
+
+    it('shows the changer by name, never the user id', () => {
+      const named: CostProfileVersion = {
+        ...BASE_VERSION,
+        changedBy: CHANGER_ID,
+        changedByName: 'Ayse Yilmaz',
+        changedByKind: 'MEMBER',
+      };
+      renderWithIntl(<CostProfileHistoryList versions={[named]} isLoading={false} />);
+      expect(screen.getByText(tHistory('changedBy', { name: 'Ayse Yilmaz' }))).toBeInTheDocument();
+      expect(screen.queryByText(CHANGER_ID, { exact: false })).toBeNull();
+      expect(screen.queryByText(tHistory('system'))).toBeNull();
+    });
+
+    it.each([
+      ['SELF', 'changedBySelf'],
+      ['UNDISCLOSED', 'changedByTeamMember'],
+      ['FORMER_MEMBER', 'changedByFormerMember'],
+    ] as const)('shows a nameless %s changer as text, never the user id', (kind, key) => {
+      const unnamed: CostProfileVersion = {
+        ...BASE_VERSION,
+        changedBy: CHANGER_ID,
+        changedByKind: kind,
+      };
+      renderWithIntl(<CostProfileHistoryList versions={[unnamed]} isLoading={false} />);
+      expect(screen.getByText(tHistory(key))).toBeInTheDocument();
+      expect(screen.queryByText(CHANGER_ID, { exact: false })).toBeNull();
+      expect(screen.queryByText(tHistory('system'))).toBeNull();
+    });
+  });
+
+  describe('value formatting', () => {
+    it('shows a version-1 amount in lira with two decimals and VAT as a percent', () => {
+      const created: CostProfileVersion = { ...BASE_VERSION, amountGross: '4.5', vatRate: 20 };
+      renderWithIntl(<CostProfileHistoryList versions={[created]} isLoading={false} />);
+      expect(screen.getByText(formatCurrency('4.5'))).toBeInTheDocument();
+      expect(screen.getByText('%20')).toBeInTheDocument();
+      expect(screen.queryByText('4.5')).toBeNull();
+      expect(screen.queryByText('20')).toBeNull();
+    });
+
+    it('shows both sides of an amount and VAT diff formatted', () => {
+      const created: CostProfileVersion = { ...BASE_VERSION, amountGross: '4.5', vatRate: 10 };
+      const changed: CostProfileVersion = {
+        ...created,
+        id: 'v2-priced',
+        version: 2,
+        amountGross: '12',
+        vatRate: 20,
+        changedFields: ['amountGross', 'vatRate'],
+        changedBy: CHANGER_ID,
+        changedByName: 'Ayse Yilmaz',
+        changedByKind: 'MEMBER',
+        changedAt: '2026-04-16T10:00:00Z',
+      };
+      renderWithIntl(<CostProfileHistoryList versions={[changed, created]} isLoading={false} />);
+
+      const updatedRow = within(eventRow(tHistory('event.updated')));
+      expect(updatedRow.getByText(formatCurrency('4.5'))).toHaveClass('line-through');
+      expect(updatedRow.getByText(formatCurrency('12'))).toBeInTheDocument();
+      expect(updatedRow.getByText('%10')).toHaveClass('line-through');
+      expect(updatedRow.getByText('%20')).toBeInTheDocument();
+      expect(updatedRow.queryByText('12')).toBeNull();
+      expect(updatedRow.queryByText('20')).toBeNull();
+    });
+
+    it('leaves the archive date out of a mixed diff, so no raw ISO date reaches the screen', () => {
+      // The backend writes archive and restore as their own versions with only archivedAt
+      // changed, so a mixed diff never carries it; if one did, the list drops the field and
+      // shows the other changes only.
+      const archivedAt = '2026-04-20T12:00:00Z';
+      const mixed: CostProfileVersion = {
+        ...BASE_VERSION,
+        id: 'v2-mixed',
+        version: 2,
+        name: 'Flag 120x180',
+        archivedAt,
+        changedFields: ['name', 'archivedAt'],
+        changedBy: CHANGER_ID,
+        changedByName: 'Ayse Yilmaz',
+        changedByKind: 'MEMBER',
+        changedAt: archivedAt,
+      };
+      renderWithIntl(<CostProfileHistoryList versions={[mixed, BASE_VERSION]} isLoading={false} />);
+
+      const updatedRow = within(eventRow(tHistory('event.updated')));
+      expect(updatedRow.getByText('Flag 120x180')).toBeInTheDocument();
+      expect(updatedRow.queryByText(tHistory('fields.archivedAt'))).toBeNull();
+      expect(screen.queryByText(/2026-04-20T12:00/)).toBeNull();
+    });
   });
 
   describe('the role field', () => {
