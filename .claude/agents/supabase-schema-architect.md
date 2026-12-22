@@ -2,7 +2,7 @@
 name: supabase-schema-architect
 description: Prisma şeması, migration ve RLS politikası işlerini yürütür. Şema tasarımı, migration planı ya da kiracı izolasyonu politikası gereken adımlarda bu ajanı kullan.
 tools: Read, Write, Edit, Bash, Grep, Glob, Skill
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: xhigh
 skills:
   - supabase:supabase-postgres-best-practices
