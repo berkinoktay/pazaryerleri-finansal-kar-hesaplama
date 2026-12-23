@@ -244,7 +244,7 @@ function money(value: Decimal): string {
 /**
  * A margin as a fixed-decimals string (half-up) with signed zero normalized, or null.
  * `decimals` is 2 for an order and 4 for a quote, which renders the stored
- * numeric(12,4) precision in full.
+ * numeric(30,4) precision in full.
  */
 function percent(value: Decimal | null, decimals: 2 | 4): string | null {
   if (value === null) {
@@ -272,7 +272,7 @@ function percent(value: Decimal | null, decimals: 2 | 4): string | null {
  * nets out of all three and list - discount = sale holds.
  *
  * `marginDecimals` controls only the two margins: 2 (default) for an order, 4 for a
- * quote screen that renders the stored numeric(12,4) precision. Every amount is always
+ * quote screen that renders the stored numeric(30,4) precision. Every amount is always
  * two decimals.
  */
 export function buildStatementBreakdown(input: {
