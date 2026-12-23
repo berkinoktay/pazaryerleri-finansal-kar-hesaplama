@@ -208,7 +208,13 @@ export async function loadTrendyolParcel(
     where: { id: orderId, organizationId },
     include: {
       store: true,
-      items: { include: { productVariant: { include: { product: true } } } },
+      // A fixed order: when a parcel-level amount is split over the items, a tied leftover
+      // cent goes to the first one, so without it a rewritten row would move that cent to
+      // another item on the next recompute.
+      items: {
+        orderBy: { id: 'asc' },
+        include: { productVariant: { include: { product: true } } },
+      },
       // The engine reads only orderShipmentPackageId and cargoTrackingNumber of a claim
       // and status and orderItemId of its items. The claims sync enqueues a recompute
       // only when one of those changes (apps/sync-worker/src/handlers/claim-change.ts):
