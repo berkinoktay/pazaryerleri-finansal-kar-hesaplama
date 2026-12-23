@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { z } from '@hono/zod-openapi';
 import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -9,6 +10,43 @@ import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import { createMembership, createOrganization, createStore } from '../../helpers/factories';
+
+/** The parts of the generated OpenAPI document that name a route's request body. */
+const SpecBodiesSchema = z.object({
+  paths: z.record(
+    z.string(),
+    z.object({
+      post: z
+        .object({
+          requestBody: z
+            .object({
+              // Absent on the multipart upload routes.
+              content: z.object({
+                'application/json': z
+                  .object({ schema: z.object({ $ref: z.string().optional() }) })
+                  .optional(),
+              }),
+            })
+            .optional(),
+        })
+        .optional(),
+    }),
+  ),
+  components: z.object({
+    schemas: z.record(
+      z.string(),
+      z.object({ properties: z.record(z.string(), z.unknown()).optional() }),
+    ),
+  }),
+});
+
+function requestBodyRef(
+  spec: z.infer<typeof SpecBodiesSchema>,
+  action: 'attach' | 'detach',
+): string | undefined {
+  const route = spec.paths[`/v1/organizations/{orgId}/cost-profile-attachments/${action}`];
+  return route?.post?.requestBody?.content['application/json']?.schema.$ref;
+}
 
 describe('POST /v1/organizations/:orgId/cost-profile-attachments/detach', () => {
   const app = createApp();
@@ -157,6 +195,37 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/detach', () => 
     expect(res.status).toBe(200);
     const body: unknown = await res.json();
     expect(body).toEqual({ detached: 0, changedVariantCount: 0 });
+  });
+
+  it('the detach route still validates with the body schema without a quantity', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+    const profile = await seedProfile(org.id, store.id);
+    const variant = await seedVariant(org.id, store.id);
+    await seedLink(profile.id, variant.id, org.id);
+
+    // Not a field of the detach body: a value the attach refuses is ignored here.
+    const res = await app.request(`/v1/organizations/${org.id}/cost-profile-attachments/detach`, {
+      method: 'POST',
+      headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileIds: [profile.id], variantIds: [variant.id], quantity: 0 }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ detached: 1, changedVariantCount: 1 });
+
+    // The documented contract says the same: only the attach body has the quantity.
+    const spec = SpecBodiesSchema.parse(
+      app.getOpenAPI31Document({ openapi: '3.1.0', info: { title: 'test', version: '0' } }),
+    );
+    expect(requestBodyRef(spec, 'detach')).toBe('#/components/schemas/AttachmentBody');
+    expect(requestBodyRef(spec, 'attach')).toBe('#/components/schemas/AttachBody');
+    expect(Object.keys(spec.components.schemas['AttachmentBody']?.properties ?? {})).toEqual([
+      'profileIds',
+      'variantIds',
+    ]);
   });
 
   it('returns 422 COST_PROFILE_VARIANT_ORG_MISMATCH for a cross-org variant', async () => {

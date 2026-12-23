@@ -18,6 +18,7 @@ import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
+  createCostProfile,
   createMemberStoreAccess,
   createMembership,
   createOrganization,
@@ -115,6 +116,41 @@ describe('Tenant isolation - quick-cost routes', () => {
     expect(res.status).toBe(422);
     expect(ProblemSchema.parse(await res.json()).code).toBe('COST_PROFILE_VARIANT_ORG_MISMATCH');
     expect(await ownProfileCount(org.id)).toBe(0);
+  });
+
+  it("a refused set tells nothing about the variant's purchase cost link: no conflict, no profile id, no quantity", async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    const membership = await createMembership(org.id, user.id, 'MEMBER');
+    const granted = await createStore(org.id);
+    const ungranted = await createStore(org.id);
+    await createMemberStoreAccess(org.id, membership.id, granted.id);
+    const b = await setupOrgB();
+
+    for (const hidden of [b, { orgId: org.id, storeId: ungranted.id }]) {
+      const variantId = await seedVariant(hidden.orgId, hidden.storeId);
+      const cogs = await createCostProfile(hidden.orgId, { storeId: hidden.storeId });
+      await prisma.productVariantCostProfile.create({
+        data: {
+          organizationId: hidden.orgId,
+          productVariantId: variantId,
+          profileId: cogs.id,
+          quantity: 10,
+        },
+      });
+
+      const res = await request('quick-costs', org.id, user.accessToken, {
+        target: { kind: 'VARIANTS', variantIds: [variantId] },
+        amountGross: '10.00',
+        vatRate: 20,
+      });
+
+      expect(res.status).toBe(422);
+      const text = await res.text();
+      expect(ProblemSchema.parse(JSON.parse(text)).code).toBe('COST_PROFILE_VARIANT_ORG_MISMATCH');
+      expect(text).not.toContain('allLinksSingleQuantity');
+      expect(text).not.toContain(cogs.id);
+    }
   });
 
   it('Org A cannot target an Org B product: 404 NOT_FOUND', async () => {

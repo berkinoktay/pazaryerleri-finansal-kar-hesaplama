@@ -180,8 +180,8 @@ export type ListCostProfilesQuery = z.infer<typeof listCostProfilesQuerySchema>;
 
 // ─── Response schemas ────────────────────────────────────────────────────────
 
-// The bare response object, so a response that extends it (restore, list item) does not
-// inherit the `CostProfile` registry name.
+// The bare response object, so a response that extends it (restore, list item, variant
+// link) does not inherit the `CostProfile` registry name.
 const costProfileResponseObject = z.object({
   id: z.string().uuid().openapi({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' }),
   organizationId: z.string().uuid().openapi({ example: 'b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b' }),
@@ -221,6 +221,23 @@ export const CostProfileListItemSchema = costProfileResponseObject
   .openapi('CostProfileListItem');
 
 export type CostProfileListItemResponse = z.infer<typeof CostProfileListItemSchema>;
+
+/** A cost profile as one variant links it: the profile and the quantity of that link. */
+export const VariantCostProfileSchema = costProfileResponseObject
+  .extend({
+    linkQuantity: z
+      .number()
+      .int()
+      .positive()
+      .openapi({
+        description:
+          "How many of the profile's unit the variant contains: the profile costs the " +
+          'variant `amountGross` times this quantity. Always 1 on an extra expense (OTHER) ' +
+          'profile.',
+        example: 10,
+      }),
+  })
+  .openapi('VariantCostProfile');
 
 // ─── Restore payload and response ────────────────────────────────────────────
 

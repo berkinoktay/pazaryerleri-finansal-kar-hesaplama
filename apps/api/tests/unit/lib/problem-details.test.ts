@@ -99,10 +99,10 @@ describe('problemDetailsForError — extended error classes', () => {
     expect(body.detail).toContain('profile-456');
   });
 
-  it('maps QuickCostPurchaseProfileConflictError to 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT with distinct, sorted profile ids and the two counts', () => {
+  it('maps QuickCostPurchaseProfileConflictError to 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT with distinct, sorted profile ids, the two counts and the single-quantity flag', () => {
     const err = new QuickCostPurchaseProfileConflictError(
       ['profile-c', 'profile-a', 'profile-c', 'profile-b'],
-      { conflictingVariantCount: 2, targetVariantCount: 3 },
+      { conflictingVariantCount: 2, targetVariantCount: 3, allLinksSingleQuantity: true },
     );
     const { body, status, headers } = problemDetailsForError(err);
     expect(status).toBe(409);
@@ -117,6 +117,7 @@ describe('problemDetailsForError — extended error classes', () => {
         profileIds: ['profile-a', 'profile-b', 'profile-c'],
         conflictingVariantCount: 2,
         targetVariantCount: 3,
+        allLinksSingleQuantity: true,
       },
     });
   });
@@ -141,6 +142,7 @@ describe('problemDetailsForError — extended error classes', () => {
       new QuickCostPurchaseProfileConflictError(['p-1'], {
         conflictingVariantCount: 1,
         targetVariantCount: 1,
+        allLinksSingleQuantity: false,
       }),
       { requestId: 'req-quick-cost' },
     );
@@ -148,6 +150,7 @@ describe('problemDetailsForError — extended error classes', () => {
       profileIds: ['p-1'],
       conflictingVariantCount: 1,
       targetVariantCount: 1,
+      allLinksSingleQuantity: false,
       requestId: 'req-quick-cost',
     });
   });

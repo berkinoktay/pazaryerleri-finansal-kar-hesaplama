@@ -2,6 +2,7 @@ import {
   CostProfileType,
   type CostProfile,
   type ListVariantCostProfilesResponse,
+  type VariantCostProfile,
 } from '@/features/costs/types/cost-profile.types';
 
 // Shared builders for the cost wire types. Every MSW handler of the variant
@@ -10,7 +11,8 @@ import {
 // absorbed here and no test hands a field `undefined` where the wire sends null.
 //
 // Defaults describe a variant with no cost at all: no shared profile, no quick
-// amount, no total and no default VAT rate. Ids are deterministic; pass explicit
+// amount, no total and no default VAT rate. A listed profile without a link quantity
+// gets 1, the quantity of a link nobody changed. Ids are deterministic; pass explicit
 // ids whenever a test renders several profiles that must stay distinct.
 
 const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000001';
@@ -36,14 +38,19 @@ export function makeCostProfile(overrides: Partial<CostProfile> = {}): CostProfi
   };
 }
 
-export function makeVariantCostProfilesResponse(
-  overrides: Partial<ListVariantCostProfilesResponse> = {},
-): ListVariantCostProfilesResponse {
+type VariantCostProfilesOverrides = Partial<Omit<ListVariantCostProfilesResponse, 'data'>> & {
+  data?: readonly (CostProfile & Partial<Pick<VariantCostProfile, 'linkQuantity'>>)[];
+};
+
+export function makeVariantCostProfilesResponse({
+  data = [],
+  ...overrides
+}: VariantCostProfilesOverrides = {}): ListVariantCostProfilesResponse {
   return {
-    data: [],
     quickAmount: null,
     currentCostTry: null,
     defaultQuickVatRate: null,
     ...overrides,
+    data: data.map((profile) => ({ ...profile, linkQuantity: profile.linkQuantity ?? 1 })),
   };
 }

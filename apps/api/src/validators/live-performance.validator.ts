@@ -172,10 +172,11 @@ const TodayProductRowSchema = z.object({
     .nullable()
     .openapi({
       description:
-        'Live TL sum of all active cost profiles of any role (VAT included, per unit): the ' +
-        "cost that today's orders of this variant carry until the day ends. Null when " +
-        'profileCount is 0; non-null on a missing row that has only extra expenses, so it ' +
-        'does not say whether the variant is costed. Decimal string.',
+        'Live TL sum of all active cost profiles of any role, each amount multiplied by its ' +
+        "link quantity (VAT included, per unit sold): the cost that today's orders of this " +
+        'variant carry until the day ends. Null when profileCount is 0; non-null on a missing ' +
+        'row that has only extra expenses, so it does not say whether the variant is costed. ' +
+        'Decimal string.',
       example: '42.00',
     }),
   profileCount: z

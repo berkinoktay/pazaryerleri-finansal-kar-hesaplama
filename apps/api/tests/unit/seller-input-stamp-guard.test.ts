@@ -103,7 +103,11 @@ interface StampOccurrence {
   readonly text: string;
 }
 
-function scanSources(): { files: number; keys: Map<string, number>; writes: StampOccurrence[] } {
+function scanSources(): {
+  files: ReadonlySet<string>;
+  keys: Map<string, number>;
+  writes: StampOccurrence[];
+} {
   const files: string[] = [];
   for (const root of sourceRoots()) collectSourceFiles(root, files);
 
@@ -120,7 +124,7 @@ function scanSources(): { files: number; keys: Map<string, number>; writes: Stam
         if (writesStamp(text)) writes.push({ file: relative, line: index + 1, text: text.trim() });
       });
   }
-  return { files: files.length, keys, writes };
+  return { files: new Set(files.map((file) => path.relative(REPO_ROOT, file))), keys, writes };
 }
 
 describe('seller-input stamps are written by the database only', () => {
@@ -146,9 +150,9 @@ describe('seller-input stamps are written by the database only', () => {
   it('no production source passes attachedAt or effectiveFrom on a write', () => {
     const { files, keys, writes } = scanSources();
 
-    // Positive control: the scan reached the cost link writer and the readers (the one
-    // day-end loader every seller-input gate reads).
-    expect(files).toBeGreaterThan(0);
+    // Positive control: the scan reached the cost link writer (which names no stamp at
+    // all) and found the stamps a reader names (the one day-end loader every
+    // seller-input gate reads).
     const attachmentService = path.join(
       'apps',
       'api',
@@ -163,7 +167,7 @@ describe('seller-input stamps are written by the database only', () => {
       'persistence',
       'seller-inputs-at.ts',
     );
-    expect(keys.get(attachmentService) ?? 0).toBeGreaterThan(0);
+    expect(files.has(attachmentService)).toBe(true);
     expect(keys.get(dayEndLoader) ?? 0).toBeGreaterThan(0);
 
     expect(writes).toEqual([]);

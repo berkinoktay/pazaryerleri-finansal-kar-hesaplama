@@ -2364,7 +2364,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "Live TL sum of all active cost profiles of any role (VAT included, per unit): the cost that today's orders of this variant carry until the day ends. Null when profileCount is 0; non-null on a missing row that has only extra expenses, so it does not say whether the variant is costed. Decimal string.",
+                  "description": "Live TL sum of all active cost profiles of any role, each amount multiplied by its link quantity (VAT included, per unit sold): the cost that today's orders of this variant carry until the day ends. Null when profileCount is 0; non-null on a missing row that has only extra expenses, so it does not say whether the variant is costed. Decimal string.",
                   "example": "42.00"
                 },
                 "profileCount": {
@@ -3681,7 +3681,7 @@
               "string",
               "null"
             ],
-            "description": "Live TL sum of all active cost profiles. Null when profileCount is 0. Decimal string.",
+            "description": "Live TL sum of all active cost profiles, each amount multiplied by its link quantity. Null when profileCount is 0. Decimal string.",
             "example": "45.75"
           },
           "profileCount": {
@@ -5103,10 +5103,15 @@
             "type": "integer",
             "description": "Number of new link rows created."
           },
+          "updated": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of existing links whose quantity changed. 0 when the request sent no quantity."
+          },
           "changedVariantCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "Listed variants whose cost links changed: a new link, or a quick amount removed by a purchase cost set. 0 when nothing changed."
+            "description": "Listed variants whose cost links changed: a new link, a changed link quantity, or a quick amount removed by a purchase cost set. 0 when nothing changed."
           },
           "bufferEntriesPromoted": {
             "type": "integer",
@@ -5115,8 +5120,69 @@
         },
         "required": [
           "attached",
+          "updated",
           "changedVariantCount",
           "bufferEntriesPromoted"
+        ]
+      },
+      "AttachBody": {
+        "type": "object",
+        "properties": {
+          "profileIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "UUIDs of cost profiles to attach or detach. At least 1, max 100.",
+            "example": [
+              "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+            ]
+          },
+          "variantIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 500,
+            "description": "UUIDs of product variants to attach or detach from. At least 1, max 500.",
+            "example": [
+              "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999,
+            "description": "How many of the profile's unit each listed variant contains (1 to 9999): the variant's cost is the profile's amount times this quantity. Omitted: a new link gets 1 and an existing link keeps its quantity. Sent: a new link gets it and an existing link is changed to it. Only for purchase cost (COGS) profiles: with an extra expense profile in `profileIds` the request answers 422 QUANTITY_ONLY_FOR_PURCHASE_COST on `quantity`.",
+            "example": 10
+          }
+        },
+        "required": [
+          "profileIds",
+          "variantIds"
+        ]
+      },
+      "DetachResponse": {
+        "type": "object",
+        "properties": {
+          "detached": {
+            "type": "integer",
+            "description": "Number of link rows removed."
+          },
+          "changedVariantCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Listed variants that lost at least one link."
+          }
+        },
+        "required": [
+          "detached",
+          "changedVariantCount"
         ]
       },
       "AttachmentBody": {
@@ -5152,24 +5218,6 @@
         "required": [
           "profileIds",
           "variantIds"
-        ]
-      },
-      "DetachResponse": {
-        "type": "object",
-        "properties": {
-          "detached": {
-            "type": "integer",
-            "description": "Number of link rows removed."
-          },
-          "changedVariantCount": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Listed variants that lost at least one link."
-          }
-        },
-        "required": [
-          "detached",
-          "changedVariantCount"
         ]
       },
       "ReplaceResponse": {
@@ -5393,7 +5441,7 @@
           "data": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/CostProfile"
+              "$ref": "#/components/schemas/VariantCostProfile"
             }
           },
           "quickAmount": {
@@ -5411,7 +5459,7 @@
               "string",
               "null"
             ],
-            "description": "Live TL sum of every active cost profile of the variant, its quick amount and extra expenses included: the same value and format as the products list field of the same name. It does not say whether the variant is costed (only a purchase cost does). Null when the variant has no active cost link. Decimal string.",
+            "description": "Live TL sum of every active cost profile of the variant, each amount times its link quantity, the quick amount and extra expenses included: the same value and format as the products list field of the same name. It does not say whether the variant is costed (only a purchase cost does). Null when the variant has no active cost link. Decimal string.",
             "example": "45.75"
           },
           "defaultQuickVatRate": {
@@ -5428,6 +5476,146 @@
           "quickAmount",
           "currentCostTry",
           "defaultQuickVatRate"
+        ]
+      },
+      "VariantCostProfile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+          },
+          "storeId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "c5f3d2b1-0e4a-58f6-9b2c-7d6e5f4a3b2c"
+          },
+          "name": {
+            "type": "string",
+            "example": "Flag 100x150"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "COGS",
+              "OTHER"
+            ],
+            "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
+            "example": "COGS"
+          },
+          "amountGross": {
+            "type": "string",
+            "description": "KDV-dahil tutar (decimal string)",
+            "example": "25.50"
+          },
+          "vatRate": {
+            "type": "number",
+            "example": 18
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": null
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "example": null
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "example": null
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-05-09T12:00:00Z"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-05-09T12:00:00Z"
+          },
+          "linkQuantity": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "How many of the profile's unit the variant contains: the profile costs the variant `amountGross` times this quantity. Always 1 on an extra expense (OTHER) profile.",
+            "example": 10
+          }
+        },
+        "required": [
+          "id",
+          "organizationId",
+          "storeId",
+          "name",
+          "type",
+          "amountGross",
+          "vatRate",
+          "note",
+          "archivedAt",
+          "createdBy",
+          "updatedBy",
+          "createdAt",
+          "updatedAt",
+          "linkQuantity"
+        ]
+      },
+      "CostLinkQuantityResponse": {
+        "type": "object",
+        "properties": {
+          "quantity": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "The quantity of the link after the request.",
+            "example": 10
+          },
+          "changed": {
+            "type": "boolean",
+            "description": "False when the link already had this quantity: nothing was written.",
+            "example": true
+          }
+        },
+        "required": [
+          "quantity",
+          "changed"
+        ]
+      },
+      "CostLinkQuantityBody": {
+        "type": "object",
+        "properties": {
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999,
+            "description": "How many of the profile's unit the variant contains (1 to 9999): the variant's cost is the profile's amount times this quantity.",
+            "example": 10
+          }
+        },
+        "required": [
+          "quantity"
         ]
       },
       "ListCommissionRatesResponse": {
@@ -12725,7 +12913,7 @@
           "Live Performance"
         ],
         "summary": "Products that sold today (orders ∪ buffer, per barcode)",
-        "description": "Every product variant that sold today, one row per barcode, merged over the business-day universe (the calculated orders table ∪ today's cost-missing buffer). Each row reports distinct order count, units sold and net revenue (all known without cost) plus a cost-status flag (costed only by a purchase cost: the quick amount or an active product cost profile; an extra expense alone leaves it missing) and the current cost (sum of the active cost profiles of any role, VAT included). No per-product profit. Money values are Decimal strings; counts are ints.",
+        "description": "Every product variant that sold today, one row per barcode, merged over the business-day universe (the calculated orders table ∪ today's cost-missing buffer). Each row reports distinct order count, units sold and net revenue (all known without cost) plus a cost-status flag (costed only by a purchase cost: the quick amount or an active product cost profile; an extra expense alone leaves it missing) and the current cost (sum of the active cost profiles of any role, each amount multiplied by its link quantity, VAT included). No per-product profit. Money values are Decimal strings; counts are ints.",
         "security": [
           {
             "bearerAuth": []
@@ -16606,7 +16794,7 @@
           "CostProfileAttachments"
         ],
         "summary": "Attach cost profiles to product variants",
-        "description": "Links every profileId to every variantId (Cartesian product). Idempotent — duplicate pairs are silently skipped. Returns the count of new link rows created and the count of listed variants whose cost links changed (0 when nothing changed). All profileIds must belong to the organization and must not be archived. All variantIds must belong to the organization. A variant has one purchase cost source: a set holding a purchase cost (COGS) profile deletes the quick amount of the target variants; a set without one leaves their quick amount untouched.",
+        "description": "Links every profileId to every variantId (Cartesian product). Idempotent — duplicate pairs are silently skipped. Returns the count of new link rows created, the count of existing links whose quantity changed and the count of listed variants whose cost links changed (0 when nothing changed). All profileIds must belong to the organization and must not be archived. All variantIds must belong to the organization. A variant has one purchase cost source: a set holding a purchase cost (COGS) profile deletes the quick amount of the target variants; a set without one leaves their quick amount untouched. An optional `quantity` says how many units of the profile each variant contains: new links get it (1 when omitted) and existing links are changed to it (kept when omitted). Only purchase cost (COGS) profiles take one.",
         "security": [
           {
             "bearerAuth": []
@@ -16628,7 +16816,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AttachmentBody"
+                "$ref": "#/components/schemas/AttachBody"
               }
             }
           }
@@ -16711,7 +16899,7 @@
             }
           },
           "422": {
-            "description": "One or more variants belong to a different organization, or validation failed",
+            "description": "One or more variants are outside the organization, an accessible store or the profiles' store (COST_PROFILE_VARIANT_ORG_MISMATCH), or validation failed (INVALID_QUANTITY on `quantity`; QUANTITY_ONLY_FOR_PURCHASE_COST on `quantity` when the set holds an extra expense profile)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16922,7 +17110,7 @@
           "CostProfileAttachments"
         ],
         "summary": "Replace cost profiles for product variants",
-        "description": "Atomically replaces the set of shared cost profiles for each listed variant. After this call the shared profiles of each variant in `variantIds` are exactly `profileIds`. A variant has one purchase cost source: a set holding a purchase cost (COGS) profile also deletes the quick amount of the target variants. A set without one, the empty set included, keeps the quick amount and changes only the shared links: an empty `profileIds` array clears every shared profile from the listed variants, not their quick amount.",
+        "description": "Atomically replaces the set of shared cost profiles for each listed variant. After this call the shared profiles of each variant in `variantIds` are exactly `profileIds`. A variant has one purchase cost source: a set holding a purchase cost (COGS) profile also deletes the quick amount of the target variants. A set without one, the empty set included, keeps the quick amount and changes only the shared links: an empty `profileIds` array clears every shared profile from the listed variants, not their quick amount. A link that stays keeps its quantity; a new link gets quantity 1. This route takes no quantity.",
         "security": [
           {
             "bearerAuth": []
@@ -17180,7 +17368,7 @@
             }
           },
           "409": {
-            "description": "A target variant is linked to a non-archived purchase cost profile (QUICK_COST_PURCHASE_PROFILE_CONFLICT). `meta.profileIds` lists those profiles, distinct and sorted; `meta.conflictingVariantCount` is the number of distinct target variants with at least one such link; `meta.targetVariantCount` is the number of target variants (every variant of the product for a PRODUCT target). One profile id and equal counts mean every target is on that one profile.",
+            "description": "A target variant is linked to a non-archived purchase cost profile (QUICK_COST_PURCHASE_PROFILE_CONFLICT). `meta.profileIds` lists those profiles, distinct and sorted; `meta.conflictingVariantCount` is the number of distinct target variants with at least one such link; `meta.targetVariantCount` is the number of target variants (every variant of the product for a PRODUCT target). One profile id and equal counts mean every target is on that one profile. `meta.allLinksSingleQuantity` is true when every such link has quantity 1; false means a profile's amount is multiplied by the quantity of a target's link.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17574,7 +17762,7 @@
           "Variants"
         ],
         "summary": "List cost profiles attached to a product variant",
-        "description": "Returns all non-archived cost profiles currently linked to the product variant, ordered by most-recently-attached first, and the variant quick amount (a purchase cost for this variant only, never listed as a profile) or null. The variant must belong to the organization.",
+        "description": "Returns all non-archived cost profiles currently linked to the product variant, each with the quantity of its link, ordered by profile name, then id, and the variant quick amount (a purchase cost for this variant only, never listed as a profile) or null. The variant must belong to the organization.",
         "security": [
           {
             "bearerAuth": []
@@ -17669,6 +17857,177 @@
           },
           "429": {
             "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/organizations/{orgId}/variants/{variantId}/cost-profiles/{profileId}": {
+      "patch": {
+        "tags": [
+          "Variants"
+        ],
+        "summary": "Set how many units of a purchase cost profile a product variant contains",
+        "description": "Sets the quantity of the existing link between the variant and a purchase cost (COGS) profile; the variant's cost is the profile's amount times the quantity. An order takes the quantity in force at the end of its own business day: today's orders are recalculated, earlier days keep their cost. It never creates a link and never removes a quick amount: a pair that is not linked (any more) answers 404. Attach with a quantity links and sets it at once.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "orgId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "variantId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "profileId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CostLinkQuantityBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The quantity is set, or was already this one",
+            "headers": {
+              "X-RateLimit-Limit": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Maximum requests permitted in the current window"
+                },
+                "required": true,
+                "description": "Maximum requests permitted in the current window"
+              },
+              "X-RateLimit-Remaining": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Requests remaining in the current window"
+                },
+                "required": true,
+                "description": "Requests remaining in the current window"
+              },
+              "X-RateLimit-Reset": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Epoch seconds when the current window resets"
+                },
+                "required": true,
+                "description": "Epoch seconds when the current window resets"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostLinkQuantityResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid auth token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of this organization, or a read-only role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The variant has no link to an active purchase cost profile with this id, or the variant is outside the organization or an accessible store (NOT_FOUND)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed (INVALID_QUANTITY on `quantity`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "description": "Seconds to wait before retrying"
+                },
+                "required": true,
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Costs of the store are being written by another request, or the server is too busy to write them now (COST_WRITE_BUSY)",
             "headers": {
               "Retry-After": {
                 "schema": {

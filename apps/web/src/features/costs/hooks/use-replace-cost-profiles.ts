@@ -70,13 +70,15 @@ export function useReplaceCostProfiles() {
         snapshots.push([key, prev]);
         // Only an existing entry is patched: the web never invents an entry whose
         // total (currentCostTry) it does not know. currentCostTry and
-        // defaultQuickVatRate are server facts, kept until the settle-time refetch.
+        // defaultQuickVatRate are server facts, kept until the settle-time refetch. Every
+        // row gets link quantity 1, what the server gives a new link; the quantity a link
+        // that stays keeps on the server comes with that refetch.
         queryClient.setQueryData<ListVariantCostProfilesResponse>(key, (old) =>
           old === undefined
             ? old
             : {
                 ...old,
-                data: replacement,
+                data: replacement.map((profile) => ({ ...profile, linkQuantity: 1 })),
                 quickAmount: clearsQuickAmount ? null : old.quickAmount,
               },
         );

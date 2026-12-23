@@ -179,6 +179,47 @@ describe('POST /v1/organizations/:orgId/cost-profile-attachments/replace', () =>
     expect(addedLink.attachedAt.getTime()).toBeGreaterThanOrEqual(beforeReplace - 60_000);
   });
 
+  it('replace keeps the quantity of a link that stays and gives a new link 1', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+
+    const [staying, added] = await Promise.all([
+      seedProfile(org.id, store.id),
+      seedProfile(org.id, store.id),
+    ]);
+    const variant = await seedVariant(org.id, store.id);
+    await prisma.productVariantCostProfile.create({
+      data: {
+        profileId: staying!.id,
+        productVariantId: variant.id,
+        organizationId: org.id,
+        quantity: 10,
+      },
+    });
+
+    const res = await app.request(`/v1/organizations/${org.id}/cost-profile-attachments/replace`, {
+      method: 'POST',
+      headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ variantIds: [variant.id], profileIds: [staying!.id, added!.id] }),
+    });
+    expect(res.status).toBe(200);
+
+    const links = await prisma.productVariantCostProfile.findMany({
+      where: { productVariantId: variant.id, organizationId: org.id },
+      select: { profileId: true, quantity: true },
+    });
+    const quantityOf = new Map(links.map((link) => [link.profileId, link.quantity]));
+    expect(quantityOf).toEqual(
+      new Map([
+        [staying!.id, 10],
+        [added!.id, 1],
+      ]),
+    );
+    expect(await prisma.costLinkRemoval.count({ where: { organizationId: org.id } })).toBe(0);
+  });
+
   it('clears all profiles when profileIds is empty', async () => {
     const user = await createAuthenticatedTestUser();
     const org = await createOrganization();

@@ -57,6 +57,7 @@ const ProblemSchema = z.object({
       profileIds: z.array(z.string()).optional(),
       conflictingVariantCount: z.number().optional(),
       targetVariantCount: z.number().optional(),
+      allLinksSingleQuantity: z.boolean().optional(),
     })
     .optional(),
 });
@@ -108,9 +109,14 @@ describe('Quick cost routes', () => {
     return order.id;
   }
 
-  async function linkProfile(fx: Fixture, variantId: string, profileId: string): Promise<void> {
+  async function linkProfile(
+    fx: Fixture,
+    variantId: string,
+    profileId: string,
+    quantity = 1,
+  ): Promise<void> {
     await prisma.productVariantCostProfile.create({
-      data: { organizationId: fx.orgId, productVariantId: variantId, profileId },
+      data: { organizationId: fx.orgId, productVariantId: variantId, profileId, quantity },
     });
   }
 
@@ -690,13 +696,14 @@ describe('Quick cost routes', () => {
         expect(await removalProfileIds(variantId)).toEqual([]);
       });
 
-      describe('conflict meta counts', () => {
+      describe('conflict meta', () => {
         async function expectConflict(
           res: Response,
           expected: {
             profileIds: string[];
             conflictingVariantCount: number;
             targetVariantCount: number;
+            allLinksSingleQuantity: boolean;
           },
         ): Promise<void> {
           expect(res.status).toBe(409);
@@ -705,6 +712,7 @@ describe('Quick cost routes', () => {
           expect(body.meta?.profileIds).toEqual(expected.profileIds);
           expect(body.meta?.conflictingVariantCount).toBe(expected.conflictingVariantCount);
           expect(body.meta?.targetVariantCount).toBe(expected.targetVariantCount);
+          expect(body.meta?.allLinksSingleQuantity).toBe(expected.allLinksSingleQuantity);
         }
 
         it('three targets, two of them on one profile: 1 profile id, 2 conflicting of 3 targets', async () => {
@@ -725,6 +733,7 @@ describe('Quick cost routes', () => {
             profileIds: [cogs.id],
             conflictingVariantCount: 2,
             targetVariantCount: 3,
+            allLinksSingleQuantity: true,
           });
         });
 
@@ -747,6 +756,7 @@ describe('Quick cost routes', () => {
             profileIds: [cogs.id],
             conflictingVariantCount: 3,
             targetVariantCount: 3,
+            allLinksSingleQuantity: true,
           });
         });
 
@@ -767,6 +777,7 @@ describe('Quick cost routes', () => {
             profileIds: [cogsP.id, cogsQ.id].sort(),
             conflictingVariantCount: 1,
             targetVariantCount: 1,
+            allLinksSingleQuantity: true,
           });
         });
 
@@ -792,6 +803,7 @@ describe('Quick cost routes', () => {
             profileIds: [cogs.id],
             conflictingVariantCount: 1,
             targetVariantCount: 2,
+            allLinksSingleQuantity: true,
           });
         });
 
@@ -813,6 +825,77 @@ describe('Quick cost routes', () => {
             profileIds: [cogs.id],
             conflictingVariantCount: 1,
             targetVariantCount: 3,
+            allLinksSingleQuantity: true,
+          });
+        });
+
+        it('one target linked with quantity 10: allLinksSingleQuantity is false', async () => {
+          const fx = await seedOwner();
+          const variantId = await seedVariant(fx, 20);
+          const cogs = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          await linkProfile(fx, variantId, cogs.id, 10);
+
+          const res = await putQuickCost(fx, {
+            target: variantsTarget(variantId),
+            amountGross: '10.00',
+          });
+
+          await expectConflict(res, {
+            profileIds: [cogs.id],
+            conflictingVariantCount: 1,
+            targetVariantCount: 1,
+            allLinksSingleQuantity: false,
+          });
+        });
+
+        it('a PRODUCT target with one link of quantity 10 among links of 1: allLinksSingleQuantity is false', async () => {
+          const fx = await seedOwner();
+          const product = await createProduct(fx.orgId, fx.storeId);
+          const single = await seedVariant(fx, 20, product.id);
+          const pack = await seedVariant(fx, 20, product.id);
+          const otherSingle = await seedVariant(fx, 20, product.id);
+          const cogs = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          await linkProfile(fx, single, cogs.id);
+          await linkProfile(fx, pack, cogs.id, 10);
+          await linkProfile(fx, otherSingle, cogs.id);
+
+          const res = await putQuickCost(fx, {
+            target: { kind: 'PRODUCT', productId: product.id },
+            amountGross: '10.00',
+          });
+
+          await expectConflict(res, {
+            profileIds: [cogs.id],
+            conflictingVariantCount: 3,
+            targetVariantCount: 3,
+            allLinksSingleQuantity: false,
+          });
+        });
+
+        it('a link of quantity 10 outside the conflict does not count: an archived profile, a variant that is not a target', async () => {
+          const fx = await seedOwner();
+          const target = await seedVariant(fx, 20);
+          const notATarget = await seedVariant(fx, 20);
+          const cogs = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          const archived = await createCostProfile(fx.orgId, { storeId: fx.storeId });
+          await linkProfile(fx, target, cogs.id);
+          await linkProfile(fx, target, archived.id, 10);
+          await linkProfile(fx, notATarget, cogs.id, 10);
+          await prisma.costProfile.update({
+            where: { id: archived.id },
+            data: { archivedAt: new Date() },
+          });
+
+          const res = await putQuickCost(fx, {
+            target: variantsTarget(target),
+            amountGross: '10.00',
+          });
+
+          await expectConflict(res, {
+            profileIds: [cogs.id],
+            conflictingVariantCount: 1,
+            targetVariantCount: 1,
+            allLinksSingleQuantity: true,
           });
         });
       });

@@ -12,6 +12,7 @@
 
 import { randomUUID } from 'node:crypto';
 
+import { z } from '@hono/zod-openapi';
 import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -21,11 +22,21 @@ import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
+  COST_FIXTURE_EPOCH,
   createMemberStoreAccess,
   createMembership,
   createOrganization,
   createStore,
 } from '../../helpers/factories';
+
+/** What a refusal tells the caller, without the per-request id in `meta`. */
+const RefusalSchema = z.object({
+  type: z.string(),
+  title: z.string(),
+  status: z.number(),
+  code: z.string(),
+  detail: z.string(),
+});
 
 describe('Tenant isolation — cost-profile attachment routes', () => {
   const app = createApp();
@@ -254,7 +265,12 @@ describe('Tenant isolation — cost-profile attachment routes', () => {
 
     // Attach profile to variant in Org B
     await prisma.productVariantCostProfile.create({
-      data: { profileId: profileB.id, productVariantId: variantB.id, organizationId: orgB.id },
+      data: {
+        profileId: profileB.id,
+        productVariantId: variantB.id,
+        organizationId: orgB.id,
+        quantity: 10,
+      },
     });
 
     // Org A tries to read Org B's variant's cost profiles
@@ -264,11 +280,13 @@ describe('Tenant isolation — cost-profile attachment routes', () => {
     );
 
     expect(res.status).toBe(422);
-    const err = (await res.json()) as { code: string };
-    expect(err.code).toBe('COST_PROFILE_VARIANT_ORG_MISMATCH');
+    const body: unknown = await res.json();
+    expect(body).toMatchObject({ code: 'COST_PROFILE_VARIANT_ORG_MISMATCH' });
     // The refusal discloses none of Org B's cost facts.
-    expect(err).not.toHaveProperty('currentCostTry');
-    expect(err).not.toHaveProperty('defaultQuickVatRate');
+    expect(body).not.toHaveProperty('data');
+    expect(body).not.toHaveProperty('currentCostTry');
+    expect(body).not.toHaveProperty('defaultQuickVatRate');
+    expect(JSON.stringify(body)).not.toContain('linkQuantity');
   });
 
   it('MEMBER granted only store A cannot read a store B variant cost profiles (same org): 422', async () => {
@@ -283,7 +301,12 @@ describe('Tenant isolation — cost-profile attachment routes', () => {
     await prisma.productVariant.update({ where: { id: variantB.id }, data: { vatRate: 20 } });
     const profileB = await seedProfile(org.id, storeB.id);
     await prisma.productVariantCostProfile.create({
-      data: { profileId: profileB.id, productVariantId: variantB.id, organizationId: org.id },
+      data: {
+        profileId: profileB.id,
+        productVariantId: variantB.id,
+        organizationId: org.id,
+        quantity: 10,
+      },
     });
 
     const res = await app.request(
@@ -296,8 +319,10 @@ describe('Tenant isolation — cost-profile attachment routes', () => {
     expect(res.status).toBe(422);
     const body: unknown = await res.json();
     expect(body).toMatchObject({ code: 'COST_PROFILE_VARIANT_ORG_MISMATCH' });
+    expect(body).not.toHaveProperty('data');
     expect(body).not.toHaveProperty('currentCostTry');
     expect(body).not.toHaveProperty('defaultQuickVatRate');
+    expect(JSON.stringify(body)).not.toContain('linkQuantity');
   });
 
   // ─── Non-member access: Org A user tries Org B URL directly ──────────────────
@@ -391,5 +416,293 @@ describe('Tenant isolation — cost-profile attachment routes', () => {
       where: { productVariantId: variantB.id },
     });
     expect(links).toHaveLength(0);
+  });
+
+  // --- Link quantity: attach with a quantity, and the quantity edit route ---
+
+  /** A link with quantity 3, attached long ago, so any change of it would be logged. */
+  async function seedQuantityLink(orgId: string, profileId: string, variantId: string) {
+    return prisma.productVariantCostProfile.create({
+      data: {
+        organizationId: orgId,
+        profileId,
+        productVariantId: variantId,
+        quantity: 3,
+        attachedAt: COST_FIXTURE_EPOCH,
+      },
+    });
+  }
+
+  /** The link still is exactly the seeded row, and no removal of it was logged. */
+  async function expectLinkUntouched(
+    seeded: Awaited<ReturnType<typeof seedQuantityLink>>,
+  ): Promise<void> {
+    const links = await prisma.productVariantCostProfile.findMany({
+      where: { productVariantId: seeded.productVariantId },
+    });
+    expect(links).toEqual([seeded]);
+    expect(
+      await prisma.costLinkRemoval.count({ where: { productVariantId: seeded.productVariantId } }),
+    ).toBe(0);
+  }
+
+  async function attachTen(
+    token: string,
+    orgId: string,
+    profileId: string,
+    variantIds: string[],
+  ): Promise<Response> {
+    return app.request(`/v1/organizations/${orgId}/cost-profile-attachments/attach`, {
+      method: 'POST',
+      headers: { Authorization: bearer(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileIds: [profileId], variantIds, quantity: 10 }),
+    });
+  }
+
+  async function setQuantityTen(
+    token: string,
+    orgId: string,
+    variantId: string,
+    profileId: string,
+  ): Promise<Response> {
+    return app.request(
+      `/v1/organizations/${orgId}/variants/${variantId}/cost-profiles/${profileId}`,
+      {
+        method: 'PATCH',
+        headers: { Authorization: bearer(token), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quantity: 10 }),
+      },
+    );
+  }
+
+  /** A MEMBER granted only `granted`, in an organization that also has `ungranted`. */
+  async function setupStoreMember() {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    const membership = await createMembership(org.id, user.id, 'MEMBER');
+    const granted = await createStore(org.id);
+    const ungranted = await createStore(org.id);
+    await createMemberStoreAccess(org.id, membership.id, granted.id);
+    return { token: user.accessToken, orgId: org.id, granted, ungranted };
+  }
+
+  describe('attach with a quantity', () => {
+    it("Org A cannot attach Org B's profile with a quantity: 404, and Org B's link keeps its quantity", async () => {
+      const { userA, orgA, storeA } = await setupOrgAUser();
+      const { orgB, storeB } = await setupOrgB();
+      const profileB = await seedProfile(orgB.id, storeB.id);
+      const variantB = await seedVariant(orgB.id, storeB.id);
+      const linkB = await seedQuantityLink(orgB.id, profileB.id, variantB.id);
+      const variantA = await seedVariant(orgA.id, storeA.id);
+
+      const res = await attachTen(userA.accessToken, orgA.id, profileB.id, [variantA.id]);
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ code: 'COST_PROFILE_NOT_FOUND' });
+      await expectLinkUntouched(linkB);
+      expect(
+        await prisma.productVariantCostProfile.count({ where: { organizationId: orgA.id } }),
+      ).toBe(0);
+    });
+
+    it('an extra expense profile of Org B is answered as missing, never as a refused quantity', async () => {
+      const { userA, orgA, storeA } = await setupOrgAUser();
+      const { orgB, storeB } = await setupOrgB();
+      const extraB = await seedProfile(orgB.id, storeB.id);
+      await prisma.costProfile.update({ where: { id: extraB.id }, data: { type: 'OTHER' } });
+      const variantA = await seedVariant(orgA.id, storeA.id);
+
+      const res = await attachTen(userA.accessToken, orgA.id, extraB.id, [variantA.id]);
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ code: 'COST_PROFILE_NOT_FOUND' });
+    });
+
+    it("Org A cannot attach with a quantity to Org B's variant: 422, and Org B's link keeps its quantity", async () => {
+      const { userA, orgA, storeA } = await setupOrgAUser();
+      const { orgB, storeB } = await setupOrgB();
+      const profileA = await seedProfile(orgA.id, storeA.id);
+      const profileB = await seedProfile(orgB.id, storeB.id);
+      const variantB = await seedVariant(orgB.id, storeB.id);
+      const linkB = await seedQuantityLink(orgB.id, profileB.id, variantB.id);
+
+      const res = await attachTen(userA.accessToken, orgA.id, profileA.id, [variantB.id]);
+
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ code: 'COST_PROFILE_VARIANT_ORG_MISMATCH' });
+      await expectLinkUntouched(linkB);
+    });
+
+    it('a set that spans two stores of the org is a 422, and the in-store link keeps its quantity', async () => {
+      const { userA, orgA, storeA } = await setupOrgAUser();
+      const storeA2 = await createStore(orgA.id);
+      const profile = await seedProfile(orgA.id, storeA.id);
+      const variantInStore = await seedVariant(orgA.id, storeA.id);
+      const variantInOtherStore = await seedVariant(orgA.id, storeA2.id);
+      const link = await seedQuantityLink(orgA.id, profile.id, variantInStore.id);
+
+      const res = await attachTen(userA.accessToken, orgA.id, profile.id, [
+        variantInStore.id,
+        variantInOtherStore.id,
+      ]);
+
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ code: 'COST_PROFILE_VARIANT_ORG_MISMATCH' });
+      await expectLinkUntouched(link);
+    });
+
+    it("a non-member gets 403 and the org's link keeps its quantity", async () => {
+      const outsider = await createAuthenticatedTestUser();
+      const { orgB, storeB } = await setupOrgB();
+      const profileB = await seedProfile(orgB.id, storeB.id);
+      const variantB = await seedVariant(orgB.id, storeB.id);
+      const linkB = await seedQuantityLink(orgB.id, profileB.id, variantB.id);
+
+      const res = await attachTen(outsider.accessToken, orgB.id, profileB.id, [variantB.id]);
+
+      expect(res.status).toBe(403);
+      await expectLinkUntouched(linkB);
+    });
+
+    it('a VIEWER gets 403 and the link keeps its quantity', async () => {
+      const viewer = await createAuthenticatedTestUser();
+      const { orgB, storeB } = await setupOrgB();
+      await createMembership(orgB.id, viewer.id, 'VIEWER');
+      const profileB = await seedProfile(orgB.id, storeB.id);
+      const variantB = await seedVariant(orgB.id, storeB.id);
+      const linkB = await seedQuantityLink(orgB.id, profileB.id, variantB.id);
+
+      const res = await attachTen(viewer.accessToken, orgB.id, profileB.id, [variantB.id]);
+
+      expect(res.status).toBe(403);
+      await expectLinkUntouched(linkB);
+    });
+
+    it("a MEMBER cannot attach a granted store's profile to a variant of an ungranted store: 422, and its link keeps its quantity", async () => {
+      const { token, orgId, granted, ungranted } = await setupStoreMember();
+      const profile = await seedProfile(orgId, granted.id);
+      const ungrantedProfile = await seedProfile(orgId, ungranted.id);
+      const variant = await seedVariant(orgId, ungranted.id);
+      const link = await seedQuantityLink(orgId, ungrantedProfile.id, variant.id);
+
+      const res = await attachTen(token, orgId, profile.id, [variant.id]);
+
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ code: 'COST_PROFILE_VARIANT_ORG_MISMATCH' });
+      await expectLinkUntouched(link);
+    });
+
+    // The profile and the variant share the ungranted store, so the same-store check would
+    // let the pair through: only the caller's store grants refuse it.
+    it('a MEMBER cannot change a link that lies wholly in an ungranted store: 404, and the link keeps its quantity', async () => {
+      const { token, orgId, ungranted } = await setupStoreMember();
+      const profile = await seedProfile(orgId, ungranted.id);
+      const variant = await seedVariant(orgId, ungranted.id);
+      const link = await seedQuantityLink(orgId, profile.id, variant.id);
+
+      const res = await attachTen(token, orgId, profile.id, [variant.id]);
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ code: 'COST_PROFILE_NOT_FOUND' });
+      await expectLinkUntouched(link);
+    });
+  });
+
+  describe('link quantity edit', () => {
+    it("Org A cannot edit the quantity of Org B's link: 404, and the link keeps its quantity", async () => {
+      const { userA, orgA } = await setupOrgAUser();
+      const { orgB, storeB } = await setupOrgB();
+      const profileB = await seedProfile(orgB.id, storeB.id);
+      const variantB = await seedVariant(orgB.id, storeB.id);
+      const linkB = await seedQuantityLink(orgB.id, profileB.id, variantB.id);
+
+      const res = await setQuantityTen(userA.accessToken, orgA.id, variantB.id, profileB.id);
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ code: 'NOT_FOUND' });
+      await expectLinkUntouched(linkB);
+    });
+
+    it("Org B's profile on an Org A variant is a 404, and both orgs' links keep their quantity", async () => {
+      const { userA, orgA, storeA } = await setupOrgAUser();
+      const { orgB, storeB } = await setupOrgB();
+      const profileA = await seedProfile(orgA.id, storeA.id);
+      const variantA = await seedVariant(orgA.id, storeA.id);
+      const linkA = await seedQuantityLink(orgA.id, profileA.id, variantA.id);
+      const profileB = await seedProfile(orgB.id, storeB.id);
+      const variantB = await seedVariant(orgB.id, storeB.id);
+      const linkB = await seedQuantityLink(orgB.id, profileB.id, variantB.id);
+
+      const res = await setQuantityTen(userA.accessToken, orgA.id, variantA.id, profileB.id);
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ code: 'NOT_FOUND' });
+      await expectLinkUntouched(linkA);
+      await expectLinkUntouched(linkB);
+    });
+
+    it('a MEMBER cannot edit a link of an ungranted store: 404, and the link keeps its quantity', async () => {
+      const { token, orgId, ungranted } = await setupStoreMember();
+      const profile = await seedProfile(orgId, ungranted.id);
+      const variant = await seedVariant(orgId, ungranted.id);
+      const link = await seedQuantityLink(orgId, profile.id, variant.id);
+
+      const res = await setQuantityTen(token, orgId, variant.id, profile.id);
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ code: 'NOT_FOUND' });
+      await expectLinkUntouched(link);
+    });
+
+    it("the refusal of another org's link, an ungranted store's link and ids that do not exist is the same", async () => {
+      const { token, orgId, ungranted } = await setupStoreMember();
+      const ungrantedProfile = await seedProfile(orgId, ungranted.id);
+      const ungrantedVariant = await seedVariant(orgId, ungranted.id);
+      await seedQuantityLink(orgId, ungrantedProfile.id, ungrantedVariant.id);
+      const { orgB, storeB } = await setupOrgB();
+      const profileB = await seedProfile(orgB.id, storeB.id);
+      const variantB = await seedVariant(orgB.id, storeB.id);
+      await seedQuantityLink(orgB.id, profileB.id, variantB.id);
+
+      const refusals = [
+        await setQuantityTen(token, orgId, randomUUID(), randomUUID()),
+        await setQuantityTen(token, orgId, variantB.id, profileB.id),
+        await setQuantityTen(token, orgId, ungrantedVariant.id, ungrantedProfile.id),
+      ];
+
+      const bodies = await Promise.all(
+        refusals.map(async (res) => RefusalSchema.parse(await res.json())),
+      );
+      expect(refusals.map((res) => res.status)).toEqual([404, 404, 404]);
+      expect(bodies[1]).toEqual(bodies[0]);
+      expect(bodies[2]).toEqual(bodies[0]);
+    });
+
+    it("a non-member gets 403 and the org's link keeps its quantity", async () => {
+      const outsider = await createAuthenticatedTestUser();
+      const { orgB, storeB } = await setupOrgB();
+      const profileB = await seedProfile(orgB.id, storeB.id);
+      const variantB = await seedVariant(orgB.id, storeB.id);
+      const linkB = await seedQuantityLink(orgB.id, profileB.id, variantB.id);
+
+      const res = await setQuantityTen(outsider.accessToken, orgB.id, variantB.id, profileB.id);
+
+      expect(res.status).toBe(403);
+      await expectLinkUntouched(linkB);
+    });
+
+    it('a VIEWER gets 403 and the link keeps its quantity', async () => {
+      const viewer = await createAuthenticatedTestUser();
+      const { orgB, storeB } = await setupOrgB();
+      await createMembership(orgB.id, viewer.id, 'VIEWER');
+      const profileB = await seedProfile(orgB.id, storeB.id);
+      const variantB = await seedVariant(orgB.id, storeB.id);
+      const linkB = await seedQuantityLink(orgB.id, profileB.id, variantB.id);
+
+      const res = await setQuantityTen(viewer.accessToken, orgB.id, variantB.id, profileB.id);
+
+      expect(res.status).toBe(403);
+      await expectLinkUntouched(linkB);
+    });
   });
 });

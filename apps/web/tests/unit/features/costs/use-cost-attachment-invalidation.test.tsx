@@ -260,7 +260,7 @@ describe('attach mirrors the quick amount rule in its optimistic update', () => 
     const cogs = makeProfile(CostProfileType.COGS);
 
     expect(await attachAndReadCache(cogs, seededEntry())).toEqual({
-      data: [cogs],
+      data: [{ ...cogs, linkQuantity: 1 }],
       quickAmount: null,
       currentCostTry: SEEDED_TOTAL,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
@@ -271,7 +271,7 @@ describe('attach mirrors the quick amount rule in its optimistic update', () => 
     const packaging = makeProfile(CostProfileType.OTHER);
 
     expect(await attachAndReadCache(packaging, seededEntry())).toEqual({
-      data: [packaging],
+      data: [{ ...packaging, linkQuantity: 1 }],
       quickAmount: QUICK_AMOUNT,
       currentCostTry: SEEDED_TOTAL,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
@@ -296,7 +296,7 @@ describe('optimistic writers patch existing entries only, never the server facts
     const packaging = makeProfile(CostProfileType.OTHER);
 
     expect(await replaceAndReadCache(packaging, seededEntry())).toEqual({
-      data: [packaging],
+      data: [{ ...packaging, linkQuantity: 1 }],
       quickAmount: QUICK_AMOUNT,
       currentCostTry: SEEDED_TOTAL,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
@@ -426,7 +426,11 @@ describe('attachment writes never pause offline', () => {
       expect(await rejection).toMatchObject({ code: 'NETWORK_ERROR' });
       expect(result.current.isPending).toBe(false);
       expect(hasPausedMutation(client)).toBe(false);
-      expect(seenAtRequest[0]).toEqual({ ...seed, data: [cogs], quickAmount: null });
+      expect(seenAtRequest[0]).toEqual({
+        ...seed,
+        data: [{ ...cogs, linkQuantity: 1 }],
+        quickAmount: null,
+      });
       expect(readCache(client)).toEqual(seed);
 
       await reconnect(client);

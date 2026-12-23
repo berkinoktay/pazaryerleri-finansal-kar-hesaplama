@@ -19,7 +19,7 @@ import {
 } from '../../helpers/factories';
 
 const VariantCostProfilesBodySchema = z.object({
-  data: z.array(z.object({ id: z.string() })),
+  data: z.array(z.object({ id: z.string(), linkQuantity: z.number() })),
   quickAmount: z.object({ amountGross: z.string(), vatRate: z.number() }).nullable(),
   currentCostTry: z.string().nullable(),
   defaultQuickVatRate: z.number().nullable(),
@@ -117,34 +117,95 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
     expect(body.data).toEqual([]);
   });
 
-  it('returns attached profiles ordered by attachedAt DESC', async () => {
+  it('each listed profile carries its link quantity', async () => {
     const user = await createAuthenticatedTestUser();
     const org = await createOrganization();
     await createMembership(org.id, user.id);
     const store = await createStore(org.id);
-
-    const profile1 = await seedProfile(org.id, store.id, 'Profile Alpha');
-    const profile2 = await seedProfile(org.id, store.id, 'Profile Beta');
     const variant = await seedVariant(org.id, store.id);
-
-    // Attach in order: alpha first, then beta
-    await prisma.productVariantCostProfile.create({
-      data: { profileId: profile1.id, productVariantId: variant.id, organizationId: org.id },
+    const otherVariant = await seedVariant(org.id, store.id);
+    const flag = await createCostProfile(org.id, { storeId: store.id, name: 'Flag' });
+    const packaging = await createCostProfile(org.id, {
+      storeId: store.id,
+      name: 'Packaging',
+      type: CostProfileType.OTHER,
     });
-    await prisma.productVariantCostProfile.create({
-      data: { profileId: profile2.id, productVariantId: variant.id, organizationId: org.id },
+    await prisma.productVariantCostProfile.createMany({
+      data: [
+        {
+          profileId: flag.id,
+          productVariantId: variant.id,
+          organizationId: org.id,
+          quantity: 10,
+        },
+        { profileId: packaging.id, productVariantId: variant.id, organizationId: org.id },
+        // The quantity belongs to the link: another variant's 25 never shows here.
+        {
+          profileId: flag.id,
+          productVariantId: otherVariant.id,
+          organizationId: org.id,
+          quantity: 25,
+        },
+      ],
     });
 
     const res = await app.request(
       `/v1/organizations/${org.id}/variants/${variant.id}/cost-profiles`,
       { headers: { Authorization: bearer(user.accessToken) } },
     );
+
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { data: { id: string; name: string }[] };
-    expect(body.data).toHaveLength(2);
-    // Beta was attached later so it comes first (DESC)
-    expect(body.data[0]?.id).toBe(profile2.id);
-    expect(body.data[1]?.id).toBe(profile1.id);
+    const body = VariantCostProfilesBodySchema.parse(await res.json());
+    expect(body.data).toEqual([
+      { id: flag.id, linkQuantity: 10 },
+      { id: packaging.id, linkQuantity: 1 },
+    ]);
+  });
+
+  it('the list is ordered by name and does not reorder after a quantity edit', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+    const variant = await seedVariant(org.id, store.id);
+    const headers = { Authorization: bearer(user.accessToken) };
+    const url = `/v1/organizations/${org.id}/variants/${variant.id}/cost-profiles`;
+
+    // Created and attached in an order that is neither the name order nor its reverse.
+    const beta = await seedProfile(org.id, store.id, 'Profile Beta');
+    const gamma = await seedProfile(org.id, store.id, 'Profile Gamma');
+    const alpha = await seedProfile(org.id, store.id, 'Profile Alpha');
+    for (const profile of [beta, gamma, alpha]) {
+      await prisma.productVariantCostProfile.create({
+        data: { profileId: profile.id, productVariantId: variant.id, organizationId: org.id },
+      });
+    }
+
+    const readList = async () => {
+      const res = await app.request(url, { headers });
+      expect(res.status).toBe(200);
+      return VariantCostProfilesBodySchema.parse(await res.json()).data;
+    };
+
+    expect(await readList()).toEqual([
+      { id: alpha.id, linkQuantity: 1 },
+      { id: beta.id, linkQuantity: 1 },
+      { id: gamma.id, linkQuantity: 1 },
+    ]);
+
+    // An edit moves the link's attached_at; the row stays where it was.
+    const edit = await app.request(`${url}/${beta.id}`, {
+      method: 'PATCH',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ quantity: 10 }),
+    });
+    expect(edit.status).toBe(200);
+
+    expect(await readList()).toEqual([
+      { id: alpha.id, linkQuantity: 1 },
+      { id: beta.id, linkQuantity: 10 },
+      { id: gamma.id, linkQuantity: 1 },
+    ]);
   });
 
   it('returns the quick amount apart from data, and null after a clear', async () => {
@@ -279,6 +340,34 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
 
       expect(listed).not.toBeNull();
       expect(body.currentCostTry).toBe(listed);
+    });
+
+    it('currentCostTry is the amount times the quantity, extra expenses once', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariantWithVat(fx, 20);
+      const flag = await createCostProfile(fx.orgId, { storeId: fx.storeId, amountGross: '4.50' });
+      const packaging = await createCostProfile(fx.orgId, {
+        storeId: fx.storeId,
+        type: CostProfileType.OTHER,
+        amountGross: '12.30',
+      });
+      await prisma.productVariantCostProfile.createMany({
+        data: [
+          {
+            profileId: flag.id,
+            productVariantId: variantId,
+            organizationId: fx.orgId,
+            quantity: 10,
+          },
+          { profileId: packaging.id, productVariantId: variantId, organizationId: fx.orgId },
+        ],
+      });
+
+      const body = await readVariant(fx, variantId);
+
+      // 4.50 x 10 + 12.30
+      expect(body.currentCostTry).toBe('57.30');
+      expect(await listCurrentCostTry(fx, variantId)).toBe('57.30');
     });
 
     it('defaultQuickVatRate is the own profile rate while the quick amount exists', async () => {

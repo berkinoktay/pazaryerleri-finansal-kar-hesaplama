@@ -96,15 +96,17 @@ export class CostProfileVariantOrgMismatchError extends Error {
 
 /**
  * Thrown by a quick-cost set when a target variant takes its purchase cost from a
- * non-archived SHARED COGS profile and the request did not ask to detach it (cost entry
- * redesign, slice 1, plan D11; spec 5.4). A variant's purchase cost comes either from
- * its quick amount or from COGS profiles, never both, so the seller chooses: detach the
- * variant from those profiles, or update the profile instead. `meta.profileIds` names
- * the conflicting profiles, distinct and sorted, so the client can offer that choice.
- * `meta.conflictingVariantCount` is the number of distinct targets with at least one
- * such link and `meta.targetVariantCount` the number of resolved targets (cost entry
- * redesign, slice 2, plan D3): one profile id and equal counts prove every target is on
- * that single profile, so "update the profile" covers the whole write.
+ * non-archived SHARED COGS profile and the request did not ask to detach it. A variant's
+ * purchase cost comes either from its quick amount or from COGS profiles, never both, so
+ * the seller chooses: detach the variant from those profiles, or update the profile
+ * instead. `meta.profileIds` names the conflicting profiles, distinct and sorted, so the
+ * client can offer that choice. `meta.conflictingVariantCount` is the number of distinct
+ * targets with at least one such link and `meta.targetVariantCount` the number of
+ * resolved targets: one profile id and equal counts prove every target is on that single
+ * profile, so "update the profile" covers the whole write.
+ * `meta.allLinksSingleQuantity` is true when every such link has quantity 1. When it is
+ * false the typed amount is not the profile's amount: written to the profile, it would be
+ * multiplied by the link's quantity.
  */
 export class QuickCostPurchaseProfileConflictError extends Error {
   readonly status = 409 as const;
@@ -113,18 +115,24 @@ export class QuickCostPurchaseProfileConflictError extends Error {
     readonly profileIds: readonly string[];
     readonly conflictingVariantCount: number;
     readonly targetVariantCount: number;
+    readonly allLinksSingleQuantity: boolean;
   };
 
   constructor(
     profileIds: readonly string[],
-    counts: { conflictingVariantCount: number; targetVariantCount: number },
+    links: {
+      conflictingVariantCount: number;
+      targetVariantCount: number;
+      allLinksSingleQuantity: boolean;
+    },
   ) {
     super('A target variant takes its purchase cost from a cost profile');
     this.name = 'QuickCostPurchaseProfileConflictError';
     this.meta = {
       profileIds: [...new Set(profileIds)].sort(),
-      conflictingVariantCount: counts.conflictingVariantCount,
-      targetVariantCount: counts.targetVariantCount,
+      conflictingVariantCount: links.conflictingVariantCount,
+      targetVariantCount: links.targetVariantCount,
+      allLinksSingleQuantity: links.allLinksSingleQuantity,
     };
   }
 }

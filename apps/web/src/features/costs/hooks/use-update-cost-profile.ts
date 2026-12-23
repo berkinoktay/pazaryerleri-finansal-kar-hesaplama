@@ -71,8 +71,9 @@ export function useUpdateCostProfile(): UseMutationResult<
         rows.map((row) => (row.id === data.id ? { ...row, ...data } : row)),
       );
       void queryClient.invalidateQueries({ queryKey: profileLists });
-      // Only the listed profile changes; currentCostTry and the quick amount are server facts
-      // the refetch brings. The prefix also holds the disabled placeholder, which never has
+      // Only the listed profile changes, and its row keeps the quantity of its link, which the
+      // saved profile does not carry; currentCostTry and the quick amount are server facts the
+      // refetch brings. The prefix also holds the disabled placeholder, which never has
       // data: hence the undefined guard.
       queryClient.setQueriesData<ListVariantCostProfilesResponse>(
         { queryKey: variantLists },
@@ -81,7 +82,7 @@ export function useUpdateCostProfile(): UseMutationResult<
             ? old
             : {
                 ...old,
-                data: old.data.map((profile) => (profile.id === data.id ? data : profile)),
+                data: old.data.map((row) => (row.id === data.id ? { ...row, ...data } : row)),
               },
       );
       void queryClient.invalidateQueries({ queryKey: variantLists });

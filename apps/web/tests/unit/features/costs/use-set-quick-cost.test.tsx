@@ -206,7 +206,7 @@ describe('useSetQuickCost optimistic patch', () => {
     });
 
     expect(await cacheDuringSet(entry, setVariables())).toEqual({
-      data: [PACKAGING_PROFILE],
+      data: [{ ...PACKAGING_PROFILE, linkQuantity: 1 }],
       quickAmount: { amountGross: AMOUNT, vatRate: PREVIOUS_QUICK_AMOUNT.vatRate },
       currentCostTry: SEEDED_TOTAL,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
@@ -269,7 +269,7 @@ describe('useSetQuickCost optimistic patch', () => {
     const variables = setVariables({ detachPurchaseProfiles: true });
 
     expect(await cacheDuringSet(entry, variables)).toEqual({
-      data: [PACKAGING_PROFILE],
+      data: [{ ...PACKAGING_PROFILE, linkQuantity: 1 }],
       quickAmount: { amountGross: AMOUNT, vatRate: SEEDED_DEFAULT_VAT_RATE },
       currentCostTry: SEEDED_TOTAL,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
