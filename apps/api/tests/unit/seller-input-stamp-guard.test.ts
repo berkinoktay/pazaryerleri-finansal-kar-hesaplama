@@ -130,7 +130,7 @@ describe('seller-input stamps are written by the database only', () => {
     expect(writesStamp('  effectiveFrom: someInstant,')).toBe(true);
     expect(writesStamp('data: { profileId, attachedAt: now },')).toBe(true);
     expect(writesStamp('    effectiveFrom:')).toBe(true);
-    // Read shapes found in the production sources today.
+    // Read shapes a production source may use.
     expect(writesStamp("    orderBy: [{ attachedAt: 'desc' }],")).toBe(false);
     expect(writesStamp('            where: { effectiveFrom: { lte: at } },')).toBe(false);
     expect(writesStamp('    select: { effectiveFrom: true, version: true },')).toBe(false);
@@ -146,10 +146,16 @@ describe('seller-input stamps are written by the database only', () => {
   it('no production source passes attachedAt or effectiveFrom on a write', () => {
     const { files, keys, writes } = scanSources();
 
-    // Positive control: the scan reached the cost writers and their readers (the one
+    // Positive control: the scan reached the cost link writer and the readers (the one
     // day-end loader every seller-input gate reads).
     expect(files).toBeGreaterThan(0);
-    const costService = path.join('apps', 'api', 'src', 'services', 'cost-profile.service.ts');
+    const attachmentService = path.join(
+      'apps',
+      'api',
+      'src',
+      'services',
+      'cost-profile-attachment.service.ts',
+    );
     const dayEndLoader = path.join(
       'packages',
       'profit',
@@ -157,7 +163,7 @@ describe('seller-input stamps are written by the database only', () => {
       'persistence',
       'seller-inputs-at.ts',
     );
-    expect(keys.get(costService) ?? 0).toBeGreaterThan(0);
+    expect(keys.get(attachmentService) ?? 0).toBeGreaterThan(0);
     expect(keys.get(dayEndLoader) ?? 0).toBeGreaterThan(0);
 
     expect(writes).toEqual([]);

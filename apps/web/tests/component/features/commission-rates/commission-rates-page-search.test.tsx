@@ -4,7 +4,7 @@ import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 // The empty state renders next-intl's <Link>, which pulls in `next/navigation`; stubbed the
-// same way as costs-page-search.test.tsx.
+// same way as cost-profiles-panel.test.tsx.
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
   usePathname: () => '/',

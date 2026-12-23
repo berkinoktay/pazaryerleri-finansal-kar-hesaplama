@@ -621,7 +621,7 @@ function ProfilesPanelList({
                     // archived row away, and the list would keep that row.
                     disabled={isReading}
                   >
-                    {t('table.loadMore')}
+                    {t('panel.loadMore')}
                   </Button>
                 </div>
               ) : null}

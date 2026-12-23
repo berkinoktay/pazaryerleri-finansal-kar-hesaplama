@@ -87,8 +87,7 @@ export const productsFiltersParsers = {
   // the quick facet chips (and their brandId/categoryId/status URL params)
   // were retired in favor of the single `+ Filtre ekle` system.
   // Deep-link filter — empty string means "no productId filter active".
-  // Set from feature pages (cost-profile detail → "Bağlı varyantlar") so
-  // the seller lands on the products page with a single product visible.
+  // Set by a link that opens the products page with a single product visible.
   productId: parseAsString.withDefault(''),
   // The shared cost profile the list is narrowed to; an empty string means no
   // profile filter. Shown as a chip next to the advanced filters. Unlike

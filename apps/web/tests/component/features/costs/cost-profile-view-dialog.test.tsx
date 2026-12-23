@@ -10,6 +10,7 @@ import {
 } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
 
+import enMessages from '../../../../messages/en.json';
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError } from '../../../helpers/api-error';
 import { makeCostProfile } from '../../../helpers/cost-fixtures';
@@ -97,6 +98,14 @@ describe('CostProfileViewDialog', () => {
       historyTrigger(),
       view.getByRole('button', { name: tCommon('close') }),
     ]);
+  });
+
+  it('the description states the same-day rule, with the 00:00 close, in both catalogs', () => {
+    renderDialog();
+
+    expect(dialog()).toHaveAccessibleDescription(/00:00/);
+    expect(enMessages.costs.panel.viewDescription).toMatch(/00:00/);
+    expect(enMessages.costs.panel.viewDescription).toMatch(/today/i);
   });
 
   it.each([null, ''])('an empty note shows a dash (%j)', (note) => {

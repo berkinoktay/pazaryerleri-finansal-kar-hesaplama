@@ -172,9 +172,6 @@ export function useQuickCostEntry(args: QuickCostEntryArgs): QuickCostEntry {
         ...(request.input.vatRate === undefined ? {} : { vatRate: request.input.vatRate }),
         detachPurchaseProfiles: request.detachedProfileIds !== undefined,
         cacheVariantIds: request.cacheVariantIds,
-        ...(request.detachedProfileIds === undefined
-          ? {}
-          : { detachedProfileIds: request.detachedProfileIds }),
       });
       return { status: 'SAVED', changedVariantCount: response.changedVariantCount };
     } catch (error) {

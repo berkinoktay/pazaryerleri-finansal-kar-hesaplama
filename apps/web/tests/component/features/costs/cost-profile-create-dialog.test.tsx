@@ -68,7 +68,7 @@ function expectMessageUnder(input: HTMLElement, message: HTMLElement): void {
 
 describe('CostProfileCreateDialog', () => {
   describe('without a preset type the seller picks a role', () => {
-    function renderCostsPageCreate(): ReturnType<typeof render> {
+    function renderPanelCreate(): ReturnType<typeof render> {
       return render(
         <CostProfileCreateDialog
           orgId={ORG_ID}
@@ -80,7 +80,7 @@ describe('CostProfileCreateDialog', () => {
     }
 
     it('a radio group named by the field label offers the two roles, product cost checked', () => {
-      renderCostsPageCreate();
+      renderPanelCreate();
 
       const group = screen.getByRole('radiogroup', { name: tForm('fields.type') });
       const radios = within(group).getAllByRole('radio');
@@ -95,7 +95,7 @@ describe('CostProfileCreateDialog', () => {
     });
 
     it('each role option shows its help line, read out as its description', () => {
-      renderCostsPageCreate();
+      renderPanelCreate();
 
       for (const type of Object.values(CostProfileType)) {
         const help = screen.getByText(tForm(`typeHelp.${type}`));
@@ -105,7 +105,7 @@ describe('CostProfileCreateDialog', () => {
     });
 
     it('the options stack vertically and every radio is named by its label', () => {
-      renderCostsPageCreate();
+      renderPanelCreate();
 
       const group = screen.getByRole('radiogroup', { name: tForm('fields.type') });
       expect(group.className).toContain('flex-col');
@@ -116,7 +116,7 @@ describe('CostProfileCreateDialog', () => {
 
     it('picking extra expense and saving sends type OTHER', async () => {
       const { bodies } = serveCreate();
-      const { user } = renderCostsPageCreate();
+      const { user } = renderPanelCreate();
 
       await user.click(screen.getByRole('radio', { name: tTypes('OTHER') }));
       expect(screen.getByRole('radio', { name: tTypes('OTHER') })).toBeChecked();
@@ -131,7 +131,7 @@ describe('CostProfileCreateDialog', () => {
   });
 
   it.each([
-    ['the Costs page', undefined, 'title', 'description'],
+    ['the cost profiles panel', undefined, 'title', 'description'],
     ['a purchase section', CostProfileType.COGS, 'purchaseTitle', 'purchaseDescription'],
     ['an extra expenses section', CostProfileType.OTHER, 'extraTitle', 'extraDescription'],
   ] as const)(
@@ -153,7 +153,7 @@ describe('CostProfileCreateDialog', () => {
   );
 
   it.each([
-    ['the Costs page', undefined],
+    ['the cost profiles panel', undefined],
     ['a purchase section', CostProfileType.COGS],
   ] as const)(
     'opened from %s, a new profile starts with no VAT rate and offers only the current rates',

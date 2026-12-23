@@ -311,7 +311,6 @@
     "orders": "Siparişler",
     "returns": "İadeler",
     "products": "Ürünler",
-    "costs": "Maliyetler",
     "profitability": "Karlılık",
     "reconciliation": "Mutabakat",
     "expenses": "Giderler",
@@ -3281,44 +3280,11 @@
     }
   },
   "costs": {
-    "page": {
-      "title": "Maliyetler",
-      "description": "Ürün varyantlarına atamlı yeniden kullanılabilir maliyet profilleri.",
-      "createCta": "Yeni maliyet oluştur"
-    },
     "empty": {
       "title": "Henüz maliyet profili yok",
       "description": "Ürünlerine bağlamak için maliyet profilleri oluştur. Bir profil ya ürün maliyeti ya da ek giderdir.",
       "descriptionReadOnly": "Bu mağaza için eklenen maliyet profilleri burada görünür. Bir profil ya ürün maliyeti ya da ek giderdir.",
       "action": "İlk maliyetini oluştur"
-    },
-    "noStore": {
-      "title": "Önce bir mağaza seç",
-      "description": "Maliyet profilleri mağazaya özeldir. Oluşturmak ve yönetmek için bağlı bir mağaza seç.",
-      "cta": "Mağazalara git"
-    },
-    "table": {
-      "columns": {
-        "type": "Tür",
-        "name": "Maliyet adı",
-        "amount": "Tutar",
-        "vatRate": "KDV",
-        "lastUpdated": "Güncellendi",
-        "actions": "İşlemler"
-      },
-      "filters": {
-        "searchPlaceholder": "Maliyet ara…",
-        "showArchived": "Arşivlenenleri göster",
-        "typeLabel": "Tür",
-        "groupLabel": "Filtreler"
-      },
-      "actions": {
-        "edit": "Düzenle",
-        "archive": "Arşivle",
-        "restore": "Geri yükle"
-      },
-      "archived": "Arşivlendi",
-      "loadMore": "Daha fazla yükle"
     },
     "types": {
       "COGS": "Ürün maliyeti",
@@ -3381,8 +3347,9 @@
       },
       "viewAria": "{name} profilinin ayrıntısını göster",
       "viewTitle": "Profil ayrıntısı",
-      "viewDescription": "Profilin kayıtlı değerleri ve fiyat geçmişi.",
-      "archivedBadge": "Arşivlendi"
+      "viewDescription": "Profilin kayıtlı değerleri ve fiyat geçmişi. Tutar ya da KDV oranı değişikliği bugünkü siparişlere de gün sonuna (00:00) kadar yansır; önceki günlerin siparişleri değişmez.",
+      "archivedBadge": "Arşivlendi",
+      "loadMore": "Daha fazla yükle"
     },
     "convertDialog": {
       "title": "Hızlı girişi profile çevir",
@@ -3429,38 +3396,6 @@
       "toastRemove": "{count, plural, =0 {Profil geri yüklendi.} other {Profil geri yüklendi; # varyantla bağlantısı kaldırıldı.}}"
     },
     "detail": {
-      "tabs": {
-        "detail": "Detay",
-        "history": "Geçmiş",
-        "attachedVariants": "Bağlı varyantlar"
-      },
-      "header": {
-        "backToList": "Maliyetler",
-        "archivedBadge": "Arşivlendi",
-        "lastUpdated": "Son güncelleme"
-      },
-      "detailTab": {
-        "title": "Profil bilgileri",
-        "description": "Tutar ya da KDV oranı değişikliği bugünkü siparişlere de gün sonuna (00:00) kadar yansır; önceki günlerin siparişleri değişmez."
-      },
-      "historyTab": {
-        "title": "Değişiklik geçmişi",
-        "description": "Her satır profil üzerinde gerçekleşen bir olayı temsil eder."
-      },
-      "variantsTab": {
-        "title": "Bağlı ürün varyantları",
-        "description": "Bu profilin maliyet hesabında kullanıldığı varyantlar."
-      },
-      "actions": {
-        "archive": "Arşivle",
-        "restore": "Geri yükle"
-      },
-      "archiveConfirm": {
-        "title": "Profili arşivle",
-        "description": "Bu maliyet profili arşivlenecek ve yeni varyantlara eklenemeyecek. Günü maliyetsiz biten bir sipariş kâr hesabının dışında kalır. Daha sonra geri yükleyebilirsin; bağlantılarını koruyarak geri yüklersen hâlâ bağlı varyantların yalnız geri yüklediğin günkü siparişleri yeniden hesaplanır, önceki günler olduğu gibi kalır.",
-        "confirm": "Arşivle",
-        "cancel": "Vazgeç"
-      },
       "history": {
         "empty": {
           "title": "Geçmiş kaydı yok",
@@ -3487,24 +3422,6 @@
           "note": "Not",
           "archivedAt": "Arşivlendi"
         }
-      },
-      "attachedVariants": {
-        "empty": {
-          "title": "Bağlı varyant yok",
-          "description": "Bu maliyet profili henüz hiçbir ürün varyantına bağlanmamış."
-        },
-        "detach": "Ayır",
-        "detachLabel": "{stockCode} varyantını ayır",
-        "viewProductLabel": "{title} ürününe git",
-        "columns": {
-          "product": "Ürün",
-          "stockCode": "Stok kodu",
-          "attachedAt": "Bağlandı"
-        }
-      },
-      "editForm": {
-        "title": "Profil detayları",
-        "savedSuccess": "Profil güncellendi."
       }
     },
     "editConfirm": {

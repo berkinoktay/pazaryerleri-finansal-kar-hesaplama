@@ -36,7 +36,7 @@ import {
 
 /** The create dialog's title and description keys (under `costs`), one pair per origin. */
 const CREATE_DIALOG_COPY = {
-  // The Costs page: any type.
+  // The cost profiles panel: any type.
   any: { title: 'createDialog.title', description: 'createDialog.description' },
   // A cost popover's purchase section: a product cost profile.
   purchase: {
@@ -98,8 +98,8 @@ interface CostProfileCreateDialogProps {
 /**
  * Dialog wrapping `CostProfileForm` for both create and edit flows.
  *
- * - Create: opened from the Costs page, the cost profiles panel or a cost popover's footer
- * - Edit: opened from a row of the Costs page's table or of the cost profiles panel
+ * - Create: opened from the cost profiles panel or a cost popover's footer
+ * - Edit: opened from a row of the cost profiles panel
  *
  * On success, closes itself and calls `onSuccess(profile)` if provided.
  * No custom toast: the global QueryProvider error pipeline toasts a failed save.

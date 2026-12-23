@@ -416,7 +416,7 @@ describe('useQuickCostEntry conflict', () => {
     expect(onSet).toHaveBeenCalledWith(CHANGED_COUNT);
   });
 
-  it('the detach retry refreshes the detached profiles and their attached-variant lists', async () => {
+  it('the detach retry refreshes the profile lists', async () => {
     answerConflictThen({ profileIds: [PROFILE_ID] }, { status: 200, body: SAVED_RESPONSE });
     const client = makeClient();
     const invalidate = vi.spyOn(client, 'invalidateQueries');
@@ -425,9 +425,6 @@ describe('useQuickCostEntry conflict', () => {
 
     await resolveOnlyThese(result);
 
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: costsKeys.profileAttachedVariants(PROFILE_ID),
-    });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: costsKeys.profiles(ORG_ID) });
   });
 

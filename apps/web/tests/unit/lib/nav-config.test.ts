@@ -16,12 +16,11 @@ describe('nav-config', () => {
     ]);
   });
 
-  it('keeps every primary destination, drops Notifications + Settings from the rail', () => {
+  it('keeps every primary destination, drops Notifications + Settings + Costs from the rail', () => {
     expect(keys).toContain('dashboard');
     expect(keys).toContain('live-performance');
     expect(keys).toContain('orders');
     expect(keys).toContain('products');
-    expect(keys).toContain('costs');
     expect(keys).toContain('profitability');
     expect(keys).toContain('reconciliation');
     // Tools is now its own group; its destinations are the individual tools.
@@ -32,6 +31,8 @@ describe('nav-config', () => {
     expect(keys).not.toContain('notifications');
     // Settings lives in the user menu, not the primary rail.
     expect(keys).not.toContain('settings');
+    // Cost profiles are managed in the products page's panel, not on their own page.
+    expect(keys).not.toContain('costs');
   });
 
   it('has no sidebar sub-nav — every destination is flat (filter views are in-page tabs)', () => {

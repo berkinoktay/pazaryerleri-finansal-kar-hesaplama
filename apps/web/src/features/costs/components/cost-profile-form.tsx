@@ -129,7 +129,7 @@ interface CostProfileFormProps {
 /**
  * Shared form for creating and editing cost profiles.
  *
- * Used by `CostProfileCreateDialog` (Costs page CTA) and the detail tab.
+ * Used by `CostProfileCreateDialog`, for both flows.
  * Fields: name, role, amount, vatRate, note. The role is a two-option choice on a
  * create, read-only on an edit (`savedType`) and hidden when `lockedType` is set.
  * A new profile's VAT starts unpicked; an edit offers the stored rate too.

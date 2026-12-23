@@ -335,17 +335,10 @@ export const ListProductsQuerySchema = TablePaginationQuerySchema.extend({
         'status semantics).',
       example: 'cost',
     }),
-  productId: z
-    .string()
-    .uuid()
-    .optional()
-    .openapi({
-      description:
-        'Filter by internal Product.id (UUID). Used for deep links from feature pages like ' +
-        'the cost-profile detail (Bağlı varyantlar tab) where the seller clicks a variant and ' +
-        'lands on the products page with that single product visible.',
-      example: 'b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b',
-    }),
+  productId: z.string().uuid().optional().openapi({
+    description: 'Only this product; used by deep links.',
+    example: 'b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b',
+  }),
   costProfileId: z
     .string()
     .uuid()

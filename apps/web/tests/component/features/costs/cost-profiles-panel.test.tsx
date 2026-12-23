@@ -210,6 +210,27 @@ describe('CostProfilesPanel list', () => {
     expect(screen.queryByText(tCosts('empty.title'))).toBeNull();
   });
 
+  it('a role with no profile shows the no-match text, not the first-profile one', async () => {
+    serveProfiles([FLAG]);
+    const { user } = renderPanel();
+    await screen.findByText(FLAG.name);
+
+    await user.click(screen.getByRole('tab', { name: tCosts('types.OTHER') }));
+
+    expect(await screen.findByText(tCosts('panel.noMatch'))).toBeInTheDocument();
+    expect(screen.queryByText(tCosts('empty.title'))).toBeNull();
+    expect(screen.queryByRole('button', { name: tCosts('empty.action') })).toBeNull();
+  });
+
+  it('a member sees the create button and the row menu', async () => {
+    serveProfiles([FLAG]);
+    renderPanel('MEMBER');
+    await screen.findByText(FLAG.name);
+
+    expect(newButton()).toBeInTheDocument();
+    expect(menuButton(FLAG.name)).toBeInTheDocument();
+  });
+
   it('a member with no profiles sees the create wording and its button', async () => {
     serveProfiles([]);
     renderPanel('MEMBER');
@@ -248,12 +269,12 @@ describe('CostProfilesPanel list', () => {
     const { user } = renderPanel();
     await screen.findByText(FLAG.name);
 
-    await user.click(screen.getByRole('button', { name: tCosts('table.loadMore') }));
+    await user.click(screen.getByRole('button', { name: tCosts('panel.loadMore') }));
 
     expect(await screen.findByText(BAG.name)).toBeInTheDocument();
     expect(screen.getByText(FLAG.name)).toBeInTheDocument();
     expect(cursors).toEqual([null, 'cursor-2']);
-    expect(screen.queryByRole('button', { name: tCosts('table.loadMore') })).toBeNull();
+    expect(screen.queryByRole('button', { name: tCosts('panel.loadMore') })).toBeNull();
   });
 });
 
@@ -707,6 +728,19 @@ describe('CostProfilesPanel dialogs', () => {
       expect(screen.queryByRole('dialog', { name: tCosts('createDialog.title') })).toBeNull(),
     );
     await waitFor(() => expect(newButton()).toHaveFocus());
+  });
+
+  it('cancelling the create dialog opened from the empty state hands the focus to the new button', async () => {
+    const { creates } = serveProfiles([]);
+    const { user } = renderPanel();
+
+    await user.click(await screen.findByRole('button', { name: tCosts('empty.action') }));
+    const dialog = await screen.findByRole('dialog', { name: tCosts('createDialog.title') });
+    await user.click(within(dialog).getByRole('button', { name: tCosts('form.cancel') }));
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    await waitFor(() => expect(newButton()).toHaveFocus());
+    expect(creates).toHaveLength(0);
   });
 
   it('a profile created from the empty state joins the list and returns the focus to the new button', async () => {

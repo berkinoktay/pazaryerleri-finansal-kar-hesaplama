@@ -1,7 +1,6 @@
 import { createSubApp } from '../../lib/create-hono-app';
 
 import archiveRoute from './archive.route';
-import attachedVariantsRoute from './attached-variants.route';
 import createRoute from './create.route';
 import getRoute from './get.route';
 import listRoute from './list.route';
@@ -18,6 +17,5 @@ app.route('/', updateRoute);
 app.route('/', archiveRoute);
 app.route('/', restoreRoute);
 app.route('/', versionsRoute);
-app.route('/', attachedVariantsRoute);
 
 export default app;

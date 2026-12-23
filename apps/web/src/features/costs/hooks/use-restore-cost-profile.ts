@@ -25,9 +25,8 @@ export interface RestoreCostProfileArgs {
  * restored; REMOVE: the variants that lost a link) for the caller's toast.
  *
  * Invalidation matrix (spec §7.6):
- *   - profile(id) — archivedAt is now null. The key is a prefix of profileVersions(id)
- *     and profileAttachedVariants(id), so a REMOVE refreshes the attached-variants tab
- *     through it too.
+ *   - profile(id) — archivedAt is now null. The key is a prefix of profileVersions(id),
+ *     so the price history is read again through it too.
  *   - profiles() — the row leaves every cached list at once; the read after it brings the
  *     profile back in the active ones (moveProfileOffCachedLists)
  *   - All variantAttachments — restored profile becomes selectable in combobox
@@ -37,7 +36,7 @@ export interface RestoreCostProfileArgs {
  * COST_PROFILE_NOT_ARCHIVED or a 404 COST_PROFILE_NOT_FOUND means the row was stale
  * (another tab restored or deleted the profile first), so onError refreshes the list after
  * that toast, and on the 409 the profile too. A deleted profile is not read again: its reads
- * (the profile and each of its tabs) would each answer 404 and toast the same error again.
+ * (the profile and its price history) would each answer 404 and toast the same error again.
  *
  * Never pauses offline (`WRITE_NETWORK_MODE`).
  */

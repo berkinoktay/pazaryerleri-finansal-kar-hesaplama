@@ -176,6 +176,13 @@ section "Versioning" for details.
 
 ### Removed
 
+- **Attached variants of a cost profile**
+  (`GET /v1/organizations/{orgId}/cost-profiles/{id}/attached-variants`). The cost profile detail
+  page was its only caller and is gone from the web client. The route and its `AttachedVariant` and
+  `ListAttachedVariantsResponse` component schemas are removed. The products list's `costProfileId`
+  filter shows the products of a profile, and the cost profile list's `attachedVariantCount` gives
+  the number of its listed variants. Breaking; the web client ships the matching change in the same
+  PR.
 - **FX rates endpoint** (`GET /v1/organizations/{orgId}/fx-rates/latest`). The platform now works
   in Turkish lira only, so there is no exchange-rate surface. The route, its
   `FxRatesLatestResponse` and `FxRateEntry` component schemas, and the `FxRates` tag are gone.
@@ -197,6 +204,9 @@ section "Versioning" for details.
 
 ### Changed
 
+- **`productId` description on the products list**
+  (`GET /v1/organizations/{orgId}/stores/{storeId}/products`). The text no longer names the removed
+  cost profile detail page. Documentation only; the filter works as before.
 - **Cost profile search** (`GET /v1/organizations/{orgId}/cost-profiles`). Cost profile search
   (`q`) folds Turkish letters (İ, I, ı, i match one another) and treats `%` and `_` as literal
   characters. `q` accepts up to 120 characters (was 100), the longest name a profile can hold, so
