@@ -216,6 +216,35 @@ describe('loadTrendyolParcel', () => {
     expect(shipping.amount.vat.toFixed(2)).toBe('16.39');
   });
 
+  it('reads the items by id, not in the order their rows were written', async () => {
+    const parcel = await seedMelontikParcel();
+    // The lowest id there is, written after the two seeded items.
+    const lastWrittenItem = '00000000-0000-4000-8000-000000000001';
+    await prisma.orderItem.create({
+      data: {
+        id: lastWrittenItem,
+        orderId: parcel.orderId,
+        organizationId: parcel.organizationId,
+        quantity: 1,
+        barcode: MELONTIK.items.a.barcode,
+        lineListGross: '100.00',
+        lineSaleGross: '100.00',
+        lineSellerDiscountGross: '0',
+        saleVatRate: '10',
+      },
+    });
+
+    const loaded = await loadTrendyolParcel(prisma, {
+      organizationId: parcel.organizationId,
+      orderId: parcel.orderId,
+    });
+
+    expect(loaded.estimateInput.snapshot.items.map((item) => item.orderItemId)).toEqual([
+      lastWrittenItem,
+      ...[parcel.itemA, parcel.itemB].sort(),
+    ]);
+  });
+
   it('falls past the ORDER source when the raw order commission rate is null', async () => {
     const parcel = await seedMelontikParcel();
     // The order line carried no rate of its own: orderCommissionRatePct stays null,
