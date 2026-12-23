@@ -2,15 +2,12 @@
 
 import { COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
 import { useIsMutating } from '@tanstack/react-query';
-import Decimal from 'decimal.js';
 import { Cancel01Icon, Edit01Icon, PlusSignIcon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
 import { Currency } from '@/components/patterns/currency';
-import { MoneyInput } from '@/components/patterns/money-input';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
-import { TodayImpactNote } from '@/components/patterns/today-impact-note';
 import { Button } from '@/components/ui/button';
 import {
   Command,
@@ -21,6 +18,7 @@ import {
 } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CostProfileAmountEditor } from '@/features/costs/components/cost-profile-amount-editor';
 import {
   CostProfileTypeIconSquare,
   ProfileAmount,
@@ -49,12 +47,6 @@ import {
 } from '@/features/costs/hooks/use-quick-cost-entry';
 import { useUpdateCostProfile } from '@/features/costs/hooks/use-update-cost-profile';
 import { useVariantCostProfiles } from '@/features/costs/hooks/use-variant-cost-profiles';
-import {
-  quickAmountRefusalMessage,
-  readAmountDraft,
-  sameAmount,
-  type AmountRefusal,
-} from '@/features/costs/lib/quick-amount-draft';
 import type { CostProfile, QuickAmount } from '@/features/costs/types/cost-profile.types';
 import { CostProfileType, isPurchaseProfile } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
@@ -629,11 +621,11 @@ export function CostCellPopoverView({
   function renderAttachedRow(profile: CostProfile): React.ReactElement {
     if (profile.id === editingProfileId) {
       return (
-        <AttachedProfileAmountEditor
+        <CostProfileAmountEditor
           key={profile.id}
           orgId={orgId}
           storeId={storeId}
-          variantId={variantId}
+          originVariantId={variantId}
           profile={profile}
           isPending={rowActionsBusy}
           onSave={(amountGross) => void handleSaveAmount(profile, amountGross)}
@@ -1151,108 +1143,5 @@ function AttachedProfileRow({
         <Cancel01Icon />
       </button>
     </CostLineRow>
-  );
-}
-
-// ─── Attached row in edit mode ───────────────────────────────────────────────
-
-interface AttachedProfileAmountEditorProps {
-  orgId: string;
-  storeId: string;
-  /** The popover's variant: its product is never counted as another product. */
-  variantId: string;
-  profile: CostProfile;
-  /** True while the save is checked, asks or is sent. */
-  isPending: boolean;
-  /** Called with a valid two-decimal amount that differs from the saved one. */
-  onSave: (amountGross: string) => void;
-  onCancel: () => void;
-}
-
-/**
- * The attached row in edit mode: the amount (VAT included), the note on how
- * many of today's orders the save recalculates, Save and Cancel. Stacked as a
- * column so it fits a 375 px panel. The amount is read from the field's own
- * text (`readAmountDraft`), so a dot followed by one or two digits is the
- * decimal ("12.50" is saved as 12.50, never as 1250) while "1.250" stays a
- * thousands group; an empty or refused amount shows an inline message (a
- * too-large amount has its own), and an unchanged amount leaves edit mode
- * without a request. Blur never commits.
- */
-function AttachedProfileAmountEditor({
-  orgId,
-  storeId,
-  variantId,
-  profile,
-  isPending,
-  onSave,
-  onCancel,
-}: AttachedProfileAmountEditorProps): React.ReactElement {
-  const t = useTranslations('products.costCell.popover');
-  const tErrors = useTranslations('costs.quickCost.errors');
-  const inputId = React.useId();
-  const errorId = React.useId();
-  const inputRef = React.useRef<HTMLInputElement | null>(null);
-  const [amountRefusal, setAmountRefusal] = React.useState<AmountRefusal | null>(null);
-
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (isPending) return;
-    // Read from the text: the field reports only keystrokes, so an Enter without
-    // typing reads the seeded amount, a dot before one or two digits is the decimal,
-    // and a sign or a misplaced dot is refused.
-    const draft = readAmountDraft(inputRef.current?.value ?? '');
-    setAmountRefusal(draft.ok ? null : draft.reason);
-    if (!draft.ok) return;
-    if (sameAmount(draft.amountGross, profile.amountGross)) {
-      onCancel();
-      return;
-    }
-    onSave(draft.amountGross);
-  }
-
-  return (
-    <li className="px-2 py-1.5">
-      <form onSubmit={handleSubmit} noValidate className="gap-xs flex min-w-0 flex-col">
-        <div className="gap-sm flex min-w-0 items-center">
-          <CostProfileTypeIconSquare type={profile.type} />
-          <span className="text-foreground min-w-0 flex-1 truncate text-sm">{profile.name}</span>
-        </div>
-        <label htmlFor={inputId} className="text-muted-foreground text-xs">
-          {t('amountInputLabel')}
-        </label>
-        <MoneyInput
-          ref={inputRef}
-          id={inputId}
-          defaultValue={new Decimal(profile.amountGross)}
-          fixedFraction
-          onChange={() => setAmountRefusal(null)}
-          autoFocus
-          // The seed is selected, so typing replaces it instead of appending to it.
-          onFocus={(event) => event.currentTarget.select()}
-          autoComplete="off"
-          invalid={amountRefusal !== null}
-          aria-describedby={amountRefusal !== null ? errorId : undefined}
-        />
-        {amountRefusal !== null ? (
-          <p id={errorId} role="alert" className="text-destructive text-xs">
-            {quickAmountRefusalMessage(amountRefusal, t, tErrors)}
-          </p>
-        ) : null}
-        <TodayImpactNote
-          orgId={orgId}
-          storeId={storeId}
-          change={{ kind: 'COST_PROFILE_EDIT', profileId: profile.id, originVariantId: variantId }}
-        />
-        <div className="gap-xs flex flex-wrap items-center justify-end">
-          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-            {t('cancelEdit')}
-          </Button>
-          <Button type="submit" size="sm" disabled={isPending}>
-            {t('saveAmount')}
-          </Button>
-        </div>
-      </form>
-    </li>
   );
 }

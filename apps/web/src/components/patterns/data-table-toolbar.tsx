@@ -17,6 +17,7 @@ import {
   AdvancedFilterAddButton,
   AdvancedFilterChips,
 } from '@/components/patterns/advanced-filter-menu';
+import type { FilterChip } from '@/components/patterns/filter-chip-group';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -38,6 +39,11 @@ export interface DataTableToolbarAdvancedFilter {
   value: FilterRow[];
   /** Commit the full, updated filter set — called on every add / edit / remove / clear. */
   onApply: (rows: FilterRow[]) => void;
+  /**
+   * Replaces the chip row's default "clear all", which commits an empty set through
+   * `onApply`. Pass it when the page has filters outside `value` (`extraChips`) to clear too.
+   */
+  onClearAll?: () => void;
 }
 
 export interface DataTableToolbarProps<TData> {
@@ -68,6 +74,12 @@ export interface DataTableToolbarProps<TData> {
    * config instead of hand-rolling filter Selects/Popovers in `facets`.
    */
   advancedFilter?: DataTableToolbarAdvancedFilter;
+  /**
+   * Chips of filters the page owns outside `advancedFilter`, shown in the same chip row
+   * after the advanced-filter chips. Used only together with `advancedFilter`, whose
+   * `onClearAll` then has to clear these filters as well.
+   */
+  extraChips?: FilterChip[];
   /**
    * Server-mode counterpart of the built-in clear ghost (which only reads
    * TanStack columnFilters): a server-filtered page whose filters live in
@@ -105,6 +117,7 @@ export function DataTableToolbar<TData>({
   onImport,
   onExport,
   advancedFilter,
+  extraChips,
   hasActiveFilters,
   onClearFilters,
   facets,
@@ -268,7 +281,8 @@ export function DataTableToolbar<TData>({
           fields={advancedFilter.fields}
           value={advancedFilter.value}
           onApply={advancedFilter.onApply}
-          onClearAll={() => advancedFilter.onApply([])}
+          onClearAll={advancedFilter.onClearAll ?? (() => advancedFilter.onApply([]))}
+          extraChips={extraChips}
         />
       ) : null}
     </div>

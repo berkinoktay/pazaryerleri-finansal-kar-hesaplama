@@ -1,0 +1,696 @@
+'use client';
+
+import { CAPABILITIES, COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
+import { PlusSignIcon } from 'hugeicons-react';
+import { useTranslations } from 'next-intl';
+import * as React from 'react';
+import { toast } from 'sonner';
+
+import { SearchInput } from '@/components/patterns/search-input';
+import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
+import { Button } from '@/components/ui/button';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { focusFirst, isFocusLost } from '@/lib/is-focus-lost';
+import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
+import { useDebouncedValue } from '@/lib/use-debounced-value';
+import { SEARCH_DEBOUNCE_MS } from '@/lib/use-url-search-draft';
+import { useCan } from '@/providers/current-scope';
+
+import { useCostProfilesInfinite } from '../hooks/use-cost-profiles';
+import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
+import { isCostWriteValidationRefusal, isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
+import {
+  CostProfileType,
+  isCostProfileType,
+  type CostProfile,
+  type CostProfileListItem,
+} from '../types/cost-profile.types';
+
+import { CostProfileAmountEditor } from './cost-profile-amount-editor';
+import { CostProfileCreateDialog } from './cost-profile-create-dialog';
+import { CostProfileEmptyState } from './cost-profile-empty-state';
+import { CostProfileTypeIconSquare, ProfileAmount } from './cost-profile-glyphs';
+import { CostProfileHistoryDisclosure } from './cost-profile-history-disclosure';
+import { CostProfilePickerLoadError, pickerStateOf } from './cost-profile-picker-status';
+
+export interface CostProfilesPanelProps {
+  orgId: string;
+  /** Cost profiles are store-scoped: the panel lists, creates and edits this store's. */
+  storeId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The seller asked for the products that use a profile. The owner lists them and closes the panel. */
+  onShowProducts: (profile: CostProfileListItem) => void;
+  /**
+   * Passed to the sheet: where the focus goes when the panel closes. The panel has no trigger
+   * of its own, so without it the focus would stay on the body.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
+}
+
+/**
+ * Hands the focus to the first control that takes it, unless the seller already moved it to
+ * another control. The sheet traps the focus: when a row or an editor that held it leaves the
+ * list, the trap puts it on the sheet itself, so a focus on an element that contains one of
+ * the controls counts as lost, like one that fell to the body.
+ */
+function handFocusBack(...controls: (HTMLElement | null | undefined)[]): void {
+  const active = document.activeElement;
+  const isOnContainer = controls.some(
+    (control) => control !== null && control !== undefined && active?.contains(control) === true,
+  );
+  if (isFocusLost() || isOnContainer) focusFirst(...controls);
+}
+
+/**
+ * The store's active cost profiles in a side panel over the page: search, a tab per role, the
+ * amount edited in the row, a dialog for the other fields and the price history, and a link
+ * to the products that use each profile.
+ *
+ * An amount save asks first when another product also uses the profile, as the edit dialog
+ * does; every linked product counts, since the edit starts from no product. A viewer sees the
+ * list and the product links only (the server refuses the writes on its own).
+ *
+ * The dialogs and the confirm are siblings of the sheet, not children: each is a modal of its
+ * own on top of it, so Escape closes the top one and leaves the panel open. In a row's amount
+ * editor Escape leaves the editor only. None of them has a trigger of its own, so each hands
+ * the focus back by hand: an edit to its row, a new profile to the header's create button.
+ *
+ * @useWhen managing a store's cost profiles beside the page that uses them (use CostProfileTable for the full costs page)
+ */
+export function CostProfilesPanel({
+  orgId,
+  storeId,
+  open,
+  onOpenChange,
+  onShowProducts,
+  onCloseAutoFocus,
+}: CostProfilesPanelProps): React.ReactElement {
+  const t = useTranslations('costs');
+  const canWrite = useCan(CAPABILITIES.DATA_WRITE);
+
+  // ─── Dialogs ────────────────────────────────────────────────────────────
+  const [createOpen, setCreateOpen] = React.useState(false);
+  // The profile the edit dialog shows; kept after it closes so the closing dialog keeps its
+  // text. Null until the first edit.
+  const [editedProfile, setEditedProfile] = React.useState<CostProfile | null>(null);
+  const [editOpen, setEditOpen] = React.useState(false);
+  // The header's create button: also where a dialog's focus goes when its row is gone. Always
+  // rendered for a writer, unlike the empty list's button.
+  const newButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  // Each row's name button by profile id, kept as the rows mount and unmount.
+  const nameButtonsRef = React.useRef(new Map<string, HTMLButtonElement>());
+  const registerNameButton = React.useCallback(
+    (profileId: string, button: HTMLButtonElement | null): void => {
+      if (button === null) {
+        nameButtonsRef.current.delete(profileId);
+        return;
+      }
+      nameButtonsRef.current.set(profileId, button);
+    },
+    [],
+  );
+
+  // ─── The amount edited in its row ───────────────────────────────────────
+  const { mutateAsync: updateProfile, isPending: updatePending } = useUpdateCostProfile();
+  const amountGate = useTodayImpactGate({ orgId, storeId });
+  // The preview failed, so whether another product shares the cost is unknown.
+  const amountImpactUnknown = amountGate.pending?.preview.status === 'failed';
+  const amountBusy = amountGate.isChecking || amountGate.pending !== null || updatePending;
+  // The row whose amount is being edited; one row at a time.
+  const [editingAmountOf, setEditingAmountOf] = React.useState<string | null>(null);
+  // The row whose amount button takes the focus once it is back and enabled: the editor held
+  // the focus and has left the list. Cleared once handed over.
+  const [focusAmountOf, setFocusAmountOf] = React.useState<string | null>(null);
+  const amountSaveButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  // The profile the last amount save wrote; null while a save runs or when it was refused.
+  // Read only when the confirm closes.
+  const savedAmountOfRef = React.useRef<string | null>(null);
+  // A closed panel keeps no row in edit mode and hands no focus over: a save that answers
+  // after the close must not pull the focus to a row at the next opening.
+  if (!open && editingAmountOf !== null) setEditingAmountOf(null);
+  if (!open && focusAmountOf !== null) setFocusAmountOf(null);
+
+  // Leaves the editor for something else (another list, a dialog, the close): the focus is
+  // already on its way there. A save still being checked, with no confirm yet, is dropped.
+  function abandonAmountEdit(): void {
+    if (amountGate.isChecking && amountGate.pending === null) amountGate.cancel();
+    setEditingAmountOf(null);
+  }
+
+  // Escape, Cancel and an unchanged Enter leave from the editor's own controls.
+  function leaveAmountEdit(): void {
+    setFocusAmountOf(editingAmountOf);
+    abandonAmountEdit();
+  }
+
+  function startAmountEdit(profileId: string): void {
+    setFocusAmountOf(null);
+    setEditingAmountOf(profileId);
+  }
+
+  // Stable, so a row's amount-button ref runs again only when its hand-over or its busy state
+  // changes, not on every render of the panel.
+  const clearFocusAmount = React.useCallback((): void => setFocusAmountOf(null), []);
+
+  async function handleSaveAmount(profile: CostProfile, amountGross: string): Promise<void> {
+    if (amountBusy) return;
+    savedAmountOfRef.current = null;
+    try {
+      await amountGate.run({
+        change: { kind: 'COST_PROFILE_EDIT', profileId: profile.id },
+        policy: 'WHEN_SHARED',
+        action: async () => {
+          try {
+            // Only the amount is sent: the PATCH keeps every omitted field, so a VAT or name
+            // change made elsewhere since the list was read survives.
+            await updateProfile({ orgId, profileId: profile.id, body: { amountGross } });
+          } catch (error) {
+            // A refusal that a retry cannot change closes the confirm; the editor stays open
+            // with the typed amount. The global toast tells every code except a validation
+            // refusal, which it leaves to the surface that sent the write.
+            if (!isFinalCostWriteRefusal(error)) throw error;
+            if (isCostWriteValidationRefusal(error)) {
+              toast.error(t('quickCost.errors.INVALID_FIELD'));
+            }
+            return;
+          }
+          savedAmountOfRef.current = profile.id;
+          // The seller may have left this editor for another row while the save ran.
+          setEditingAmountOf((current) => (current === profile.id ? null : current));
+          setFocusAmountOf(profile.id);
+        },
+      });
+    } catch {
+      // A save run at once failed in a way a retry may change: the global MutationCache
+      // onError has already toasted it, and the editor stays open with the typed amount.
+    }
+  }
+
+  // The confirm closed. Saved: the row is back, and its amount button takes the focus.
+  // Cancelled or refused: the editor is still open, and its save button takes it back.
+  function handleAmountConfirmCloseAutoFocus(event: Event): void {
+    event.preventDefault();
+    if (savedAmountOfRef.current !== null) {
+      setFocusAmountOf(savedAmountOfRef.current);
+      return;
+    }
+    handFocusBack(amountSaveButtonRef.current, newButtonRef.current);
+  }
+
+  // ─── Actions ────────────────────────────────────────────────────────────
+  function handleOpenChange(next: boolean): void {
+    if (!next) abandonAmountEdit();
+    onOpenChange(next);
+  }
+
+  function handleCreate(): void {
+    abandonAmountEdit();
+    setCreateOpen(true);
+  }
+
+  function handleEdit(profile: CostProfile): void {
+    abandonAmountEdit();
+    setEditedProfile(profile);
+    setEditOpen(true);
+  }
+
+  function handleShowProducts(profile: CostProfileListItem): void {
+    abandonAmountEdit();
+    onShowProducts(profile);
+  }
+
+  return (
+    <>
+      <Sheet open={open} onOpenChange={handleOpenChange}>
+        {/* Phone: left-xs + w-auto stretch the floating sheet between both insets; ml-auto
+            keeps it on the right edge once max-w caps it. sm+: back to three quarters. */}
+        <SheetContent
+          side="right"
+          variant="floating"
+          className="max-w-sheet-detail sm:max-w-sheet-detail left-xs ml-auto flex w-auto flex-col gap-0 p-0 sm:left-auto sm:w-3/4"
+          onEscapeKeyDown={(event) => {
+            // Escape in a row's amount editor leaves the editor; the panel stays open.
+            if (editingAmountOf === null) return;
+            event.preventDefault();
+            leaveAmountEdit();
+          }}
+          onCloseAutoFocus={onCloseAutoFocus}
+        >
+          {/* The end padding keeps the create button clear of the sheet's close button. */}
+          <SheetHeader className="px-lg pt-lg pb-md pr-3xl gap-sm flex-row items-start justify-between">
+            <div className="gap-3xs flex min-w-0 flex-col">
+              <SheetTitle>{t('panel.title')}</SheetTitle>
+              <SheetDescription>{t('panel.description')}</SheetDescription>
+            </div>
+            {canWrite ? (
+              <Button
+                ref={newButtonRef}
+                size="sm"
+                leadingIcon={<PlusSignIcon />}
+                className="shrink-0"
+                onClick={handleCreate}
+              >
+                {t('panel.new')}
+              </Button>
+            ) : null}
+          </SheetHeader>
+
+          <ProfilesPanelList
+            orgId={orgId}
+            storeId={storeId}
+            onListChange={abandonAmountEdit}
+            onCreate={canWrite ? handleCreate : undefined}
+            renderRow={(profile) =>
+              profile.id === editingAmountOf ? (
+                <CostProfileAmountEditor
+                  key={profile.id}
+                  orgId={orgId}
+                  storeId={storeId}
+                  profile={profile}
+                  isPending={amountBusy}
+                  onSave={(amountGross) => void handleSaveAmount(profile, amountGross)}
+                  onCancel={leaveAmountEdit}
+                  submitRef={amountSaveButtonRef}
+                />
+              ) : (
+                <ProfileRow
+                  key={profile.id}
+                  profile={profile}
+                  onShowProducts={() => handleShowProducts(profile)}
+                  editing={
+                    canWrite
+                      ? {
+                          onEdit: () => handleEdit(profile),
+                          onNameButton: registerNameButton,
+                          nameDisabled: updatePending,
+                          onEditAmount: () => startAmountEdit(profile.id),
+                          amountDisabled: amountBusy,
+                          focusAmount: focusAmountOf === profile.id,
+                          onAmountFocused: clearFocusAmount,
+                        }
+                      : null
+                  }
+                />
+              )
+            }
+          />
+        </SheetContent>
+      </Sheet>
+
+      <CostProfileCreateDialog
+        orgId={orgId}
+        storeId={storeId}
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          handFocusBack(newButtonRef.current);
+        }}
+      />
+
+      {editedProfile !== null ? (
+        <CostProfileCreateDialog
+          // Another profile is another form: its fields never start from the previous one's.
+          key={editedProfile.id}
+          orgId={orgId}
+          storeId={storeId}
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          editProfile={editedProfile}
+          extraSection={<CostProfileHistoryDisclosure orgId={orgId} profileId={editedProfile.id} />}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            handFocusBack(nameButtonsRef.current.get(editedProfile.id), newButtonRef.current);
+          }}
+        />
+      ) : null}
+
+      <TodayImpactConfirm
+        gate={amountGate}
+        title={amountImpactUnknown ? t('editConfirm.unknownTitle') : t('editConfirm.title')}
+        description={
+          amountImpactUnknown ? t('editConfirm.unknownDescription') : t('editConfirm.description')
+        }
+        confirmLabel={t('editConfirm.confirm')}
+        tone="default"
+        onCloseAutoFocus={handleAmountConfirmCloseAutoFocus}
+      />
+    </>
+  );
+}
+
+// ─── Search, role tabs and list ──────────────────────────────────────────────
+
+const ALL_ROLES = 'ALL';
+type RoleTab = typeof ALL_ROLES | CostProfileType;
+
+function isRoleTab(value: string): value is RoleTab {
+  return value === ALL_ROLES || isCostProfileType(value);
+}
+
+interface ProfilesPanelListProps {
+  orgId: string;
+  storeId: string;
+  /** The seller asked for another list (a typed search, another tab). */
+  onListChange: () => void;
+  /** Creates a profile from the empty list; undefined for a viewer. */
+  onCreate: (() => void) | undefined;
+  /** Renders one `li`, keyed by the profile id. */
+  renderRow: (profile: CostProfileListItem) => React.ReactNode;
+}
+
+/**
+ * The panel's body. It lives inside the sheet's content, so it mounts with each opening: the
+ * search and the tab start over, the list is read only while the panel is open, and the
+ * closing panel keeps the rows it showed.
+ */
+function ProfilesPanelList({
+  orgId,
+  storeId,
+  onListChange,
+  onCreate,
+  renderRow,
+}: ProfilesPanelListProps): React.ReactElement {
+  const t = useTranslations('costs');
+  const tCommon = useTranslations('common');
+  const [search, setSearch] = React.useState('');
+  const [role, setRole] = React.useState<RoleTab>(ALL_ROLES);
+  const searchRef = React.useRef<HTMLInputElement | null>(null);
+
+  const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
+  const query = useCostProfilesInfinite({
+    orgId,
+    storeId,
+    filters: {
+      archived: 'false',
+      q: debouncedSearch,
+      ...(role !== ALL_ROLES ? { type: role } : {}),
+    },
+  });
+  const profiles = query.data?.pages.flatMap((page) => page.data) ?? [];
+
+  function changeSearch(next: string): void {
+    onListChange();
+    setSearch(next);
+  }
+
+  function changeRole(next: string): void {
+    if (!isRoleTab(next)) return;
+    onListChange();
+    setRole(next);
+  }
+
+  function renderList(): React.ReactElement {
+    const state = pickerStateOf(query);
+    switch (state) {
+      case 'loading':
+        return (
+          <div
+            role="status"
+            aria-busy
+            aria-label={tCommon('loading')}
+            className="gap-sm py-sm flex flex-col"
+          >
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-4/5" />
+            <Skeleton className="h-8 w-full" />
+          </div>
+        );
+      case 'error':
+        // A failed list is not an empty one: no empty text here.
+        return (
+          <CostProfilePickerLoadError
+            onRetry={() => {
+              // The retry button leaves with the error row; the search box takes the focus.
+              searchRef.current?.focus();
+              void query.refetch();
+            }}
+          />
+        );
+      case 'ready':
+        if (profiles.length > 0) {
+          return (
+            <>
+              <ul aria-label={t('panel.title')} className="divide-border flex flex-col divide-y">
+                {profiles.map(renderRow)}
+              </ul>
+              {query.hasNextPage ? (
+                <div className="py-sm flex justify-center">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void query.fetchNextPage()}
+                    disabled={query.isFetchingNextPage}
+                  >
+                    {t('table.loadMore')}
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          );
+        }
+        // Judged by the search the list answers, not by the text still being typed.
+        return debouncedSearch.trim() === '' && role === ALL_ROLES ? (
+          <CostProfileEmptyState onCreateClick={onCreate} />
+        ) : (
+          <p role="status" className="text-muted-foreground py-lg text-center text-sm">
+            {t('panel.noMatch')}
+          </p>
+        );
+      default: {
+        const _exhaustive: never = state;
+        throw new Error(`Unhandled profile list state: ${String(_exhaustive)}`);
+      }
+    }
+  }
+
+  return (
+    <Tabs
+      variant="underline"
+      size="sm"
+      value={role}
+      onValueChange={changeRole}
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <div className="px-lg gap-xs flex flex-col">
+        <SearchInput
+          ref={searchRef}
+          value={search}
+          onChange={(event) => changeSearch(event.target.value)}
+          onClear={() => changeSearch('')}
+          // The API refuses a longer search: no profile name is longer than this.
+          maxLength={COST_PROFILE_NAME_MAX_LENGTH}
+          placeholder={t('panel.searchPlaceholder')}
+          aria-label={t('panel.searchPlaceholder')}
+          autoComplete="off"
+        />
+        <TabsList className="pointer-coarse:h-11">
+          <TabsTrigger value={ALL_ROLES}>{t('panel.typeAll')}</TabsTrigger>
+          {Object.values(CostProfileType).map((type) => (
+            <TabsTrigger key={type} value={type}>
+              {t(`types.${type}`)}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </div>
+      {/* One panel for whichever tab is active, so a tab change swaps the rows only. A plain
+          overflow body, not ScrollArea: Radix wraps ScrollArea content in a display:table box
+          that an unbreakable line widens past a phone-width sheet. */}
+      <TabsContent value={role} className="mt-0 min-h-0 flex-1 overflow-y-auto">
+        <div className="px-lg pb-lg">{renderList()}</div>
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+// ─── Row ─────────────────────────────────────────────────────────────────────
+
+/** What a writer can do on a row. */
+interface ProfileRowEditing {
+  onEdit: () => void;
+  onNameButton: (profileId: string, button: HTMLButtonElement | null) => void;
+  /**
+   * True while an amount save is sent: until it answers the row still holds the old amount,
+   * and an edit dialog filled from it would write that amount back.
+   */
+  nameDisabled: boolean;
+  onEditAmount: () => void;
+  /** True while an amount save is checked, asks or is sent. */
+  amountDisabled: boolean;
+  /** The amount button takes the focus once it is enabled, if the focus is still lost. */
+  focusAmount: boolean;
+  /** Runs when that hand-over is settled. */
+  onAmountFocused: () => void;
+}
+
+interface ProfileRowProps {
+  profile: CostProfileListItem;
+  onShowProducts: () => void;
+  /** Null for a viewer: the name and the amount are then plain text. */
+  editing: ProfileRowEditing | null;
+}
+
+/**
+ * One profile: role, name, amount and how many listed variants use it. On a phone the name
+ * has the first line to itself and the rest follows on a second one. The break is `md`, not
+ * `sm`: the sheet takes three quarters of the screen, too little for one line below that.
+ */
+function ProfileRow({ profile, onShowProducts, editing }: ProfileRowProps): React.ReactElement {
+  const t = useTranslations('costs');
+  const amountId = React.useId();
+  const countId = React.useId();
+  const count = t('panel.variantCount', { count: profile.attachedVariantCount });
+
+  return (
+    <li className="py-xs gap-x-sm flex flex-col md:flex-row md:items-center">
+      <div className="gap-sm flex min-w-0 items-center md:flex-1">
+        <CostProfileTypeIconSquare type={profile.type} />
+        {editing !== null ? (
+          <ProfileNameButton
+            profile={profile}
+            onEdit={editing.onEdit}
+            onNameButton={editing.onNameButton}
+            nameDisabled={editing.nameDisabled}
+          />
+        ) : (
+          <span className="text-foreground py-2xs line-clamp-2 min-w-0 text-sm break-words">
+            {profile.name}
+          </span>
+        )}
+      </div>
+      {/* pl-9: the second line of a phone row starts under the name, past the role icon. */}
+      <div className="gap-sm flex items-center pl-9 md:shrink-0 md:pl-0">
+        <span className="text-muted-foreground mr-auto text-xs md:w-20">
+          {t(`types.${profile.type}`)}
+        </span>
+        {editing !== null ? (
+          <ProfileAmountButton
+            label={t('panel.editAmountAria', { name: profile.name })}
+            describedBy={amountId}
+            onClick={editing.onEditAmount}
+            disabled={editing.amountDisabled}
+            takeFocus={editing.focusAmount}
+            onFocusSettled={editing.onAmountFocused}
+          >
+            <span id={amountId}>
+              <ProfileAmount amount={profile.amountGross} />
+            </span>
+          </ProfileAmountButton>
+        ) : (
+          <ProfileAmount
+            amount={profile.amountGross}
+            className="text-foreground text-right text-xs md:min-w-20"
+          />
+        )}
+        {profile.attachedVariantCount > 0 ? (
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="justify-end px-0 md:w-24"
+            aria-label={t('panel.showProductsAria', { name: profile.name })}
+            aria-describedby={countId}
+            onClick={onShowProducts}
+          >
+            <span id={countId} className="tabular-nums">
+              {count}
+            </span>
+          </Button>
+        ) : (
+          <span className="text-muted-foreground text-right text-xs md:w-24">{count}</span>
+        )}
+      </div>
+    </li>
+  );
+}
+
+interface ProfileNameButtonProps extends Pick<
+  ProfileRowEditing,
+  'onEdit' | 'onNameButton' | 'nameDisabled'
+> {
+  profile: CostProfile;
+}
+
+/** The profile's name as the button that opens its edit dialog. */
+function ProfileNameButton({
+  profile,
+  onEdit,
+  onNameButton,
+  nameDisabled,
+}: ProfileNameButtonProps): React.ReactElement {
+  const t = useTranslations('costs.panel');
+  const profileId = profile.id;
+  const buttonRef = React.useCallback(
+    (node: HTMLButtonElement | null): void => onNameButton(profileId, node),
+    [onNameButton, profileId],
+  );
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      aria-label={t('editAria', { name: profile.name })}
+      onClick={onEdit}
+      disabled={nameDisabled}
+      className="text-foreground duration-fast flex min-w-0 cursor-pointer items-center text-left text-sm underline-offset-4 transition-colors hover:underline disabled:cursor-default disabled:no-underline pointer-coarse:min-h-11"
+    >
+      <span className="py-2xs line-clamp-2 min-w-0 break-words">{profile.name}</span>
+    </button>
+  );
+}
+
+interface ProfileAmountButtonProps {
+  label: string;
+  /** Id of the amount inside: the label names the action, so the amount is told apart. */
+  describedBy: string;
+  onClick: () => void;
+  disabled: boolean;
+  takeFocus: boolean;
+  onFocusSettled: () => void;
+  children: React.ReactNode;
+}
+
+/** The amount as the button that swaps the row into its amount editor. */
+function ProfileAmountButton({
+  label,
+  describedBy,
+  onClick,
+  disabled,
+  takeFocus,
+  onFocusSettled,
+  children,
+}: ProfileAmountButtonProps): React.ReactElement {
+  // A disabled button cannot take the focus: while a write still runs the hand-over waits, and
+  // the ref runs again once the button is enabled.
+  const buttonRef = React.useCallback(
+    (node: HTMLButtonElement | null): void => {
+      if (node === null || !takeFocus || disabled) return;
+      handFocusBack(node);
+      onFocusSettled();
+    },
+    [takeFocus, disabled, onFocusSettled],
+  );
+  return (
+    <Button
+      ref={buttonRef}
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="px-xs justify-end md:min-w-20"
+      aria-label={label}
+      aria-describedby={describedBy}
+      onClick={onClick}
+      disabled={disabled}
+    >
+      {children}
+    </Button>
+  );
+}

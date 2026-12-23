@@ -17,6 +17,7 @@ import { Currency } from '@/components/patterns/currency';
 import { DataTable } from '@/components/patterns/data-table';
 import { DataTablePagination } from '@/components/patterns/data-table-pagination';
 import { DataTableToolbar } from '@/components/patterns/data-table-toolbar';
+import type { FilterChip } from '@/components/patterns/filter-chip-group';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import { useCan } from '@/providers/current-scope';
@@ -168,6 +169,10 @@ interface ProductsTableProps {
   filterFields: FilterFieldDef[];
   filterRows: FilterRow[];
   onFiltersApply: (rows: FilterRow[]) => void;
+  /** Runs for "clear all" in the chip row; without it only the advanced filters are cleared. */
+  onFiltersClear?: () => void;
+  /** The active cost profile filter, shown as a chip after the advanced-filter chips. */
+  profileFilter?: { label: string; onRemove: () => void } | null;
 
   onSearchChange: (next: string) => void;
   onSortChange: (next: ProductListSortExtended) => void;
@@ -629,6 +634,19 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
   // back the other way when the user clicks a header.
   const sortingState = sortToTanstack(props.sort);
 
+  const { profileFilter } = props;
+  const extraChips: FilterChip[] =
+    profileFilter !== undefined && profileFilter !== null
+      ? [
+          {
+            id: 'cost-profile',
+            label: profileFilter.label,
+            onRemove: profileFilter.onRemove,
+            removeLabel: t('filters.removeProfileFilter'),
+          },
+        ]
+      : [];
+
   return (
     <DataTable<ProductRow, unknown>
       columns={columns}
@@ -692,7 +710,9 @@ export function ProductsTable(props: ProductsTableProps): React.ReactElement {
             fields: props.filterFields,
             value: props.filterRows,
             onApply: props.onFiltersApply,
+            onClearAll: props.onFiltersClear,
           }}
+          extraChips={extraChips}
         />
       )}
       pagination={(table) => (

@@ -13,6 +13,17 @@ section "Versioning" for details.
 
 ### Added
 
+- **Attached variant count on the cost profile list (additive)**
+  (`GET /v1/organizations/{orgId}/cost-profiles`). Each item is now a `CostProfileListItem`: the
+  `CostProfile` fields plus `attachedVariantCount`, the number of variants in the default listing
+  scope (not delisted, not ARCHIVED) the profile is attached to. Every other cost profile response
+  keeps `CostProfile`.
+- **Products filter by cost profile (additive)**
+  (`GET /v1/organizations/{orgId}/stores/{storeId}/products`). The optional `costProfileId` (UUID)
+  lists only products with a variant linked to that shared cost profile and cuts `variants[]` to
+  those variants. It is a variant-level filter: it combines with `status` (or the default listing
+  scope), `overrideMissing` and `vatRateIn` through AND. An unknown id, or the hidden profile id of
+  a quick amount, matches nothing (200 with an empty list). Facets and stats do not change.
 - **Turn a quick amount into a named profile** (`POST /v1/organizations/{orgId}/quick-costs/convert`).
   The body (`ConvertQuickCostInput`) is `{ variantId, name }`; `name` follows the profile name rule
   (trimmed, 1 to 120 characters, unique within the store). The variant's quick amount becomes a

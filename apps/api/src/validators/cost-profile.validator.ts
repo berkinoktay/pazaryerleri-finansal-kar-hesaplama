@@ -180,8 +180,8 @@ export type ListCostProfilesQuery = z.infer<typeof listCostProfilesQuerySchema>;
 
 // ─── Response schemas ────────────────────────────────────────────────────────
 
-// The bare response object, so a response that extends it (restore) does not inherit
-// the `CostProfile` registry name.
+// The bare response object, so a response that extends it (restore, list item) does not
+// inherit the `CostProfile` registry name.
 const costProfileResponseObject = z.object({
   id: z.string().uuid().openapi({ example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890' }),
   organizationId: z.string().uuid().openapi({ example: 'b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b' }),
@@ -203,6 +203,24 @@ const costProfileResponseObject = z.object({
 export const CostProfileSchema = costProfileResponseObject.openapi('CostProfile');
 
 export type CostProfileResponse = z.infer<typeof CostProfileSchema>;
+
+export const CostProfileListItemSchema = costProfileResponseObject
+  .extend({
+    attachedVariantCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .openapi({
+        description:
+          'Number of variants in the default listing scope (not delisted, not ARCHIVED) this ' +
+          'profile is attached to: the variants the products list shows for this profile ' +
+          '(`costProfileId`) when no other filter is set.',
+        example: 9,
+      }),
+  })
+  .openapi('CostProfileListItem');
+
+export type CostProfileListItemResponse = z.infer<typeof CostProfileListItemSchema>;
 
 // ─── Restore payload and response ────────────────────────────────────────────
 
@@ -251,7 +269,7 @@ export const RestoreCostProfileResponseSchema = costProfileResponseObject
 
 export const ListCostProfilesResponseSchema = z
   .object({
-    data: z.array(CostProfileSchema),
+    data: z.array(CostProfileListItemSchema),
     meta: CursorMetaSchema,
   })
   .openapi('ListCostProfilesResponse');

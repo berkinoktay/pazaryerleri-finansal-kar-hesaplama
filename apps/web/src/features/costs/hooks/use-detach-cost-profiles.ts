@@ -28,9 +28,10 @@ interface MutationContext {
  *
  * Optimistic UX: each variant's `variantAttachments(vid)` cache has the
  * detached `profileIds` filtered out in onMutate so the popover updates
- * immediately. On error the snapshots are restored. On settled, both
- * the per-variant cache, the profile-side attached-variants cache, and
- * the products list are invalidated to reconcile. On success only, the live
+ * immediately. On error the snapshots are restored. On settled, the
+ * per-variant cache, the profile-side attached-variants cache, the products
+ * list and the profile lists (each profile's variant count) are invalidated
+ * to reconcile. On success only, the live
  * performance root is refreshed: today's orders lose the cost
  * (refreshLivePerformance).
  *
@@ -97,6 +98,8 @@ export function useDetachCostProfiles(options?: {
       // The missing-cost banner counts the same variants as the products
       // list's cost tab, so it refreshes with the list.
       void queryClient.invalidateQueries({ queryKey: costsKeys.missingCostStats(variables.orgId) });
+      // Each listed profile carries how many variants use it.
+      void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
     },
   });
 }

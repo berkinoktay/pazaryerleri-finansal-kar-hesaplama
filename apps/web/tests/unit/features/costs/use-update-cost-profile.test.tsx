@@ -7,10 +7,12 @@ import { useUpdateCostProfile } from '@/features/costs/hooks/use-update-cost-pro
 import { costsKeys } from '@/features/costs/hooks/costs-keys';
 import { productKeys } from '@/features/products/query-keys';
 
+import { hold } from '../../../helpers/hold';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { hasPausedMutation, reconnect, rejectionOf, whileOffline } from '../../../helpers/offline';
 
 const ORG_ID = '00000000-0000-0000-0000-000000000099';
+const STORE_ID = '00000000-0000-0000-0000-0000000000a1';
 const PROFILE_ID = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
 const VARIANT_ID = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
 
@@ -207,6 +209,99 @@ describe('useUpdateCostProfile', () => {
     expect(queryClient.getQueryData(costsKeys.variantAttachments(VARIANT_ID))).toEqual({
       ...OLD_LIST,
       data: [UPDATED_PROFILE],
+    });
+  });
+
+  it('writes the saved profile into every cached profile list, single-page or infinite; the variant count stays', async () => {
+    const UPDATED_PROFILE = { ...BASE_PROFILE, amountGross: '15.00' };
+    const LISTED = { ...BASE_PROFILE, attachedVariantCount: 3 };
+    const OTHER_LISTED = {
+      ...BASE_PROFILE,
+      id: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
+      name: 'Kutu',
+      attachedVariantCount: 1,
+    };
+    server.use(
+      http.patch(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+        () => HttpResponse.json(UPDATED_PROFILE),
+      ),
+    );
+    const singleKey = costsKeys.profilesList(ORG_ID, STORE_ID, { archived: 'false' });
+    const infiniteKey = [...singleKey, 'infinite'];
+    const firstPage = { data: [OTHER_LISTED], meta: { nextCursor: 'cursor-2', hasMore: true } };
+    const lastPage = { data: [LISTED], meta: { nextCursor: null, hasMore: false } };
+    const queryClient = makeQueryClient();
+    queryClient.setQueryData(singleKey, { ...lastPage, data: [LISTED, OTHER_LISTED] });
+    queryClient.setQueryData(infiniteKey, {
+      pages: [firstPage, lastPage],
+      pageParams: [undefined, 'cursor-2'],
+    });
+
+    const { result } = renderHook(() => useUpdateCostProfile(), {
+      wrapper: makeWrapper(queryClient),
+    });
+    result.current.mutate({ orgId: ORG_ID, profileId: PROFILE_ID, body: { amountGross: '15.00' } });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    const updatedRow = { ...UPDATED_PROFILE, attachedVariantCount: 3 };
+    expect(queryClient.getQueryData(singleKey)).toEqual({
+      ...lastPage,
+      data: [updatedRow, OTHER_LISTED],
+    });
+    expect(queryClient.getQueryData(infiniteKey)).toEqual({
+      pages: [firstPage, { ...lastPage, data: [updatedRow] }],
+      pageParams: [undefined, 'cursor-2'],
+    });
+    expect(queryClient.getQueryState(singleKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(infiniteKey)?.isInvalidated).toBe(true);
+  });
+
+  it('a profile list read still in flight cannot overwrite the patch', async () => {
+    const UPDATED_PROFILE = { ...BASE_PROFILE, amountGross: '15.00' };
+    const OLD_LIST = {
+      data: [{ ...BASE_PROFILE, attachedVariantCount: 3 }],
+      meta: { nextCursor: null, hasMore: false },
+    };
+    server.use(
+      http.patch(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+        () => HttpResponse.json(UPDATED_PROFILE),
+      ),
+    );
+    const listKey = costsKeys.profilesList(ORG_ID, STORE_ID, { archived: 'false' });
+    const queryClient = makeQueryClient();
+    queryClient.setQueryData(listKey, OLD_LIST);
+    const read = hold();
+    // A read with no observer: its picker closed while it ran, so no invalidation cancels it.
+    const staleRead = queryClient
+      .fetchQuery({
+        queryKey: listKey,
+        queryFn: async () => {
+          await read.promise;
+          return OLD_LIST;
+        },
+      })
+      .catch(() => undefined);
+
+    const { result } = renderHook(() => useUpdateCostProfile(), {
+      wrapper: makeWrapper(queryClient),
+    });
+    try {
+      result.current.mutate({
+        orgId: ORG_ID,
+        profileId: PROFILE_ID,
+        body: { amountGross: '15.00' },
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    } finally {
+      read.release();
+    }
+    await staleRead;
+
+    expect(queryClient.getQueryData(listKey)).toEqual({
+      ...OLD_LIST,
+      data: [{ ...UPDATED_PROFILE, attachedVariantCount: 3 }],
     });
   });
 

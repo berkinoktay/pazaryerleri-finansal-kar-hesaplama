@@ -6,7 +6,7 @@ import { requireSharedProfileName } from '../../lib/shared-cost-profile';
 import { Common429Response, ProblemDetailsSchema, RateLimitHeaders } from '../../openapi';
 import * as costProfileService from '../../services/cost-profile.service';
 import {
-  CostProfileSchema,
+  type CostProfileListItemResponse,
   listCostProfilesQuerySchema,
   ListCostProfilesResponseSchema,
 } from '../../validators/cost-profile.validator';
@@ -73,7 +73,7 @@ app.openapi(listCostProfilesRoute, async (c) => {
   });
 
   const data = items.map(
-    (p): z.infer<typeof CostProfileSchema> => ({
+    (p): CostProfileListItemResponse => ({
       id: p.id,
       organizationId: p.organizationId,
       storeId: p.storeId,
@@ -87,6 +87,7 @@ app.openapi(listCostProfilesRoute, async (c) => {
       updatedBy: p.updatedBy,
       createdAt: p.createdAt.toISOString(),
       updatedAt: p.updatedAt.toISOString(),
+      attachedVariantCount: p.attachedVariantCount,
     }),
   );
 

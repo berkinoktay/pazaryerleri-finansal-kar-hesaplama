@@ -104,6 +104,11 @@ interface CostProfileFormProps {
   /** Rendered above the button row, e.g. the today's-orders note of an edit. */
   footerNote?: React.ReactNode;
   /**
+   * Rendered between `footerNote` and the button row, inside the form: an optional section
+   * that belongs to the profile but not to its fields (the price history of the edited one).
+   */
+  beforeActions?: React.ReactNode;
+  /**
    * Fixes the profile's role and hides the role field: the seller writes name,
    * amount and VAT only (a profile created from a cost popover section).
    */
@@ -135,6 +140,7 @@ export function CostProfileForm({
   onCancel,
   isSubmitting = false,
   footerNote,
+  beforeActions,
   lockedType,
   savedType,
   submitRef,
@@ -381,6 +387,8 @@ export function CostProfileForm({
         <CostProfileFormServerError />
 
         {footerNote}
+
+        {beforeActions}
 
         {/* Actions */}
         <div className="gap-sm flex justify-end">

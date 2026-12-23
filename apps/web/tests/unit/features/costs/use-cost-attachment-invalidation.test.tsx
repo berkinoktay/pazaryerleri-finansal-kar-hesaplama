@@ -18,14 +18,21 @@ import { HttpResponse, http, server } from '../../../helpers/msw';
 import { hasPausedMutation, reconnect, rejectionOf, whileOffline } from '../../../helpers/offline';
 
 // Attaching, detaching or replacing cost profiles changes which variants miss
-// cost. The products list's cost tab and the missing-cost banner count the same
-// variants, so both caches must go stale together after each mutation.
+// cost and how many variants each profile reaches. The products list's cost tab, the
+// missing-cost banner and the count on each listed profile read the same links, so all
+// three caches must go stale together after each mutation.
 
 const ORG_ID = '00000000-0000-0000-0000-000000000099';
 const PROFILE_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const VARIANT_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const ATTACHMENTS_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profile-attachments`;
 const PRODUCTS_LIST_KEY = ['products', 'list', { storeId: 'store-1' }];
+// The cost profiles panel's list: its key carries more than the org, so this also pins that
+// the invalidation reaches every store, filter and page shape of the org's lists.
+const PROFILES_LIST_KEY = [
+  ...costsKeys.profilesList(ORG_ID, 'store-1', { archived: 'false', q: 'box' }),
+  'infinite',
+];
 
 function makeQueryClient(): QueryClient {
   const client = new QueryClient({
@@ -36,6 +43,7 @@ function makeQueryClient(): QueryClient {
   });
   client.setQueryData(PRODUCTS_LIST_KEY, { data: [] });
   client.setQueryData(costsKeys.missingCostStats(ORG_ID), { count: 1 });
+  client.setQueryData(PROFILES_LIST_KEY, { pages: [], pageParams: [] });
   return client;
 }
 
@@ -48,6 +56,7 @@ function makeWrapper(client: QueryClient) {
 function expectCostCountsInvalidated(client: QueryClient): void {
   expect(client.getQueryState(PRODUCTS_LIST_KEY)?.isInvalidated).toBe(true);
   expect(client.getQueryState(costsKeys.missingCostStats(ORG_ID))?.isInvalidated).toBe(true);
+  expect(client.getQueryState(PROFILES_LIST_KEY)?.isInvalidated).toBe(true);
 }
 
 // The literal pins the live root's value: today's orders on the live page gain
@@ -64,8 +73,8 @@ const INTERNAL_PROBLEM = {
 
 const ARGS = { orgId: ORG_ID, profileIds: [PROFILE_ID], variantIds: [VARIANT_ID] };
 
-describe('cost attachment mutations refresh the missing-cost counts', () => {
-  it('attach invalidates the products list and the missing-cost stats', async () => {
+describe('cost attachment mutations refresh the cost counts', () => {
+  it('attach invalidates the products list, the missing-cost stats and the profile lists', async () => {
     server.use(
       http.post(`${ATTACHMENTS_URL}/attach`, () =>
         HttpResponse.json({ attached: 1, changedVariantCount: 1, bufferEntriesPromoted: 0 }),
@@ -83,7 +92,7 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
     expect(invalidateSpy).toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
   });
 
-  it('detach invalidates the products list and the missing-cost stats', async () => {
+  it('detach invalidates the products list, the missing-cost stats and the profile lists', async () => {
     server.use(
       http.post(`${ATTACHMENTS_URL}/detach`, () =>
         HttpResponse.json({ detached: 1, changedVariantCount: 1 }),
@@ -101,7 +110,7 @@ describe('cost attachment mutations refresh the missing-cost counts', () => {
     expect(invalidateSpy).toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
   });
 
-  it('replace invalidates the products list and the missing-cost stats', async () => {
+  it('replace invalidates the products list, the missing-cost stats and the profile lists', async () => {
     server.use(
       http.post(`${ATTACHMENTS_URL}/replace`, () =>
         HttpResponse.json({

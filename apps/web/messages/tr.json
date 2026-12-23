@@ -2980,7 +2980,8 @@
     "page": {
       "title": "Ürünler",
       "description": "Mağazanın onaylı ürünleri ve varyantları",
-      "intent": "Trendyol mağazandan senkronize edilen onaylı ürünler"
+      "intent": "Trendyol mağazandan senkronize edilen onaylı ürünler",
+      "costProfilesButton": "Maliyet profilleri"
     },
     "advancedFilters": {
       "groups": {
@@ -3006,7 +3007,10 @@
         "BLACKLISTED": "Engelli",
         "ARCHIVED": "Arşivde",
         "DELISTED": "Trendyol'dan kaldırılan"
-      }
+      },
+      "profileChipLabel": "Profil: {name}",
+      "profileChipLoading": "Profil",
+      "removeProfileFilter": "Profil filtresini kaldır"
     },
     "statusBadge": {
       "outOfStock": "Stokta yok",
@@ -3352,6 +3356,19 @@
         "COGS": "Ürünün alış maliyeti. Aynı malı sattığın bütün ürünlere bağlayabilirsin.",
         "OTHER": "Alış maliyetinin üstüne eklenen gider. Örneğin kargo poşeti ya da hediye kartı."
       }
+    },
+    "panel": {
+      "title": "Maliyet profilleri",
+      "description": "Bu mağazanın ürün maliyeti ve ek gider profilleri.",
+      "searchPlaceholder": "Profil ara",
+      "new": "Yeni",
+      "typeAll": "Tümü",
+      "variantCount": "{count, plural, =0 {Bağlı ürün yok} one {# varyant} other {# varyant}}",
+      "showProductsAria": "{name} profilini kullanan ürünleri göster",
+      "editAria": "{name} profilini düzenle",
+      "editAmountAria": "{name} tutarını düzenle",
+      "noMatch": "Eşleşen profil yok.",
+      "history": "Fiyat geçmişi"
     },
     "convertDialog": {
       "title": "Hızlı girişi profile çevir",

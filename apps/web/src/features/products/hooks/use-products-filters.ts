@@ -17,16 +17,21 @@ type FiltersUpdater = Partial<Values<typeof productsFiltersParsers>>;
  * Setters that touch any non-pagination filter automatically reset
  * `page` to 1 — otherwise the user clicks "brand: Modline" while on
  * page 4, lands on a 12-row dataset that has no page 4, and sees an
- * empty table.
+ * empty table. The cost profile filter counts as one of them, and no other
+ * filter change clears it.
  *
- * Both setters keep their identity across renders, so a caller that
- * depends on them (the search debounce, the page step-back effect) is
- * not restarted by an unrelated re-render.
+ * `replacePage` and `dropCostProfile` correct a URL the seller did not
+ * choose, so they take over its history slot.
+ *
+ * Every setter keeps its identity across renders, so a caller that
+ * depends on it (the search debounce, the correction effects) is not
+ * restarted by an unrelated re-render.
  */
 export function useProductsFilters(): {
   filters: ProductsFilters;
   setFilters: (next: FiltersUpdater) => Promise<URLSearchParams>;
   replacePage: (page: number) => Promise<URLSearchParams>;
+  dropCostProfile: () => Promise<URLSearchParams>;
 } {
   const [filters, setRaw] = useQueryStates(productsFiltersParsers, { history: 'push' });
 
@@ -35,7 +40,11 @@ export function useProductsFilters(): {
   const setFilters = React.useCallback(
     async (next: FiltersUpdater): Promise<URLSearchParams> => {
       const touchesNonPaginationFilter =
-        'q' in next || 'overrideMissing' in next || 'filters' in next || 'sort' in next;
+        'q' in next ||
+        'overrideMissing' in next ||
+        'filters' in next ||
+        'costProfileId' in next ||
+        'sort' in next;
       // Any deliberate filter change clears a deep-link productId — landing
       // on /products?productId=X is meant as a starting view, not a sticky
       // pin. If the caller is itself setting productId (e.g. the deep link
@@ -58,5 +67,11 @@ export function useProductsFilters(): {
     [setRaw],
   );
 
-  return { filters, setFilters, replacePage };
+  // Ends a profile filter that cannot apply to the active store. Back must not return to it.
+  const dropCostProfile = React.useCallback(
+    (): Promise<URLSearchParams> => setRaw({ costProfileId: '', page: 1 }, { history: 'replace' }),
+    [setRaw],
+  );
+
+  return { filters, setFilters, replacePage, dropCostProfile };
 }

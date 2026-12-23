@@ -19,8 +19,8 @@ export const PRODUCT_FILTER_FIELDS = {
 
 // The advanced-filter slice of ListProductsArgs. Since the quick facet chips
 // were retired, ALL filter dimensions (including the single-value status)
-// travel through FilterRow[]; only q / productId / overrideMissing remain as
-// separate URL params.
+// travel through FilterRow[]; only q / productId / costProfileId /
+// overrideMissing remain as separate URL params.
 export interface AdvancedProductParams {
   salePriceMin?: string;
   salePriceMax?: string;
@@ -83,12 +83,13 @@ export function filterRowsToProductParams(rows: FilterRow[]): AdvancedProductPar
 }
 
 /**
- * The products page URL state -> the products list request. Search and the
- * deep-link product id are sent only when non-empty; the search is trimmed
- * first, because the API rejects one that is empty once trimmed. The status
- * comes ONLY from a status chip. The page never injects a default status:
- * without one the backend lists its default scope (not delisted, not
- * archived), which is also the scope the tab and summary counts use.
+ * The products page URL state -> the products list request. Search, the
+ * deep-link product id and the cost profile id are sent only when non-empty;
+ * the search is trimmed first, because the API rejects one that is empty once
+ * trimmed. The status comes ONLY from a status chip. The page never injects a
+ * default status: without one the backend lists its default scope (not
+ * delisted, not archived), which is also the scope the tab and summary counts
+ * use.
  */
 export function filtersToListProductsArgs(
   orgId: string,
@@ -101,6 +102,7 @@ export function filtersToListProductsArgs(
     storeId,
     q: q.length > 0 ? q : undefined,
     productId: filters.productId.length > 0 ? filters.productId : undefined,
+    costProfileId: filters.costProfileId.length > 0 ? filters.costProfileId : undefined,
     overrideMissing: filters.overrideMissing ?? undefined,
     ...filterRowsToProductParams(filters.filters),
     page: filters.page,

@@ -8,6 +8,7 @@ export interface ProductListFilters {
   brandId?: string;
   categoryId?: string;
   productId?: string;
+  costProfileId?: string;
   overrideMissing?: string;
   salePriceMin?: string;
   salePriceMax?: string;

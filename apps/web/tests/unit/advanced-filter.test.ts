@@ -242,6 +242,7 @@ describe('filtersToListProductsArgs (products page request)', () => {
   const DEFAULT_FILTERS: ProductsFilters = {
     q: '',
     productId: '',
+    costProfileId: '',
     overrideMissing: null,
     filters: [],
     page: 1,
@@ -277,6 +278,17 @@ describe('filtersToListProductsArgs (products page request)', () => {
       overrideMissing: 'cost',
     });
     expect(args).toMatchObject({ q: 'linen', productId: 'product-1', overrideMissing: 'cost' });
+  });
+
+  it('sends the cost profile when one is set and none when it is empty', () => {
+    const filtered = filtersToListProductsArgs('org-1', 'store-1', {
+      ...DEFAULT_FILTERS,
+      costProfileId: 'profile-1',
+    });
+    expect(filtered.costProfileId).toBe('profile-1');
+
+    const unfiltered = filtersToListProductsArgs('org-1', 'store-1', DEFAULT_FILTERS);
+    expect(unfiltered.costProfileId).toBeUndefined();
   });
 
   // The API rejects a search that is empty once trimmed.

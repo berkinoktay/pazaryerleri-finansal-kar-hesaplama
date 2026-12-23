@@ -1,5 +1,6 @@
 import { Decimal } from 'decimal.js';
 
+import { LISTED_VARIANT_WHERE } from '@pazarsync/catalog-sync';
 import { prisma } from '@pazarsync/db';
 import type { CostProfile, CostProfileVersion, Prisma } from '@pazarsync/db';
 import { CostProfileScope, ProfitRecomputeReason } from '@pazarsync/db/enums';
@@ -54,6 +55,11 @@ export interface AttachedVariantDTO {
   productImageUrl: string | null;
   attachedAt: Date;
   attachedBy: string | null;
+}
+
+/** A profile of the list with the number of listed variants it is attached to. */
+export interface CostProfileListItem extends CostProfile {
+  attachedVariantCount: number;
 }
 
 export interface ListCostProfilesFilters {
@@ -113,6 +119,27 @@ async function foldedNameMatches(
     exactIds: rows.filter((row) => row.exact).map((row) => row.id),
     partialIds: rows.filter((row) => !row.exact).map((row) => row.id),
   };
+}
+
+/**
+ * How many variants of the default listing scope (not delisted, not ARCHIVED) each
+ * profile is attached to. The products list filtered by a profile applies the same
+ * scope, so the count and that list agree. A profile without such a variant has no entry.
+ */
+async function countListedVariants(
+  orgId: string,
+  profileIds: string[],
+): Promise<Map<string, number>> {
+  const groups = await prisma.productVariantCostProfile.groupBy({
+    by: ['profileId'],
+    where: {
+      profileId: { in: profileIds },
+      organizationId: orgId,
+      productVariant: LISTED_VARIANT_WHERE,
+    },
+    _count: { _all: true },
+  });
+  return new Map(groups.map((group) => [group.profileId, group._count._all]));
 }
 
 /**
@@ -304,12 +331,14 @@ async function applyRestoreLinks(
  *
  * With a search, profiles whose whole name is the term open the first page: a name
  * contained in many newer names could otherwise not be reached by typing it in full.
+ *
+ * Every item carries `attachedVariantCount`, counted for the returned page only.
  */
 export async function listCostProfiles(
   orgId: string,
   storeId: string,
   filters: ListCostProfilesFilters,
-): Promise<{ items: CostProfile[]; nextCursor: string | null }> {
+): Promise<{ items: CostProfileListItem[]; nextCursor: string | null }> {
   const limit = filters.limit ?? 25;
 
   // Decode cursor: the id of the last item on the previous page
@@ -366,7 +395,19 @@ export async function listCostProfiles(
   const lastItem = items[items.length - 1];
   const nextCursor = hasMore && lastItem !== undefined ? encodeCursor(lastItem.id) : null;
 
-  return { items: [...exactRows, ...items].map(toWireProfile), nextCursor };
+  const pageRows = [...exactRows, ...items];
+  const variantCounts = await countListedVariants(
+    orgId,
+    pageRows.map((row) => row.id),
+  );
+
+  return {
+    items: pageRows.map((row) => ({
+      ...toWireProfile(row),
+      attachedVariantCount: variantCounts.get(row.id) ?? 0,
+    })),
+    nextCursor,
+  };
 }
 
 /**

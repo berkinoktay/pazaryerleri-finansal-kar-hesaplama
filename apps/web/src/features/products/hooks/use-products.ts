@@ -30,6 +30,7 @@ function argsToFilters(args: ListProductsArgs): ProductListFilters {
     brandId: args.brandId,
     categoryId: args.categoryId,
     productId: args.productId,
+    costProfileId: args.costProfileId,
     overrideMissing: args.overrideMissing,
     salePriceMin: args.salePriceMin,
     salePriceMax: args.salePriceMax,

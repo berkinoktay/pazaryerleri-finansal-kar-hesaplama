@@ -5,7 +5,7 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
-import { CostProfileType } from '@pazarsync/db/enums';
+import { CostProfileType, ProductVariantStatus } from '@pazarsync/db/enums';
 import { COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
 
 import { createApp } from '../../../src/app';
@@ -43,6 +43,11 @@ const ProfileListSchema = z.object({
 const ProfileSearchPageSchema = z.object({
   data: z.array(z.object({ id: z.string() })),
   meta: z.object({ nextCursor: z.string().nullable() }),
+});
+
+// The parts of a list body the attached variant count tests read.
+const ProfileCountListSchema = z.object({
+  data: z.array(z.object({ id: z.string(), attachedVariantCount: z.number() })),
 });
 
 // The parts of a version history body the version name tests read.
@@ -381,6 +386,81 @@ describe('Cost profile routes', () => {
         { headers: { Authorization: bearer(user.accessToken) } },
       );
       expect(tooLongRes.status).toBe(422);
+    });
+
+    it('attachedVariantCount counts the listed variants: a profile linked to a listed variant and to a delisted one counts 1; an unlinked profile counts 0; an archived variant link does not count', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const product = await createProduct(org.id, store.id);
+      const listed = await createProductVariant(org.id, store.id, product.id);
+      const delisted = await createProductVariant(org.id, store.id, product.id);
+      await prisma.productVariant.update({
+        where: { id: delisted.id },
+        data: { delistedAt: new Date() },
+      });
+      const archived = await createProductVariant(org.id, store.id, product.id);
+      await prisma.productVariant.update({
+        where: { id: archived.id },
+        data: { status: ProductVariantStatus.ARCHIVED },
+      });
+
+      const linked = await seedProfile(org.id, { storeId: store.id, name: 'Linked' });
+      const archivedOnly = await seedProfile(org.id, { storeId: store.id, name: 'Archived only' });
+      const unlinked = await seedProfile(org.id, { storeId: store.id, name: 'Unlinked' });
+      await prisma.productVariantCostProfile.createMany({
+        data: [
+          { organizationId: org.id, productVariantId: listed.id, profileId: linked.id },
+          { organizationId: org.id, productVariantId: delisted.id, profileId: linked.id },
+          { organizationId: org.id, productVariantId: archived.id, profileId: archivedOnly.id },
+        ],
+      });
+
+      const res = await app.request(
+        `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+      expect(res.status).toBe(200);
+      const body = ProfileCountListSchema.parse(await res.json());
+      const countOf = new Map(body.data.map((row) => [row.id, row.attachedVariantCount]));
+      expect(countOf).toEqual(
+        new Map([
+          [linked.id, 1],
+          [archivedOnly.id, 0],
+          [unlinked.id, 0],
+        ]),
+      );
+    });
+
+    it('a search counts the variants of the exactly named profile and of the rest', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const product = await createProduct(org.id, store.id);
+      const first = await createProductVariant(org.id, store.id, product.id);
+      const second = await createProductVariant(org.id, store.id, product.id);
+      const exact = await seedProfile(org.id, { storeId: store.id, name: 'Bayrak' });
+      const partial = await seedProfile(org.id, { storeId: store.id, name: 'Bayrak A' });
+      await prisma.productVariantCostProfile.createMany({
+        data: [
+          { organizationId: org.id, productVariantId: first.id, profileId: exact.id },
+          { organizationId: org.id, productVariantId: second.id, profileId: exact.id },
+          { organizationId: org.id, productVariantId: first.id, profileId: partial.id },
+        ],
+      });
+
+      const res = await app.request(
+        `/v1/organizations/${org.id}/cost-profiles?storeId=${store.id}&q=bayrak`,
+        { headers: { Authorization: bearer(user.accessToken) } },
+      );
+      expect(res.status).toBe(200);
+      const body = ProfileCountListSchema.parse(await res.json());
+      expect(body.data).toEqual([
+        { id: exact.id, attachedVariantCount: 2 },
+        { id: partial.id, attachedVariantCount: 1 },
+      ]);
     });
   });
 

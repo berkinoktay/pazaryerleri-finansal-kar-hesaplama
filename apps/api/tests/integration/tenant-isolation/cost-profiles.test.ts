@@ -45,6 +45,11 @@ const ProfileIdListSchema = z.object({
   data: z.array(z.object({ id: z.string() })),
 });
 
+// The parts of a list body the attached variant count test reads.
+const ProfileCountListSchema = z.object({
+  data: z.array(z.object({ id: z.string(), attachedVariantCount: z.number() })),
+});
+
 describe('Tenant isolation — cost-profile routes', () => {
   const app = createApp();
 
@@ -138,6 +143,28 @@ describe('Tenant isolation — cost-profile routes', () => {
     expect(res.status).toBe(200);
     const body = ProfileIdListSchema.parse(await res.json());
     expect(body.data.map((profile) => profile.id)).toEqual([profileA.id]);
+  });
+
+  it("Org A's count ignores a link row whose organization_id is Org B", async () => {
+    const { userA, orgA } = await setupOrgAUser();
+    const storeA = await createStore(orgA.id);
+    const profileA = await createCostProfile(orgA.id, { storeId: storeA.id });
+    const orgB = await createOrganization();
+    const storeB = await createStore(orgB.id);
+    const productB = await createProduct(orgB.id, storeB.id);
+    const variantB = await createProductVariant(orgB.id, storeB.id, productB.id);
+    // No writer produces such a row; it stands for a corrupted link.
+    await prisma.productVariantCostProfile.create({
+      data: { organizationId: orgB.id, productVariantId: variantB.id, profileId: profileA.id },
+    });
+
+    const res = await app.request(
+      `/v1/organizations/${orgA.id}/cost-profiles?storeId=${storeA.id}`,
+      { headers: { Authorization: bearer(userA.accessToken) } },
+    );
+    expect(res.status).toBe(200);
+    const body = ProfileCountListSchema.parse(await res.json());
+    expect(body.data).toEqual([{ id: profileA.id, attachedVariantCount: 0 }]);
   });
 
   // ─── GET /cost-profiles/:id — 404, not 403 ───────────────────────────────────

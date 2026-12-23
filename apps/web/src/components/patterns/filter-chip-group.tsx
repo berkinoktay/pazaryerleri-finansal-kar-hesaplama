@@ -149,7 +149,8 @@ function FilterChipPill({ chip }: FilterChipPillProps): React.ReactElement {
   const pill = (
     <span
       className={cn(
-        'gap-xs border-border bg-card py-3xs text-2xs text-foreground inline-flex items-center rounded-full border',
+        // Never wider than the row: a long value truncates instead of overflowing a phone.
+        'gap-xs border-border bg-card py-3xs text-2xs text-foreground inline-flex max-w-full items-center rounded-full border',
         'shadow-xs',
         // The clickable body carries its own horizontal padding when editable;
         // static chips pad the pill itself.
@@ -161,7 +162,7 @@ function FilterChipPill({ chip }: FilterChipPillProps): React.ReactElement {
           <button
             type="button"
             className={cn(
-              'gap-xs px-xs -my-3xs py-3xs flex cursor-pointer items-center rounded-l-full',
+              'gap-xs px-xs -my-3xs py-3xs flex min-w-0 cursor-pointer items-center rounded-l-full',
               'duration-fast hover:bg-muted transition-colors',
               'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset',
             )}

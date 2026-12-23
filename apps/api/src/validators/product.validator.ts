@@ -205,8 +205,8 @@ export const SyncLogListResponseSchema = z
 // variant.stockCode (Plain ILIKE for v1; pg_trgm if seller datasets ever
 // exceed ~10k variants — see decision D-search in the plan doc).
 //
-// Variant-level filters (`status`, `overrideMissing`, `vatRateIn`) decide which
-// variants a product shows: the parent is included if at least one variant
+// Variant-level filters (`status`, `overrideMissing`, `costProfileId`, `vatRateIn`)
+// decide which variants a product shows: the parent is included if at least one variant
 // matches them all, and the variants[] in the response holds only those
 // variants (so an ARCHIVED filter does not show a parent's ON_SALE variants
 // next to the archived ones in the expanded view).
@@ -291,8 +291,8 @@ export const ListProductsQuerySchema = TablePaginationQuerySchema.extend({
         'Search across Product.title, Product.productMainId, ProductVariant.barcode, and ' +
         'ProductVariant.stockCode (case-insensitive substring match). A barcode or stock ' +
         'code hit counts only on a variant that passes the variant-level filters (`status`, ' +
-        'or the default listing scope when it is omitted, plus `overrideMissing` and ' +
-        '`vatRateIn`), so a hidden variant never surfaces its parent.',
+        'or the default listing scope when it is omitted, plus `overrideMissing`, ' +
+        '`costProfileId` and `vatRateIn`), so a hidden variant never surfaces its parent.',
       example: 'keten',
     }),
   status: z
@@ -345,6 +345,19 @@ export const ListProductsQuerySchema = TablePaginationQuerySchema.extend({
         'the cost-profile detail (Bağlı varyantlar tab) where the seller clicks a variant and ' +
         'lands on the products page with that single product visible.',
       example: 'b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b',
+    }),
+  costProfileId: z
+    .string()
+    .uuid()
+    .optional()
+    .openapi({
+      description:
+        'Variant-level filter: only products with a variant linked to this shared cost ' +
+        'profile; the variant must also pass the other variant-level filters (status, or the ' +
+        'default listing scope when status is omitted, overrideMissing and vatRateIn), and ' +
+        'the response variants[] is filtered to matching variants. An unknown or hidden ' +
+        'profile id matches nothing.',
+      example: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
     }),
   sort: z
     .enum(PRODUCT_LIST_SORTS)
@@ -693,7 +706,7 @@ export const ProductWithVariantsSchema = z
           'Number of variants in the `variants[]` array on this response: the variants that ' +
           'match the variant-level filters (`status`, or the default listing scope when it is ' +
           'omitted, so archived and delisted variants count only when asked for; narrowed ' +
-          'further by `overrideMissing` and `vatRateIn`). The contract ' +
+          'further by `overrideMissing`, `costProfileId` and `vatRateIn`). The contract ' +
           'is intentionally "what you see is what you count" — UI can use this for the variant ' +
           'count chip, the multi-variant expand affordance, and the Beden chip overflow with no ' +
           'separate length lookup.',
@@ -707,7 +720,8 @@ export const ProductWithVariantsSchema = z
           'Variants in `variants[]` whose costStatus is NO_PURCHASE_COST (no purchase cost: no ' +
           'quick amount and no active product cost (COGS) profile; an extra expense alone does ' +
           'not count). Same scope as `variantCount`: what you see is what you count, so ' +
-          'variants hidden by `status`, `overrideMissing` or `vatRateIn` are not counted. 0 ' +
+          'variants hidden by `status`, `overrideMissing`, `costProfileId` or `vatRateIn` ' +
+          'are not counted. 0 ' +
           'when every listed variant is costed; on the overrideMissing=cost list it normally ' +
           'equals `variantCount`, but a cost written while the list is read can make it smaller, ' +
           'so a client never assumes the two are equal.',
@@ -716,7 +730,7 @@ export const ProductWithVariantsSchema = z
       description:
         'Only the variants matching the variant-level filters: the `status` value when one ' +
         'is supplied, otherwise the default listing scope, narrowed further by ' +
-        '`overrideMissing` and `vatRateIn`.',
+        '`overrideMissing`, `costProfileId` and `vatRateIn`.',
     }),
     lastSyncedAt: z.string().datetime(),
     platformModifiedAt: z.string().datetime().nullable(),

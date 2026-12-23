@@ -1,5 +1,9 @@
+import { randomUUID } from 'node:crypto';
+
+import { z } from '@hono/zod-openapi';
 import { prisma } from '@pazarsync/db';
 import type { ProductVariantStatus } from '@pazarsync/db';
+import { CostProfileType } from '@pazarsync/db/enums';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '@/app';
@@ -7,9 +11,19 @@ import { encryptCredentials } from '@pazarsync/sync-core';
 
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
-import { createCostProfile, createMembership, createOrganization } from '../../helpers/factories';
+import {
+  createCostProfile,
+  createMembership,
+  createOrganization,
+  createQuickCost,
+} from '../../helpers/factories';
 
 const app = createApp();
+
+// The parts of a cost profile list body the count test reads.
+const ProfileCountListSchema = z.object({
+  data: z.array(z.object({ id: z.string(), attachedVariantCount: z.number() })),
+});
 
 interface SeedVariantSpec {
   platformVariantId: number;
@@ -496,6 +510,21 @@ async function attachCostProfile(
   });
 }
 
+// Links one existing profile to the variants with these barcodes.
+async function linkProfile(
+  organizationId: string,
+  storeId: string,
+  profileId: string,
+  barcodes: string[],
+): Promise<void> {
+  const variants = await prisma.productVariant.findMany({
+    where: { storeId, barcode: { in: barcodes } },
+  });
+  await prisma.productVariantCostProfile.createMany({
+    data: variants.map((variant) => ({ organizationId, productVariantId: variant.id, profileId })),
+  });
+}
+
 // productMainId -> sorted barcodes of the variants the response returned.
 function barcodesByProduct(body: ListResponseBody): Record<string, string[]> {
   return Object.fromEntries(
@@ -850,6 +879,159 @@ describe('GET /v1/.../products: overrideMissing=cost', () => {
     expect(res.status).toBe(422);
     const body = (await res.json()) as { code: string };
     expect(body.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+// --- costProfileId ---
+// Variant-level: a variant matches when it links the SHARED profile with this id. The
+// filter composes with status (or the default listing scope) and overrideMissing via AND.
+
+describe('GET /v1/.../products: costProfileId', () => {
+  beforeAll(async () => {
+    await ensureDbReachable();
+  });
+
+  beforeEach(async () => {
+    await truncateAll();
+  });
+
+  it('lists only the products with an in-scope variant linked to the profile and cuts variants[] to them', async () => {
+    const fixtures = await setupBareTenant();
+    await seedProduct(fixtures.orgId, fixtures.storeId, {
+      platformContentId: 6001,
+      productMainId: 'P-A',
+      title: 'A',
+      variants: [
+        { platformVariantId: 6101, barcode: 'A1', stockCode: 'SA1' },
+        { platformVariantId: 6102, barcode: 'A2', stockCode: 'SA2' },
+      ],
+    });
+    await seedProduct(fixtures.orgId, fixtures.storeId, {
+      platformContentId: 6002,
+      productMainId: 'P-B',
+      title: 'B',
+      variants: [{ platformVariantId: 6103, barcode: 'B1', stockCode: 'SB1' }],
+    });
+    const profile = await createCostProfile(fixtures.orgId, { storeId: fixtures.storeId });
+    await linkProfile(fixtures.orgId, fixtures.storeId, profile.id, ['A1']);
+    // Another profile on the other variants: only the asked id counts.
+    await attachCostProfile(fixtures.orgId, fixtures.storeId, 'A2');
+    await attachCostProfile(fixtures.orgId, fixtures.storeId, 'B1');
+
+    const { status, body } = await callList(fixtures.user, fixtures.orgId, fixtures.storeId, {
+      costProfileId: profile.id,
+    });
+
+    expect(status).toBe(200);
+    expect(barcodesByProduct(body)).toEqual({ 'P-A': ['A1'] });
+    expect(body.data[0]?.variantCount).toBe(1);
+    expect(body.pagination.total).toBe(1);
+  });
+
+  it('a profile linked to a listed and a delisted variant counts 1 and its filtered list shows that one variant', async () => {
+    const fixtures = await setupBareTenant();
+    await seedScopeFixtures(fixtures.orgId, fixtures.storeId);
+    const profile = await createCostProfile(fixtures.orgId, { storeId: fixtures.storeId });
+    await linkProfile(fixtures.orgId, fixtures.storeId, profile.id, ['MIX-ON', 'MIX-GONE', 'ARCH']);
+
+    const { body } = await callList(fixtures.user, fixtures.orgId, fixtures.storeId, {
+      costProfileId: profile.id,
+    });
+    const profilesRes = await app.request(
+      `/v1/organizations/${fixtures.orgId}/cost-profiles?storeId=${fixtures.storeId}`,
+      { headers: { Authorization: bearer(fixtures.user.accessToken) } },
+    );
+    const profiles = ProfileCountListSchema.parse(await profilesRes.json());
+
+    expect(barcodesByProduct(body)).toEqual({ 'P-MIXED': ['MIX-ON'] });
+    expect(profiles.data).toEqual([{ id: profile.id, attachedVariantCount: 1 }]);
+  });
+
+  it('composes with overrideMissing=cost', async () => {
+    const fixtures = await setupBareTenant();
+    await seedProduct(fixtures.orgId, fixtures.storeId, {
+      platformContentId: 6003,
+      productMainId: 'P-PURCHASE',
+      title: 'Purchase cost',
+      variants: [{ platformVariantId: 6104, barcode: 'C1', stockCode: 'SC1' }],
+    });
+    await seedProduct(fixtures.orgId, fixtures.storeId, {
+      platformContentId: 6004,
+      productMainId: 'P-EXTRA',
+      title: 'Extra expense only',
+      variants: [
+        { platformVariantId: 6105, barcode: 'E1', stockCode: 'SE1' },
+        { platformVariantId: 6106, barcode: 'E2', stockCode: 'SE2' },
+      ],
+    });
+    const purchase = await createCostProfile(fixtures.orgId, {
+      storeId: fixtures.storeId,
+      type: CostProfileType.COGS,
+    });
+    const extra = await createCostProfile(fixtures.orgId, {
+      storeId: fixtures.storeId,
+      type: CostProfileType.OTHER,
+    });
+    await linkProfile(fixtures.orgId, fixtures.storeId, purchase.id, ['C1', 'E2']);
+    await linkProfile(fixtures.orgId, fixtures.storeId, extra.id, ['E1', 'E2']);
+
+    const purchaseMissing = await callList(fixtures.user, fixtures.orgId, fixtures.storeId, {
+      costProfileId: purchase.id,
+      overrideMissing: 'cost',
+    });
+    const extraMissing = await callList(fixtures.user, fixtures.orgId, fixtures.storeId, {
+      costProfileId: extra.id,
+      overrideMissing: 'cost',
+    });
+
+    // A product cost ends the missing state, so its products are never in the tab.
+    expect(barcodesByProduct(purchaseMissing.body)).toEqual({});
+    // An extra expense does not: the variant with no product cost is still there.
+    expect(barcodesByProduct(extraMissing.body)).toEqual({ 'P-EXTRA': ['E1'] });
+  });
+
+  it('a hidden (own) profile id lists no product', async () => {
+    const fixtures = await setupBareTenant();
+    await seedProduct(fixtures.orgId, fixtures.storeId, {
+      platformContentId: 6005,
+      productMainId: 'P-QUICK',
+      title: 'Quick amount',
+      variants: [{ platformVariantId: 6107, barcode: 'Q1', stockCode: 'SQ1' }],
+    });
+    const variant = await prisma.productVariant.findFirstOrThrow({
+      where: { storeId: fixtures.storeId, barcode: 'Q1' },
+    });
+    const own = await createQuickCost(fixtures.orgId, fixtures.storeId, variant.id);
+
+    const { status, body } = await callList(fixtures.user, fixtures.orgId, fixtures.storeId, {
+      costProfileId: own.id,
+    });
+
+    expect(status).toBe(200);
+    expect(body.data).toEqual([]);
+    expect(body.pagination.total).toBe(0);
+  });
+
+  it('an unknown profile id lists no product', async () => {
+    const fixtures = await setupBareTenant();
+    await seedScopeFixtures(fixtures.orgId, fixtures.storeId);
+
+    const { status, body } = await callList(fixtures.user, fixtures.orgId, fixtures.storeId, {
+      costProfileId: randomUUID(),
+    });
+
+    expect(status).toBe(200);
+    expect(body.data).toEqual([]);
+  });
+
+  it('rejects a malformed profile id with VALIDATION_ERROR', async () => {
+    const fixtures = await setupBareTenant();
+    const res = await app.request(
+      `/v1/organizations/${fixtures.orgId}/stores/${fixtures.storeId}/products?costProfileId=not-a-uuid`,
+      { headers: { Authorization: bearer(fixtures.user.accessToken) } },
+    );
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
   });
 });
 

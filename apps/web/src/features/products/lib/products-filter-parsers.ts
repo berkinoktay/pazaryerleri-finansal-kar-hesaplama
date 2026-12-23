@@ -90,6 +90,10 @@ export const productsFiltersParsers = {
   // Set from feature pages (cost-profile detail → "Bağlı varyantlar") so
   // the seller lands on the products page with a single product visible.
   productId: parseAsString.withDefault(''),
+  // The shared cost profile the list is narrowed to; an empty string means no
+  // profile filter. Shown as a chip next to the advanced filters. Unlike
+  // productId it is a real filter: only removing it or a clear-all ends it.
+  costProfileId: parseAsString.withDefault(''),
   // Absent from URL -> null. Present and one of PRODUCT_OVERRIDE_MISSING ->
   // that value. Present but invalid (an old `vat` link included) -> null, the
   // nuqs default behavior. No .withDefault(): null is the "no override tab
@@ -109,6 +113,7 @@ export const productsFiltersParsers = {
 export interface ProductsFilters {
   q: string;
   productId: string;
+  costProfileId: string;
   overrideMissing: ProductOverrideMissing | null;
   filters: FilterRow[];
   page: number;
