@@ -3009,6 +3009,7 @@
         "DELISTED": "Trendyol'dan kaldırılan"
       },
       "profileChipLabel": "Profil: {name}",
+      "profileChipLabelArchived": "Arşivdeki profil: {name}",
       "profileChipLoading": "Profil",
       "removeProfileFilter": "Profil filtresini kaldır"
     },
@@ -3368,7 +3369,20 @@
       "editAria": "{name} profilini düzenle",
       "editAmountAria": "{name} tutarını düzenle",
       "noMatch": "Eşleşen profil yok.",
-      "history": "Fiyat geçmişi"
+      "history": "Fiyat geçmişi",
+      "showArchived": "Arşivlenenleri göster",
+      "archivedListLabel": "Arşivlenmiş maliyet profilleri",
+      "noArchived": "Arşivlenmiş profil yok.",
+      "rowActionsAria": "{name} için işlemler",
+      "actions": {
+        "edit": "Düzenle",
+        "archive": "Arşivle",
+        "restore": "Geri yükle"
+      },
+      "viewAria": "{name} profilinin ayrıntısını göster",
+      "viewTitle": "Profil ayrıntısı",
+      "viewDescription": "Profilin kayıtlı değerleri ve fiyat geçmişi.",
+      "archivedBadge": "Arşivlendi"
     },
     "convertDialog": {
       "title": "Hızlı girişi profile çevir",

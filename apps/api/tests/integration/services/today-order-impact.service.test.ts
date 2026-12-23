@@ -402,13 +402,17 @@ describe('today-order impact service', () => {
   it('an archived profile changes nothing', async () => {
     const shop = await newStore();
     const profile = await createCostProfile(shop.orgId, { storeId: shop.storeId });
-    const a = await productWithVariant(shop);
+    const a = await productWithVariant(shop, 'Product A');
+    const b = await productWithVariant(shop, 'Product B');
     await link(shop.orgId, profile.id, a.variantId);
+    await link(shop.orgId, profile.id, b.variantId);
     await sellVariantToday(shop, a.variantId);
     const change: TodayOrderImpactChange = { kind: 'COST_PROFILE_EDIT', profileId: profile.id };
 
-    // Positive control: while active, the order is counted.
-    expect((await impactOf(shop, change)).changedOrderCount).toBe(1);
+    // Positive control: while active, the order is counted and the edit reaches both products.
+    const active = await impactOf(shop, change);
+    expect(active.changedOrderCount).toBe(1);
+    expect(active.sharedAcrossProducts).toBe(true);
 
     await prisma.costProfile.update({
       where: { id: profile.id },
@@ -418,6 +422,8 @@ describe('today-order impact service', () => {
 
     expect(impact.changedOrderCount).toBe(0);
     expect(impact.uncalculableOrderCount).toBe(0);
+    // The flag an edit asks on: false, so saving an archived profile never asks.
+    expect(impact.sharedAcrossProducts).toBe(false);
   });
 
   it('an order row filed under another organization is not counted', async () => {

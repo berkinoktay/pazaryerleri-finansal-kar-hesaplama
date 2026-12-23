@@ -87,6 +87,46 @@ describe('useArchiveCostProfile', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['live-performance'] });
   });
 
+  it('takes the profile off the cached lists at once, single page and infinite, and keeps the rest', async () => {
+    server.use(
+      http.post(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}/archive`,
+        () => HttpResponse.json(ARCHIVED_PROFILE),
+      ),
+    );
+    const queryClient = makeQueryClient();
+    const active = { ...ARCHIVED_PROFILE, archivedAt: null };
+    const other = { ...active, id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', name: 'Other' };
+    const meta = { nextCursor: null, hasMore: false };
+    const pickerKey = costsKeys.profilesList(ORG_ID, 'store-1', { archived: 'false' });
+    const infiniteKey = [...pickerKey, 'infinite'];
+    queryClient.setQueryData(pickerKey, { data: [active, other], meta });
+    queryClient.setQueryData(infiniteKey, {
+      pages: [
+        { data: [active], meta: { nextCursor: 'cursor-2', hasMore: true } },
+        { data: [other], meta },
+      ],
+      pageParams: [undefined, 'cursor-2'],
+    });
+
+    const { result } = renderHook(() => useArchiveCostProfile(), {
+      wrapper: makeWrapper(queryClient),
+    });
+    result.current.mutate({ orgId: ORG_ID, profileId: PROFILE_ID });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    // Nothing reads the lists here, so what is left is what the write itself took away.
+    expect(queryClient.getQueryData(pickerKey)).toEqual({ data: [other], meta });
+    expect(queryClient.getQueryData(infiniteKey)).toEqual({
+      pages: [
+        { data: [], meta: { nextCursor: 'cursor-2', hasMore: true } },
+        { data: [other], meta },
+      ],
+      pageParams: [undefined, 'cursor-2'],
+    });
+    expect(queryClient.getQueryState(infiniteKey)?.isInvalidated).toBe(true);
+  });
+
   it('fails at once offline instead of pausing and never resends on reconnect', async () => {
     let calls = 0;
     server.use(

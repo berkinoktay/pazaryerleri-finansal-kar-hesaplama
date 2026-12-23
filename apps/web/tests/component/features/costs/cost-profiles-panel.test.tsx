@@ -20,21 +20,36 @@ vi.mock('@/i18n/navigation', () => ({
   ),
 }));
 
-import { CostProfilesPanel } from '@/features/costs/components/cost-profiles-panel';
-import {
-  CostProfileType,
-  type CostProfileListItem,
-} from '@/features/costs/types/cost-profile.types';
-import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
-
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError } from '../../../helpers/api-error';
-import { makeCostProfile } from '../../../helpers/cost-fixtures';
 import { pickFormVatRate } from '../../../helpers/cost-profile-form';
-import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
+import {
+  amountButton,
+  amountInput,
+  BAG,
+  FLAG,
+  IMPACT_URL,
+  LIST_URL,
+  menuButton,
+  nameButton,
+  newButton,
+  openRowMenu,
+  ORG_ID,
+  OWN_IMPACT,
+  panel,
+  renderPanel,
+  rowOf,
+  saveAmount,
+  searchBox,
+  serveImpact,
+  serveProfiles,
+  SHARED_IMPACT,
+  STORE_ID,
+  typeRowAmount,
+} from '../../../helpers/cost-profiles-panel';
 import { hold } from '../../../helpers/hold';
 import { HttpResponse, http, server } from '../../../helpers/msw';
-import { render, screen, waitFor, within } from '../../../helpers/render';
+import { screen, waitFor, within } from '../../../helpers/render';
 import { spyOnScrollIntoView } from '../../../helpers/scroll-into-view';
 
 // Expected copy comes from the catalog so these tests stay ASCII.
@@ -47,196 +62,9 @@ const tPopover = createTranslator({
   namespace: 'products.costCell.popover',
 });
 
-const ORG_ID = '00000000-0000-0000-0000-000000000001';
-const STORE_ID = '00000000-0000-0000-0000-0000000000a1';
-const API = 'http://localhost:3001/v1';
-const LIST_URL = `${API}/organizations/${ORG_ID}/cost-profiles`;
-const IMPACT_URL = `${API}/organizations/${ORG_ID}/stores/${STORE_ID}/live-performance/today-order-impact`;
-
-const FLAG: CostProfileListItem = {
-  ...makeCostProfile({
-    id: '00000000-0000-0000-0000-0000000000c1',
-    name: 'Flag 100x150',
-    type: CostProfileType.COGS,
-    amountGross: '25.00',
-    vatRate: 20,
-  }),
-  attachedVariantCount: 3,
-};
-const BAG: CostProfileListItem = {
-  ...makeCostProfile({
-    id: '00000000-0000-0000-0000-0000000000c2',
-    name: 'Shipping bag',
-    type: CostProfileType.OTHER,
-    amountGross: '4.50',
-    vatRate: 20,
-  }),
-  attachedVariantCount: 0,
-};
-
-const OWN_IMPACT: TodayOrderImpact = {
-  businessDate: '2026-01-01',
-  changedOrderCount: 0,
-  uncalculableOrderCount: 0,
-  recalculatedOrderCount: 0,
-  linkedProductCount: 1,
-  linkedVariantCount: 1,
-  linkedNotOnSaleVariantCount: 0,
-  otherProductCount: 0,
-  sharedAcrossProducts: false,
-  otherProducts: [],
-};
-const SHARED_IMPACT: TodayOrderImpact = {
-  ...OWN_IMPACT,
-  linkedProductCount: 2,
-  linkedVariantCount: 2,
-  otherProductCount: 2,
-  sharedAcrossProducts: true,
-  otherProducts: [
-    { productId: 'product-a', title: 'Blue shirt', imageUrl: null },
-    { productId: 'product-b', title: 'Red shirt', imageUrl: null },
-  ],
-};
-
-type User = ReturnType<typeof render>['user'];
-
-/** The filter params of one list request; null where the request carried none. */
-interface ListRequest {
-  q: string | null;
-  type: string | null;
-  archived: string | null;
-  cursor: string | null;
-}
-
-/**
- * Serves the profile list from `rows`, filtered by the search and the role as the API does,
- * and keeps the writes: a PATCH changes its row, a POST adds one. Records every request.
- */
-function serveProfiles(rows: CostProfileListItem[]): {
-  lists: ListRequest[];
-  patches: unknown[];
-  creates: unknown[];
-} {
-  let current = rows;
-  const lists: ListRequest[] = [];
-  const patches: unknown[] = [];
-  const creates: unknown[] = [];
-  server.use(
-    http.get(LIST_URL, ({ request }) => {
-      const params = new URL(request.url).searchParams;
-      const q = params.get('q');
-      const type = params.get('type');
-      lists.push({ q, type, archived: params.get('archived'), cursor: params.get('cursor') });
-      return HttpResponse.json({
-        data: current.filter(
-          (profile) =>
-            (q === null || profile.name.toLowerCase().includes(q.toLowerCase())) &&
-            (type === null || profile.type === type),
-        ),
-        meta: { nextCursor: null, hasMore: false },
-      });
-    }),
-    http.patch(`${LIST_URL}/:profileId`, async ({ request, params }) => {
-      const body: unknown = await request.json();
-      patches.push(body);
-      const amountGross =
-        typeof body === 'object' &&
-        body !== null &&
-        'amountGross' in body &&
-        typeof body.amountGross === 'string'
-          ? body.amountGross
-          : null;
-      current = current.map((profile) =>
-        profile.id === params['profileId'] && amountGross !== null
-          ? { ...profile, amountGross }
-          : profile,
-      );
-      const patched = current.find((profile) => profile.id === params['profileId']);
-      return HttpResponse.json(patched ?? FLAG);
-    }),
-    http.post(LIST_URL, async ({ request }) => {
-      creates.push(await request.json());
-      const created = { ...BAG, id: '00000000-0000-0000-0000-0000000000c9', name: 'Gift card' };
-      current = [created, ...current];
-      return HttpResponse.json(created, { status: 201 });
-    }),
-  );
-  return { lists, patches, creates };
-}
-
-/** Answers every impact preview with `impact` and keeps the changes that were asked about. */
-function serveImpact(impact: TodayOrderImpact): unknown[] {
-  const changes: unknown[] = [];
-  server.use(
-    http.post(IMPACT_URL, async ({ request }) => {
-      changes.push(await request.json());
-      return HttpResponse.json(impact);
-    }),
-  );
-  return changes;
-}
-
-/** Owns the open state as the products page does, with the button that opens the panel. */
-function PanelHost({
-  onShowProducts,
-}: {
-  onShowProducts: (profile: CostProfileListItem) => void;
-}): React.ReactElement {
-  const [open, setOpen] = React.useState(true);
-  return (
-    <>
-      <button type="button" onClick={() => setOpen(true)}>
-        Open panel
-      </button>
-      <CostProfilesPanel
-        orgId={ORG_ID}
-        storeId={STORE_ID}
-        open={open}
-        onOpenChange={setOpen}
-        onShowProducts={onShowProducts}
-      />
-    </>
-  );
-}
-
-function renderPanel(role: NonNullable<TestScopeProps['role']> = 'OWNER'): {
-  user: User;
-  onShowProducts: ReturnType<typeof vi.fn>;
-} {
-  const onShowProducts = vi.fn();
-  const { user } = render(
-    <TestScope role={role} orgId={ORG_ID} storeId={STORE_ID}>
-      <PanelHost onShowProducts={onShowProducts} />
-    </TestScope>,
-  );
-  return { user, onShowProducts };
-}
-
-const panel = (): HTMLElement => screen.getByRole('dialog', { name: tCosts('panel.title') });
-const searchBox = (): HTMLElement =>
-  screen.getByRole('textbox', { name: tCosts('panel.searchPlaceholder') });
-const newButton = (): HTMLElement => screen.getByRole('button', { name: tCosts('panel.new') });
-const nameButton = (name: string): HTMLElement =>
-  screen.getByRole('button', { name: tCosts('panel.editAria', { name }) });
-const amountButton = (name: string): HTMLElement =>
-  screen.getByRole('button', { name: tCosts('panel.editAmountAria', { name }) });
-const amountInput = (): HTMLElement => screen.getByLabelText(tPopover('amountInputLabel'));
-
-function rowOf(name: string): HTMLElement {
-  const row = screen.getByText(name).closest('li');
-  if (row === null) throw new Error(`No row shows ${name}`);
-  return row;
-}
-
-/** Opens the row's amount editor and types `amount` over the saved one. */
-async function typeRowAmount(user: User, name: string, amount: string): Promise<void> {
-  await user.click(amountButton(name));
-  await user.clear(amountInput());
-  await user.type(amountInput(), amount);
-}
-
-const saveAmount = (user: User): Promise<void> =>
-  user.click(screen.getByRole('button', { name: tPopover('saveAmount') }));
+/** A viewer's name button: it opens the read-only view. */
+const viewButton = (name: string): HTMLElement =>
+  screen.getByRole('button', { name: tCosts('panel.viewAria', { name }) });
 
 describe('CostProfilesPanel list', () => {
   it("lists the store's active profiles with role, amount and variant count", async () => {
@@ -328,7 +156,7 @@ describe('CostProfilesPanel list', () => {
     ).toBeNull();
   });
 
-  it('a viewer sees the list but no create, edit or amount control', async () => {
+  it('a viewer sees the list but no create, edit, amount or menu control', async () => {
     serveProfiles([FLAG, BAG]);
     renderPanel('VIEWER');
     await screen.findByText(FLAG.name);
@@ -336,15 +164,22 @@ describe('CostProfilesPanel list', () => {
     expect(within(rowOf(FLAG.name)).getByText(formatCurrency('25.00'))).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: tCosts('panel.new') })).toBeNull();
     for (const { name } of [FLAG, BAG]) {
+      expect(viewButton(name)).toHaveTextContent(name);
       expect(screen.queryByRole('button', { name: tCosts('panel.editAria', { name }) })).toBeNull();
       expect(
         screen.queryByRole('button', { name: tCosts('panel.editAmountAria', { name }) }),
       ).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: tCosts('panel.rowActionsAria', { name }) }),
+      ).toBeNull();
     }
-    // Reading stays: the products of a profile are open to every member.
-    expect(
+    // Reading stays: the details and the products of a profile are open to every member, and
+    // a row has no other control.
+    expect(within(rowOf(FLAG.name)).getAllByRole('button')).toEqual([
+      viewButton(FLAG.name),
       screen.getByRole('button', { name: tCosts('panel.showProductsAria', { name: FLAG.name }) }),
-    ).toBeInTheDocument();
+    ]);
+    expect(within(rowOf(BAG.name)).getAllByRole('button')).toEqual([viewButton(BAG.name)]);
   });
 
   it('a failed list shows the retry row, never the empty text', async () => {
@@ -375,12 +210,26 @@ describe('CostProfilesPanel list', () => {
     expect(screen.queryByText(tCosts('empty.title'))).toBeNull();
   });
 
-  it('no profiles and no search show the empty state', async () => {
+  it('a member with no profiles sees the create wording and its button', async () => {
     serveProfiles([]);
-    renderPanel();
+    renderPanel('MEMBER');
 
     expect(await screen.findByText(tCosts('empty.title'))).toBeInTheDocument();
+    expect(screen.getByText(tCosts('empty.description'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: tCosts('empty.action') })).toBeInTheDocument();
+    expect(screen.queryByText(tCosts('empty.descriptionReadOnly'))).toBeNull();
     expect(screen.queryByText(tCosts('panel.noMatch'))).toBeNull();
+  });
+
+  it('a viewer with no profiles sees the read-only description and no create button', async () => {
+    serveProfiles([]);
+    renderPanel('VIEWER');
+
+    expect(await screen.findByText(tCosts('empty.title'))).toBeInTheDocument();
+    expect(screen.getByText(tCosts('empty.descriptionReadOnly'))).toBeInTheDocument();
+    expect(screen.queryByText(tCosts('empty.description'))).toBeNull();
+    expect(screen.queryByRole('button', { name: tCosts('empty.action') })).toBeNull();
+    expect(screen.queryByRole('button', { name: tCosts('panel.new') })).toBeNull();
   });
 
   it('load more requests the next page with the cursor', async () => {
@@ -587,6 +436,42 @@ describe('CostProfilesPanel in-row amount', () => {
     expect(within(dialog).getByLabelText(tCosts('form.fields.amountGross'))).toHaveValue('30,00');
   });
 
+  it("while an amount is being saved the row menu's edit is disabled too, until the save answers", async () => {
+    serveProfiles([FLAG, BAG]);
+    serveImpact(OWN_IMPACT);
+    const { user } = renderPanel();
+    await screen.findByText(FLAG.name);
+    const saving = hold();
+    let writes = 0;
+    server.use(
+      http.patch(`${LIST_URL}/:profileId`, async () => {
+        writes += 1;
+        await saving.promise;
+        return HttpResponse.json({ ...FLAG, amountGross: '30.00' });
+      }),
+      http.get(LIST_URL, () =>
+        HttpResponse.json({
+          data: [{ ...FLAG, amountGross: writes > 0 ? '30.00' : FLAG.amountGross }, BAG],
+          meta: { nextCursor: null, hasMore: false },
+        }),
+      ),
+    );
+
+    await typeRowAmount(user, FLAG.name, '30');
+    await saveAmount(user);
+    await waitFor(() => expect(writes).toBe(1));
+    await user.click(screen.getByRole('button', { name: tPopover('cancelEdit') }));
+    const menu = await openRowMenu(user, FLAG.name);
+    const edit = within(menu).getByRole('menuitem', { name: tCosts('panel.actions.edit') });
+    expect(edit).toHaveAttribute('aria-disabled', 'true');
+
+    saving.release();
+    await waitFor(() => expect(edit).not.toHaveAttribute('aria-disabled'));
+    await user.click(edit);
+    const dialog = await screen.findByRole('dialog', { name: FLAG.name });
+    expect(within(dialog).getByLabelText(tCosts('form.fields.amountGross'))).toHaveValue('30,00');
+  });
+
   it('Escape in the in-row editor leaves the amount unchanged', async () => {
     const { patches } = serveProfiles([FLAG, BAG]);
     const { user } = renderPanel();
@@ -729,6 +614,80 @@ describe('CostProfilesPanel dialogs', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: FLAG.name })).toBeNull());
     expect(panel()).toBeInTheDocument();
     await waitFor(() => expect(nameButton(FLAG.name)).toHaveFocus());
+  });
+
+  it("Escape in an edit dialog opened from the row menu hands the focus back to that row's menu button", async () => {
+    serveProfiles([FLAG, BAG]);
+    const { user } = renderPanel();
+    await screen.findByText(FLAG.name);
+
+    const menu = await openRowMenu(user, FLAG.name);
+    await user.click(within(menu).getByRole('menuitem', { name: tCosts('panel.actions.edit') }));
+    await editDialog();
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: FLAG.name })).toBeNull());
+    expect(panel()).toBeInTheDocument();
+    await waitFor(() => expect(menuButton(FLAG.name)).toHaveFocus());
+  });
+
+  it("a confirmed priced edit opened from the row menu hands the focus back to that row's menu button", async () => {
+    const { patches } = serveProfiles([FLAG, BAG]);
+    serveImpact(SHARED_IMPACT);
+    const { user } = renderPanel();
+    await screen.findByText(FLAG.name);
+
+    const menu = await openRowMenu(user, FLAG.name);
+    await user.click(within(menu).getByRole('menuitem', { name: tCosts('panel.actions.edit') }));
+    const dialog = await editDialog();
+    const amount = within(dialog).getByLabelText(tCosts('form.fields.amountGross'));
+    await user.clear(amount);
+    await user.type(amount, '30,00');
+    await user.click(within(dialog).getByRole('button', { name: tCosts('form.submit') }));
+    const confirm = await screen.findByRole('alertdialog');
+    await user.click(within(confirm).getByRole('button', { name: tCosts('editConfirm.confirm') }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: FLAG.name })).toBeNull());
+    await waitFor(() => expect(menuButton(FLAG.name)).toHaveFocus());
+  });
+
+  it("a viewer's row name opens the read-only view and closing it returns the focus to the name", async () => {
+    serveProfiles([FLAG, BAG]);
+    const { user } = renderPanel('VIEWER');
+    await screen.findByText(BAG.name);
+
+    await user.click(viewButton(BAG.name));
+    const view = await screen.findByRole('dialog', { name: tCosts('panel.viewTitle') });
+    expect(within(view).getByText(BAG.name)).toBeInTheDocument();
+    expect(within(view).queryByRole('textbox')).toBeNull();
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(view).not.toBeInTheDocument());
+    expect(panel()).toBeInTheDocument();
+    await waitFor(() => expect(viewButton(BAG.name)).toHaveFocus());
+
+    // The next one shows its own profile.
+    await user.click(viewButton(FLAG.name));
+    const next = await screen.findByRole('dialog', { name: tCosts('panel.viewTitle') });
+    expect(within(next).getByText(FLAG.name)).toBeInTheDocument();
+    expect(within(next).queryByText(BAG.name)).toBeNull();
+  });
+
+  it("a writer's name still opens the edit dialog", async () => {
+    serveProfiles([FLAG]);
+    const { user } = renderPanel('MEMBER');
+    await screen.findByText(FLAG.name);
+    expect(
+      screen.queryByRole('button', { name: tCosts('panel.viewAria', { name: FLAG.name }) }),
+    ).toBeNull();
+
+    await user.click(nameButton(FLAG.name));
+
+    const dialog = await editDialog();
+    expect(within(dialog).getByLabelText(tCosts('form.fields.name'))).toHaveValue(FLAG.name);
+    expect(screen.queryByRole('dialog', { name: tCosts('panel.viewTitle') })).toBeNull();
   });
 
   it('the new button opens the create dialog with the role field, and closing it returns the focus to the button', async () => {
