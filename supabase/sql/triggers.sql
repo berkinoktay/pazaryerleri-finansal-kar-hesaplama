@@ -129,11 +129,12 @@ CREATE TRIGGER trg_reject_automatic_exclusion_change
   EXECUTE FUNCTION public.reject_automatic_exclusion_change();
 
 -- --- Seller-input history (same-day edit window) ----------------------------
--- Berkin's rule (2026-11-23): an order's cost links and desi are the values in
--- force at the end of its Istanbul business day. Changes during the day reach
--- every order of that day; at 00:00 the seller inputs become final. Rebuilding
--- the state at a day end needs what a hard delete or an in-place overwrite
--- would lose, so two append-only logs keep it.
+-- Berkin's rule (2026-11-23): an order's cost links (with their quantities) and
+-- desi are the values in force at the end of its Istanbul business day. Changes
+-- during the day reach every order of that day; at 00:00 the seller inputs become
+-- final. Rebuilding the state at a day end needs what a hard delete or an in-place
+-- overwrite would lose, so two append-only logs keep it: cost_link_removals (one
+-- closed period of a link per row) and variant_desi_changes.
 --
 -- Every stamp is timezone('utc'::text, now()): the start instant of the writing
 -- transaction as a UTC wall clock (the stamp columns are TIMESTAMP(3) without
@@ -142,7 +143,7 @@ CREATE TRIGGER trg_reject_automatic_exclusion_change
 -- (delete the old link, attach the new one, write a version) in one transaction
 -- carries one instant everywhere.
 --
--- Neither function is SECURITY DEFINER: they run with the caller's privileges.
+-- None of the functions is SECURITY DEFINER: they run with the caller's privileges.
 -- The API and the worker write as the service role; `authenticated` has no write
 -- policy on product_variant_cost_profiles or product_variants, so it can never
 -- fire them.
@@ -178,18 +179,18 @@ $$;
 
 -- log_cost_link_removal: one cost_link_removals row per DIRECT delete of a cost
 -- link (a detach or the delete half of a replace). The removed link's own
--- attached_at is kept, so the link can be rebuilt for any day end between its
--- attach and its detach.
+-- attached_at and quantity are kept, so the link can be rebuilt for any day end
+-- between the start of its last quantity period and its detach.
 CREATE OR REPLACE FUNCTION public.log_cost_link_removal()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
   INSERT INTO public.cost_link_removals
-    (organization_id, product_variant_id, profile_id, attached_at, detached_at)
+    (organization_id, product_variant_id, profile_id, attached_at, detached_at, quantity)
   VALUES
     (OLD.organization_id, OLD.product_variant_id, OLD.profile_id, OLD.attached_at,
-     timezone('utc'::text, now()));
+     timezone('utc'::text, now()), OLD.quantity);
   RETURN OLD;
 END;
 $$;
@@ -206,6 +207,55 @@ CREATE TRIGGER trg_log_cost_link_removal
   FOR EACH ROW
   WHEN (pg_trigger_depth() = 0)
   EXECUTE FUNCTION public.log_cost_link_removal();
+
+-- log_cost_link_quantity_change: a quantity change closes the link's current
+-- period and opens the next one. The old quantity goes to cost_link_removals with
+-- the period it was in force, and attached_at moves to the same instant, so the
+-- live link and the log together give the quantity in force at any day end.
+--
+-- stamp is timestamp(3) on purpose. Both stamp columns are TIMESTAMP(3) and
+-- Postgres rounds on storage, so a stamp kept in microseconds would compare as
+-- later than the value the same transaction stored about half the time, and log an
+-- empty period.
+--
+-- Nothing is logged when the old period is empty (a second change in one
+-- transaction, or a change in the transaction that attached the link) or would be
+-- inverted (the writer's transaction started before the link was attached or last
+-- changed). attached_at never moves back.
+--
+-- For operator scripts: one UPDATE never sets both quantity and attached_at (this
+-- trigger overwrites attached_at), and a script that backdates attached_at deletes
+-- the store's cost_link_removals rows in the same transaction, or a logged period
+-- would overlap the backdated link.
+CREATE OR REPLACE FUNCTION public.log_cost_link_quantity_change()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+  stamp timestamp(3) := timezone('utc'::text, now());
+BEGIN
+  IF OLD.attached_at < stamp THEN
+    INSERT INTO public.cost_link_removals
+      (organization_id, product_variant_id, profile_id, attached_at, detached_at, quantity)
+    VALUES
+      (OLD.organization_id, OLD.product_variant_id, OLD.profile_id, OLD.attached_at,
+       stamp, OLD.quantity);
+  END IF;
+  NEW.attached_at := GREATEST(OLD.attached_at, stamp);
+  RETURN NEW;
+END;
+$$;
+
+-- BEFORE, because it changes the row being written. trg_guard_cost_link_purchase_source
+-- sorts before it by name, so a refused quantity never gets here. The WHEN clause
+-- skips a write that names the column but keeps its value.
+DROP TRIGGER IF EXISTS trg_log_cost_link_quantity_change ON product_variant_cost_profiles;
+CREATE TRIGGER trg_log_cost_link_quantity_change
+  BEFORE UPDATE OF quantity ON product_variant_cost_profiles
+  FOR EACH ROW
+  WHEN (OLD.quantity IS DISTINCT FROM NEW.quantity)
+  EXECUTE FUNCTION public.log_cost_link_quantity_change();
 
 -- log_variant_desi_change: one variant_desi_changes row per real change of
 -- either desi column (the seller override or the synced marketplace value),
@@ -244,13 +294,15 @@ CREATE TRIGGER trg_log_variant_desi_change
 -- --- guard_cost_link_purchase_source ----------------------------------------
 -- One purchase source per variant (cost entry redesign, spec 5.4): a variant's
 -- purchase cost (COGS) comes either from its quick amount (the link to its own
--- LISTING_OWN profile) or from SHARED COGS profiles, never from both. Refused,
--- with check_violation:
+-- LISTING_OWN profile) or from SHARED COGS profiles, never from both. Only a link to
+-- a SHARED COGS profile has a quantity: a quick amount is already the cost of the
+-- whole variant, and an extra expense never has one. Refused, with check_violation:
 --   (a) a link to a LISTING_OWN profile on any variant but its owner;
 --   (b) a link to a LISTING_OWN profile on a variant that already links a SHARED
 --       COGS profile, archived or not;
 --   (c) a link to a SHARED COGS profile on a variant that already links a
---       LISTING_OWN profile.
+--       LISTING_OWN profile;
+--   (d) a quantity other than 1 on a link to any profile but a SHARED COGS one.
 -- A SHARED non-COGS link (an extra expense) next to a quick amount is allowed.
 --
 -- The cost writers take the store cost lock and delete the other source first,
@@ -286,6 +338,11 @@ BEGIN
     INTO profile_scope, profile_type, profile_owner
     FROM public.cost_profiles p
    WHERE p.id = NEW.profile_id;
+
+  IF NEW.quantity <> 1 AND NOT (profile_scope = 'SHARED' AND profile_type = 'COGS') THEN
+    RAISE EXCEPTION 'only a shared purchase cost link takes a quantity other than 1'
+      USING ERRCODE = 'check_violation';
+  END IF;
 
   -- A SHARED non-COGS profile (or a missing one, which the foreign key refuses)
   -- needs no probe.
@@ -325,10 +382,12 @@ $$;
 
 -- UPDATE OF keeps an update of any other column (an operator script backdating
 -- attached_at, for example) from running it: only a write that names the
--- variant or the profile can change which purchase sources a variant has.
+-- variant or the profile can change which purchase sources a variant has, and only
+-- one that names the profile or the quantity can put a quantity on the wrong link.
 DROP TRIGGER IF EXISTS trg_guard_cost_link_purchase_source ON product_variant_cost_profiles;
 CREATE TRIGGER trg_guard_cost_link_purchase_source
-  BEFORE INSERT OR UPDATE OF product_variant_id, profile_id ON product_variant_cost_profiles
+  BEFORE INSERT OR UPDATE OF product_variant_id, profile_id, quantity
+  ON product_variant_cost_profiles
   FOR EACH ROW
   EXECUTE FUNCTION public.guard_cost_link_purchase_source();
 

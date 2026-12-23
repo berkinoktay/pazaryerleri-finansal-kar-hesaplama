@@ -47,6 +47,7 @@ import {
   costDecisionTime,
   enqueueProfitRecompute,
   loadProfitRuleCutovers,
+  parseCostPins,
   purchaseCostRequiredAt,
   tryAcquireParcelProfitLock,
 } from '@pazarsync/profit';
@@ -60,8 +61,8 @@ export const DAY_CLOSE_STAMPS_MISSING_DESI = true;
 /** One order item as the day-close gap check reads it, after its re-derive at T. */
 export interface DayCloseLine {
   readonly productVariantId: string | null;
-  /** The roles of the item's pinned cost versions; null for a null column. */
-  readonly costVersionTypes: readonly CostProfileType[] | null;
+  /** The roles of the item's pinned cost versions; empty when the item has no cost. */
+  readonly costVersionTypes: readonly CostProfileType[];
   readonly unitDesi: Prisma.Decimal | null;
   readonly isDigital: boolean | null;
 }
@@ -73,15 +74,11 @@ export interface DayCloseGapOptions {
 }
 
 /**
- * An item without a cost at T: unmatched, or an empty (or null) cost list, or, under
- * the purchase cost rule, a list without a purchase version (only extra expenses).
+ * An item without a cost at T: unmatched, or an empty cost list, or, under the purchase
+ * cost rule, a list without a purchase version (only extra expenses).
  */
 function lacksCost(line: DayCloseLine, opts: DayCloseGapOptions): boolean {
-  if (
-    line.productVariantId === null ||
-    line.costVersionTypes === null ||
-    line.costVersionTypes.length === 0
-  ) {
+  if (line.productVariantId === null || line.costVersionTypes.length === 0) {
     return true;
   }
   return opts.requirePurchaseCost && !line.costVersionTypes.some(isPurchaseCostType);
@@ -178,25 +175,21 @@ async function lockOrderRow(
 }
 
 /**
- * One item's pinned version ids; a null column reads as none. The column is nullable in
- * the database although Prisma reads it as a list.
+ * One item's pinned version ids, from its stored cost pins. The link quantities do not
+ * matter here: they change the amount of a cost, never whether there is one.
  */
-function pinnedIdsOf(ids: readonly string[] | null): readonly string[] {
-  return ids ?? [];
+function pinnedIdsOf(snapshotCostPins: Prisma.JsonValue): readonly string[] {
+  return parseCostPins(snapshotCostPins).map((pin) => pin.versionId);
 }
 
 /**
  * The roles of one item's pinned versions, in list order. An id without a row in
- * `typeById` contributes no role, as the engine's pinned loader omits it; a null column
- * stays null, so it is still read as an empty list by the gap check.
+ * `typeById` contributes no role, as the engine's pinned loader omits it.
  */
 function pinnedVersionTypes(
-  ids: readonly string[] | null,
+  ids: readonly string[],
   typeById: ReadonlyMap<string, CostProfileType>,
-): readonly CostProfileType[] | null {
-  if (ids === null) {
-    return null;
-  }
+): readonly CostProfileType[] {
   return ids.flatMap((id) => {
     const type = typeById.get(id);
     return type === undefined ? [] : [type];
@@ -232,14 +225,12 @@ async function dayCloseExclusion(
     orderBy: { id: 'asc' },
     select: {
       snapshotProductVariantId: true,
-      snapshotCostProfileVersionIds: true,
+      snapshotCostPins: true,
       snapshotUnitDesi: true,
       snapshotIsDigital: true,
     },
   });
-  const pinnedIds = [
-    ...new Set(items.flatMap((item) => pinnedIdsOf(item.snapshotCostProfileVersionIds))),
-  ];
+  const pinnedIds = [...new Set(items.flatMap((item) => pinnedIdsOf(item.snapshotCostPins)))];
   const versions =
     pinnedIds.length === 0
       ? []
@@ -257,7 +248,7 @@ async function dayCloseExclusion(
     dayCloseGap(
       items.map((item) => ({
         productVariantId: item.snapshotProductVariantId,
-        costVersionTypes: pinnedVersionTypes(item.snapshotCostProfileVersionIds, typeById),
+        costVersionTypes: pinnedVersionTypes(pinnedIdsOf(item.snapshotCostPins), typeById),
         unitDesi: item.snapshotUnitDesi,
         isDigital: item.snapshotIsDigital,
       })),

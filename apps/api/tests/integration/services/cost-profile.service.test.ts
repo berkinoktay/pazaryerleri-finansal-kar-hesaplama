@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
 import { ProfitRecomputeReason } from '@pazarsync/db/enums';
-import { drainProfitRecomputeQueue, recomputeParcelProfit } from '@pazarsync/profit';
+import { drainProfitRecomputeQueue, parseCostPins, recomputeParcelProfit } from '@pazarsync/profit';
 
 import {
   archiveCostProfile,
@@ -676,13 +676,13 @@ describe('cost-profile service', () => {
       const firstVersion = await prisma.costProfileVersion.findFirstOrThrow({
         where: { organizationId: org.id, profileId: link.profileId, version: 1 },
       });
-      const pinnedIds = async (orderItemId: string): Promise<string[]> =>
-        (
-          await prisma.orderItem.findUniqueOrThrow({
-            where: { id: orderItemId },
-            select: { snapshotCostProfileVersionIds: true },
-          })
-        ).snapshotCostProfileVersionIds;
+      const pinnedIds = async (orderItemId: string): Promise<string[]> => {
+        const stored = await prisma.orderItem.findUniqueOrThrow({
+          where: { id: orderItemId },
+          select: { snapshotCostPins: true },
+        });
+        return parseCostPins(stored.snapshotCostPins).map((pin) => pin.versionId);
+      };
       const netProfits = async (): Promise<{ view: string; netProfit: string | null }[]> =>
         (
           await prisma.orderProfitStatement.findMany({

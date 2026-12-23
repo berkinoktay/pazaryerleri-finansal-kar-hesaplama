@@ -30,6 +30,7 @@ import { finalizeOrderSellerInputs, intakeOrder } from '@pazarsync/order-sync';
 import {
   captureOrderProfitSnapshot,
   drainProfitRecomputeQueue,
+  parseCostPins,
   PROFIT_RECOMPUTE_BATCH_SIZE,
   PROFIT_RECOMPUTE_TX_MAX_WAIT_MS,
   PROFIT_RECOMPUTE_TX_TIMEOUT_MS,
@@ -57,7 +58,10 @@ import {
 } from '../../../../apps/api/tests/helpers/factories';
 import { purchaseCostRuleFrom } from '../../../../apps/api/tests/helpers/profit-rule-cutovers';
 import { ensureFeeDefinitions } from '../../../../apps/api/tests/helpers/seed-fee-definitions';
-import { backdateSellerInputHistory } from '../../../../apps/api/tests/helpers/seller-input-history';
+import {
+  backdateSellerInputHistory,
+  clearSellerInputHistory,
+} from '../../../../apps/api/tests/helpers/seller-input-history';
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -453,14 +457,14 @@ describe('day-close tick', () => {
     const item = () =>
       prisma.orderItem.findFirstOrThrow({
         where: { orderId },
-        select: { snapshotCostProfileVersionIds: true },
+        select: { snapshotCostPins: true },
       });
-    expect((await item()).snapshotCostProfileVersionIds).toEqual([cost.versionId]);
+    expect((await item()).snapshotCostPins).toEqual([{ versionId: cost.versionId, quantity: 1 }]);
 
     const result = await processDayClose({ dbNow: afterDayEnd(10 * HOUR_MS) });
 
     expect(result.finalized).toBe(1);
-    expect((await item()).snapshotCostProfileVersionIds).toEqual([edited.id]);
+    expect((await item()).snapshotCostPins).toEqual([{ versionId: edited.id, quantity: 1 }]);
     expect((await readOrder(orderId)).sellerInputsFinalAt).toEqual(afterDayEnd(10 * HOUR_MS));
   });
 
@@ -501,13 +505,13 @@ describe('day-close tick', () => {
     const betweenT3AndT2 = await editAt(2, '50.00', new Date(t3.getTime() + 5 * MINUTE_MS));
     const betweenT2AndT1 = await editAt(3, '60.00', new Date(t2.getTime() + 5 * MINUTE_MS));
     const afterT1 = await editAt(4, '70.00', new Date(t1.getTime() + MINUTE_MS));
-    const pinned = async (orderId: string): Promise<readonly string[]> =>
-      (
-        await prisma.orderItem.findFirstOrThrow({
-          where: { orderId, organizationId: tenant.orgId },
-          select: { snapshotCostProfileVersionIds: true },
-        })
-      ).snapshotCostProfileVersionIds;
+    const pinned = async (orderId: string): Promise<readonly string[]> => {
+      const item = await prisma.orderItem.findFirstOrThrow({
+        where: { orderId, organizationId: tenant.orgId },
+        select: { snapshotCostPins: true },
+      });
+      return parseCostPins(item.snapshotCostPins).map((pin) => pin.versionId);
+    };
     // Positive control: before the pass every order still pins the first version.
     for (const orderId of orderIds) {
       expect(await pinned(orderId)).toEqual([cost.versionId]);
@@ -559,6 +563,70 @@ describe('day-close tick', () => {
         },
       }),
     ).toBe(1);
+  });
+
+  // The quantity of a cost link follows the day like the cost itself: an edit after T
+  // belongs to the next day, and the closing day keeps the quantity it had at T.
+  it('an order finalised after a post-midnight quantity edit is priced with the old quantity and gets no exclusion', async () => {
+    const tenant = await seedTenant();
+    const seeded = await seedCalculableYesterdayOrder(tenant);
+    const linkWhere = {
+      organizationId: tenant.orgId,
+      productVariantId: seeded.variantId,
+      profileId: seeded.profileId,
+    };
+    // Three pieces per product from the fixture epoch on: the arranging update moves the
+    // link's stamp and logs a period, so both are put back.
+    await prisma.productVariantCostProfile.updateMany({ where: linkWhere, data: { quantity: 3 } });
+    await prisma.productVariantCostProfile.updateMany({
+      where: linkWhere,
+      data: { attachedAt: COST_FIXTURE_EPOCH },
+    });
+    await clearSellerInputHistory(tenant.orgId);
+    const version = await prisma.costProfileVersion.findFirstOrThrow({
+      where: { organizationId: tenant.orgId, profileId: seeded.profileId },
+      select: { id: true },
+    });
+    const todayOrderId = await seedOrder(tenant, seeded.variantId, {
+      dayEndOf: getBusinessDayRange(new Date()).end,
+      createdAt: new Date(),
+    });
+    // A real edit now, stamped after T, before the pass has closed yesterday.
+    await prisma.productVariantCostProfile.updateMany({ where: linkWhere, data: { quantity: 10 } });
+
+    const result = await processDayClose({ dbNow: afterDayEnd(SELLER_INPUT_SETTLE_MS) });
+    await drainQueue();
+
+    expect(result).toMatchObject({ finalized: 1, excluded: 0, busy: 0, failed: 0 });
+    expect(await readOrder(seeded.orderId)).toEqual({
+      sellerInputsFinalAt: afterDayEnd(SELLER_INPUT_SETTLE_MS),
+      profitExcludedAt: null,
+      profitExclusionReason: null,
+    });
+    const pinsOf = async (orderId: string) =>
+      (
+        await prisma.orderItem.findFirstOrThrow({
+          where: { orderId, organizationId: tenant.orgId },
+          select: { snapshotCostPins: true },
+        })
+      ).snapshotCostPins;
+    expect(await pinsOf(seeded.orderId)).toEqual([{ versionId: version.id, quantity: 3 }]);
+    // 60.00 x 3 pieces x 1 ordered.
+    const costLines = await prisma.profitLine.findMany({
+      where: {
+        orderId: seeded.orderId,
+        organizationId: tenant.orgId,
+        type: ProfitLineType.COST_COGS,
+      },
+      select: { amountGross: true },
+    });
+    expect(costLines.map((line) => line.amountGross.toFixed(2))).toEqual(['180.00']);
+    expect((await bestKnown(seeded.orderId)).netProfit).not.toBeNull();
+    // Positive control: today's order of the same product takes the new quantity.
+    await prisma.$transaction((tx) =>
+      captureOrderProfitSnapshot(tx, { organizationId: tenant.orgId, orderId: todayOrderId }),
+    );
+    expect(await pinsOf(todayOrderId)).toEqual([{ versionId: version.id, quantity: 10 }]);
   });
 
   // The purchase cost rule: an order of a business day that started at or after the
@@ -621,9 +689,9 @@ describe('day-close tick', () => {
       // The pinned list still holds the extra expense: the stamp comes from its role.
       const item = await prisma.orderItem.findFirstOrThrow({
         where: { orderId: orders.inTimeId, organizationId: tenant.orgId },
-        select: { snapshotCostProfileVersionIds: true },
+        select: { snapshotCostPins: true },
       });
-      expect(item.snapshotCostProfileVersionIds).toHaveLength(1);
+      expect(item.snapshotCostPins).toHaveLength(1);
       // The DAY_CLOSE recompute leaves no net profit.
       expect(await bestKnown(orders.inTimeId)).toEqual({
         status: ProfitStatus.EXCLUDED,

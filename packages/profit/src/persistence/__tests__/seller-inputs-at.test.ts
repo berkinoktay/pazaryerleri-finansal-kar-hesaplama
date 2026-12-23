@@ -4,9 +4,10 @@
  * from the live rows and the two trigger-written history logs.
  *
  * Cost links at T = the live links plus every removed link with
- * attached_at <= T < detached_at, one entry per profile. T here is yesterday's end
- * (today's start), so a delete or an UPDATE done now is stamped by the trigger after
- * T; a stamp at or before T is written by inserting the log row directly.
+ * attached_at <= T < detached_at, one entry per profile, each with its link quantity
+ * at T. T here is yesterday's end (today's start), so a delete or an UPDATE done now is
+ * stamped by the trigger after T; a stamp at or before T is written by inserting the
+ * log row directly.
  *
  * Requires: `supabase start` + `pnpm db:test-setup` before running.
  */
@@ -33,6 +34,7 @@ import {
 
 const ONE_DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
 const BARRIER_POLL_WINDOW_MS = 10_000;
 
 /** Yesterday's Istanbul business-day end (= today's start): a closed day's T. */
@@ -140,20 +142,41 @@ async function addVersion(
   });
 }
 
-/** Links a profile; with no `attachedAt` the database stamps the transaction instant. */
+/**
+ * Links a profile with the given quantity (1 when omitted); with no `attachedAt` the
+ * database stamps the transaction instant.
+ */
 async function link(
   tenant: Tenant,
   variantId: string,
   profileId: string,
   attachedAt?: Date,
+  quantity = 1,
 ): Promise<void> {
   await prisma.productVariantCostProfile.create({
     data: {
       organizationId: tenant.organizationId,
       productVariantId: variantId,
       profileId,
+      quantity,
       ...(attachedAt === undefined ? {} : { attachedAt }),
     },
+  });
+}
+
+/**
+ * A quantity change of a live link: the trigger logs the closed period and moves the
+ * link's `attached_at`, both stamped now.
+ */
+async function setQuantity(
+  tenant: Tenant,
+  variantId: string,
+  profileId: string,
+  quantity: number,
+): Promise<void> {
+  await prisma.productVariantCostProfile.updateMany({
+    where: { organizationId: tenant.organizationId, productVariantId: variantId, profileId },
+    data: { quantity },
   });
 }
 
@@ -164,7 +187,7 @@ async function detach(tenant: Tenant, variantId: string, profileId: string): Pro
   });
 }
 
-/** A removal log row written directly, for stamps a trigger cannot produce. */
+/** A removal log row written directly (quantity 1 when omitted), for stamps a trigger cannot produce. */
 async function insertRemoval(
   tenant: Tenant,
   params: {
@@ -172,6 +195,7 @@ async function insertRemoval(
     readonly profileId: string;
     readonly attachedAt: Date;
     readonly detachedAt: Date;
+    readonly quantity?: number;
   },
 ): Promise<void> {
   await prisma.costLinkRemoval.create({
@@ -181,6 +205,7 @@ async function insertRemoval(
       profileId: params.profileId,
       attachedAt: params.attachedAt,
       detachedAt: params.detachedAt,
+      quantity: params.quantity ?? 1,
     },
   });
 }
@@ -195,6 +220,23 @@ function linksOf(
   return inputs?.costProfiles.map((profile) => ({
     profileId: profile.profileId,
     attachedAt: profile.attachedAt.toISOString(),
+  }));
+}
+
+/** The link quantities the loader returns for one variant at `at`, one per linked profile. */
+async function quantitiesAt(
+  tenant: Tenant,
+  variantId: string,
+  at: Date,
+): Promise<Array<{ profileId: string; linkQuantity: number }>> {
+  const result = await loadSellerInputsAt(prisma, {
+    organizationId: tenant.organizationId,
+    variantIds: [variantId],
+    at,
+  });
+  return (result.get(variantId)?.costProfiles ?? []).map(({ profileId, linkQuantity }) => ({
+    profileId,
+    linkQuantity,
   }));
 }
 
@@ -618,6 +660,167 @@ describe('loadSellerInputsAt - cost links at T', () => {
       }
     }
   }, 20_000);
+});
+
+describe('loadSellerInputsAt - the link quantity at T', () => {
+  beforeAll(async () => {
+    await ensureDbReachable();
+  });
+
+  beforeEach(async () => {
+    await truncateAll();
+  });
+
+  it('a live link carries its quantity', async () => {
+    const T = closedDayEnd();
+    const tenant = await createTenant();
+    const variantId = await createVariant(tenant);
+    const pack = await createProfile(tenant, { amountGross: '4.50' });
+    const single = await createProfile(tenant, { amountGross: '3' });
+    await link(tenant, variantId, pack, shift(T, -HOUR_MS), 10);
+    await link(tenant, variantId, single, shift(T, -HOUR_MS));
+
+    const quantities = await quantitiesAt(tenant, variantId, T);
+
+    expect(quantities).toHaveLength(2);
+    expect(quantities).toEqual(
+      expect.arrayContaining([
+        { profileId: pack, linkQuantity: 10 },
+        { profileId: single, linkQuantity: 1 },
+      ]),
+    );
+  });
+
+  it("a removed link carries the removal row's quantity", async () => {
+    const T = closedDayEnd();
+    const tenant = await createTenant();
+    const variantId = await createVariant(tenant);
+    const profileId = await createProfile(tenant, { amountGross: '4.50' });
+    await insertRemoval(tenant, {
+      variantId,
+      profileId,
+      attachedAt: shift(T, -HOUR_MS),
+      detachedAt: shift(T, HOUR_MS),
+      quantity: 4,
+    });
+
+    expect(await quantitiesAt(tenant, variantId, T)).toEqual([{ profileId, linkQuantity: 4 }]);
+  });
+
+  it('a link with quantity 3 detached after the day end is read with 3', async () => {
+    const T = closedDayEnd();
+    const tenant = await createTenant();
+    const variantId = await createVariant(tenant);
+    const profileId = await createProfile(tenant, { amountGross: '4.50' });
+    await link(tenant, variantId, profileId, shift(T, -HOUR_MS), 3);
+    await detach(tenant, variantId, profileId);
+
+    expect(await quantitiesAt(tenant, variantId, T)).toEqual([{ profileId, linkQuantity: 3 }]);
+  });
+
+  it('a link detached with quantity 3 and re-attached with 1 after the day end is read with 3', async () => {
+    const T = closedDayEnd();
+    const tenant = await createTenant();
+    const variantId = await createVariant(tenant);
+    const profileId = await createProfile(tenant, { amountGross: '4.50' });
+    await link(tenant, variantId, profileId, shift(T, -HOUR_MS), 3);
+    await detach(tenant, variantId, profileId);
+    await link(tenant, variantId, profileId);
+
+    expect(await quantitiesAt(tenant, variantId, T)).toEqual([{ profileId, linkQuantity: 3 }]);
+  });
+
+  it('an edit before the day end: the day reads the new quantity', async () => {
+    const T = openDayEnd();
+    const tenant = await createTenant();
+    const variantId = await createVariant(tenant);
+    const profileId = await createProfile(tenant, { amountGross: '4.50' });
+    await link(tenant, variantId, profileId, shift(T, -2 * ONE_DAY_MS));
+    await setQuantity(tenant, variantId, profileId, 10);
+
+    expect(await quantitiesAt(tenant, variantId, T)).toEqual([{ profileId, linkQuantity: 10 }]);
+  });
+
+  it('an edit after the day end leaves the earlier day on the old quantity', async () => {
+    const T = closedDayEnd();
+    const tenant = await createTenant();
+    const variantId = await createVariant(tenant);
+    const profileId = await createProfile(tenant, { amountGross: '4.50' });
+    await link(tenant, variantId, profileId, shift(T, -HOUR_MS), 2);
+    await setQuantity(tenant, variantId, profileId, 10);
+
+    const result = await loadSellerInputsAt(prisma, {
+      organizationId: tenant.organizationId,
+      variantIds: [variantId],
+      at: T,
+    });
+
+    // The closed period, with its own link instant, so the link is in force at T.
+    expect(linksOf(result.get(variantId))).toEqual([
+      { profileId, attachedAt: shift(T, -HOUR_MS).toISOString() },
+    ]);
+    expect(await quantitiesAt(tenant, variantId, T)).toEqual([{ profileId, linkQuantity: 2 }]);
+    // Positive control: the open day reads the new quantity.
+    expect(await quantitiesAt(tenant, variantId, openDayEnd())).toEqual([
+      { profileId, linkQuantity: 10 },
+    ]);
+  });
+
+  it('an edit stamped exactly at the day end belongs to the closing day', async () => {
+    const T = closedDayEnd();
+    const tenant = await createTenant();
+    const editedAtT = await createVariant(tenant);
+    const editedAfterT = await createVariant(tenant);
+    const profileId = await createProfile(tenant, { amountGross: '4.50' });
+    // The rows an edit 1 -> 10 leaves behind when its transaction started exactly at T...
+    await insertRemoval(tenant, {
+      variantId: editedAtT,
+      profileId,
+      attachedAt: shift(T, -HOUR_MS),
+      detachedAt: T,
+      quantity: 1,
+    });
+    await link(tenant, editedAtT, profileId, T, 10);
+    // ...and, as the positive control, one millisecond later.
+    await insertRemoval(tenant, {
+      variantId: editedAfterT,
+      profileId,
+      attachedAt: shift(T, -HOUR_MS),
+      detachedAt: shift(T, 1),
+      quantity: 1,
+    });
+    await link(tenant, editedAfterT, profileId, shift(T, 1), 10);
+
+    expect(await quantitiesAt(tenant, editedAtT, T)).toEqual([{ profileId, linkQuantity: 10 }]);
+    expect(await quantitiesAt(tenant, editedAfterT, T)).toEqual([{ profileId, linkQuantity: 1 }]);
+  });
+
+  it('two edits, one on each side of the day end: the earlier day reads the middle quantity', async () => {
+    const T = closedDayEnd();
+    const tenant = await createTenant();
+    const variantId = await createVariant(tenant);
+    const profileId = await createProfile(tenant, { amountGross: '4.50' });
+    // The first edit, 1 -> 10, ten minutes before T.
+    await insertRemoval(tenant, {
+      variantId,
+      profileId,
+      attachedAt: shift(T, -HOUR_MS),
+      detachedAt: shift(T, -10 * MINUTE_MS),
+      quantity: 1,
+    });
+    await link(tenant, variantId, profileId, shift(T, -10 * MINUTE_MS), 10);
+    // The second one, 10 -> 12, now.
+    await setQuantity(tenant, variantId, profileId, 12);
+
+    expect(await quantitiesAt(tenant, variantId, T)).toEqual([{ profileId, linkQuantity: 10 }]);
+    // The instants around it: before the first edit, and the end of today.
+    expect(await quantitiesAt(tenant, variantId, shift(T, -30 * MINUTE_MS))).toEqual([
+      { profileId, linkQuantity: 1 },
+    ]);
+    expect(await quantitiesAt(tenant, variantId, openDayEnd())).toEqual([
+      { profileId, linkQuantity: 12 },
+    ]);
+  });
 });
 
 describe('loadSellerInputsAt - desi at T', () => {

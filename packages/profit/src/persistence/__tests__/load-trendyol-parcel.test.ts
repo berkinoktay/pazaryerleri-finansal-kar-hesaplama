@@ -36,6 +36,7 @@ import {
   type TrendyolShippingTariff,
 } from '../../marketplaces/trendyol/trendyol-inputs';
 import { type ProfitLine } from '../../core/profit-line';
+import { type CostProfileVersionInput } from '../../core/seller-costs/build-seller-cost-lines';
 import { costDecisionTime } from '../../core/seller-costs/cost-profile-in-force';
 import { computeParcelProfit } from '../compute-parcel-profit';
 import { ParcelNotFoundError, UnsupportedPlatformError } from '../errors';
@@ -1788,7 +1789,7 @@ describe('loadTrendyolParcel', () => {
         where: { id: parcel.itemA, organizationId: parcel.organizationId },
         data: {
           profitSnapshotAt: MELONTIK_DAY_END,
-          snapshotCostProfileVersionIds: [extraVersion.id],
+          snapshotCostPins: [{ versionId: extraVersion.id, quantity: 1 }],
         },
       });
 
@@ -1944,6 +1945,152 @@ describe('loadTrendyolParcel', () => {
       orderId: parcel.orderId,
     });
     expect(reloaded.estimateInput.costs.map((entry) => entry.orderItemId)).toEqual([parcel.itemB]);
+  });
+
+  it("an uncaptured item is priced with its link's quantity at the order's day end", async () => {
+    const parcel = await seedMelontikParcel();
+    await prisma.productVariantCostProfile.deleteMany({
+      where: { organizationId: parcel.organizationId, productVariantId: parcel.variantA },
+    });
+    await clearSellerInputHistory(parcel.organizationId);
+    const packProfileId = await attachCostProfile({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      productVariantId: parcel.variantA,
+      amountGross: '4.50',
+      vatRate: '20',
+      quantity: 10,
+    });
+    // Changed now, long after the order's day ended: it does not reach the order.
+    await prisma.productVariantCostProfile.updateMany({
+      where: { organizationId: parcel.organizationId, profileId: packProfileId },
+      data: { quantity: 12 },
+    });
+    await prisma.orderItem.update({
+      where: { id: parcel.itemA, organizationId: parcel.organizationId },
+      data: { quantity: 2 },
+    });
+
+    const loaded = await loadTrendyolParcel(prisma, {
+      organizationId: parcel.organizationId,
+      orderId: parcel.orderId,
+    });
+
+    const costA = loaded.estimateInput.costs.find((entry) => entry.orderItemId === parcel.itemA);
+    expect(costA?.profiles.map((profile) => [profile.profileId, profile.linkQuantity])).toEqual([
+      [packProfileId, 10],
+    ]);
+    const { lines } = estimateTrendyolParcel(loaded.estimateInput);
+    const lineA = requireLine(lines, ProfitLineType.COST_COGS, parcel.itemA);
+    expect(lineA.amount.gross.toFixed(2)).toBe('90.00');
+  });
+
+  describe("a captured item's cost pins", () => {
+    /** The one cost profile version linked to a variant. */
+    function linkedVersionOf(
+      parcel: MelontikParcel,
+      productVariantId: string,
+    ): Promise<{ readonly id: string; readonly profileId: string }> {
+      return prisma.costProfileVersion.findFirstOrThrow({
+        where: {
+          organizationId: parcel.organizationId,
+          profile: { variantLinks: { some: { productVariantId } } },
+        },
+        select: { id: true, profileId: true },
+      });
+    }
+
+    /** Marks an item captured with the given stored cost pins. */
+    async function pinItem(
+      parcel: MelontikParcel,
+      orderItemId: string,
+      pins: { versionId: string; quantity: number }[],
+    ): Promise<void> {
+      await prisma.orderItem.update({
+        where: { id: orderItemId, organizationId: parcel.organizationId },
+        data: { profitSnapshotAt: MELONTIK_DAY_END, snapshotCostPins: pins },
+      });
+    }
+
+    it('two items that pin one version with quantities 1 and 10 get their own quantity', async () => {
+      const parcel = await seedMelontikParcel();
+      const version = await linkedVersionOf(parcel, parcel.variantA);
+      await pinItem(parcel, parcel.itemA, [{ versionId: version.id, quantity: 1 }]);
+      await pinItem(parcel, parcel.itemB, [{ versionId: version.id, quantity: 10 }]);
+
+      const loaded = await loadTrendyolParcel(prisma, {
+        organizationId: parcel.organizationId,
+        orderId: parcel.orderId,
+      });
+
+      const quantityByItem = new Map(
+        loaded.estimateInput.costs.map((entry) => [
+          entry.orderItemId,
+          entry.profiles.map((profile) => [profile.profileId, profile.linkQuantity]),
+        ]),
+      );
+      expect(quantityByItem.get(parcel.itemA)).toEqual([[version.profileId, 1]]);
+      expect(quantityByItem.get(parcel.itemB)).toEqual([[version.profileId, 10]]);
+      // Item A's cost is 233.00 a piece; both items are ordered once.
+      const { lines } = estimateTrendyolParcel(loaded.estimateInput);
+      const lineA = requireLine(lines, ProfitLineType.COST_COGS, parcel.itemA);
+      const lineB = requireLine(lines, ProfitLineType.COST_COGS, parcel.itemB);
+      expect(lineA.amount.gross.toFixed(2)).toBe('233.00');
+      expect(lineB.amount.gross.toFixed(2)).toBe('2330.00');
+    });
+
+    it('pins of quantity 1 give one one-version profile per pin, in the stored order', async () => {
+      const parcel = await seedMelontikParcel();
+      const versionA = await linkedVersionOf(parcel, parcel.variantA);
+      const versionB = await linkedVersionOf(parcel, parcel.variantB);
+      await pinItem(parcel, parcel.itemA, [
+        { versionId: versionB.id, quantity: 1 },
+        { versionId: versionA.id, quantity: 1 },
+      ]);
+
+      const loaded = await loadTrendyolParcel(prisma, {
+        organizationId: parcel.organizationId,
+        orderId: parcel.orderId,
+      });
+
+      const costA = loaded.estimateInput.costs.find((entry) => entry.orderItemId === parcel.itemA);
+      const cogsVersion = (amountGross: string): CostProfileVersionInput => ({
+        type: CostProfileType.COGS,
+        effectiveFrom: COST_FIXTURE_EPOCH,
+        versionNumber: 1,
+        amountGross: new Decimal(amountGross),
+        vatRatePct: new Decimal(MELONTIK.costVatRate),
+        archivedAt: null,
+      });
+      expect(costA).toEqual({
+        orderItemId: parcel.itemA,
+        profiles: [
+          {
+            profileId: versionB.profileId,
+            linkQuantity: 1,
+            versions: [cogsVersion(MELONTIK.items.b.costGross)],
+          },
+          {
+            profileId: versionA.profileId,
+            linkQuantity: 1,
+            versions: [cogsVersion(MELONTIK.items.a.costGross)],
+          },
+        ],
+      });
+    });
+
+    it('a malformed stored list stops the load instead of reading as no cost', async () => {
+      const parcel = await seedMelontikParcel();
+      const version = await linkedVersionOf(parcel, parcel.variantA);
+      await pinItem(parcel, parcel.itemA, [{ versionId: version.id, quantity: 1.5 }]);
+
+      await expect(
+        loadTrendyolParcel(prisma, {
+          organizationId: parcel.organizationId,
+          orderId: parcel.orderId,
+        }),
+      ).rejects.toThrow(RangeError);
+    });
   });
 
   it("uses the order's own carrier for the shipping estimate", async () => {

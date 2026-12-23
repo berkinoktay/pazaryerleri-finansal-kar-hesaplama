@@ -509,8 +509,9 @@ export interface TodayProductRow extends VariantDesiFields {
   /** 'costed' when the variant has a purchase cost in force (its quick amount or an active
    *  product cost profile); an extra expense alone leaves it 'missing'. */
   costStatus: 'costed' | 'missing';
-  /** Sum of the variant's active cost profiles of any role, VAT included, per unit; null
-   *  when it has none. Non-null on a 'missing' row that has only extra expenses. */
+  /** Sum of the variant's active cost profiles of any role, each amount times its link's
+   *  quantity, VAT included, per unit sold; null when it has none. Non-null on a 'missing'
+   *  row that has only extra expenses. */
   currentCostTry: string | null;
   /** Number of active (non-archived) cost profiles linked to the variant; 0 on an unresolved row. */
   profileCount: number;
@@ -619,9 +620,9 @@ function identityForBarcode(
  * known the moment the order arrives — no cost required. The cost fields come from the
  * live cost aggregate (fetchCostAggregates, the products page's own sum):
  * currentCostTry is the sum of the variant's active (non-archived) cost profiles of any
- * role, VAT included, per unit -- the cost today's orders of the variant carry until the
- * day ends (the cost rule prices an open day's orders with the current links and
- * versions); profileCount counts those profiles. costStatus is the aggregate's own
+ * role, each amount times its link's quantity, VAT included, per unit sold -- the cost
+ * today's orders of the variant carry until the day ends (the cost rule prices an open
+ * day's orders with the current links and versions); profileCount counts those profiles. costStatus is the aggregate's own
  * status: 'costed' only when the variant has a purchase cost (its quick amount or an
  * active product cost profile), so an extra expense alone leaves it 'missing' with a
  * non-null currentCostTry. The variant's quick amount is one of the profiles;

@@ -3,11 +3,11 @@
  * Gorev 3): `recomputeParcelProfit` captures the order's product and seller inputs
  * before it computes, and a captured order is priced with those inputs, not the live
  * ones. On a final order (seller-input marker set) a later desi correction, synced
- * rate, category rule, cost link or amount, digital flag, product category or brand,
- * store shipping setting or carrier mapping edit therefore leaves its stored profit
- * as it is. While the marker is NULL the seller inputs (cost list
- * and desi) follow the order's business day (same-day edit window plan PR-1, P1-09):
- * a same-day cost or desi change reaches the order on its next recompute.
+ * rate, category rule, cost link, link quantity or cost amount, digital flag, product
+ * category or brand, store shipping setting or carrier mapping edit therefore leaves its
+ * stored profit as it is. While the marker is NULL the seller inputs (cost list and
+ * desi) follow the order's business day (same-day edit window plan PR-1, P1-09): a
+ * same-day cost, link quantity or desi change reaches the order on its next recompute.
  *
  * Every live value the suite changes is one the melontik parcel would otherwise
  * price with: the order rates are cleared (so item A resolves its commission from
@@ -41,6 +41,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { PROFIT_ENGINE_VERSION } from '../../core/engine-version';
 import { type ProfitLine } from '../../core/profit-line';
+import { parseCostPins } from '../../core/seller-costs/cost-pins';
 import { computeParcelProfit, type ComputedParcelProfit } from '../compute-parcel-profit';
 import { profitContentHash } from '../content-hash';
 import { recomputeParcelProfit, type RecomputeParcelResult } from '../recompute-parcel-profit';
@@ -217,6 +218,28 @@ function readStoredItemLine(parcel: MelontikParcel, type: ProfitLineType, orderI
   return prisma.profitLine.findFirst({
     where: { orderId: parcel.orderId, organizationId: parcel.organizationId, type, orderItemId },
     select: { amountGross: true },
+  });
+}
+
+/** The stored cost pins of the parcel's two items. */
+async function readCostPins(parcel: MelontikParcel): Promise<{ id: string; pins: unknown }[]> {
+  const rows = await prisma.orderItem.findMany({
+    where: { orderId: parcel.orderId, organizationId: parcel.organizationId },
+    orderBy: { id: 'asc' },
+    select: { id: true, snapshotCostPins: true },
+  });
+  return rows.map((row) => ({ id: row.id, pins: row.snapshotCostPins }));
+}
+
+/** A quantity change of the variant's one cost link (the trigger stamps it now). */
+async function setLinkQuantity(
+  parcel: MelontikParcel,
+  productVariantId: string,
+  quantity: number,
+): Promise<void> {
+  await prisma.productVariantCostProfile.updateMany({
+    where: { organizationId: parcel.organizationId, productVariantId },
+    data: { quantity },
   });
 }
 
@@ -411,6 +434,17 @@ const LIVE_INPUT_CHANGES = {
       amountGross: '300.00',
       vatRate: '10',
       effectiveFrom: BEFORE_ORDER_DATE,
+    });
+  },
+  // Seller cost: item A's product contains 10 pieces of its cost instead of 1. The edit
+  // is stamped now, after the melontik order's day; its rows are placed on that day (the
+  // closed period ends there and the link's current one starts there).
+  linkQuantity: async (parcel) => {
+    await setLinkQuantity(parcel, parcel.variantA, 10);
+    await backdateSellerInputHistory(parcel.organizationId, ON_ORDER_DAY);
+    await prisma.productVariantCostProfile.updateMany({
+      where: { organizationId: parcel.organizationId, productVariantId: parcel.variantA },
+      data: { attachedAt: ON_ORDER_DAY },
     });
   },
   // Seller cost: item B's profile gets a new amount as a new version in force at the
@@ -649,11 +683,13 @@ describe('recomputeParcelProfit with the order profit snapshot', () => {
     expect(orderAfter.snapshotCarrierId).not.toBeNull();
     const itemsAfter = await prisma.orderItem.findMany({
       where: { orderId: parcel.orderId },
-      select: { profitSnapshotAt: true, snapshotCostProfileVersionIds: true },
+      select: { profitSnapshotAt: true, snapshotCostPins: true },
     });
     expect(itemsAfter).toHaveLength(2);
     expect(itemsAfter.every((item) => item.profitSnapshotAt !== null)).toBe(true);
-    expect(itemsAfter.every((item) => item.snapshotCostProfileVersionIds.length === 1)).toBe(true);
+    expect(itemsAfter.every((item) => parseCostPins(item.snapshotCostPins).length === 1)).toBe(
+      true,
+    );
   });
 
   it('a captured order reads a later-added uncaptured item live', async () => {
@@ -902,9 +938,90 @@ describe('recomputeParcelProfit with the order profit snapshot', () => {
     expect(costA?.amountGross.toString()).toBe('124.5');
     const itemA = await prisma.orderItem.findFirstOrThrow({
       where: { id: parcel.itemA, organizationId: parcel.organizationId },
-      select: { snapshotCostProfileVersionIds: true },
+      select: { snapshotCostPins: true },
     });
-    expect(itemA.snapshotCostProfileVersionIds).toEqual([quick.versionId]);
+    expect(itemA.snapshotCostPins).toEqual([{ versionId: quick.versionId, quantity: 1 }]);
+  });
+
+  it('a same-day quantity edit rewrites the cost line of an open order to amount x 10 x ordered quantity', async () => {
+    const parcel = await seedSnapshotParcel();
+    await setOrderDate(parcel, new Date());
+    await prisma.orderItem.update({
+      where: { id: parcel.itemB, organizationId: parcel.organizationId },
+      data: { quantity: 2 },
+    });
+    await recompute(parcel);
+    // Item A 233 x 1, item B 165 x 2.
+    expect((await readCostGross(parcel.orderId)).map((row) => row.costGross)).toEqual([
+      '563',
+      '563',
+    ]);
+
+    await setLinkQuantity(parcel, parcel.variantB, 10);
+
+    const second = await recompute(parcel);
+    expect(second.changed).toBe(true);
+    const lineB = await prisma.profitLine.findFirstOrThrow({
+      where: {
+        orderId: parcel.orderId,
+        organizationId: parcel.organizationId,
+        type: ProfitLineType.COST_COGS,
+        orderItemId: parcel.itemB,
+      },
+      select: { amountGross: true, amountVat: true, inputs: true },
+    });
+    // 165 x 10 x 2, the 10% VAT taken from that amount.
+    expect(lineB.amountGross.toString()).toBe('3300');
+    expect(lineB.amountVat.toString()).toBe('300');
+    expect(lineB.inputs).toMatchObject({ linkQuantity: '10' });
+    // Item A's line stays at 233, so both views hold 3533.
+    expect((await readCostGross(parcel.orderId)).map((row) => row.costGross)).toEqual([
+      '3533',
+      '3533',
+    ]);
+    // Nothing changed since: the next recompute finds the same content.
+    const third = await recompute(parcel);
+    expect(third.changed).toBe(false);
+  });
+
+  it('a final order keeps its pins and amounts after a quantity edit and after an engine recompute', async () => {
+    const parcel = await seedSnapshotParcel(FINAL);
+    // Positive control: an uncaptured order of the same items on the same day.
+    const twinOrderId = await seedUncapturedTwin(parcel);
+    await recompute(parcel);
+    const statementsBefore = await readStatements(parcel.orderId);
+    const costBefore = await readCostGross(parcel.orderId);
+    const pinsBefore = await readCostPins(parcel);
+    expect(costBefore.map((row) => row.costGross)).toEqual(['398', '398']);
+
+    // The new quantity is in force at the order's day end, so the day boundary alone
+    // would give 10: only the final marker keeps the order on 1.
+    await LIVE_INPUT_CHANGES.linkQuantity(parcel);
+
+    const afterEdit = await recompute(parcel);
+    expect(afterEdit.changed).toBe(false);
+    expect(await readStatements(parcel.orderId)).toEqual(statementsBefore);
+    expect(await readCostPins(parcel)).toEqual(pinsBefore);
+
+    // An engine bump requeues final orders too: the stored statements look like an
+    // earlier engine's, so this recompute writes them again.
+    await prisma.orderProfitStatement.updateMany({
+      where: { orderId: parcel.orderId, organizationId: parcel.organizationId },
+      data: { engineVersion: PROFIT_ENGINE_VERSION - 1, contentHash: 'earlier-engine' },
+    });
+    const afterBump = await recompute(parcel);
+    expect(afterBump.changed).toBe(true);
+    expect(await readStatements(parcel.orderId)).toEqual(statementsBefore);
+    expect(await readCostGross(parcel.orderId)).toEqual(costBefore);
+    expect(await readCostPins(parcel)).toEqual(pinsBefore);
+
+    // The edit did reach the uncaptured order of the same day: item A 233 x 10.
+    const twin = await computeReadOnly(parcel.organizationId, twinOrderId);
+    const twinCosts = twin.lines.filter((line) => line.type === ProfitLineType.COST_COGS);
+    expect(twinCosts.map((line) => line.amount.gross.toFixed(2)).sort()).toEqual([
+      '165.00',
+      '2330.00',
+    ]);
   });
 
   // Owner decision 4: a final order's seller inputs never move again, while

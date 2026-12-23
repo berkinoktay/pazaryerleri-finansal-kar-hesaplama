@@ -6,7 +6,13 @@ import {
   OrderStatus,
   ProductVariantStatus,
 } from '@pazarsync/db/enums';
-import { drainProfitRecomputeQueue, recomputeParcelProfit } from '@pazarsync/profit';
+import {
+  type CostPin,
+  drainProfitRecomputeQueue,
+  parseCostPins,
+  recomputeParcelProfit,
+  sameCostPins,
+} from '@pazarsync/profit';
 import { getBusinessDateAnchor } from '@pazarsync/utils';
 
 import { CostProfileNotArchivedError, CostProfileNotFoundError, NotFoundError } from '@/lib/errors';
@@ -291,23 +297,23 @@ async function seedOrdersOnOneProfile(): Promise<OrdersOnOneProfile> {
   };
 }
 
-/** The cost versions pinned on each seeded order's items. */
-async function pinnedByOrder(seeded: OrdersOnOneProfile): Promise<Map<string, string[]>> {
+/** The cost pins on each seeded order's items. */
+async function pinnedByOrder(seeded: OrdersOnOneProfile): Promise<Map<string, CostPin[]>> {
   const items = await prisma.orderItem.findMany({
     where: { organizationId: seeded.orgId, orderId: { in: seeded.orderIds } },
-    select: { orderId: true, snapshotCostProfileVersionIds: true },
+    select: { orderId: true, snapshotCostPins: true },
   });
-  return new Map(items.map((item) => [item.orderId, item.snapshotCostProfileVersionIds]));
+  return new Map(items.map((item) => [item.orderId, parseCostPins(item.snapshotCostPins)]));
 }
 
-/** The orders whose pinned cost versions differ between two reads. */
+/** The orders whose cost pins differ between two reads. */
 function ordersWithChangedPins(
-  before: ReadonlyMap<string, string[]>,
-  after: ReadonlyMap<string, string[]>,
+  before: ReadonlyMap<string, CostPin[]>,
+  after: ReadonlyMap<string, CostPin[]>,
 ): Set<string> {
   return new Set(
     [...after]
-      .filter(([orderId, ids]) => ids.join(',') !== (before.get(orderId) ?? []).join(','))
+      .filter(([orderId, pins]) => !sameCostPins(before.get(orderId) ?? [], pins))
       .map(([orderId]) => orderId),
   );
 }

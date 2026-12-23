@@ -4,7 +4,7 @@
 // seller and carrier inputs the first time it enters the profit computation
 // (captureOrderProfitSnapshot, task 2). This migration only adds them: a freshly
 // written order and item carry no snapshot yet (every column null, the cost
-// version list empty), and deleting a carrier an order's snapshot points at
+// pin list empty), and deleting a carrier an order's snapshot points at
 // clears the pointer (ON DELETE SET NULL) instead of blocking the delete or
 // cascading into the order. PR-6b drops snapshot_shipping_tariff_source again: an
 // order's tariff source comes from its own seller-agreement flag.
@@ -116,7 +116,7 @@ describe('order profit snapshot columns', () => {
         snapshotSyncedCommissionRatePct: true,
         snapshotCategoryRatePct: true,
         snapshotCategoryBrandRatePct: true,
-        snapshotCostProfileVersionIds: true,
+        snapshotCostPins: true,
         profitSnapshotAt: true,
       },
     });
@@ -130,9 +130,44 @@ describe('order profit snapshot columns', () => {
       snapshotSyncedCommissionRatePct: null,
       snapshotCategoryRatePct: null,
       snapshotCategoryBrandRatePct: null,
-      snapshotCostProfileVersionIds: [],
+      snapshotCostPins: [],
       profitSnapshotAt: null,
     });
+  });
+
+  it('snapshot_cost_pins is NOT NULL with default [] and is the only captured cost column', async () => {
+    const rows = await prisma.$queryRaw<
+      { column_name: string; data_type: string; is_nullable: string; column_default: string }[]
+    >`
+      SELECT column_name, data_type, is_nullable, column_default
+        FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'order_items'
+         AND starts_with(column_name::text, 'snapshot_cost')
+       ORDER BY column_name`;
+
+    expect(rows).toEqual([
+      {
+        column_name: 'snapshot_cost_pins',
+        data_type: 'jsonb',
+        is_nullable: 'NO',
+        column_default: "'[]'::jsonb",
+      },
+    ]);
+  });
+
+  it('a cost pin value that is not an array is refused', async () => {
+    const store = await seedStore();
+    createdOrgIds.push(store.orgId);
+    const orderId = await seedOrder(store);
+
+    for (const value of [{}, 'text', 1]) {
+      await expect(
+        prisma.orderItem.create({
+          data: { orderId, organizationId: store.orgId, quantity: 1, snapshotCostPins: value },
+        }),
+        JSON.stringify(value),
+      ).rejects.toThrow('order_items_snapshot_cost_pins_array_check');
+    }
   });
 
   it('orders no longer carry a snapshot shipping tariff source', async () => {

@@ -942,7 +942,7 @@ describe('stampCostWindowExclusions', () => {
     });
     await prisma.orderItem.updateMany({
       where: { orderId: capturedId, organizationId: org.id },
-      data: { snapshotCostProfileVersionIds: [pinned.id], snapshotIsDigital: false },
+      data: { snapshotCostPins: [{ versionId: pinned.id, quantity: 1 }], snapshotIsDigital: false },
     });
     // Twin: the same order shape with an empty captured list is still judged from the
     // live links, so the guard cannot pass by skipping every order.
@@ -1005,7 +1005,7 @@ describe('stampCostWindowExclusions', () => {
     });
     await prisma.orderItem.updateMany({
       where: { orderId: capturedId, organizationId: org.id },
-      data: { snapshotCostProfileVersionIds: [pinned.id], snapshotIsDigital: true },
+      data: { snapshotCostPins: [{ versionId: pinned.id, quantity: 1 }], snapshotIsDigital: true },
     });
     // Control: a digital line with an empty captured list is not exempt from cost, so
     // it is still judged from the live links and stamped.
@@ -1017,7 +1017,7 @@ describe('stampCostWindowExclusions', () => {
     });
     await prisma.orderItem.updateMany({
       where: { orderId: uncapturedId, organizationId: org.id },
-      data: { snapshotCostProfileVersionIds: [], snapshotIsDigital: true },
+      data: { snapshotCostPins: [], snapshotIsDigital: true },
     });
     await appendArchiveVersion({
       orgId: org.id,
@@ -1037,6 +1037,62 @@ describe('stampCostWindowExclusions', () => {
     ).toBeNull();
     const uncaptured = await prisma.order.findUniqueOrThrow({ where: { id: uncapturedId } });
     expect(uncaptured.profitExclusionReason).toBe('COST_DEADLINE_MISSED');
+  });
+
+  // The skip asks every item for a captured cost, whatever quantity it is pinned with.
+  it('the backfill skips an order only when every item has a captured cost, and one empty list is enough to judge it', async () => {
+    const org = await createOrganization();
+    const store = await createStore(org.id);
+    const variantId = await createVariant(org.id, store.id, 'EAN13-BF-EVERY-ITEM');
+    const profileId = await attachCost({
+      orgId: org.id,
+      storeId: store.id,
+      variantId,
+      attachedAt: COST_FIXTURE_EPOCH,
+      versionEffectiveFrom: COST_FIXTURE_EPOCH,
+    });
+    const pinned = await prisma.costProfileVersion.findFirstOrThrow({
+      where: { profileId, organizationId: org.id, version: 1 },
+      select: { id: true },
+    });
+    const createTwoItemOrder = async (
+      secondItemPins: { versionId: string; quantity: number }[],
+    ): Promise<string> => {
+      const orderId = await createPastDayOrder({
+        orgId: org.id,
+        storeId: store.id,
+        variantId,
+        createdAt: IN_TIME,
+      });
+      await prisma.orderItem.updateMany({
+        where: { orderId, organizationId: org.id },
+        data: { snapshotCostPins: [{ versionId: pinned.id, quantity: 10 }] },
+      });
+      const second = await createOrderItem(orderId, org.id, { productVariantId: variantId });
+      await prisma.orderItem.update({
+        where: { id: second.id },
+        data: { snapshotCostPins: secondItemPins },
+      });
+      return orderId;
+    };
+    const everyItemId = await createTwoItemOrder([{ versionId: pinned.id, quantity: 1 }]);
+    const oneEmptyId = await createTwoItemOrder([]);
+    // The only profile is archived before the day ended: the live links cover no line.
+    await appendArchiveVersion({
+      orgId: org.id,
+      profileId,
+      version: 2,
+      at: IN_TIME,
+      archived: true,
+    });
+
+    const result = await runStamp({ organizationId: org.id, storeId: store.id });
+
+    expect(result).toEqual({ costDeadlineMissed: 1, lateUncostedArrival: 0 });
+    const everyItem = await prisma.order.findUniqueOrThrow({ where: { id: everyItemId } });
+    expect(everyItem.profitExcludedAt).toBeNull();
+    const oneEmpty = await prisma.order.findUniqueOrThrow({ where: { id: oneEmptyId } });
+    expect(oneEmpty.profitExclusionReason).toBe('COST_DEADLINE_MISSED');
   });
 
   it('stamps a late arrival as LATE_UNCOSTED_ARRIVAL', async () => {
@@ -1241,7 +1297,10 @@ describe('stampCostWindowExclusions', () => {
       });
       await prisma.orderItem.updateMany({
         where: { orderId, organizationId: org.id },
-        data: { snapshotCostProfileVersionIds: [pinned.id], snapshotIsDigital: false },
+        data: {
+          snapshotCostPins: [{ versionId: pinned.id, quantity: 1 }],
+          snapshotIsDigital: false,
+        },
       });
       // The extra expense is archived before the day ended, so the live links no longer
       // cover the line: only the captured-list skip keeps the order out of the stamp.

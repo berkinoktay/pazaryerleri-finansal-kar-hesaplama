@@ -1,6 +1,11 @@
 // Per-variant cost aggregate: the plain TL sum of the active (non-archived) cost
-// profiles linked to each variant, read in one raw-SQL query. Every surface that
-// shows a variant's current cost (e.g. the products list cost cell) reads it.
+// profiles linked to each variant, each amount times its link's quantity, read in one
+// raw-SQL query. Every surface that shows a variant's current cost (e.g. the products
+// list cost cell) reads it.
+//
+// The sum has no DECIMAL cast: an amount is DECIMAL(12,2) and a quantity is an integer,
+// so the total keeps two decimals but can be longer than twelve digits, and a cast that
+// overflows on one variant would fail the whole page's query.
 //
 // Status: a variant is costed only by a purchase cost, its quick amount or an active
 // product cost (COGS) profile; an extra expense alone leaves it NO_PURCHASE_COST.
@@ -54,9 +59,9 @@ function deriveCostStatus(purchaseProfileCount: number): CostStatus {
  * (organizationId, storeId) scope is absent from the map. Status is OK when the
  * variant has at least one active purchase cost (COGS) profile of any scope, the quick
  * amount included, NO_PURCHASE_COST otherwise. `currentCostTry` sums every active
- * profile of any role and is null only when there is none. `sharedProfileCount`
- * counts the SHARED profiles only; `quickAmount` is the own profile's amount and VAT,
- * or null.
+ * profile of any role, each amount times its link's quantity, and is null only when
+ * there is none. The counts count profiles, never pieces. `sharedProfileCount` counts
+ * the SHARED profiles only; `quickAmount` is the own profile's amount and VAT, or null.
  */
 export async function fetchCostAggregates(args: {
   organizationId: string;
@@ -75,7 +80,7 @@ export async function fetchCostAggregates(args: {
   const rows = await prisma.$queryRaw<CostAggregateRow[]>`
     SELECT
       pv.id                                                         AS variant_id,
-      COALESCE(SUM(cp.amount_gross), 0)::DECIMAL(12,2)              AS current_cost_try,
+      COALESCE(SUM(cp.amount_gross * pvcp.quantity), 0)             AS current_cost_try,
       COUNT(cp.id)                                                  AS profile_count,
       COUNT(cp.id) FILTER (
         WHERE cp.type = ${PURCHASE_COST_PROFILE_TYPE}::"CostProfileType"

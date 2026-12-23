@@ -50,8 +50,9 @@ function makeVersion(params: MakeVersionParams): CostProfileVersionInput {
 function makeProfile(
   profileId: string,
   versions: readonly CostProfileVersionInput[],
+  linkQuantity = 1,
 ): ItemCostProfileInput {
-  return { profileId, versions };
+  return { profileId, linkQuantity, versions };
 }
 
 function makeCost(orderItemId: string, profiles: readonly ItemCostProfileInput[]): ItemCostInput {
@@ -103,6 +104,7 @@ describe('buildSellerCostLines', () => {
       profileId: 'p1',
       profileType: CostProfileType.COGS,
       versionEffectiveFrom: new Date('2026-10-01T00:00:00Z').toISOString(),
+      linkQuantity: '1',
     });
   });
 
@@ -388,6 +390,130 @@ describe('buildSellerCostLines', () => {
         ],
       }),
     ).toThrow(RangeError);
+  });
+});
+
+describe('buildSellerCostLines with a link quantity', () => {
+  /** One item ordered `ordered` times, with a purchase cost of `amountGross` linked `linkQuantity` times. */
+  function buildWithLinkQuantity(params: {
+    readonly amountGross: string;
+    readonly linkQuantity: number;
+    readonly ordered: number;
+  }): ReturnType<typeof buildSellerCostLines> {
+    return build({
+      snapshot: makeParcel({
+        items: [makeItem({ orderItemId: 'a', listGross: '500', quantity: params.ordered })],
+      }),
+      costs: [
+        makeCost('a', [
+          makeProfile(
+            'p1',
+            [
+              makeVersion({
+                effectiveFrom: '2026-10-01T00:00:00Z',
+                amountGross: params.amountGross,
+              }),
+            ],
+            params.linkQuantity,
+          ),
+        ]),
+      ],
+    });
+  }
+
+  it('link quantity 1 gives the amount of the ordered quantity alone', () => {
+    const { lines, issues } = buildWithLinkQuantity({
+      amountGross: '4.50',
+      linkQuantity: 1,
+      ordered: 2,
+    });
+
+    expect(issues).toEqual([]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.amount.gross.toFixed(2)).toBe('9.00');
+    expect(lines[0]?.amount.vat.toFixed(2)).toBe('1.50');
+    expect(lines[0]?.inputs).toMatchObject({ linkQuantity: '1' });
+  });
+
+  it('4,50 with link quantity 10 and ordered quantity 2 is 90,00 gross, VAT taken from 90,00', () => {
+    const { lines, issues } = buildWithLinkQuantity({
+      amountGross: '4.50',
+      linkQuantity: 10,
+      ordered: 2,
+    });
+
+    expect(issues).toEqual([]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.amount.gross.toFixed(2)).toBe('90.00');
+    expect(lines[0]?.amount.vat.toFixed(2)).toBe('15.00');
+  });
+
+  it('the VAT is rounded once, on the multiplied gross, not per piece', () => {
+    // One piece of 1,00 holds 0,17 VAT (0,1666...); 30 pieces hold 5,00, not 30 x 0,17.
+    const { lines } = buildWithLinkQuantity({ amountGross: '1.00', linkQuantity: 10, ordered: 3 });
+
+    expect(lines[0]?.amount.gross.toFixed(2)).toBe('30.00');
+    expect(lines[0]?.amount.vat.toFixed(2)).toBe('5.00');
+  });
+
+  it("the line's inputs carry linkQuantity as the string '10'", () => {
+    const { lines } = buildWithLinkQuantity({ amountGross: '4.50', linkQuantity: 10, ordered: 1 });
+
+    expect(lines[0]?.inputs).toEqual({
+      profileId: 'p1',
+      profileType: CostProfileType.COGS,
+      versionEffectiveFrom: new Date('2026-10-01T00:00:00Z').toISOString(),
+      linkQuantity: '10',
+    });
+  });
+
+  it('an extra expense with link quantity 1 next to it is unchanged', () => {
+    const { lines, issues } = build({
+      snapshot: makeParcel({
+        items: [makeItem({ orderItemId: 'a', listGross: '500', quantity: 2 })],
+      }),
+      costs: [
+        makeCost('a', [
+          makeProfile(
+            'purchase',
+            [makeVersion({ effectiveFrom: '2026-10-01T00:00:00Z', amountGross: '4.50' })],
+            10,
+          ),
+          makeProfile('extra', [
+            makeVersion({
+              type: CostProfileType.OTHER,
+              effectiveFrom: '2026-10-01T00:00:00Z',
+              amountGross: '3.00',
+            }),
+          ]),
+        ]),
+      ],
+    });
+
+    expect(issues).toEqual([]);
+    expect(
+      lines.map((line) => [line.type, line.amount.gross.toFixed(2), line.amount.vat.toFixed(2)]),
+    ).toEqual([
+      [ProfitLineType.COST_COGS, '90.00', '15.00'],
+      [ProfitLineType.COST_OTHER, '6.00', '1.00'],
+    ]);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN])('link quantity %s throws RangeError', (linkQuantity) => {
+    expect(() => buildWithLinkQuantity({ amountGross: '4.50', linkQuantity, ordered: 1 })).toThrow(
+      RangeError,
+    );
+  });
+
+  it('a zero amount times 10 still writes no line and still counts as costed', () => {
+    const { lines, issues } = buildWithLinkQuantity({
+      amountGross: '0',
+      linkQuantity: 10,
+      ordered: 2,
+    });
+
+    expect(lines).toEqual([]);
+    expect(issues).toEqual([]);
   });
 });
 

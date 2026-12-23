@@ -65,6 +65,7 @@ function cogsProfiles(amountGross: string, vatRatePct = '20'): ItemCostProfileIn
   return [
     {
       profileId: 'cogs-scenario',
+      linkQuantity: 1,
       versions: [
         {
           type: CostProfileType.COGS,

@@ -107,6 +107,8 @@ export {
   type ItemCostInput,
   type ItemCostProfileInput,
 } from './core/seller-costs/build-seller-cost-lines';
+// The costs an order item is pinned to: the only reader of order_items.snapshot_cost_pins
+export { parseCostPins, sameCostPins, type CostPin } from './core/seller-costs/cost-pins';
 export {
   chooseOrderCostVersion,
   costDecisionTime,

@@ -618,6 +618,37 @@ describe('loadTrendyolScenarioBases', () => {
     expect(costLine?.amount.gross.toFixed(2)).toBe('40.00');
   });
 
+  it("prices with the link's quantity today, times the scenario's own quantity", async () => {
+    const parcel = await seedMelontikParcel();
+    await prisma.productVariantCostProfile.updateMany({
+      where: { organizationId: parcel.organizationId, productVariantId: parcel.variantA },
+      data: { quantity: 10 },
+    });
+
+    const bases = await loadTrendyolScenarioBases(prisma, {
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      scenarioDate: MELONTIK.orderDate,
+      variants: [{ variantId: parcel.variantA }],
+    });
+    const result = bases.get(parcel.variantA);
+    if (result?.kind !== 'ready') {
+      throw new Error('expected variant A scenario base to be ready');
+    }
+
+    const costGross = (quantity: number): string | undefined =>
+      evaluateTrendyolScenario({
+        ...result.base,
+        quantity,
+        unitPrice: new Decimal('1000'),
+      })
+        .estimate.lines.find((line) => line.source === ProfitLineSource.SELLER_INPUT)
+        ?.amount.gross.toFixed(2);
+    // 233.00 a piece, 10 pieces in one unit; then a basket of 3 units.
+    expect(costGross(1)).toBe('2330.00');
+    expect(costGross(3)).toBe('6990.00');
+  });
+
   it("prices with the type of the cost version, not the profile row's type", async () => {
     const carrierId = await upsertMelontikCarrier();
     await seedMelontikFeeDefinitions();

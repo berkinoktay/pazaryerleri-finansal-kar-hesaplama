@@ -19,10 +19,7 @@ import {
 } from '@pazarsync/db/enums';
 
 import { type ProfitIssue } from '../core/profit-issue';
-import {
-  type CostProfileVersionInput,
-  type ItemCostProfileInput,
-} from '../core/seller-costs/build-seller-cost-lines';
+import { type CostProfileVersionInput } from '../core/seller-costs/build-seller-cost-lines';
 import { type OwnTariffVersionInput } from '../core/shipping/own-tariff-version';
 import {
   TRENDYOL_SAME_DAY_SHIPPING_TYPE,
@@ -98,16 +95,19 @@ export interface IdentifiedCostProfileVersionInput extends CostProfileVersionInp
 }
 
 /**
- * A linked cost profile with its version history, each version shaped as `V`, and
- * the instant its link to the variant was made (the cost rule judges both).
+ * A linked cost profile with its version history, each version shaped as `V`, the
+ * start instant of its link's current quantity period (the cost rule judges the
+ * versions and this instant), and the link's quantity: how many pieces of the profile
+ * one unit of the variant contains.
  */
 interface LoadedCostProfile<V> {
   readonly profileId: string;
   readonly attachedAt: Date;
+  readonly linkQuantity: number;
   readonly versions: readonly V[];
 }
 
-/** A linked cost profile with its full version history and its link instant (the engine's view). */
+/** A linked cost profile with its full version history, link instant and link quantity (the engine's view). */
 export type LinkedItemCostProfileInput = LoadedCostProfile<CostProfileVersionInput>;
 
 /** A cost profile whose versions carry their row ids (the order snapshot's view). */
@@ -124,8 +124,8 @@ function toIdentifiedCostVersion(
 
 /**
  * The cost profiles linked to the given variants, org-filtered (the link and its
- * profile), each with its link's `attachedAt` and its full version history in
- * (effectiveFrom, version) order, each version mapped by `toVersion`. A profile with
+ * profile), each with its link's `attachedAt` and quantity and its full version history
+ * in (effectiveFrom, version) order, each version mapped by `toVersion`. A profile with
  * no version is dropped: the cost module throws on a versionless profile, so it could
  * never be costed anyway. The result maps only variants that have at least one usable
  * profile.
@@ -164,6 +164,7 @@ async function loadCostProfiles<V>(
     list.push({
       profileId: link.profile.id,
       attachedAt: link.attachedAt,
+      linkQuantity: link.quantity,
       versions,
     });
     profilesByVariant.set(link.productVariantId, list);
@@ -173,8 +174,8 @@ async function loadCostProfiles<V>(
 
 /**
  * The seller cost profiles of every given variant, org-filtered, each with its
- * link's `attachedAt` and its full version history in (effectiveFrom, version)
- * order. A profile with no version is dropped: the cost module throws on a
+ * link's `attachedAt` and quantity and its full version history in (effectiveFrom,
+ * version) order. A profile with no version is dropped: the cost module throws on a
  * versionless profile, so it could never be costed anyway. The result maps only
  * variants that have at least one usable profile; a variant with none is simply
  * absent from the map.
@@ -206,8 +207,8 @@ export interface IdentifiedCostProfileHistory {
 /**
  * The given cost profiles by id, org-filtered, each with its full version history in
  * the same (effectiveFrom, version) order and mapping as
- * `loadIdentifiedCostProfilesByVariant`. Used for profiles whose link to a variant was
- * removed (the removal log names the profile, not a live link). A profile with no
+ * `loadIdentifiedCostProfilesByVariant`. Used for the closed link periods of a variant
+ * (the removal log names the profile and the quantity, not a live link). A profile with no
  * version is dropped, as in the link loaders; an id that is not this organization's
  * is absent from the map.
  */
@@ -235,37 +236,44 @@ export async function loadIdentifiedCostProfilesById(
   return byId;
 }
 
+/** A pinned cost profile version and the profile it belongs to. */
+export interface PinnedCostVersion {
+  readonly profileId: string;
+  readonly version: CostProfileVersionInput;
+}
+
 /**
- * The cost profile versions a captured order item was pinned to (order profit
- * snapshot), by version id, org-filtered, in a single query. Each becomes a
- * one-version profile, so the cost module prices the item with exactly that version,
- * whatever its links or newer versions are. As on every cost path (captured,
- * uncaptured, price scenario), the type that prices the item is the one stored on
- * the version row (the profile's type when the version was written), never the
- * profile's type today; the pinned path only differs in which version is read. An id
- * that is not this organization's is absent from the map.
+ * The cost profile versions captured order items were pinned to (order profit
+ * snapshot), by version id, org-filtered, in a single query. The caller prices an item
+ * with exactly the pinned version, whatever its links or newer versions are, and takes
+ * the quantity from the item's own pin: two items may pin one version with different
+ * quantities. As on every cost path (captured, uncaptured, price scenario), the type
+ * that prices the item is the one stored on the version row (the profile's type when
+ * the version was written), never the profile's type today; the pinned path only
+ * differs in which version is read. An id that is not this organization's is absent
+ * from the map.
  */
 export async function loadPinnedCostProfilesByVersionId(
   tx: Prisma.TransactionClient,
   params: { readonly organizationId: string; readonly versionIds: readonly string[] },
-): Promise<Map<string, ItemCostProfileInput>> {
+): Promise<Map<string, PinnedCostVersion>> {
   const { organizationId } = params;
   const versionIds = [...new Set(params.versionIds)];
-  const profilesByVersionId = new Map<string, ItemCostProfileInput>();
+  const pinnedByVersionId = new Map<string, PinnedCostVersion>();
   if (versionIds.length === 0) {
-    return profilesByVersionId;
+    return pinnedByVersionId;
   }
 
   const versions = await tx.costProfileVersion.findMany({
     where: { id: { in: versionIds }, organizationId },
   });
   for (const version of versions) {
-    profilesByVersionId.set(version.id, {
+    pinnedByVersionId.set(version.id, {
       profileId: version.profileId,
-      versions: [toCostVersion(version)],
+      version: toCostVersion(version),
     });
   }
-  return profilesByVersionId;
+  return pinnedByVersionId;
 }
 
 // --- Commission rules --------------------------------------------------------

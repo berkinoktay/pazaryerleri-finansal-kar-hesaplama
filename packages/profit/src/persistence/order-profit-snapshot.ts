@@ -20,17 +20,18 @@
 // history logs, so a link detached or a desi changed after the day end never reaches
 // the order. A capture pins cost versions by the shared cost rule
 // (`chooseOrderCostVersion`): only links in force at the day end count, each priced
-// by its version in force then.
+// by its version in force then, times the link's quantity in force then. The cost list
+// (`snapshot_cost_pins`) holds both, the version id and the quantity.
 //
 // While the order's marker `seller_inputs_final_at` is NULL, every call re-derives
 // each captured item's cost list and desi from that day-end state and writes only
-// what differs, so a same-day amount edit, attach, detach, archive, restore or desi
-// change reaches the order. Once the day-close pass has set the marker the order is
-// final: a filled cost list and a captured desi (0 or none included) are frozen, and
-// only an empty cost list is still filled. The marker is read from the order row
-// loaded here; the recompute calls this after taking the order's parcel advisory
-// lock (`recomputeParcelProfit`), so it reads the marker under that lock. No clock is
-// read for any of this: the day end comes from the order date.
+// what differs, so a same-day amount edit, attach, detach, archive, restore, link
+// quantity or desi change reaches the order. Once the day-close pass has set the
+// marker the order is final: a filled cost list and a captured desi (0 or none
+// included) are frozen, and only an empty cost list is still filled. The marker is
+// read from the order row loaded here; the recompute calls this after taking the
+// order's parcel advisory lock (`recomputeParcelProfit`), so it reads the marker under
+// that lock. No clock is read for any of this: the day end comes from the order date.
 //
 // Dated shared values (tariff versions, fee definitions, micro-export tiers) are not
 // copied; the engine keeps reading them by the order date.
@@ -41,6 +42,7 @@ import { Platform } from '@pazarsync/db/enums';
 import { resolveProfitSettings } from '@pazarsync/utils';
 
 import { compareText } from '../core/compare-text';
+import { parseCostPins, sameCostPins, type CostPin } from '../core/seller-costs/cost-pins';
 import {
   chooseOrderCostVersion,
   costDecisionTime,
@@ -208,29 +210,13 @@ function needsFullCapture(item: SnapshotOrderItem): boolean {
 }
 
 /**
- * True when the stored cost list is empty. The column is nullable in the database
- * although Prisma reads it as a list, so a null counts as empty too.
- */
-function isEmptyCostList(ids: readonly string[] | null): boolean {
-  return ids === null || ids.length === 0;
-}
-
-/**
  * True when a captured item's cost list is computed again from its variant's cost
  * links at the order's day end: on every call while the order's seller inputs are
  * not final (the list follows the day), and on a final order only while it is empty
  * (a cost in force at the day end fills it; a filled list is frozen).
  */
 function needsCostListRefresh(item: SnapshotOrderItem, sellerInputsFinal: boolean): boolean {
-  return !sellerInputsFinal || isEmptyCostList(item.snapshotCostProfileVersionIds);
-}
-
-/** True when the stored cost list holds exactly the given sorted ids, in any order; a null list is empty. */
-function sameCostList(stored: readonly string[] | null, pinned: readonly string[]): boolean {
-  const storedSorted = [...(stored ?? [])].sort(compareText);
-  return (
-    storedSorted.length === pinned.length && storedSorted.every((id, index) => id === pinned[index])
-  );
+  return !sellerInputsFinal || parseCostPins(item.snapshotCostPins).length === 0;
 }
 
 /** True when two desi values are equal by value; two empty values are equal. */
@@ -394,10 +380,11 @@ function itemFillData(
 
 /**
  * The cost list re-derived at the order's day end: the versions the cost rule pins at
- * `at`, from the variant's links at `at`, when they differ from the stored list (an
- * emptied list included). On a final order only an empty list is computed again, so
- * a filled one never changes and an empty one is only ever filled. Nothing when the
- * variant is not among the loaded ones.
+ * `at`, each with its link's quantity, from the variant's links at `at`, when they
+ * differ from the stored list (a changed quantity alone and an emptied list included).
+ * On a final order only an empty list is computed again, so a filled one never changes
+ * and an empty one is only ever filled. Nothing when the variant is not among the
+ * loaded ones.
  */
 function costListFillData(
   item: SnapshotOrderItem,
@@ -411,10 +398,10 @@ function costListFillData(
   if (inputs === undefined) {
     return {};
   }
-  const pinned = pinnedCostVersionIds(inputs.costProfiles, { at: reference.at });
-  return sameCostList(item.snapshotCostProfileVersionIds, pinned)
+  const pinned = pinnedCostPins(inputs.costProfiles, { at: reference.at });
+  return sameCostPins(parseCostPins(item.snapshotCostPins), pinned)
     ? {}
-    : { snapshotCostProfileVersionIds: pinned };
+    : { snapshotCostPins: pinned };
 }
 
 /**
@@ -539,7 +526,7 @@ function itemCaptureData(
       snapshotSyncedCommissionRatePct: null,
       snapshotCategoryRatePct: null,
       snapshotCategoryBrandRatePct: null,
-      snapshotCostProfileVersionIds: [],
+      snapshotCostPins: [],
       profitSnapshotAt: now,
     };
   }
@@ -556,28 +543,28 @@ function itemCaptureData(
     snapshotSyncedCommissionRatePct: variant.syncedCommissionRate,
     snapshotCategoryRatePct: rates.categoryRatePct,
     snapshotCategoryBrandRatePct: rates.categoryBrandRatePct,
-    snapshotCostProfileVersionIds: pinnedCostVersionIds(inputs?.costProfiles, { at }),
+    snapshotCostPins: pinnedCostPins(inputs?.costProfiles, { at }),
     profitSnapshotAt: now,
   };
 }
 
 /**
- * The ids of the cost profile versions the item is priced with, by the shared cost
- * rule: per linked profile, the version `chooseOrderCostVersion` picks (the one in
- * force at `at`). A profile not in force at `at` (linked after it, archived by it, or
- * without versions) contributes nothing, as in the engine's uncaptured-item path.
- * Sorted ascending: the link query has no order, and a stored list must not depend
- * on it.
+ * The costs the item is priced with, by the shared cost rule: per linked profile, the
+ * id of the version `chooseOrderCostVersion` picks (the one in force at `at`) with the
+ * link's quantity at `at`. A profile not in force at `at` (linked after it, archived by
+ * it, or without versions) contributes nothing, as in the engine's uncaptured-item
+ * path. Sorted by version id, ascending: the link query has no order, and a stored list
+ * must not depend on it.
  */
-function pinnedCostVersionIds(
+function pinnedCostPins(
   profiles: readonly IdentifiedItemCostProfileInput[] | undefined,
   params: { readonly at: Date },
-): string[] {
-  const ids: string[] = [];
+): CostPin[] {
+  const pins: CostPin[] = [];
   for (const profile of profiles ?? []) {
     const version = chooseOrderCostVersion(profile, params);
     if (version === null) continue;
-    ids.push(version.id);
+    pins.push({ versionId: version.id, quantity: profile.linkQuantity });
   }
-  return ids.sort(compareText);
+  return pins.sort((a, b) => compareText(a.versionId, b.versionId));
 }

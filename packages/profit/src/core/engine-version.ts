@@ -40,5 +40,8 @@
  * 14: a line is costed only by a purchase cost (a quick amount or a product cost profile)
  *     for orders whose business day starts at or after the stored cutover; an extra
  *     expense alone leaves the item MISSING_COST. Earlier days keep the previous rule.
+ * 15: a cost line is the version's amount times the quantity of the product's link to the
+ *     profile times the ordered quantity, and records that link quantity in its inputs. An
+ *     order whose links all have quantity 1 keeps its amounts.
  */
-export const PROFIT_ENGINE_VERSION = 14;
+export const PROFIT_ENGINE_VERSION = 15;

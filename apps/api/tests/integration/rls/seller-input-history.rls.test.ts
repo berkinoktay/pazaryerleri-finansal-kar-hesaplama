@@ -27,6 +27,8 @@ import { createRlsScopedClient } from '../../helpers/rls-client';
  */
 
 const ONE_DAY_MS = 86_400_000;
+/** The seeded removal's quantity; not 1, so a read that lost the column would show. */
+const REMOVAL_QUANTITY = 3;
 
 interface TenantVariant {
   readonly organizationId: string;
@@ -50,6 +52,7 @@ async function seedRemoval(tenant: TenantVariant): Promise<void> {
       profileId: profile.id,
       attachedAt: new Date(Date.now() - ONE_DAY_MS),
       detachedAt: new Date(),
+      quantity: REMOVAL_QUANTITY,
     },
   });
 }
@@ -91,11 +94,17 @@ describe('RLS — seller-input history logs', () => {
 
     const { data, error } = await client
       .from('cost_link_removals')
-      .select('organization_id,product_variant_id');
+      .select('organization_id,product_variant_id,quantity');
 
     expect(error).toBeNull();
     // Positive control: the own-org row is visible; the sibling org's row is not.
-    expect(data).toEqual([{ organization_id: orgA.id, product_variant_id: tenantA.variantId }]);
+    expect(data).toEqual([
+      {
+        organization_id: orgA.id,
+        product_variant_id: tenantA.variantId,
+        quantity: REMOVAL_QUANTITY,
+      },
+    ]);
   });
 
   it('member sees only variant_desi_changes rows from own org', async () => {

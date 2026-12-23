@@ -262,12 +262,12 @@ async function readOrder(orderId: string): Promise<{
 }
 
 async function readItem(orderId: string): Promise<{
-  readonly snapshotCostProfileVersionIds: string[];
+  readonly snapshotCostPins: Prisma.JsonValue;
   readonly snapshotUnitDesi: Prisma.Decimal | null;
 }> {
   return prisma.orderItem.findFirstOrThrow({
     where: { orderId },
-    select: { snapshotCostProfileVersionIds: true, snapshotUnitDesi: true },
+    select: { snapshotCostPins: true, snapshotUnitDesi: true },
   });
 }
 
@@ -427,7 +427,9 @@ describe('finalizeOrderSellerInputs', () => {
     const cost = await attachCost(tenant, variantId);
     const orderId = await seedOrder(tenant, variantId);
     await capture(tenant, orderId);
-    expect((await readItem(orderId)).snapshotCostProfileVersionIds).toEqual([cost.versionId]);
+    expect((await readItem(orderId)).snapshotCostPins).toEqual([
+      { versionId: cost.versionId, quantity: 1 },
+    ]);
     await detachCost(tenant, variantId, cost.profileId);
     await backdateSellerInputHistory(tenant.orgId, beforeDayEnd());
 
@@ -438,7 +440,7 @@ describe('finalizeOrderSellerInputs', () => {
       exclusion: ProfitExclusionReason.COST_DEADLINE_MISSED,
     });
     await expectFinal(orderId, ProfitExclusionReason.COST_DEADLINE_MISSED);
-    expect((await readItem(orderId)).snapshotCostProfileVersionIds).toEqual([]);
+    expect((await readItem(orderId)).snapshotCostPins).toEqual([]);
     expect(await queueRows(orderId)).toEqual([
       { reason: ProfitRecomputeReason.DAY_CLOSE, organizationId: tenant.orgId },
     ]);
@@ -457,7 +459,9 @@ describe('finalizeOrderSellerInputs', () => {
 
     expect(outcome).toEqual({ kind: 'finalized', exclusion: null });
     await expectFinal(orderId, null);
-    expect((await readItem(orderId)).snapshotCostProfileVersionIds).toEqual([cost.versionId]);
+    expect((await readItem(orderId)).snapshotCostPins).toEqual([
+      { versionId: cost.versionId, quantity: 1 },
+    ]);
   });
 
   it('a stale captured list is re-derived at T', async () => {
@@ -468,14 +472,16 @@ describe('finalizeOrderSellerInputs', () => {
     await capture(tenant, orderId);
     // A second profile attached before T; no recompute ran after it.
     const second = await attachCost(tenant, variantId, { attachedAt: beforeDayEnd() });
-    expect((await readItem(orderId)).snapshotCostProfileVersionIds).toEqual([first.versionId]);
+    expect((await readItem(orderId)).snapshotCostPins).toEqual([
+      { versionId: first.versionId, quantity: 1 },
+    ]);
 
     const outcome = await finalize(tenant, orderId);
 
     expect(outcome).toEqual({ kind: 'finalized', exclusion: null });
     await expectFinal(orderId, null);
-    expect((await readItem(orderId)).snapshotCostProfileVersionIds).toEqual(
-      [first.versionId, second.versionId].sort(),
+    expect((await readItem(orderId)).snapshotCostPins).toEqual(
+      [first.versionId, second.versionId].sort().map((versionId) => ({ versionId, quantity: 1 })),
     );
   });
 
@@ -492,7 +498,9 @@ describe('finalizeOrderSellerInputs', () => {
 
     expect(outcome).toEqual({ kind: 'finalized', exclusion: null });
     await expectFinal(orderId, null);
-    expect((await readItem(orderId)).snapshotCostProfileVersionIds).toEqual([edited]);
+    expect((await readItem(orderId)).snapshotCostPins).toEqual([
+      { versionId: edited, quantity: 1 },
+    ]);
   });
 
   it('desi cleared before T with the switch on -> DESI_DEADLINE_MISSED', async () => {
@@ -653,11 +661,11 @@ describe('finalizeOrderSellerInputs', () => {
     }
 
     const finalItem = await readItem(orderId);
-    expect(finalItem.snapshotCostProfileVersionIds).toEqual([cost.versionId]);
+    expect(finalItem.snapshotCostPins).toEqual([{ versionId: cost.versionId, quantity: 1 }]);
     expect(finalItem.snapshotUnitDesi?.toString()).toBe('2');
     // Positive control: the non-final twin re-derived both.
     const twinItem = await readItem(nonFinalTwin);
-    expect(twinItem.snapshotCostProfileVersionIds).toEqual([edited]);
+    expect(twinItem.snapshotCostPins).toEqual([{ versionId: edited, quantity: 1 }]);
     expect(twinItem.snapshotUnitDesi?.toString()).toBe('7');
   });
 
@@ -839,7 +847,7 @@ describe('finalizeOrderSellerInputs', () => {
     expect(await finalize(tenant, orderId)).toEqual({ kind: 'finalized', exclusion: null });
     await expectFinal(orderId, null);
     // The engine cannot compute the platform: no capture and no recompute request.
-    expect((await readItem(orderId)).snapshotCostProfileVersionIds).toEqual([]);
+    expect((await readItem(orderId)).snapshotCostPins).toEqual([]);
     expect(await queueRows(orderId)).toEqual([]);
   });
 
