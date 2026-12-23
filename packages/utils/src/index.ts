@@ -4,6 +4,7 @@ export {
   COST_PROFILE_NOTE_MAX_LENGTH,
   COST_VAT_RATE_MAX,
   COST_WRITE_MAX_VARIANT_IDS,
+  MAX_COST_LINK_QUANTITY,
 } from './cost-limits';
 export { isPurchaseCostType, PURCHASE_COST_PROFILE_TYPE } from './cost-profile-role';
 export { formatCurrency, formatNumber, formatPercent } from './currency';

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import { MAX_COST_LINK_QUANTITY } from '@pazarsync/utils';
+
 import {
+  attachBodySchema,
   attachmentBodySchema,
+  costLinkQuantityBodySchema,
   replaceBodySchema,
 } from '@/validators/cost-profile-attachment.validator';
 
@@ -90,6 +94,72 @@ describe('attachmentBodySchema', () => {
       variantIds: ['not-a-uuid'],
     });
     expect(result.success).toBe(false);
+  });
+});
+
+// --- attachBodySchema ---
+
+/** Every issue of a refused parse as `path: message`, duplicates dropped. */
+function issuesOf(result: {
+  success: boolean;
+  error?: { issues: ReadonlyArray<{ path: PropertyKey[]; message: string }> };
+}): string[] {
+  return [
+    ...new Set(
+      (result.error?.issues ?? []).map(
+        (issue) => `${issue.path.map(String).join('.')}: ${issue.message}`,
+      ),
+    ),
+  ];
+}
+
+/** Values no cost link quantity takes. */
+const REFUSED_QUANTITIES: readonly unknown[] = [0, -1, 1.5, MAX_COST_LINK_QUANTITY + 1, '10', null];
+
+describe('attachBodySchema', () => {
+  const IDS = { profileIds: [VALID_UUID], variantIds: [ANOTHER_UUID] };
+
+  it('accepts a body without a quantity and leaves the quantity undefined', () => {
+    expect(attachBodySchema.parse(IDS)).toEqual(IDS);
+  });
+
+  it.each([1, 10, MAX_COST_LINK_QUANTITY])('accepts the quantity %d', (quantity) => {
+    expect(attachBodySchema.parse({ ...IDS, quantity })).toEqual({ ...IDS, quantity });
+  });
+
+  it.each(REFUSED_QUANTITIES)('refuses the quantity %s with INVALID_QUANTITY', (quantity) => {
+    const result = attachBodySchema.safeParse({ ...IDS, quantity });
+    expect(result.success).toBe(false);
+    expect(issuesOf(result)).toEqual(['quantity: INVALID_QUANTITY']);
+  });
+
+  it('keeps the id-list bounds of the detach body', () => {
+    const result = attachBodySchema.safeParse({ profileIds: [], variantIds: [], quantity: 10 });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.path.join('.'))).toEqual([
+      'profileIds',
+      'variantIds',
+    ]);
+  });
+});
+
+// --- costLinkQuantityBodySchema ---
+
+describe('costLinkQuantityBodySchema', () => {
+  it.each([1, 10, MAX_COST_LINK_QUANTITY])('accepts the quantity %d', (quantity) => {
+    expect(costLinkQuantityBodySchema.parse({ quantity })).toEqual({ quantity });
+  });
+
+  it.each(REFUSED_QUANTITIES)('refuses the quantity %s with INVALID_QUANTITY', (quantity) => {
+    const result = costLinkQuantityBodySchema.safeParse({ quantity });
+    expect(result.success).toBe(false);
+    expect(issuesOf(result)).toEqual(['quantity: INVALID_QUANTITY']);
+  });
+
+  it('refuses a missing quantity with INVALID_QUANTITY', () => {
+    const result = costLinkQuantityBodySchema.safeParse({});
+    expect(result.success).toBe(false);
+    expect(issuesOf(result)).toEqual(['quantity: INVALID_QUANTITY']);
   });
 });
 

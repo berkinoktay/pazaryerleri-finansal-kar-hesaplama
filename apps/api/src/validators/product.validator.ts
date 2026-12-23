@@ -601,11 +601,15 @@ const VariantSummarySchema = z
           'Drives the compact "delisted" badge on the products table variant rows.',
         example: null,
       }),
-    currentCostTry: z.string().nullable().openapi({
-      description:
-        'Live TL sum of all active cost profiles. Null when profileCount is 0. Decimal string.',
-      example: '45.75',
-    }),
+    currentCostTry: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          'Live TL sum of all active cost profiles, each amount multiplied by its link quantity. ' +
+          'Null when profileCount is 0. Decimal string.',
+        example: '45.75',
+      }),
     profileCount: z.number().int().nonnegative().openapi({
       description: 'Number of active (non-archived) cost profiles attached to this variant.',
       example: 2,

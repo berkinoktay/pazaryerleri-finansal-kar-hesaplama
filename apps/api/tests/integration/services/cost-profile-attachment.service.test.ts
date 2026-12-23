@@ -12,6 +12,7 @@ import {
   detachCostProfiles,
   listCostProfilesForVariant,
   replaceCostProfilesForVariants,
+  setCostLinkQuantity,
 } from '@/services/cost-profile-attachment.service';
 import {
   CostProfileArchivedCannotAttachError,
@@ -1121,19 +1122,23 @@ describe('cost-profile-attachment service', () => {
   // ─── listCostProfilesForVariant ───────────────────────────────────────────
 
   describe('listCostProfilesForVariant', () => {
-    it('returns attached non-archived profiles ordered by attachedAt DESC', async () => {
+    it('returns attached non-archived profiles with their link quantity, ordered by name', async () => {
       const user = await createUserProfile();
       const org = await createOrganization();
       const store = await createStore(org.id);
 
-      const [profile1, profile2] = await Promise.all([
-        seedProfile(org.id, { storeId: store.id, name: 'Profile One' }),
-        seedProfile(org.id, { storeId: store.id, name: 'Profile Two' }),
-      ]);
       const variant = await seedVariant(org.id, store.id);
-
-      await attachCostProfiles(org.id, [profile1!.id], [variant.id], user.id, ALL_STORES);
-      await attachCostProfiles(org.id, [profile2!.id], [variant.id], user.id, ALL_STORES);
+      // Created and attached in an order that is neither the name order nor its reverse.
+      const ids = new Map<string, string>();
+      for (const [name, quantity] of [
+        ['Profile B', undefined],
+        ['Profile C', 10],
+        ['Profile A', 3],
+      ] as const) {
+        const profile = await seedProfile(org.id, { storeId: store.id, name });
+        ids.set(name, profile.id);
+        await attachCostProfiles(org.id, [profile.id], [variant.id], user.id, ALL_STORES, quantity);
+      }
 
       const { profiles, quickAmount } = await listCostProfilesForVariant(
         org.id,
@@ -1142,10 +1147,11 @@ describe('cost-profile-attachment service', () => {
       );
 
       expect(quickAmount).toBeNull();
-      expect(profiles).toHaveLength(2);
-      // Results ordered by attachedAt DESC — profile2 was attached later
-      expect(profiles[0]?.id).toBe(profile2!.id);
-      expect(profiles[1]?.id).toBe(profile1!.id);
+      expect(profiles.map(({ id, linkQuantity }) => ({ id, linkQuantity }))).toEqual([
+        { id: ids.get('Profile A'), linkQuantity: 3 },
+        { id: ids.get('Profile B'), linkQuantity: 1 },
+        { id: ids.get('Profile C'), linkQuantity: 10 },
+      ]);
     });
 
     it('returns empty list when no profiles are attached', async () => {
@@ -1275,6 +1281,7 @@ describe('cost-profile-attachment service', () => {
 
       expect(await outcome).toEqual({
         attached: 1,
+        updated: 0,
         changedVariantCount: 1,
         bufferEntriesPromoted: 0,
       });
@@ -1282,6 +1289,35 @@ describe('cost-profile-attachment service', () => {
         where: { productVariantId: variant.id, organizationId: org.id },
       });
       expect(links.map((link) => link.profileId)).toEqual([profile.id]);
+    });
+
+    it('a link quantity edit waits while another transaction holds the store cost lock and commits after its release', async () => {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const profile = await seedProfile(org.id, { storeId: store.id });
+      const variant = await seedVariant(org.id, store.id);
+      const link = await seedLink(org.id, profile.id, variant.id);
+      const storedQuantity = async (): Promise<number> =>
+        (await prisma.productVariantCostProfile.findUniqueOrThrow({ where: { id: link.id } }))
+          .quantity;
+
+      const held = await holdStoreCostLock(store.id);
+      const outcome = setCostLinkQuantity(org.id, variant.id, profile.id, 10, ALL_STORES).then(
+        (result) => result,
+        (err: unknown) => err,
+      );
+      try {
+        // Barrier: the edit is a waiter on the very lock the holder has.
+        await waitUntilWaitingOn(held.pid);
+        expect(await storedQuantity()).toBe(1);
+      } finally {
+        // Release first, then drain the writer, so no transaction outlives the test.
+        await held.release();
+        await outcome;
+      }
+
+      expect(await outcome).toEqual({ quantity: 10, changed: true });
+      expect(await storedQuantity()).toBe(10);
     });
 
     it('an attach whose profile was archived while it waited for the lock answers CostProfileArchivedCannotAttachError and writes nothing', async () => {

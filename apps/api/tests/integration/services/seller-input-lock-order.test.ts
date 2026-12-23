@@ -2,10 +2,10 @@
  * Lock-order guard for the seller-input writers (same-day edit window, plan P1-13;
  * notes D11 and G6). No seller-input writer locks or writes an order_items row: while
  * another transaction holds an order_items row lock, a desi write and every seller cost
- * writer (PATCH, archive, restore, detach, attach, replace) for that item's variant
- * each commit without waiting. The cost writers take the store cost lock first, which
- * the order side never takes; the enqueue reads order_items with a plain EXISTS (no
- * lock), which a row lock never blocks.
+ * writer (PATCH, archive, restore, detach, attach with and without a quantity, the link
+ * quantity edit, replace) for that item's variant each commit without waiting. The cost
+ * writers take the store cost lock first, which the order side never takes; the enqueue
+ * reads order_items with a plain EXISTS (no lock), which a row lock never blocks.
  *
  * Green today as well; it exists to fail the day someone adds an order_items lock or
  * write to a writer, which would re-open the deadlock cycle with order intake
@@ -24,6 +24,7 @@ import {
   attachCostProfiles,
   detachCostProfiles,
   replaceCostProfilesForVariants,
+  setCostLinkQuantity,
 } from '@/services/cost-profile-attachment.service';
 import {
   archiveCostProfile,
@@ -252,6 +253,28 @@ describe('seller-input writers never wait on an order_items row lock (D11, G6)',
       writers.push(costAttach);
       expect(await settlesWithin(costAttach, WRITER_DEADLINE_MS)).toBe(true);
       expect((await costAttach).attached).toBe(1);
+      expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
+      await clearQueue(org.id, order.id);
+
+      // The attach again, now with a quantity: it updates the link it made above.
+      const costAttachQuantity = attachCostProfiles(
+        org.id,
+        [profile.id],
+        [variant.id],
+        user.id,
+        null,
+        10,
+      );
+      writers.push(costAttachQuantity);
+      expect(await settlesWithin(costAttachQuantity, WRITER_DEADLINE_MS)).toBe(true);
+      expect(await costAttachQuantity).toMatchObject({ attached: 0, updated: 1 });
+      expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
+      await clearQueue(org.id, order.id);
+
+      const quantityEdit = setCostLinkQuantity(org.id, variant.id, profile.id, 4, null);
+      writers.push(quantityEdit);
+      expect(await settlesWithin(quantityEdit, WRITER_DEADLINE_MS)).toBe(true);
+      expect(await quantityEdit).toEqual({ quantity: 4, changed: true });
       expect(await queuedReason(org.id, order.id)).toBe(ProfitRecomputeReason.COST_CHANGED);
       await clearQueue(org.id, order.id);
 

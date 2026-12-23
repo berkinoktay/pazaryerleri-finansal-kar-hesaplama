@@ -314,7 +314,8 @@ export async function readDefaultQuickVatRates(
         versions: { some: { name: null } },
       },
     },
-    // Oldest first, so the latest attached profile wins below.
+    // Oldest first, so the profile attached last, or whose link quantity changed last (a
+    // quantity change moves attachedAt), wins below.
     orderBy: [{ attachedAt: 'asc' }, { id: 'asc' }],
     select: { productVariantId: true, profile: { select: { vatRate: true } } },
   });
@@ -402,7 +403,8 @@ function groupByVatRate(updates: readonly OwnProfileUpdate[]): Map<string, OwnPr
  * cost lock, reads before writes:
  *   1. the targets' links to SHARED product cost (COGS) profiles: a non-archived one without
  *      `detachPurchaseProfiles` is a 409 QUICK_COST_PURCHASE_PROFILE_CONFLICT (its meta
- *      counts the targets with such a link and all targets);
+ *      counts the targets with such a link and all targets, and says whether every such
+ *      link has quantity 1);
  *   2. the targets' own profiles (row-locked in id order) and own links;
  *   3. each target's VAT rate (request ?? own profile ?? variant sale rate; 422 if none);
  *   4. delete the purchase links: archived ones always, the others when detaching
@@ -445,6 +447,7 @@ export async function setQuickCost(args: SetQuickCostArgs): Promise<SetQuickCost
         id: true,
         productVariantId: true,
         profileId: true,
+        quantity: true,
         profile: { select: { archivedAt: true } },
       },
     });
@@ -456,6 +459,7 @@ export async function setQuickCost(args: SetQuickCostArgs): Promise<SetQuickCost
           conflictingVariantCount: new Set(activePurchaseLinks.map((link) => link.productVariantId))
             .size,
           targetVariantCount: variantIds.length,
+          allLinksSingleQuantity: activePurchaseLinks.every((link) => link.quantity === 1),
         },
       );
     }

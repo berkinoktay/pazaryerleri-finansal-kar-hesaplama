@@ -93,8 +93,9 @@ export function useAttachCostProfiles(options?: {
           // total (currentCostTry) it does not know.
           if (old === undefined) return old;
           const merged = [...old.data];
+          // The request names no quantity, so the server gives a new link 1.
           for (const p of newProfiles) {
-            if (!merged.some((m) => m.id === p.id)) merged.push(p);
+            if (!merged.some((m) => m.id === p.id)) merged.push({ ...p, linkQuantity: 1 });
           }
           // currentCostTry and defaultQuickVatRate are server facts: kept as cached
           // until the settle-time refetch brings the new values.

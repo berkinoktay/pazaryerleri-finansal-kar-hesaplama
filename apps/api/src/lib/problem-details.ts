@@ -246,6 +246,7 @@ function classify(err: unknown): ProblemDetailsResult {
           profileIds: [...err.meta.profileIds],
           conflictingVariantCount: err.meta.conflictingVariantCount,
           targetVariantCount: err.meta.targetVariantCount,
+          allLinksSingleQuantity: err.meta.allLinksSingleQuantity,
         },
       },
     };

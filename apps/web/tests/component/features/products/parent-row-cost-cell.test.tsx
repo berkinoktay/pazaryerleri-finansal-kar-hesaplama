@@ -1435,7 +1435,7 @@ describe('ParentRowCostCell picker searches on the server', () => {
         queryClient.getQueryData<ListVariantCostProfilesResponse>(
           costsKeys.variantAttachments(variantId),
         )?.data,
-      ).toEqual([BAYRAK]);
+      ).toEqual([{ ...BAYRAK, linkQuantity: 1 }]);
     }
     attachGate.release();
   });

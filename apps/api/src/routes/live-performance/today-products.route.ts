@@ -30,7 +30,8 @@ const todayProductsRoute = createRoute({
     'distinct order count, units sold and net revenue (all known without cost) plus a ' +
     'cost-status flag (costed only by a purchase cost: the quick amount or an active product ' +
     'cost profile; an extra expense alone leaves it missing) and the current cost (sum of ' +
-    'the active cost profiles of any role, VAT included). ' +
+    'the active cost profiles of any role, each amount multiplied by its link quantity, VAT ' +
+    'included). ' +
     'No per-product profit. Money values are Decimal strings; counts are ints.',
   security: [{ bearerAuth: [] }],
   request: { params: storeScopeParams },

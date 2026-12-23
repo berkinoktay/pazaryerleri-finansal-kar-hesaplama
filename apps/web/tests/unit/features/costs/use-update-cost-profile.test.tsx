@@ -100,10 +100,11 @@ describe('useUpdateCostProfile', () => {
 
   it('writes the saved profile into every cached variant list before the refetch; server facts stay', async () => {
     const UPDATED_PROFILE = { ...BASE_PROFILE, amountGross: '15.00' };
-    const OTHER_PROFILE = {
+    const OTHER_ROW = {
       ...BASE_PROFILE,
       id: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
       name: 'Kutu',
+      linkQuantity: 1,
     };
     const OTHER_VARIANT_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
 
@@ -116,14 +117,14 @@ describe('useUpdateCostProfile', () => {
 
     const queryClient = makeQueryClient();
     queryClient.setQueryData(costsKeys.variantAttachments(VARIANT_ID), {
-      data: [BASE_PROFILE, OTHER_PROFILE],
+      data: [{ ...BASE_PROFILE, linkQuantity: 10 }, OTHER_ROW],
       currentCostTry: '20.00',
       quickAmount: null,
       defaultQuickVatRate: 20,
     });
     // A variant whose popover is closed: no observer, so the invalidation does not refetch it.
     queryClient.setQueryData(costsKeys.variantAttachments(OTHER_VARIANT_ID), {
-      data: [OTHER_PROFILE],
+      data: [OTHER_ROW],
       currentCostTry: '10.00',
       quickAmount: null,
       defaultQuickVatRate: 20,
@@ -142,14 +143,15 @@ describe('useUpdateCostProfile', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(queryClient.getQueryData(costsKeys.variantAttachments(VARIANT_ID))).toEqual({
-      data: [UPDATED_PROFILE, OTHER_PROFILE],
+      // The saved profile carries no link quantity: the row keeps its own.
+      data: [{ ...UPDATED_PROFILE, linkQuantity: 10 }, OTHER_ROW],
       // The total is the server's to recompute: the refetch brings it.
       currentCostTry: '20.00',
       quickAmount: null,
       defaultQuickVatRate: 20,
     });
     expect(queryClient.getQueryData(costsKeys.variantAttachments(OTHER_VARIANT_ID))).toEqual({
-      data: [OTHER_PROFILE],
+      data: [OTHER_ROW],
       currentCostTry: '10.00',
       quickAmount: null,
       defaultQuickVatRate: 20,
@@ -163,7 +165,7 @@ describe('useUpdateCostProfile', () => {
   it("a closed popover's read still in flight cannot overwrite the patch", async () => {
     const UPDATED_PROFILE = { ...BASE_PROFILE, amountGross: '15.00' };
     const OLD_LIST = {
-      data: [BASE_PROFILE],
+      data: [{ ...BASE_PROFILE, linkQuantity: 1 }],
       currentCostTry: '10.00',
       quickAmount: null,
       defaultQuickVatRate: 20,
@@ -208,7 +210,7 @@ describe('useUpdateCostProfile', () => {
 
     expect(queryClient.getQueryData(costsKeys.variantAttachments(VARIANT_ID))).toEqual({
       ...OLD_LIST,
-      data: [UPDATED_PROFILE],
+      data: [{ ...UPDATED_PROFILE, linkQuantity: 1 }],
     });
   });
 

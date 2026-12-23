@@ -1,6 +1,6 @@
 import { z } from '@hono/zod-openapi';
 
-import { COST_WRITE_MAX_VARIANT_IDS } from '@pazarsync/utils';
+import { COST_WRITE_MAX_VARIANT_IDS, MAX_COST_LINK_QUANTITY } from '@pazarsync/utils';
 
 /**
  * Id-list bounds of the attach, detach and replace bodies. The today-order
@@ -14,12 +14,21 @@ export const ATTACHMENT_VARIANT_IDS_MIN = 1;
 export const ATTACHMENT_VARIANT_IDS_MAX = COST_WRITE_MAX_VARIANT_IDS;
 
 /**
- * Validated body for POST /organizations/:orgId/cost-profile-attachments/attach
- * and POST /organizations/:orgId/cost-profile-attachments/detach.
+ * How many of the profile's unit a variant contains: a whole number from 1 to
+ * MAX_COST_LINK_QUANTITY. Every refusal, a missing value included, carries one code.
+ */
+const costLinkQuantitySchema = z
+  .number('INVALID_QUANTITY')
+  .int('INVALID_QUANTITY')
+  .min(1, 'INVALID_QUANTITY')
+  .max(MAX_COST_LINK_QUANTITY, 'INVALID_QUANTITY');
+
+/**
+ * Validated body for POST /organizations/:orgId/cost-profile-attachments/detach,
+ * and the id lists of the attach body (attachBodySchema).
  *
  * Both attach and detach require at least one profileId and at least one
- * variantId. The Cartesian product is applied (every profile linked to every
- * variant). Idempotent on attach (skipDuplicates); detach is a deleteMany.
+ * variantId, and apply the Cartesian product (every profile with every variant).
  */
 export const attachmentBodySchema = z
   .object({
@@ -43,6 +52,46 @@ export const attachmentBodySchema = z
   .openapi('AttachmentBody');
 
 export type AttachmentBody = z.infer<typeof attachmentBodySchema>;
+
+/**
+ * Validated body for POST /organizations/:orgId/cost-profile-attachments/attach: the id
+ * lists of the detach body and an optional link quantity.
+ */
+export const attachBodySchema = z
+  .object({
+    ...attachmentBodySchema.shape,
+    quantity: costLinkQuantitySchema.optional().openapi({
+      description:
+        "How many of the profile's unit each listed variant contains (1 to " +
+        `${MAX_COST_LINK_QUANTITY}): the variant's cost is the profile's amount times this ` +
+        'quantity. Omitted: a new link gets 1 and an existing link keeps its quantity. ' +
+        'Sent: a new link gets it and an ' +
+        'existing link is changed to it. Only for purchase cost (COGS) profiles: with an ' +
+        'extra expense profile in `profileIds` the request answers 422 ' +
+        'QUANTITY_ONLY_FOR_PURCHASE_COST on `quantity`.',
+      example: 10,
+    }),
+  })
+  .openapi('AttachBody');
+
+export type AttachBody = z.infer<typeof attachBodySchema>;
+
+/**
+ * Validated body for
+ * PATCH /organizations/:orgId/variants/:variantId/cost-profiles/:profileId.
+ */
+export const costLinkQuantityBodySchema = z
+  .object({
+    quantity: costLinkQuantitySchema.openapi({
+      description:
+        `How many of the profile's unit the variant contains (1 to ${MAX_COST_LINK_QUANTITY}): ` +
+        "the variant's cost is the profile's amount times this quantity.",
+      example: 10,
+    }),
+  })
+  .openapi('CostLinkQuantityBody');
+
+export type CostLinkQuantityBody = z.infer<typeof costLinkQuantityBodySchema>;
 
 /**
  * Validated body for POST /organizations/:orgId/cost-profile-attachments/replace.

@@ -60,7 +60,8 @@ const replaceRoute = createRoute({
     'cost (COGS) profile also deletes the quick amount of the target variants. A set ' +
     'without one, the empty set included, keeps the quick amount and changes only the ' +
     'shared links: an empty `profileIds` array clears every shared profile from the ' +
-    'listed variants, not their quick amount.',
+    'listed variants, not their quick amount. A link that stays keeps its quantity; a new ' +
+    'link gets quantity 1. This route takes no quantity.',
   security: [{ bearerAuth: [] }],
   request: {
     params: orgIdParam,

@@ -8,6 +8,8 @@ import {
   CostProfileArchivedCannotAttachError,
   CostProfileNotFoundError,
   CostProfileVariantOrgMismatchError,
+  NotFoundError,
+  ValidationError,
 } from '../lib/errors';
 import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { runStoreCostWrite } from '../lib/store-cost-write';
@@ -193,13 +195,36 @@ async function assertProfilesStillActive(
   }
 }
 
+/**
+ * Refuses a link quantity when `profileIds` holds a profile that is not a purchase cost
+ * (COGS) one: only a purchase cost link takes a quantity. Runs after guardProfiles, so it
+ * speaks only of profiles the caller may see. A profile's role never changes, so the
+ * answer holds for the whole write.
+ */
+async function assertQuantityAllowed(orgId: string, profileIds: string[]): Promise<void> {
+  const extraExpense = await prisma.costProfile.findFirst({
+    where: {
+      id: { in: profileIds },
+      organizationId: orgId,
+      type: { not: PURCHASE_COST_PROFILE_TYPE },
+    },
+    select: { id: true },
+  });
+  if (extraExpense !== null) {
+    throw new ValidationError([{ field: 'quantity', code: 'QUANTITY_ONLY_FOR_PURCHASE_COST' }]);
+  }
+}
+
 // ─── Link write helpers ──────────────────────────────────────────────────────
 
-/** The link rows a helper deleted or created, and the distinct variants they belong to. */
+/** The link rows a helper deleted, created or updated, and the distinct variants they belong to. */
 interface LinkWriteResult {
   count: number;
   variantIds: string[];
 }
+
+/** The quantity of a new link whose request names none: the profile's amount, once. */
+const DEFAULT_LINK_QUANTITY = 1;
 
 /** One (profile, variant) link an attach or a replace asks for. */
 interface LinkPair {
@@ -241,17 +266,18 @@ export async function deleteLinks(
 }
 
 /**
- * Creates the links among `pairs` that do not exist yet, within `orgId`, and returns the
- * number of rows created and the distinct variants that got a new link. The existing links
- * are read first, in the caller's transaction under its store cost lock, so a pair that is
- * already linked is neither written nor counted, and its row keeps its `attachedAt`.
- * `skipDuplicates` stays as a backstop.
+ * Creates the links among `pairs` that do not exist yet, within `orgId`, each with
+ * `quantity`, and returns the number of rows created and the distinct variants that got a
+ * new link. The existing links are read first, in the caller's transaction under its store
+ * cost lock, so a pair that is already linked is neither written nor counted, and its row
+ * keeps its `attachedAt` and its own quantity. `skipDuplicates` stays as a backstop.
  */
 async function insertMissingLinks(
   tx: Prisma.TransactionClient,
   orgId: string,
   pairs: readonly LinkPair[],
   actorId: string,
+  quantity: number,
 ): Promise<LinkWriteResult> {
   const existing = await tx.productVariantCostProfile.findMany({
     where: {
@@ -273,12 +299,48 @@ async function insertMissingLinks(
       profileId: pair.profileId,
       organizationId: orgId,
       attachedBy: actorId,
+      quantity,
     })),
     skipDuplicates: true,
   });
   return {
     count: created.count,
     variantIds: [...new Set(missing.map((pair) => pair.productVariantId.toLowerCase()))],
+  };
+}
+
+/**
+ * Sets `quantity` on the existing links of `profileIds` x `variantIds` within `orgId` whose
+ * quantity differs, and returns the number of rows changed and the distinct variants they
+ * belong to. Like deleteLinks, it reads the links first and then writes them by id, in the
+ * caller's transaction under its store cost lock. trg_log_cost_link_quantity_change closes
+ * the old quantity's period into cost_link_removals and moves `attachedAt`.
+ */
+async function updateLinkQuantities(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  profileIds: string[],
+  variantIds: string[],
+  quantity: number,
+): Promise<LinkWriteResult> {
+  const links = await tx.productVariantCostProfile.findMany({
+    where: {
+      organizationId: orgId,
+      profileId: { in: profileIds },
+      productVariantId: { in: variantIds },
+      quantity: { not: quantity },
+    },
+    select: { id: true, productVariantId: true },
+  });
+  if (links.length === 0) return { count: 0, variantIds: [] };
+
+  const updated = await tx.productVariantCostProfile.updateMany({
+    where: { id: { in: links.map((link) => link.id) }, organizationId: orgId },
+    data: { quantity },
+  });
+  return {
+    count: updated.count,
+    variantIds: [...new Set(links.map((link) => link.productVariantId))],
   };
 }
 
@@ -320,7 +382,8 @@ async function deleteQuickCostLinksForPurchaseSet(
 // ─── Service functions ───────────────────────────────────────────────────────
 
 /**
- * Attach cost profiles to product variants (Cartesian product, idempotent).
+ * Attach cost profiles to product variants (Cartesian product, idempotent), optionally
+ * with a link quantity.
  *
  * Cross-org guard: verifies all profileIds and variantIds belong to `orgId`
  * before inserting. Archived profiles are rejected (409). Cross-org IDs are
@@ -329,12 +392,18 @@ async function deleteQuickCostLinksForPurchaseSet(
  * Single purchase source: when the set holds a purchase cost (COGS) profile, the
  * variants' quick amount links are deleted first (deleteQuickCostLinksForPurchaseSet).
  *
- * Returns `{ attached, changedVariantCount, bufferEntriesPromoted }`. `attached` is the
- * number of new link rows created (re-attaching a linked pair counts as 0).
- * `changedVariantCount` is the number of listed variants whose cost links changed: a new
- * link, or a quick amount link deleted by a purchase cost (COGS) set; 0 when nothing
- * changed. Both are counted inside the write's transaction. The buffer flip and the
- * recompute still run for every listed variant.
+ * `quantity` is how many of the profile's unit each listed variant contains. Omitted, a
+ * new link gets 1 and a linked pair keeps its quantity; sent (1 included), a new link gets
+ * it and a linked pair is changed to it. A quantity on a set that holds an extra expense
+ * profile is refused (422 QUANTITY_ONLY_FOR_PURCHASE_COST) before anything is written.
+ *
+ * Returns `{ attached, updated, changedVariantCount, bufferEntriesPromoted }`. `attached`
+ * is the number of new link rows created (re-attaching a linked pair counts as 0) and
+ * `updated` the number of existing links whose quantity changed. `changedVariantCount` is
+ * the number of listed variants whose cost links changed: a new link, a changed quantity,
+ * or a quick amount link deleted by a purchase cost (COGS) set; 0 when nothing changed.
+ * All three are counted inside the write's transaction. The buffer flip and the recompute
+ * still run for every listed variant.
  */
 export async function attachCostProfiles(
   orgId: string,
@@ -342,10 +411,17 @@ export async function attachCostProfiles(
   variantIds: string[],
   actorId: string,
   accessibleStoreIds: string[] | null,
-): Promise<{ attached: number; changedVariantCount: number; bufferEntriesPromoted: number }> {
+  quantity?: number,
+): Promise<{
+  attached: number;
+  updated: number;
+  changedVariantCount: number;
+  bufferEntriesPromoted: number;
+}> {
   await guardProfiles(orgId, profileIds, accessibleStoreIds, 'REFUSE');
   await guardVariants(orgId, variantIds, accessibleStoreIds);
   const storeId = await assertSameStore(orgId, profileIds, variantIds);
+  if (quantity !== undefined) await assertQuantityAllowed(orgId, profileIds);
 
   // Build Cartesian product of (profileId, variantId) pairs
   const pairs: LinkPair[] = profileIds.flatMap((profileId) =>
@@ -353,10 +429,11 @@ export async function attachCostProfiles(
   );
 
   // One transaction under the store cost lock: re-check the profiles, drop the quick
-  // amount links a purchase cost (COGS) set replaces, create the missing links, flip any
+  // amount links a purchase cost (COGS) set replaces, create the missing links, set the
+  // quantity on the links that were already there (only when one was sent), flip any
   // now-calculable buffer entries, then queue a profit recompute for the affected
   // variants' orders (COST_CHANGED). Every link transaction in this file stamps
-  // seller-input history (link attach or removal), so each runs through
+  // seller-input history (link attach, removal or quantity change), so each runs through
   // runStoreCostWrite: the store lock first, under SELLER_INPUT_TX_OPTIONS. The callback
   // may run twice, so every count is built inside it.
   return await runStoreCostWrite(storeId, async (tx) => {
@@ -369,7 +446,18 @@ export async function attachCostProfiles(
       profileIds,
       variantIds,
     );
-    const inserted = await insertMissingLinks(tx, orgId, pairs, actorId);
+    const inserted = await insertMissingLinks(
+      tx,
+      orgId,
+      pairs,
+      actorId,
+      quantity ?? DEFAULT_LINK_QUANTITY,
+    );
+    // The links created above already hold the quantity, so only older links match.
+    const updated: LinkWriteResult =
+      quantity === undefined
+        ? { count: 0, variantIds: [] }
+        : await updateLinkQuantities(tx, orgId, profileIds, variantIds, quantity);
     const bufferEntriesPromoted = await flipBufferForVariants(tx, {
       organizationId: orgId,
       storeId,
@@ -380,13 +468,89 @@ export async function attachCostProfiles(
       variantIds,
       reason: ProfitRecomputeReason.COST_CHANGED,
     });
-    const changed = new Set([...quickRemoved, ...inserted.variantIds]);
+    const changed = new Set([...quickRemoved, ...inserted.variantIds, ...updated.variantIds]);
     return {
       attached: inserted.count,
+      updated: updated.count,
       changedVariantCount: changed.size,
       bufferEntriesPromoted,
     };
   });
+}
+
+/**
+ * Set the quantity of one existing link between a product variant and a purchase cost
+ * (COGS) profile: how many of the profile's unit the variant contains.
+ *
+ * Update only, unlike an attach: it never creates a link and never deletes a quick amount,
+ * so an edit sent from a stale window cannot bring back a link that was removed meanwhile.
+ * It throws one and the same `NotFoundError` (404) for a variant or a profile that does not
+ * exist, belongs to another org or sits in an ungranted store, for a pair that is not
+ * linked, and for a link to an archived, an extra expense or an own (quick amount) profile.
+ * `accessibleStoreIds` is `null` for OWNER/ADMIN or the caller's granted store-id list.
+ *
+ * Returns `{ quantity, changed }`. `changed` is false when the link already has `quantity`:
+ * nothing is written and nothing is queued. Otherwise trg_log_cost_link_quantity_change
+ * closes the old quantity's period, and the variant's open orders are queued for a profit
+ * recompute. A quantity never decides whether a variant is costed, so no buffer entry can
+ * become calculable here.
+ */
+export async function setCostLinkQuantity(
+  orgId: string,
+  variantId: string,
+  profileId: string,
+  quantity: number,
+  accessibleStoreIds: string[] | null,
+): Promise<{ quantity: number; changed: boolean }> {
+  // The store id is immutable, so it is safe to resolve before the transaction.
+  const variant = await prisma.productVariant.findFirst({
+    where: {
+      id: variantId,
+      organizationId: orgId,
+      ...(accessibleStoreIds !== null ? { storeId: { in: accessibleStoreIds } } : {}),
+    },
+    select: { id: true, storeId: true },
+  });
+  if (variant === null) throw costLinkNotFound();
+
+  return runStoreCostWrite(variant.storeId, async (tx) => {
+    const link = await tx.productVariantCostProfile.findFirst({
+      where: {
+        organizationId: orgId,
+        productVariantId: variant.id,
+        profileId,
+        profile: {
+          organizationId: orgId,
+          archivedAt: null,
+          type: PURCHASE_COST_PROFILE_TYPE,
+          ...SHARED_COST_PROFILE_WHERE,
+        },
+      },
+      select: { id: true, quantity: true },
+    });
+    if (link === null) throw costLinkNotFound();
+    if (link.quantity === quantity) return { quantity, changed: false };
+
+    const updated = await tx.productVariantCostProfile.updateMany({
+      where: { id: link.id, organizationId: orgId, quantity: { not: quantity } },
+      data: { quantity },
+    });
+    // Every link writer holds the store cost lock, so only a cascaded delete (the variant
+    // is gone) can take the row away between the read and the update.
+    if (updated.count === 0) throw costLinkNotFound();
+
+    await enqueueProfitRecomputeForVariants(tx, {
+      organizationId: orgId,
+      variantIds: [variant.id],
+      reason: ProfitRecomputeReason.COST_CHANGED,
+    });
+    return { quantity, changed: true };
+  });
+}
+
+/** The one refusal of setCostLinkQuantity: it names no id and does not say what is missing. */
+function costLinkNotFound(): NotFoundError {
+  return new NotFoundError('Cost profile link');
 }
 
 /**
@@ -444,8 +608,8 @@ export async function detachCostProfiles(
  *   2. When `profileIds` holds a purchase cost (COGS) profile, delete its quick amount link
  *      (single purchase source, deleteQuickCostLinksForPurchaseSet).
  *   3. Insert the links for each profileId in `profileIds` it does not have yet.
- * A link that stays keeps its `attachedAt`, so the cost rule keeps judging it from
- * the instant it was first attached.
+ * A link that stays keeps its `attachedAt` and its quantity, so the cost rule keeps judging
+ * it from the instant it was first attached or last changed. A new link gets quantity 1.
  *
  * `profileIds` may be empty — this clears all SHARED profiles for the listed
  * variants. A set without a purchase cost (COGS) profile (empty included) never touches
@@ -490,8 +654,8 @@ export async function replaceCostProfilesForVariants(
     await assertProfilesStillActive(tx, orgId, profileIds);
 
     // Delete only the SHARED links whose profile leaves the set, within the org. A link
-    // that stays keeps its row and its attachedAt (the cost rule judges a link by
-    // it); an empty set clears every SHARED link of these variants. The quick amount
+    // that stays keeps its row, its quantity and its attachedAt (the cost rule judges a
+    // link by it); an empty set clears every SHARED link of these variants. The quick amount
     // link (to the variant's own profile) is never in this delete.
     const sharedRemoved = await deleteLinks(tx, orgId, {
       productVariantId: { in: variantIds },
@@ -511,7 +675,9 @@ export async function replaceCostProfilesForVariants(
     // Insert the pairs not linked yet (a kept link stays as it is; skipped when
     // clearing all profiles).
     const insertedVariantIds =
-      profileIds.length > 0 ? (await insertMissingLinks(tx, orgId, pairs, actorId)).variantIds : [];
+      profileIds.length > 0
+        ? (await insertMissingLinks(tx, orgId, pairs, actorId, DEFAULT_LINK_QUANTITY)).variantIds
+        : [];
 
     // Re-evaluate buffer calculability after the final link state is set. A
     // clear (empty profileIds) only removes links, so it makes no order calculable
@@ -545,11 +711,12 @@ export async function replaceCostProfilesForVariants(
  * store the caller was granted (non-disclosure: returns
  * `CostProfileVariantOrgMismatchError` if the variant doesn't exist for the org
  * or lives in an ungranted store). `accessibleStoreIds` is `null` for
- * OWNER/ADMIN (every store, no narrowing). Returns non-archived SHARED profiles
- * ordered by `attachedAt` DESC as `profiles`; the variant's own (quick amount)
- * profile is never among them. `quickAmount` is that own profile's amount and VAT,
- * read through the variant's own LINK (a clear deletes the link and keeps the
- * profile), or null when the variant has no own link.
+ * OWNER/ADMIN (every store, no narrowing). Returns non-archived SHARED profiles as
+ * `profiles`, each with its link's quantity, ordered by name, then id: a quantity edit
+ * moves the link's `attachedAt`, so an order by it would move the row being edited. The
+ * variant's own (quick amount) profile is never among them. `quickAmount` is that own
+ * profile's amount and VAT, read through the variant's own LINK (a clear deletes the
+ * link and keeps the profile), or null when the variant has no own link.
  *
  * `currentCostTry` is the variant's cost aggregate (`fetchCostAggregates`), the same
  * value and format as the products list field of that name; null when the variant
@@ -562,7 +729,7 @@ export async function listCostProfilesForVariant(
   variantId: string,
   accessibleStoreIds: string[] | null,
 ): Promise<{
-  profiles: CostProfile[];
+  profiles: (CostProfile & { linkQuantity: number })[];
   quickAmount: QuickAmount | null;
   currentCostTry: string | null;
   defaultQuickVatRate: number | null;
@@ -588,7 +755,7 @@ export async function listCostProfilesForVariant(
         profile: { archivedAt: null, ...SHARED_COST_PROFILE_WHERE },
       },
       include: { profile: true },
-      orderBy: { attachedAt: 'desc' },
+      orderBy: [{ profile: { name: 'asc' } }, { profileId: 'asc' }],
     }),
     prisma.productVariantCostProfile.findFirst({
       where: {
@@ -611,7 +778,7 @@ export async function listCostProfilesForVariant(
   ]);
 
   return {
-    profiles: links.map((link) => link.profile),
+    profiles: links.map((link) => ({ ...link.profile, linkQuantity: link.quantity })),
     quickAmount:
       ownLink === null
         ? null

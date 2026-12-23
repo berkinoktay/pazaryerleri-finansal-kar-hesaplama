@@ -13,6 +13,41 @@ section "Versioning" for details.
 
 ### Added
 
+- **Link quantity on attach (additive)**
+  (`POST /v1/organizations/{orgId}/cost-profile-attachments/attach`). A link between a variant and a
+  purchase cost (COGS) profile has a quantity: how many of the profile's unit the variant contains.
+  The variant's cost is the profile's amount times it. The body (now `AttachBody`: the id lists of
+  `AttachmentBody`, which detach keeps) takes an optional `quantity`, a whole number from 1 to 9999.
+  Omitted, a new link gets 1 and an existing link keeps its quantity; sent, 1 included, a new link
+  gets it and an existing link is changed to it. The response gains a required `updated`: the
+  existing links whose quantity changed, 0 when no quantity was sent. `changedVariantCount` also
+  counts their variants. A replace takes no quantity: a link that stays keeps its own, a new one
+  gets 1.
+  - 422 `VALIDATION_ERROR` with `INVALID_QUANTITY` (new field code) on `quantity` for a value that is
+    not a whole number from 1 to 9999.
+  - 422 `VALIDATION_ERROR` with `QUANTITY_ONLY_FOR_PURCHASE_COST` (new field code) on `quantity` when
+    `profileIds` holds an extra expense (OTHER) profile; nothing is written.
+- **Set the quantity of one cost link**
+  (`PATCH /v1/organizations/{orgId}/variants/{variantId}/cost-profiles/{profileId}`). The body
+  (`CostLinkQuantityBody`) is `{ quantity }`, required, with the bounds and the field code of attach.
+  Answers 200 with `CostLinkQuantityResponse`, `{ quantity, changed }`; `changed` is false when the
+  link already had this quantity, and then nothing is written. Today's orders of the variant are
+  recalculated with the new quantity; earlier days keep their cost. The route only updates an
+  existing link: it never creates one and never removes a quick amount.
+  - 404 `NOT_FOUND` when the variant has no link to an active shared purchase cost profile with this
+    id. A removed link, an archived, extra expense or quick amount profile, and a variant or a
+    profile outside the organization or an accessible store all get this same answer.
+  - 403 for a read-only role; 503 `COST_WRITE_BUSY` like the other cost writes.
+- **Link quantity on a variant's cost profiles (additive)**
+  (`GET /v1/organizations/{orgId}/variants/{variantId}/cost-profiles`). Each item of `data` is now a
+  `VariantCostProfile`: the `CostProfile` fields plus a required `linkQuantity` (integer), the
+  quantity of the variant's link to that profile, always 1 on an extra expense (OTHER) profile.
+  Every other cost profile response keeps its schema.
+- **Single-quantity flag on the quick-cost 409 (additive)**
+  (`PUT /v1/organizations/{orgId}/quick-costs`). The `QUICK_COST_PURCHASE_PROFILE_CONFLICT` body gains
+  `meta.allLinksSingleQuantity` (boolean): true when every conflicting link has quantity 1. When it is
+  false, an amount typed for the variant is not the profile's amount: saved on the profile, it would
+  be multiplied by the link's quantity. Links to archived profiles are not counted.
 - **Attached variant count on the cost profile list (additive)**
   (`GET /v1/organizations/{orgId}/cost-profiles`). Each item is now a `CostProfileListItem`: the
   `CostProfile` fields plus `attachedVariantCount`, the number of variants in the default listing
@@ -204,6 +239,15 @@ section "Versioning" for details.
 
 ### Changed
 
+- **`currentCostTry` multiplies each amount by its link quantity.** On the products list variants
+  (`GET /v1/organizations/{orgId}/stores/{storeId}/products`), live-performance today products
+  (`GET .../live-performance/today-products`) and the variant cost profiles
+  (`GET /v1/organizations/{orgId}/variants/{variantId}/cost-profiles`) the total is now the sum of
+  each active profile's amount times the quantity of its link. The value is the same as before for a
+  variant whose links all have quantity 1. No response shape change.
+- **A variant's cost profiles are ordered by name**
+  (`GET /v1/organizations/{orgId}/variants/{variantId}/cost-profiles`). `data` is ordered by profile
+  name, then id; it was ordered by the most recent attach. A quantity change does not move an item.
 - **`productId` description on the products list**
   (`GET /v1/organizations/{orgId}/stores/{storeId}/products`). The text no longer names the removed
   cost profile detail page. Documentation only; the filter works as before.

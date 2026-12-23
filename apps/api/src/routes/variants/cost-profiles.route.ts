@@ -7,7 +7,7 @@ import { accessibleStoreIds } from '../../lib/require-store-access';
 import { requireSharedProfileName } from '../../lib/shared-cost-profile';
 import { Common429Response, ProblemDetailsSchema, RateLimitHeaders } from '../../openapi';
 import * as attachmentService from '../../services/cost-profile-attachment.service';
-import { CostProfileSchema } from '../../validators/cost-profile.validator';
+import { VariantCostProfileSchema } from '../../validators/cost-profile.validator';
 import { QuickAmountSchema } from '../../validators/product.validator';
 
 const app = createSubApp<{ Variables: { userId: string } }>();
@@ -25,7 +25,7 @@ const variantParams = z.object({
 
 const listVariantCostProfilesResponseSchema = z
   .object({
-    data: z.array(CostProfileSchema),
+    data: z.array(VariantCostProfileSchema),
     quickAmount: QuickAmountSchema.nullable().openapi({
       description:
         "The variant's quick amount, or null when it has none. It is never one of the " +
@@ -36,10 +36,11 @@ const listVariantCostProfilesResponseSchema = z
       .nullable()
       .openapi({
         description:
-          'Live TL sum of every active cost profile of the variant, its quick amount and ' +
-          'extra expenses included: the same value and format as the products list field of ' +
-          'the same name. It does not say whether the variant is costed (only a purchase ' +
-          'cost does). Null when the variant has no active cost link. Decimal string.',
+          'Live TL sum of every active cost profile of the variant, each amount times its ' +
+          'link quantity, the quick amount and extra expenses included: the same value and ' +
+          'format as the products list field of the same name. It does not say whether the ' +
+          'variant is costed (only a purchase cost does). Null when the variant has no active ' +
+          'cost link. Decimal string.',
         example: '45.75',
       }),
     defaultQuickVatRate: z
@@ -62,10 +63,10 @@ const listVariantCostProfilesRoute = createRoute({
   tags: ['Variants'],
   summary: 'List cost profiles attached to a product variant',
   description:
-    'Returns all non-archived cost profiles currently linked to the product variant, ' +
-    'ordered by most-recently-attached first, and the variant quick amount (a purchase ' +
-    'cost for this variant only, never listed as a profile) or null. The variant must ' +
-    'belong to the organization.',
+    'Returns all non-archived cost profiles currently linked to the product variant, each ' +
+    'with the quantity of its link, ordered by profile name, then id, and the variant quick ' +
+    'amount (a purchase cost for this variant only, never listed as a profile) or null. The ' +
+    'variant must belong to the organization.',
   security: [{ bearerAuth: [] }],
   request: { params: variantParams },
   responses: {
@@ -108,7 +109,7 @@ app.openapi(listVariantCostProfilesRoute, async (c) => {
     await attachmentService.listCostProfilesForVariant(orgId, variantId, storeIds);
 
   const data = profiles.map(
-    (profile): z.infer<typeof CostProfileSchema> => ({
+    (profile): z.infer<typeof VariantCostProfileSchema> => ({
       id: profile.id,
       organizationId: profile.organizationId,
       storeId: profile.storeId,
@@ -122,6 +123,7 @@ app.openapi(listVariantCostProfilesRoute, async (c) => {
       updatedBy: profile.updatedBy,
       createdAt: profile.createdAt.toISOString(),
       updatedAt: profile.updatedAt.toISOString(),
+      linkQuantity: profile.linkQuantity,
     }),
   );
 
