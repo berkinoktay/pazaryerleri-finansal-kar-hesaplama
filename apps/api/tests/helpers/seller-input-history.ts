@@ -2,11 +2,13 @@ import { prisma } from './db';
 
 /**
  * Seller-input history fixture helpers (same-day edit window, plan P1-06). The
- * history triggers stamp every desi change and every direct link delete with the
- * transaction instant. A test that seeds a past-dated order and then arranges its
- * fixture with a desi UPDATE or a link DELETE gets a log row stamped now, after that
- * order's business-day end, so the day-end reconstruction returns the value from
- * before the arrangement. These helpers tell the logs what the arrangement meant.
+ * history triggers stamp every desi change, every direct link delete and every link
+ * quantity change with the transaction instant. A test that seeds a past-dated order
+ * and then arranges its fixture with a desi UPDATE, a link DELETE or a quantity UPDATE
+ * gets a log row stamped now, after that order's business-day end, so the day-end
+ * reconstruction returns the value from before the arrangement (a quantity UPDATE also
+ * moves the link's own `attached_at` to now). These helpers tell the logs what the
+ * arrangement meant.
  * The worker suite imports them too.
  */
 

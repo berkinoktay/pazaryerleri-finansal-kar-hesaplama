@@ -31,6 +31,10 @@
 // `attached_at` / `effective_from` rewritten in place by an operator script are not
 // logged and not protected by the history triggers (NB11), so such a rewrite can
 // still make an order look uncosted and get it wrongly, and irreversibly, excluded.
+// A script that rewrites them keeps two rules: one UPDATE of a cost link never sets both
+// `quantity` and `attached_at` (the quantity trigger moves `attached_at` itself), and a
+// script that backdates `attached_at` deletes the store's `cost_link_removals` rows in
+// the same transaction, or a logged period would overlap the backdated link.
 // A list captured before PR-3b could pin a cost linked after the order's day; such an
 // order is skipped too (never stamped), so the backfill can under-stamp it. Review a
 // --dry-run first.

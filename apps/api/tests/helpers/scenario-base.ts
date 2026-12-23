@@ -85,6 +85,7 @@ function cogs(amountGross: Decimal, vatRatePct: Decimal): ItemCostProfileInput[]
   return [
     {
       profileId: 'cogs-discount-fixture',
+      linkQuantity: 1,
       versions: [
         {
           type: CostProfileType.COGS,

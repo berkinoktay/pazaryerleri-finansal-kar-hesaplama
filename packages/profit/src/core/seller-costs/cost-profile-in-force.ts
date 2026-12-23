@@ -34,6 +34,11 @@ export interface CostVersionState {
 
 /** A cost profile link to a variant, with its profile's full version history. */
 export interface LinkedCostProfile<V extends CostVersionState> {
+  /**
+   * The start of the link period being judged: the attach, or the latest quantity change
+   * (it starts a new period on a live link). For a past `at` take the period that spans
+   * it from `loadSellerInputsAt`, never the live link row alone.
+   */
   readonly attachedAt: Date;
   readonly versions: readonly V[];
 }

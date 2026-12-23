@@ -1513,7 +1513,9 @@ describe('processPastDayBufferFlush', () => {
     expect(order.profitExcludedAt).toBeNull();
     expect(order.profitExclusionReason).toBeNull();
     // The graduated item is captured with the cost in force at the day end.
-    expect(order.items.map((item) => item.snapshotCostProfileVersionIds)).toEqual([versionIds]);
+    expect(order.items.map((item) => item.snapshotCostPins)).toEqual([
+      versionIds.map((versionId) => ({ versionId, quantity: 1 })),
+    ]);
   });
 
   it('an entry whose desi was cleared after its day graduates as a normal order', async () => {

@@ -873,9 +873,10 @@ export async function seedBareOrder(params: {
 /**
  * Deletes the organization's rows from both seller-input history logs: "the writes
  * so far were fixture setup, not history". Once the history triggers exist, a test
- * that arranges a past-dated order's fixture with a desi UPDATE or a link DELETE gets
- * a log row stamped now, after that order's day end, so the day-end reconstruction
- * would return the value from before the arrangement.
+ * that arranges a past-dated order's fixture with a desi UPDATE, a link DELETE or a
+ * link quantity UPDATE gets a log row stamped now, after that order's day end, so the
+ * day-end reconstruction would return the value from before the arrangement. A quantity
+ * UPDATE also moves the live link's own `attached_at` to now, which this does not undo.
  */
 export async function clearSellerInputHistory(organizationId: string): Promise<void> {
   await prisma.costLinkRemoval.deleteMany({ where: { organizationId } });
@@ -884,7 +885,8 @@ export async function clearSellerInputHistory(organizationId: string): Promise<v
 
 /**
  * Restamps the organization's seller-input history rows (`detached_at`,
- * `changed_at`) to `at`: "the writes so far happened at `at`".
+ * `changed_at`) to `at`: "the writes so far happened at `at`". The live link of a
+ * quantity change keeps the `attached_at` the change gave it.
  */
 export async function backdateSellerInputHistory(organizationId: string, at: Date): Promise<void> {
   await prisma.costLinkRemoval.updateMany({
@@ -913,6 +915,8 @@ export async function attachCostProfile(params: {
   readonly changedAt?: Date;
   readonly effectiveFrom?: Date;
   readonly attachedAt?: Date;
+  /** The link's quantity (default 1). The database refuses another value on an extra expense. */
+  readonly quantity?: number;
 }): Promise<string> {
   const type = params.type ?? CostProfileType.COGS;
   const profile = await prisma.costProfile.create({
@@ -944,6 +948,7 @@ export async function attachCostProfile(params: {
       organizationId: params.organizationId,
       productVariantId: params.productVariantId,
       profileId: profile.id,
+      quantity: params.quantity ?? 1,
       attachedAt: params.attachedAt ?? COST_FIXTURE_EPOCH,
     },
   });

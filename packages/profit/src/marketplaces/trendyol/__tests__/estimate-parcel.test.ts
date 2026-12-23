@@ -45,6 +45,7 @@ function tryCogs(orderItemId: string, amountGross: string): ItemCostInput {
     profiles: [
       {
         profileId: `cogs-${orderItemId}`,
+        linkQuantity: 1,
         versions: [
           {
             type: CostProfileType.COGS,

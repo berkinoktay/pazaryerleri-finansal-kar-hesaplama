@@ -12,6 +12,7 @@ import { activeItems, type ParcelItemSnapshot, type ParcelSnapshot } from '../pa
 import { createProfitLine, type LineMoney, type ProfitLine } from '../profit-line';
 import { type ProfitIssue } from '../profit-issue';
 import { vatFromGross } from '../../tax/tr/vat';
+import { isLinkQuantity } from './cost-pins';
 import { costDecisionTime } from './cost-profile-in-force';
 import { latestVersionAt, versionPrecedes } from './cost-version-order';
 import {
@@ -25,7 +26,7 @@ export interface CostProfileVersionInput {
   readonly type: CostProfileType; // the role this version was written with
   readonly effectiveFrom: Date;
   readonly versionNumber: number; // orders versions: the higher number is the newer version
-  readonly amountGross: Decimal; // per unit, in Turkish lira
+  readonly amountGross: Decimal; // per piece, in Turkish lira
   readonly vatRatePct: Decimal;
   readonly archivedAt: Date | null; // version snapshot: non-null = the profile is archived from this version on
 }
@@ -33,6 +34,8 @@ export interface CostProfileVersionInput {
 /** A seller cost profile attached to an order item, with its full version history. */
 export interface ItemCostProfileInput {
   readonly profileId: string;
+  /** How many pieces of the profile one ordered unit contains: a positive integer. */
+  readonly linkQuantity: number;
   readonly versions: readonly CostProfileVersionInput[];
 }
 
@@ -80,8 +83,9 @@ export function chooseCostVersion<T extends CostProfileVersionInput>(
 
 /**
  * Indexes the cost entries by order item id, rejecting loader bugs: an entry for
- * an item that is not in the parcel, two entries for the same item, and a profile
- * with no versions. Each throws `RangeError`.
+ * an item that is not in the parcel, two entries for the same item, a profile with no
+ * versions, and a link quantity that is not a positive integer. Each throws
+ * `RangeError`.
  */
 function indexCosts(
   snapshot: ParcelSnapshot,
@@ -103,6 +107,11 @@ function indexCosts(
     for (const profile of entry.profiles) {
       if (profile.versions.length === 0) {
         throw new RangeError(`cost profile '${profile.profileId}' has no versions`);
+      }
+      if (!isLinkQuantity(profile.linkQuantity)) {
+        throw new RangeError(
+          `cost profile '${profile.profileId}' has link quantity ${String(profile.linkQuantity)}, not a positive integer`,
+        );
       }
     }
     byItemId.set(entry.orderItemId, entry);
@@ -137,7 +146,7 @@ function buildItemCostLines(params: {
       costed = true;
     }
 
-    const gross = version.amountGross.mul(item.quantity);
+    const gross = version.amountGross.mul(profile.linkQuantity).mul(item.quantity);
     if (gross.isZero()) {
       continue; // a zero amount writes no line; a zero purchase cost still counts as costed
     }
@@ -159,6 +168,8 @@ function buildItemCostLines(params: {
           profileId: profile.profileId,
           profileType: version.type,
           versionEffectiveFrom: version.effectiveFrom.toISOString(),
+          // Text: a stored line input is a string, a boolean or null, never a number.
+          linkQuantity: String(profile.linkQuantity),
         },
         externalRecord: null,
       }),
@@ -173,11 +184,11 @@ function buildItemCostLines(params: {
  * active item, one version is chosen per profile (`chooseCostVersion`: for an order,
  * the single version its loader chose at the order's business-day end), its type
  * (the line type) and archived state are read from that version, never from the
- * profile row, and the amount is the version's per-unit lira amount times the item
- * quantity. An active item with no cost entry, or whose every chosen version is
- * archived, or, under the purchase cost rule, whose every usable chosen version is an
- * extra expense, yields a `MISSING_COST` issue; its extra-expense lines are still
- * written. The rule applies when the order's business-day end
+ * profile row, and the amount is the version's per-piece lira amount times the link
+ * quantity times the item quantity. An active item with no cost entry, or whose every
+ * chosen version is archived, or, under the purchase cost rule, whose every usable
+ * chosen version is an extra expense, yields a `MISSING_COST` issue; its extra-expense
+ * lines are still written. The rule applies when the order's business-day end
  * (`costDecisionTime(orderDate)`) falls after its cutover in `cutovers`. Lines come in
  * snapshot item order then profile input order; issues come in item order.
  */

@@ -6,17 +6,20 @@
  * that judges an order's seller inputs reads this one loader, so a stored order and
  * its buffered twin end the day the same way.
  *
- * Cost links at `at` = the live links plus every removed link that was attached at
- * or before `at` and detached after it (`cost_link_removals`, written by a trigger on
- * every direct link delete). Each link comes with its profile's full version history;
- * the caller prices it with `chooseOrderCostVersion(link, { at })`. A link attached
- * after `at` is still returned (it is simply not in force at `at`).
+ * Cost links at `at` = the live links plus every closed link period that started at or
+ * before `at` and ended after it (`cost_link_removals`, written by triggers on every
+ * direct link delete and on every quantity change of a link). A quantity change moves
+ * the live link's `attached_at` to the change, so exactly one of the two holds the
+ * quantity in force at `at`. Each link comes with that quantity and its profile's full
+ * version history; the caller prices it with `chooseOrderCostVersion(link, { at })`. A
+ * link attached after `at` is still returned (it is simply not in force at `at`).
  *
  * Read order (NB1): the live links first, the removal log strictly after. Callers may
  * pass the plain client, so the two reads can run on different connections, each
- * statement with its own READ COMMITTED snapshot. A detach that commits between them
- * is then seen twice (live and logged, merged to one entry). The reverse order would
- * see it in neither and the caller would stamp a wrongful COST_DEADLINE_MISSED.
+ * statement with its own READ COMMITTED snapshot. A detach or a quantity change that
+ * commits between them is then seen twice (live and logged, merged to one entry). In the
+ * reverse order neither read would show the link in force at `at` and the caller would
+ * stamp a wrongful COST_DEADLINE_MISSED.
  *
  * Desi at `at`, per column (seller override, synced marketplace value), from
  * `variant_desi_changes` (written by a trigger on every real change of either
@@ -49,7 +52,7 @@ export interface SellerDesiAt {
   readonly synced: Prisma.Decimal | null;
 }
 
-/** A variant's seller inputs (cost links with their version histories, desi) at an instant. */
+/** A variant's seller inputs (cost links with their quantities and version histories, desi) at an instant. */
 export interface SellerInputsAt {
   readonly costProfiles: readonly IdentifiedItemCostProfileInput[];
   readonly desi: SellerDesiAt;
@@ -228,7 +231,7 @@ function isDesiAtRow(value: unknown): value is {
   );
 }
 
-/** The cost links of each variant at `at`: live links merged with the removals that span `at`. */
+/** The cost links of each variant at `at`: live links merged with the closed periods that span `at`. */
 async function loadCostLinksAt(
   db: Prisma.TransactionClient,
   params: {
@@ -246,7 +249,8 @@ async function loadCostLinksAt(
   // 1. The live links. Must resolve before the removal read starts (NB1): never Promise.all.
   const live = await loadIdentifiedCostProfilesByVariant(db, { organizationId, variantIds });
 
-  // 2. The removed links that were attached at `at` (attached on or before it, detached after it).
+  // 2. The closed link periods that span `at` (started on or before it, ended after it): a
+  // link deleted since, or a live link whose quantity changed since.
   const removed = await db.costLinkRemoval.findMany({
     where: {
       organizationId,
@@ -254,7 +258,7 @@ async function loadCostLinksAt(
       attachedAt: { lte: at },
       detachedAt: { gt: at },
     },
-    select: { productVariantId: true, profileId: true, attachedAt: true },
+    select: { productVariantId: true, profileId: true, attachedAt: true, quantity: true },
     orderBy: { id: 'asc' },
   });
   const removedProfiles = await loadIdentifiedCostProfilesById(db, {
@@ -272,6 +276,7 @@ async function loadCostLinksAt(
     list.push({
       profileId: link.profileId,
       attachedAt: link.attachedAt,
+      linkQuantity: link.quantity,
       versions: history.versions,
     });
     removedByVariant.set(link.productVariantId, list);
@@ -293,9 +298,10 @@ async function loadCostLinksAt(
 /**
  * One entry per profile from the live links and the removed links of one variant:
  * the candidate attached by `at` (the earliest if several), else the live one. So a
- * link detached and re-attached after `at` counts through its removal, and a profile
- * seen both live and in the log (a detach committed between the two reads, or a
- * relink) is returned once. Live links keep their order; removal-only profiles follow.
+ * link detached and re-attached, or given another quantity, after `at` counts through
+ * its removal row and that row's quantity, and a profile seen both live and in the log
+ * (a detach committed between the two reads, a relink or a quantity change) is returned
+ * once. Live links keep their order; removal-only profiles follow.
  */
 function mergeCostLinks(
   live: readonly IdentifiedItemCostProfileInput[],

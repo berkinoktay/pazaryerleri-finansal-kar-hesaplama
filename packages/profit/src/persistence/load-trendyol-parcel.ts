@@ -22,6 +22,7 @@ import {
   type ItemCostInput,
   type ItemCostProfileInput,
 } from '../core/seller-costs/build-seller-cost-lines';
+import { parseCostPins } from '../core/seller-costs/cost-pins';
 import {
   chooseOrderCostVersion,
   costDecisionTime,
@@ -188,14 +189,14 @@ export async function loadActiveTrendyolCarriers(
  *
  * Order profit snapshot (plan PR-2, decision 5): a captured order reads its carrier
  * from its capture, and a captured item reads its desi, digital flag, category, brand,
- * synced rate, category rule rates and pinned cost versions from its capture, whatever
- * its variant is today. An uncaptured order or item reads the live values, except its
- * seller inputs: an uncaptured item's cost links and desi are the ones in force at the
- * end of the order's business day (`loadSellerInputsAt`, same-day edit window plan
- * PR-1), the state a capture would take. The shipping tariff source is never captured:
- * the order's own seller-agreement flag decides it (PR-6b D1). Writes nothing: an
- * uncaptured order stays live here until a recompute captures it. The query count does
- * not depend on the item count.
+ * synced rate, category rule rates and pinned cost versions with their quantities from
+ * its capture, whatever its variant is today. An uncaptured order or item reads the live
+ * values, except its seller inputs: an uncaptured item's cost links (their quantities
+ * included) and desi are the ones in force at the end of the order's business day
+ * (`loadSellerInputsAt`, same-day edit window plan PR-1), the state a capture would
+ * take. The shipping tariff source is never captured: the order's own seller-agreement
+ * flag decides it (PR-6b D1). Writes nothing: an uncaptured order stays live here until
+ * a recompute captures it. The query count does not depend on the item count.
  */
 export async function loadTrendyolParcel(
   tx: Prisma.TransactionClient,
@@ -550,18 +551,15 @@ async function loadOrderCarrier(
   return carrier === null ? null : { id: carrier.id, code: carrier.code };
 }
 
-/** The cost versions a captured item was pinned to; a null column (nullable in the database) is an empty list. */
-function capturedCostVersionIds(ids: readonly string[] | null): readonly string[] {
-  return ids ?? [];
-}
-
 /**
  * The seller cost inputs of the captured items: per item, the cost profile versions
- * pinned in its capture, each as a one-version profile, in the stored order. Read in
- * one org-filtered query for every item. An item with no pinned version is omitted;
- * the cost module raises MISSING_COST itself, as for an uncaptured item without cost.
- * An item pinned to extra-expense versions only is MISSING_COST under the purchase
- * cost rule (the cost module decides that from the cutovers, not this loader).
+ * pinned in its capture, each as a one-version profile with the quantity of the item's
+ * own pin, in the stored order. The versions are read in one org-filtered query for
+ * every item; `parseCostPins` throws on a malformed list. An item with no pinned
+ * version is omitted; the cost module raises MISSING_COST itself, as for an uncaptured
+ * item without cost. An item pinned to extra-expense versions only is MISSING_COST
+ * under the purchase cost rule (the cost module decides that from the cutovers, not
+ * this loader).
  */
 async function loadCapturedItemCosts(
   tx: Prisma.TransactionClient,
@@ -569,25 +567,32 @@ async function loadCapturedItemCosts(
     readonly organizationId: string;
     readonly orderItems: readonly {
       readonly id: string;
-      readonly snapshotCostProfileVersionIds: readonly string[] | null;
+      readonly snapshotCostPins: Prisma.JsonValue;
     }[];
   },
 ): Promise<ItemCostInput[]> {
   const { organizationId, orderItems } = params;
   const pinned = orderItems.map((item) => ({
     orderItemId: item.id,
-    versionIds: capturedCostVersionIds(item.snapshotCostProfileVersionIds),
+    pins: parseCostPins(item.snapshotCostPins),
   }));
-  const profilesByVersionId = await loadPinnedCostProfilesByVersionId(tx, {
+  const versionById = await loadPinnedCostProfilesByVersionId(tx, {
     organizationId,
-    versionIds: pinned.flatMap((entry) => entry.versionIds),
+    versionIds: pinned.flatMap((entry) => entry.pins.map((pin) => pin.versionId)),
   });
 
   const costs: ItemCostInput[] = [];
-  for (const { orderItemId, versionIds } of pinned) {
-    const profiles = versionIds
-      .map((versionId) => profilesByVersionId.get(versionId))
-      .filter((profile): profile is ItemCostProfileInput => profile !== undefined);
+  for (const { orderItemId, pins } of pinned) {
+    const profiles: ItemCostProfileInput[] = [];
+    for (const pin of pins) {
+      const pinnedVersion = versionById.get(pin.versionId);
+      if (pinnedVersion === undefined) continue;
+      profiles.push({
+        profileId: pinnedVersion.profileId,
+        linkQuantity: pin.quantity,
+        versions: [pinnedVersion.version],
+      });
+    }
     if (profiles.length === 0) continue;
     costs.push({ orderItemId, profiles });
   }
@@ -636,8 +641,8 @@ function uncapturedItemCosts(params: {
     for (const profile of inputsByVariant.get(item.productVariantId)?.costProfiles ?? []) {
       const version = chooseOrderCostVersion(profile, { at });
       if (version === null) continue;
-      // The same linked profile (id, link instant), priced by the chosen version only:
-      // its type, amount and VAT all come from that version.
+      // The same linked profile (id, link instant, link quantity), priced by the chosen
+      // version only: its type, amount and VAT all come from that version.
       profiles.push({ ...profile, versions: [engineCostVersion(version)] });
     }
     if (profiles.length === 0) continue;

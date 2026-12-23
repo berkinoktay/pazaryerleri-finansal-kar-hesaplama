@@ -1,4 +1,5 @@
-// Integration test for fetchCostAggregates, the per-variant sum of active cost profiles.
+// Integration test for fetchCostAggregates, the per-variant sum of active cost profiles,
+// each amount times its link's quantity.
 // It pins the variant store predicate (pv.store_id): route callers narrow the variant ids
 // by store before they call the aggregate, so no route test can see that predicate
 // removed. This direct call is its only pin.
@@ -9,6 +10,7 @@ import { prisma } from '@pazarsync/db';
 import { CostProfileType } from '@pazarsync/db/enums';
 
 import { fetchCostAggregates } from '@/services/cost-aggregate.service';
+import type { VariantCostAggregate } from '@/validators/product.validator';
 
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
@@ -221,6 +223,107 @@ describe('fetchCostAggregates', () => {
       sharedProfileCount: 1,
       quickAmount: { amountGross: '75.50', vatRate: 10 },
       costStatus: 'OK',
+    });
+  });
+
+  // The total is each active profile's amount times its link's quantity, summed.
+  describe('the link quantity', () => {
+    async function seedLinkedVariant(
+      links: readonly {
+        readonly type: CostProfileType;
+        readonly amountGross: string;
+        readonly quantity: number;
+        readonly archived?: boolean;
+      }[],
+    ): Promise<{ readonly orgId: string; readonly storeId: string; readonly variantId: string }> {
+      const org = await createOrganization();
+      const store = await createStore(org.id);
+      const product = await createProduct(org.id, store.id);
+      const variantId = (await createProductVariant(org.id, store.id, product.id)).id;
+      for (const link of links) {
+        const profile = await createCostProfile(org.id, {
+          storeId: store.id,
+          type: link.type,
+          amountGross: link.amountGross,
+        });
+        await prisma.productVariantCostProfile.create({
+          data: {
+            organizationId: org.id,
+            productVariantId: variantId,
+            profileId: profile.id,
+            quantity: link.quantity,
+          },
+        });
+        if (link.archived === true) {
+          await prisma.costProfile.update({
+            where: { id: profile.id },
+            data: { archivedAt: new Date() },
+          });
+        }
+      }
+      return { orgId: org.id, storeId: store.id, variantId };
+    }
+
+    async function aggregateOf(seeded: {
+      readonly orgId: string;
+      readonly storeId: string;
+      readonly variantId: string;
+    }): Promise<VariantCostAggregate | undefined> {
+      const aggregates = await fetchCostAggregates({
+        organizationId: seeded.orgId,
+        storeId: seeded.storeId,
+        variantIds: [seeded.variantId],
+      });
+      return aggregates.get(seeded.variantId);
+    }
+
+    it('a purchase link with quantity 10 on 4,50 gives currentCostTry 45.00', async () => {
+      const seeded = await seedLinkedVariant([
+        { type: CostProfileType.COGS, amountGross: '4.50', quantity: 10 },
+      ]);
+
+      // The counts are counts of profiles, not of pieces.
+      expect(await aggregateOf(seeded)).toEqual({
+        currentCostTry: '45.00',
+        profileCount: 1,
+        purchaseProfileCount: 1,
+        sharedProfileCount: 1,
+        quickAmount: null,
+        costStatus: 'OK',
+      });
+    });
+
+    it('a second profile adds its own amount times its quantity', async () => {
+      const seeded = await seedLinkedVariant([
+        { type: CostProfileType.COGS, amountGross: '4.50', quantity: 10 },
+        { type: CostProfileType.COGS, amountGross: '1.25', quantity: 3 },
+        { type: CostProfileType.OTHER, amountGross: '2.10', quantity: 1 },
+      ]);
+
+      // 4.50 x 10 + 1.25 x 3 + 2.10 x 1
+      expect(await aggregateOf(seeded)).toMatchObject({
+        currentCostTry: '50.85',
+        profileCount: 3,
+        purchaseProfileCount: 2,
+      });
+    });
+
+    it("an archived profile's link adds nothing", async () => {
+      const seeded = await seedLinkedVariant([
+        { type: CostProfileType.COGS, amountGross: '4.50', quantity: 10, archived: true },
+        { type: CostProfileType.COGS, amountGross: '3.00', quantity: 2 },
+      ]);
+
+      expect(await aggregateOf(seeded)).toMatchObject({ currentCostTry: '6.00', profileCount: 1 });
+    });
+
+    it('a total above ten billion is returned, not a 500', async () => {
+      // The largest amount a profile can hold (DECIMAL(12,2)), ten times.
+      const seeded = await seedLinkedVariant([
+        { type: CostProfileType.COGS, amountGross: '9999999999.99', quantity: 10 },
+      ]);
+
+      expect(await aggregateOf(seeded)).toMatchObject({ currentCostTry: '99999999999.90' });
     });
   });
 

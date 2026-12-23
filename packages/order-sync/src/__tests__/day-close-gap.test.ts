@@ -36,8 +36,6 @@ function line(over: Partial<DayCloseLine> = {}): DayCloseLine {
 describe('dayCloseGap', () => {
   it('an item with an empty cost list is a cost gap', () => {
     expect(dayCloseGap([line(), line({ costVersionTypes: [] })], OLD_RULE)).toBe('cost');
-    // A null list (the column is nullable in the database) counts as empty.
-    expect(dayCloseGap([line({ costVersionTypes: null })], OLD_RULE)).toBe('cost');
   });
 
   it('an unmatched item is a cost gap', () => {
@@ -129,9 +127,8 @@ describe('dayCloseGap under the purchase cost rule', () => {
     ).toBeNull();
   });
 
-  it('an empty or null cost list is a cost gap', () => {
+  it('an empty cost list is a cost gap', () => {
     expect(dayCloseGap([line({ costVersionTypes: [] })], PURCHASE_COST_RULE)).toBe('cost');
-    expect(dayCloseGap([line({ costVersionTypes: null })], PURCHASE_COST_RULE)).toBe('cost');
   });
 
   it('every item needs its own purchase cost', () => {

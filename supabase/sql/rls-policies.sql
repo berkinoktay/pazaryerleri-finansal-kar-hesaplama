@@ -372,13 +372,14 @@ CREATE POLICY product_variant_cost_profiles_org_member_read ON product_variant_c
   USING (is_org_member(organization_id));
 
 -- ─── Seller-input history logs — read-only, mirror their parent tables ──
--- cost_link_removals (one row per direct cost-link delete) and
+-- cost_link_removals (one row per direct cost-link delete or quantity change) and
 -- variant_desi_changes (one row per real desi change) are append-only logs
 -- written ONLY by the triggers in triggers.sql (trg_log_cost_link_removal,
--- trg_log_variant_desi_change). The trigger functions run with the caller's
--- privileges; the API and the worker write as the service role, which bypasses
--- RLS, and `authenticated` has no write policy on either parent table, so it
--- can never fire them. No INSERT/UPDATE/DELETE policy here: default-deny.
+-- trg_log_cost_link_quantity_change, trg_log_variant_desi_change). The trigger
+-- functions run with the caller's privileges; the API and the worker write as
+-- the service role, which bypasses RLS, and `authenticated` has no write policy
+-- on either parent table, so it can never fire them. No INSERT/UPDATE/DELETE
+-- policy here: default-deny.
 -- Each SELECT policy mirrors its parent: cost links are org-scoped
 -- (is_org_member, like product_variant_cost_profiles), desi is store-scoped
 -- (can_access_store, like product_variants), so a MEMBER without the store

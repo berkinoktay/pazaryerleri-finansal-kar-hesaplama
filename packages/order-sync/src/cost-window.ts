@@ -38,6 +38,7 @@ import {
   enqueueProfitRecompute,
   isCostingVersion,
   loadSellerInputsAt,
+  parseCostPins,
 } from '@pazarsync/profit';
 import { getBusinessDayRange } from '@pazarsync/utils';
 
@@ -254,7 +255,7 @@ export async function stampCostWindowExclusions(
         items: {
           select: {
             productVariantId: true,
-            snapshotCostProfileVersionIds: true,
+            snapshotCostPins: true,
           },
         },
       },
@@ -335,27 +336,18 @@ export async function stampCostWindowExclusions(
 
 /**
  * True iff the order has at least one item and every item already carries a
- * non-empty captured cost list (`snapshot_cost_profile_version_ids`). Every line
- * needs a cost, digital ones included (a digital line is exempt from desi only; see
+ * non-empty captured cost list (`snapshot_cost_pins`). Every line needs a cost,
+ * digital ones included (a digital line is exempt from desi only; see
  * `resolveOrderCalculability` in `@pazarsync/profit`), and order_items carry no
  * cancel flag while the scan already drops CANCELLED orders, so every listed item
- * counts. The column is nullable in the database although Prisma reads it as a
- * list, so a null counts as empty. An order with no item returns false and is left
- * to the live-link check.
+ * counts. An order with no item returns false and is left to the live-link check. A
+ * malformed list throws (`parseCostPins`) and stops the backfill: it must never read
+ * as "no cost" and lead to an irreversible stamp.
  */
 function hasCapturedCostOnEveryItem(
-  items: readonly {
-    readonly snapshotCostProfileVersionIds: readonly string[] | null;
-  }[],
+  items: readonly { readonly snapshotCostPins: Prisma.JsonValue }[],
 ): boolean {
-  return (
-    items.length > 0 &&
-    items.every(
-      (item) =>
-        item.snapshotCostProfileVersionIds !== null &&
-        item.snapshotCostProfileVersionIds.length > 0,
-    )
-  );
+  return items.length > 0 && items.every((item) => parseCostPins(item.snapshotCostPins).length > 0);
 }
 
 /**

@@ -984,16 +984,17 @@ model OrderItem {
   snapshotSyncedCommissionRatePct Decimal?            @map("snapshot_synced_commission_rate_pct") @db.Decimal(5, 2)
   snapshotCategoryRatePct         Decimal?            @map("snapshot_category_rate_pct") @db.Decimal(5, 2)
   snapshotCategoryBrandRatePct    Decimal?            @map("snapshot_category_brand_rate_pct") @db.Decimal(5, 2)
-  // The cost profile versions the item is priced with: the variant's links in force
-  // at the end of the order's business day, each by its version in force at that day
-  // end. No FK (an array column); cost profile versions are never deleted. While the
-  // order is not final (orders.seller_inputs_final_at NULL) every recompute re-derives
-  // the list at the day end, so a same-day attach, detach, archive, restore or amount
+  // The costs the item is priced with, as [{ versionId, quantity }]: the variant's
+  // links in force at the end of the order's business day, each by its profile's
+  // version and its link quantity in force at that day end. No FK (a JSON column);
+  // cost profile versions are never deleted. While the order is not final
+  // (orders.seller_inputs_final_at NULL) every recompute re-derives the list at the
+  // day end, so a same-day attach, detach, archive, restore, amount edit or quantity
   // edit reaches it. Once final, besides the variant change above, a filled list never
   // changes, and an empty one is filled only from links in force at that day end (gap
-  // fill). The cost deadline rule still applies.
-  // Stored in ascending id order.
-  snapshotCostProfileVersionIds   String[]            @default([]) @map("snapshot_cost_profile_version_ids") @db.Uuid
+  // fill). The cost deadline rule still applies. Always an array
+  // (order_items_snapshot_cost_pins_array_check), stored in ascending versionId order.
+  snapshotCostPins                Json                @default("[]") @map("snapshot_cost_pins")
   // Marks the item's latest full capture; null = not captured yet. It moves only
   // when the item is captured again after a variant change; a cost list gap fill
   // does not move it.
@@ -1102,8 +1103,15 @@ model ProductVariantCostProfile {
   productVariantId String   @map("product_variant_id") @db.Uuid
   profileId        String   @map("profile_id") @db.Uuid
   organizationId   String   @map("organization_id") @db.Uuid
-  // Written by the database: the start instant of the attaching transaction as a
-  // UTC wall clock (see CostProfileVersion.effectiveFrom). Writers pass no value.
+  // How many pieces of the profile one unit of the variant contains: the cost of the
+  // link is the profile's amount times this. Other than 1 only on a link to a SHARED
+  // COGS profile (trg_guard_cost_link_purchase_source in supabase/sql/triggers.sql);
+  // never below 1 (product_variant_cost_profiles_quantity_positive_check).
+  quantity         Int      @default(1)
+  // The start of the link's current quantity period, written by the database: the
+  // start instant of the attaching transaction as a UTC wall clock (see
+  // CostProfileVersion.effectiveFrom), moved by trg_log_cost_link_quantity_change to
+  // the instant of the latest quantity change. Writers pass no value.
   attachedAt       DateTime @default(dbgenerated("timezone('utc'::text, now())")) @map("attached_at")
   attachedBy       String?  @map("attached_by") @db.Uuid
 
@@ -1121,10 +1129,13 @@ model ProductVariantCostProfile {
   @@map("product_variant_cost_profiles")
 }
 
-// One row per DIRECT delete of a cost link (a detach or a replace), written by
-// trg_log_cost_link_removal in supabase/sql/triggers.sql. A cascaded delete (the
-// variant, profile, store or organization is deleted) is not logged. With the
-// live links it rebuilds a variant's cost links at an order's business-day end.
+// One closed period of a cost link: a direct delete of the link (a detach or a
+// replace, trg_log_cost_link_removal) or a quantity change, which closes the period
+// of the old quantity while the link lives on (trg_log_cost_link_quantity_change).
+// Both triggers are in supabase/sql/triggers.sql. A cascaded delete (the variant,
+// profile, store or organization is deleted) is not logged. With the live links it
+// rebuilds a variant's cost links, with their quantities, at an order's business-day
+// end.
 // Append-only and trigger-written: created_at but deliberately no updated_at
 // (@updatedAt has no database default, so a trigger insert could not fill it).
 // productVariantId and profileId are plain columns: the row must outlive a later
@@ -1134,10 +1145,12 @@ model CostLinkRemoval {
   organizationId   String   @map("organization_id") @db.Uuid
   productVariantId String   @map("product_variant_id") @db.Uuid
   profileId        String   @map("profile_id") @db.Uuid
-  // The removed link's own attached_at.
+  // The link's attached_at while the period lasted.
   attachedAt       DateTime @map("attached_at")
-  // The deleting transaction's start instant as a UTC wall clock.
+  // The start instant of the transaction that closed the period, as a UTC wall clock.
   detachedAt       DateTime @map("detached_at")
+  // The link's quantity in this period. No default: a writer that forgets it fails.
+  quantity         Int
   createdAt        DateTime @default(now()) @map("created_at")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)

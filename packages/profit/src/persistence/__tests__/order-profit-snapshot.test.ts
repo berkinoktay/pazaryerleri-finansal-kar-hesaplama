@@ -10,8 +10,8 @@
  * values in force at the end of its Istanbul business day). While the order's
  * seller-input marker is NULL every capture call re-derives each captured item's cost
  * list and desi from the state at that day end, so a same-day amount edit, attach,
- * detach, archive, restore or desi change reaches the order, and a change stamped
- * after the day end does not. Once the marker is set (the day-close pass made the
+ * detach, archive, restore, link quantity or desi change reaches the order, and a
+ * change stamped after the day end does not. Once the marker is set (the day-close pass made the
  * order final) a filled cost list and a captured desi are frozen; only an empty cost
  * list is still filled, and a desi never is.
  *
@@ -37,6 +37,7 @@ import {
 import { getBusinessDayRange } from '@pazarsync/utils';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { type CostPin, parseCostPins } from '../../core/seller-costs/cost-pins';
 import { costDecisionTime } from '../../core/seller-costs/cost-profile-in-force';
 import {
   captureOrderProfitSnapshot,
@@ -106,7 +107,7 @@ const ITEM_SNAPSHOT_SELECT = {
   snapshotSyncedCommissionRatePct: true,
   snapshotCategoryRatePct: true,
   snapshotCategoryBrandRatePct: true,
-  snapshotCostProfileVersionIds: true,
+  snapshotCostPins: true,
   profitSnapshotAt: true,
 } as const;
 
@@ -207,9 +208,31 @@ async function linkedCostVersionIds(
   return rows.map((row) => row.id).sort();
 }
 
-/** A stored cost list in a stable order, for order-independent comparison. */
+/** Version ids in the ascending order the stored cost list has. */
 function sorted(ids: readonly string[]): string[] {
   return [...ids].sort();
+}
+
+/** The cost list stored for the given versions, all linked with `quantity`: in ascending version id order. */
+function pinsOf(versionIds: readonly string[], quantity = 1): CostPin[] {
+  return sorted(versionIds).map((versionId) => ({ versionId, quantity }));
+}
+
+/** The version ids of an item's stored cost list, in the stored order. */
+function pinnedVersionIds(item: { readonly snapshotCostPins: unknown }): string[] {
+  return parseCostPins(item.snapshotCostPins).map((pin) => pin.versionId);
+}
+
+/** A quantity change of the variant's link to the profile (the trigger stamps it now). */
+async function setLinkQuantity(
+  parcel: MelontikParcel,
+  link: { readonly productVariantId: string; readonly profileId: string },
+  quantity: number,
+): Promise<void> {
+  await prisma.productVariantCostProfile.updateMany({
+    where: { organizationId: parcel.organizationId, ...link },
+    data: { quantity },
+  });
 }
 
 /** A cost version start before the melontik order date (2026-10-28): in force at its day end. */
@@ -479,6 +502,8 @@ type ReachedItem =
       readonly kind: 'costList';
       readonly item: 'itemA' | 'itemB';
       readonly versionIds: readonly string[];
+      /** The link quantity every listed version is pinned with; omitted = 1. */
+      readonly quantity?: number;
     }
   | {
       readonly kind: 'desi';
@@ -497,7 +522,7 @@ type SellerInputChange = () => Promise<ReachedItem>;
 type SellerInputChangeCase = (parcel: MelontikParcel) => Promise<SellerInputChange>;
 
 /**
- * The nine seller-input changes of the same-day edit window (plan PR-1, P1-09). The
+ * The seller-input changes of the same-day edit window (plan PR-1, P1-09). The
  * parcel is the snapshot parcel: item A's variant has a seller desi of 3.50 over a
  * synced 1 and one COGS link, item B's variant a synced desi of 1 and one COGS link.
  */
@@ -510,6 +535,13 @@ const SELLER_INPUT_CHANGES = {
       changedField: 'amountGross',
     });
     return { kind: 'costList', item: 'itemA', versionIds: [versionId] };
+  },
+  // The seller changes how many pieces of its cost item A's product contains: 1 -> 10.
+  'link quantity': async (parcel) => async () => {
+    const versionIds = await linkedCostVersionIds(parcel.organizationId, parcel.variantA);
+    const profileId = await onlyCostProfileIdOf(parcel, parcel.variantA);
+    await setLinkQuantity(parcel, { productVariantId: parcel.variantA, profileId }, 10);
+    return { kind: 'costList', item: 'itemA', versionIds, quantity: 10 };
   },
   // A second profile is linked to item A's variant.
   attach: async (parcel) => async () => {
@@ -615,7 +647,7 @@ function expectReached(before: ItemSnapshot, after: ItemSnapshot, reached: Reach
     case 'costList':
       expect(after).toEqual({
         ...before,
-        snapshotCostProfileVersionIds: sorted(reached.versionIds),
+        snapshotCostPins: pinsOf(reached.versionIds, reached.quantity),
       });
       return;
     case 'desi':
@@ -691,7 +723,7 @@ describe('captureOrderProfitSnapshot', () => {
     expect(itemA.snapshotSyncedCommissionRatePct?.toString()).toBe('15');
     expect(itemA.snapshotCategoryRatePct?.toString()).toBe('18');
     expect(itemA.snapshotCategoryBrandRatePct?.toString()).toBe('16.5');
-    expect(sorted(itemA.snapshotCostProfileVersionIds)).toEqual(costIdsA);
+    expect(itemA.snapshotCostPins).toEqual(pinsOf(costIdsA));
     expect(costIdsA).toHaveLength(1);
     expect(itemA.profitSnapshotAt).not.toBeNull();
 
@@ -703,7 +735,7 @@ describe('captureOrderProfitSnapshot', () => {
     expect(itemB.snapshotSyncedCommissionRatePct).toBeNull();
     expect(itemB.snapshotCategoryRatePct?.toString()).toBe('18');
     expect(itemB.snapshotCategoryBrandRatePct?.toString()).toBe('16.5');
-    expect(sorted(itemB.snapshotCostProfileVersionIds)).toEqual(costIdsB);
+    expect(itemB.snapshotCostPins).toEqual(pinsOf(costIdsB));
     expect(costIdsB).toHaveLength(1);
     expect(itemB.profitSnapshotAt).not.toBeNull();
   });
@@ -807,14 +839,9 @@ describe('captureOrderProfitSnapshot', () => {
     expect(twinAAfter).toEqual({
       ...twinABefore,
       snapshotUnitDesi: twinAAfter.snapshotUnitDesi,
-      snapshotCostProfileVersionIds: await linkedCostVersionIds(
-        parcel.organizationId,
-        parcel.variantA,
-      ),
+      snapshotCostPins: pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantA)),
     });
-    expect(twinAAfter.snapshotCostProfileVersionIds).not.toEqual(
-      twinABefore.snapshotCostProfileVersionIds,
-    );
+    expect(twinAAfter.snapshotCostPins).not.toEqual(twinABefore.snapshotCostPins);
     const twinBAfter = await readItemSnapshot(twin.itemB);
     expect(twinBAfter.snapshotUnitDesi?.toString()).toBe('4');
     expect(twinBAfter).toEqual({ ...twinBBefore, snapshotUnitDesi: twinBAfter.snapshotUnitDesi });
@@ -919,7 +946,7 @@ describe('captureOrderProfitSnapshot', () => {
       snapshotSyncedCommissionRatePct: null,
       snapshotCategoryRatePct: null,
       snapshotCategoryBrandRatePct: null,
-      snapshotCostProfileVersionIds: [],
+      snapshotCostPins: [],
       profitSnapshotAt: expect.any(Date),
     });
     // Still unmatched: nothing to fill.
@@ -941,8 +968,8 @@ describe('captureOrderProfitSnapshot', () => {
     expect(matched.snapshotDesiSource).toBe(SnapshotDesiSource.SYNCED);
     expect(matched.snapshotCategoryId).toBe(TEST_CATEGORY_ID);
     expect(matched.snapshotCategoryRatePct?.toString()).toBe('18');
-    expect(sorted(matched.snapshotCostProfileVersionIds)).toEqual(
-      await linkedCostVersionIds(parcel.organizationId, parcel.variantB),
+    expect(matched.snapshotCostPins).toEqual(
+      pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantB)),
     );
 
     // Positive control for the guard below: the same items, both matched now, on an
@@ -983,8 +1010,8 @@ describe('captureOrderProfitSnapshot', () => {
     const itemABefore = await readItemSnapshot(parcel.itemA);
     const itemBBefore = await readItemSnapshot(parcel.itemB);
     const finalBBefore = await readItemSnapshot(finalTwin.itemB);
-    expect(itemABefore.snapshotCostProfileVersionIds).toEqual([]);
-    expect(itemBBefore.snapshotCostProfileVersionIds).toHaveLength(1);
+    expect(itemABefore.snapshotCostPins).toEqual([]);
+    expect(itemBBefore.snapshotCostPins).toHaveLength(1);
 
     // A cost is linked to both variants later the same day, before the day end.
     for (const productVariantId of [parcel.variantA, parcel.variantB]) {
@@ -1011,31 +1038,28 @@ describe('captureOrderProfitSnapshot', () => {
     // Not final: both items follow the links in force at the day end.
     await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 2 });
     const itemAAfter = await readItemSnapshot(parcel.itemA);
-    expect(itemAAfter.snapshotCostProfileVersionIds).toHaveLength(2);
-    expect(itemAAfter.snapshotCostProfileVersionIds).toContain(startsAfterOrderId);
+    expect(itemAAfter.snapshotCostPins).toHaveLength(2);
+    expect(pinnedVersionIds(itemAAfter)).toContain(startsAfterOrderId);
     // A gap fill is not a new capture: the item's capture time stays.
     expect(itemAAfter.profitSnapshotAt).toEqual(itemABefore.profitSnapshotAt);
-    expect(sorted(itemAAfter.snapshotCostProfileVersionIds)).toEqual(
-      await linkedCostVersionIds(parcel.organizationId, parcel.variantA),
+    expect(itemAAfter.snapshotCostPins).toEqual(
+      pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantA)),
     );
     expect(itemAAfter).toEqual({
       ...itemABefore,
-      snapshotCostProfileVersionIds: itemAAfter.snapshotCostProfileVersionIds,
+      snapshotCostPins: itemAAfter.snapshotCostPins,
     });
     const itemBAfter = await readItemSnapshot(parcel.itemB);
-    expect(itemBAfter.snapshotCostProfileVersionIds).toHaveLength(2);
+    expect(itemBAfter.snapshotCostPins).toHaveLength(2);
     expect(itemBAfter).toEqual({
       ...itemBBefore,
-      snapshotCostProfileVersionIds: await linkedCostVersionIds(
-        parcel.organizationId,
-        parcel.variantB,
-      ),
+      snapshotCostPins: pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantB)),
     });
 
     // Final: the empty list is filled, the filled one stays as captured.
     await expect(capture(finalTwin)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
-    expect(sorted((await readItemSnapshot(finalTwin.itemA)).snapshotCostProfileVersionIds)).toEqual(
-      await linkedCostVersionIds(parcel.organizationId, parcel.variantA),
+    expect((await readItemSnapshot(finalTwin.itemA)).snapshotCostPins).toEqual(
+      pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantA)),
     );
     expect(await readItemSnapshot(finalTwin.itemB)).toEqual(finalBBefore);
   });
@@ -1057,8 +1081,8 @@ describe('captureOrderProfitSnapshot', () => {
     });
 
     await expect(capture(parcel)).resolves.toEqual({ orderWritten: true, itemsWritten: 2 });
-    expect((await readItemSnapshot(parcel.itemA)).snapshotCostProfileVersionIds).toEqual([]);
-    expect((await readItemSnapshot(parcel.itemB)).snapshotCostProfileVersionIds).toEqual([]);
+    expect((await readItemSnapshot(parcel.itemA)).snapshotCostPins).toEqual([]);
+    expect((await readItemSnapshot(parcel.itemB)).snapshotCostPins).toEqual([]);
 
     // A cost in force at the day end (the factory backdates the link) is linked to both
     // variants later.
@@ -1075,13 +1099,13 @@ describe('captureOrderProfitSnapshot', () => {
     // The gap fill runs as on any order: both empty lists take the late cost (the
     // order detail shows it as the unit cost), while the exclusion stays.
     await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 2 });
-    expect(sorted((await readItemSnapshot(parcel.itemA)).snapshotCostProfileVersionIds)).toEqual(
-      await linkedCostVersionIds(parcel.organizationId, parcel.variantA),
+    expect((await readItemSnapshot(parcel.itemA)).snapshotCostPins).toEqual(
+      pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantA)),
     );
-    expect(sorted((await readItemSnapshot(parcel.itemB)).snapshotCostProfileVersionIds)).toEqual(
-      await linkedCostVersionIds(parcel.organizationId, parcel.variantB),
+    expect((await readItemSnapshot(parcel.itemB)).snapshotCostPins).toEqual(
+      pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantB)),
     );
-    expect((await readItemSnapshot(parcel.itemA)).snapshotCostProfileVersionIds).toHaveLength(1);
+    expect((await readItemSnapshot(parcel.itemA)).snapshotCostPins).toHaveLength(1);
     const order = await prisma.order.findFirstOrThrow({
       where: { id: parcel.orderId, organizationId: parcel.organizationId },
       select: { profitExcludedAt: true, profitExclusionReason: true },
@@ -1099,10 +1123,10 @@ describe('captureOrderProfitSnapshot', () => {
     await capture(parcel);
     const itemABefore = await readItemSnapshot(parcel.itemA);
     const itemBBefore = await readItemSnapshot(parcel.itemB);
-    expect(itemABefore.snapshotCostProfileVersionIds).toEqual(
-      await linkedCostVersionIds(parcel.organizationId, parcel.variantA),
+    expect(itemABefore.snapshotCostPins).toEqual(
+      pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantA)),
     );
-    expect(itemABefore.snapshotCostProfileVersionIds).toHaveLength(1);
+    expect(itemABefore.snapshotCostPins).toHaveLength(1);
 
     // Replaced later the same day: every link of the variant is removed and another
     // profile linked.
@@ -1122,12 +1146,12 @@ describe('captureOrderProfitSnapshot', () => {
       parcel.variantA,
     );
     expect(replacementVersionIds).toHaveLength(1);
-    expect(replacementVersionIds).not.toEqual(itemABefore.snapshotCostProfileVersionIds);
+    expect(replacementVersionIds).not.toEqual(pinnedVersionIds(itemABefore));
 
     await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
     expect(await readItemSnapshot(parcel.itemA)).toEqual({
       ...itemABefore,
-      snapshotCostProfileVersionIds: replacementVersionIds,
+      snapshotCostPins: pinsOf(replacementVersionIds),
     });
     expect(await readItemSnapshot(parcel.itemB)).toEqual(itemBBefore);
   });
@@ -1151,7 +1175,7 @@ describe('captureOrderProfitSnapshot', () => {
     expect(profileAVersionIds).toHaveLength(1);
     await capture(parcel);
     const itemABefore = await readItemSnapshot(parcel.itemA);
-    expect(itemABefore.snapshotCostProfileVersionIds).toEqual(profileAVersionIds);
+    expect(itemABefore.snapshotCostPins).toEqual(pinsOf(profileAVersionIds));
 
     // Later the same day the seller archives A and links a new profile B in its place.
     await archiveCostProfileAt(parcel.organizationId, profileA, today(2));
@@ -1175,7 +1199,7 @@ describe('captureOrderProfitSnapshot', () => {
     await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
     expect(await readItemSnapshot(parcel.itemA)).toEqual({
       ...itemABefore,
-      snapshotCostProfileVersionIds: profileBVersions.map((version) => version.id),
+      snapshotCostPins: pinsOf(profileBVersions.map((version) => version.id)),
     });
   });
 
@@ -1185,7 +1209,7 @@ describe('captureOrderProfitSnapshot', () => {
     await setOrderDate(parcel, today(1));
     await capture(parcel);
     const itemABefore = await readItemSnapshot(parcel.itemA);
-    expect(itemABefore.snapshotCostProfileVersionIds).toHaveLength(1);
+    expect(itemABefore.snapshotCostPins).toHaveLength(1);
 
     // Later the same day every cost link of item A's variant is removed.
     await prisma.productVariantCostProfile.deleteMany({
@@ -1195,7 +1219,7 @@ describe('captureOrderProfitSnapshot', () => {
     await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
     expect(await readItemSnapshot(parcel.itemA)).toEqual({
       ...itemABefore,
-      snapshotCostProfileVersionIds: [],
+      snapshotCostPins: [],
     });
   });
 
@@ -1205,7 +1229,7 @@ describe('captureOrderProfitSnapshot', () => {
     await setOrderDate(parcel, today(1));
     await capture(parcel);
     const itemABefore = await readItemSnapshot(parcel.itemA);
-    expect(itemABefore.snapshotCostProfileVersionIds).toHaveLength(1);
+    expect(itemABefore.snapshotCostPins).toHaveLength(1);
 
     // Later the same day a second, long-standing profile is linked to item A's variant.
     await attachCostProfile({
@@ -1222,7 +1246,7 @@ describe('captureOrderProfitSnapshot', () => {
     await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
     expect(await readItemSnapshot(parcel.itemA)).toEqual({
       ...itemABefore,
-      snapshotCostProfileVersionIds: bothVersionIds,
+      snapshotCostPins: pinsOf(bothVersionIds),
     });
   });
 
@@ -1284,10 +1308,10 @@ describe('captureOrderProfitSnapshot', () => {
     });
     await capture(parcel);
     const itemABefore = await readItemSnapshot(parcel.itemA);
-    expect(itemABefore.snapshotCostProfileVersionIds).toEqual(
-      await linkedCostVersionIds(parcel.organizationId, parcel.variantA),
+    expect(itemABefore.snapshotCostPins).toEqual(
+      pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantA)),
     );
-    expect(itemABefore.snapshotCostProfileVersionIds).toHaveLength(2);
+    expect(itemABefore.snapshotCostPins).toHaveLength(2);
 
     // The second profile was detached an hour before the order's day ended...
     await prisma.productVariantCostProfile.deleteMany({
@@ -1302,7 +1326,7 @@ describe('captureOrderProfitSnapshot', () => {
     await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
     expect(await readItemSnapshot(parcel.itemA)).toEqual({
       ...itemABefore,
-      snapshotCostProfileVersionIds: cogsVersionIds,
+      snapshotCostPins: pinsOf(cogsVersionIds),
     });
   });
 
@@ -1338,6 +1362,136 @@ describe('captureOrderProfitSnapshot', () => {
       expectReached(before[reached.item], await readItemSnapshot(parcel[reached.item]), reached);
     },
   );
+
+  it("a capture pins the version with the link's quantity", async () => {
+    const parcel = await seedSnapshotParcel();
+    const singleVersionIds = await linkedCostVersionIds(parcel.organizationId, parcel.variantA);
+    const packProfileId = await attachCostProfile({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      productVariantId: parcel.variantA,
+      amountGross: '4.50',
+      vatRate: '20',
+      quantity: 10,
+    });
+    const packVersion = await prisma.costProfileVersion.findFirstOrThrow({
+      where: { organizationId: parcel.organizationId, profileId: packProfileId },
+      select: { id: true },
+    });
+
+    await capture(parcel);
+
+    // Each pin carries its own link's quantity, in ascending version id order.
+    const itemA = await readItemSnapshot(parcel.itemA);
+    expect(itemA.snapshotCostPins).toEqual(
+      [...pinsOf(singleVersionIds), ...pinsOf([packVersion.id], 10)].sort((a, b) =>
+        a.versionId < b.versionId ? -1 : 1,
+      ),
+    );
+  });
+
+  it('a same-day quantity edit rewrites the pins of an open order; an unchanged quantity writes nothing', async () => {
+    const parcel = await seedSnapshotParcel();
+    await setOrderDate(parcel, new Date());
+    const versionIds = await linkedCostVersionIds(parcel.organizationId, parcel.variantA);
+    const link = {
+      productVariantId: parcel.variantA,
+      profileId: await onlyCostProfileIdOf(parcel, parcel.variantA),
+    };
+    await capture(parcel);
+    const itemABefore = await readItemSnapshot(parcel.itemA);
+    expect(itemABefore.snapshotCostPins).toEqual(pinsOf(versionIds, 1));
+
+    await setLinkQuantity(parcel, link, 10);
+    await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
+    const edited = await readItemSnapshot(parcel.itemA);
+    expect(edited).toEqual({ ...itemABefore, snapshotCostPins: pinsOf(versionIds, 10) });
+
+    // The same quantity again, and a capture with no write in between: nothing to write.
+    await setLinkQuantity(parcel, link, 10);
+    await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 0 });
+    expect(await readItemSnapshot(parcel.itemA)).toEqual(edited);
+
+    // Back to 1 the same day: the last quantity of the day counts.
+    await setLinkQuantity(parcel, link, 1);
+    await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
+    expect(await readItemSnapshot(parcel.itemA)).toEqual(itemABefore);
+  });
+
+  it("yesterday's non-final order keeps the quantity its day ended with", async () => {
+    const parcel = await seedSnapshotParcel();
+    await setOrderDate(parcel, new Date(Date.now() - DAY_MS));
+    const versionIds = await linkedCostVersionIds(parcel.organizationId, parcel.variantA);
+    const profileId = await onlyCostProfileIdOf(parcel, parcel.variantA);
+    await capture(parcel);
+    const itemABefore = await readItemSnapshot(parcel.itemA);
+    // Positive control: a second order of the same items, dated today.
+    const todayTwin = await seedOrderTwin(parcel, { sellerInputsFinalAt: null });
+    await setOrderDate(todayTwin, new Date());
+
+    // Changed now, after yesterday's day end.
+    await setLinkQuantity(parcel, { productVariantId: parcel.variantA, profileId }, 10);
+
+    await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 0 });
+    expect(await readItemSnapshot(parcel.itemA)).toEqual(itemABefore);
+    expect(itemABefore.snapshotCostPins).toEqual(pinsOf(versionIds, 1));
+    await capture(todayTwin);
+    expect((await readItemSnapshot(todayTwin.itemA)).snapshotCostPins).toEqual(
+      pinsOf(versionIds, 10),
+    );
+  });
+
+  it('a final order with empty pins is filled with the quantity in force at its day end', async () => {
+    const parcel = await seedSnapshotParcel({ sellerInputsFinalAt: SELLER_INPUTS_FINAL_AT });
+    const orderDate = new Date(Date.now() - 2 * DAY_MS);
+    await setOrderDate(parcel, orderDate);
+    const onOrderDay = new Date(costDecisionTime(orderDate).getTime() - HOUR_MS);
+    // Item A's variant has no cost at its first capture.
+    await prisma.productVariantCostProfile.deleteMany({
+      where: { organizationId: parcel.organizationId, productVariantId: parcel.variantA },
+    });
+    await clearSellerInputHistory(parcel.organizationId);
+    await capture(parcel);
+    const itemABefore = await readItemSnapshot(parcel.itemA);
+    expect(itemABefore.snapshotCostPins).toEqual([]);
+
+    // A link with quantity 3 in force on the order's day; its quantity is 10 today.
+    const profileId = await attachCostProfile({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      productVariantId: parcel.variantA,
+      amountGross: '4.50',
+      vatRate: '20',
+      attachedAt: onOrderDay,
+      quantity: 3,
+    });
+    const versionIds = await linkedCostVersionIds(parcel.organizationId, parcel.variantA);
+    await setLinkQuantity(parcel, { productVariantId: parcel.variantA, profileId }, 10);
+
+    await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
+    const filled = await readItemSnapshot(parcel.itemA);
+    expect(filled).toEqual({ ...itemABefore, snapshotCostPins: pinsOf(versionIds, 3) });
+
+    // Filled once, frozen from then on.
+    await setLinkQuantity(parcel, { productVariantId: parcel.variantA, profileId }, 12);
+    await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 0 });
+    expect(await readItemSnapshot(parcel.itemA)).toEqual(filled);
+  });
+
+  it('a malformed stored cost list stops the capture instead of reading as no cost', async () => {
+    const parcel = await seedSnapshotParcel();
+    await setOrderDate(parcel, new Date());
+    await capture(parcel);
+    const [versionId] = await linkedCostVersionIds(parcel.organizationId, parcel.variantA);
+    const malformed = [{ versionId: versionId ?? '', quantity: 0 }];
+    await prisma.orderItem.update({
+      where: { id: parcel.itemA, organizationId: parcel.organizationId },
+      data: { snapshotCostPins: malformed },
+    });
+
+    await expect(capture(parcel)).rejects.toThrow(RangeError);
+    expect((await readItemSnapshot(parcel.itemA)).snapshotCostPins).toEqual(malformed);
+  });
 
   it('profitSnapshotAt does not move on a re-derive; a variant change moves it', async () => {
     const parcel = await seedSnapshotParcel();
@@ -1386,9 +1540,7 @@ describe('captureOrderProfitSnapshot', () => {
 
     await capture(parcel);
     const itemABefore = await readItemSnapshot(parcel.itemA);
-    expect(itemABefore.snapshotCostProfileVersionIds).toEqual(
-      sorted([...cogsVersionIds, restoredId]),
-    );
+    expect(itemABefore.snapshotCostPins).toEqual(pinsOf([...cogsVersionIds, restoredId]));
 
     // Nothing changed: the next capture the same day re-derives the same list (the
     // restore version) and writes nothing.
@@ -1418,16 +1570,14 @@ describe('captureOrderProfitSnapshot', () => {
 
     await capture(parcel);
     const itemABefore = await readItemSnapshot(parcel.itemA);
-    expect(itemABefore.snapshotCostProfileVersionIds).toEqual(
-      sorted([...cogsVersionIds, inForceId]),
-    );
+    expect(itemABefore.snapshotCostPins).toEqual(pinsOf([...cogsVersionIds, inForceId]));
 
     // Nothing changed: the next capture the same day re-derives the same pinned version
     // and writes nothing.
     await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 0 });
     const itemAAfter = await readItemSnapshot(parcel.itemA);
     expect(itemAAfter).toEqual(itemABefore);
-    expect(itemAAfter.snapshotCostProfileVersionIds).not.toContain(firstId);
+    expect(pinnedVersionIds(itemAAfter)).not.toContain(firstId);
   });
 
   it('a final order keeps its filled cost list through an added and a replaced link of its day; its non-final twin follows them', async () => {
@@ -1442,7 +1592,7 @@ describe('captureOrderProfitSnapshot', () => {
     await capture(twin);
     const itemABefore = await readItemSnapshot(parcel.itemA);
     const twinABefore = await readItemSnapshot(twin.itemA);
-    expect(itemABefore.snapshotCostProfileVersionIds).toHaveLength(1);
+    expect(itemABefore.snapshotCostPins).toHaveLength(1);
 
     // Added: a second profile linked on the order's day does not reach the final order.
     await attachCostProfile({
@@ -1458,10 +1608,7 @@ describe('captureOrderProfitSnapshot', () => {
     await expect(capture(twin)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
     expect(await readItemSnapshot(twin.itemA)).toEqual({
       ...twinABefore,
-      snapshotCostProfileVersionIds: await linkedCostVersionIds(
-        parcel.organizationId,
-        parcel.variantA,
-      ),
+      snapshotCostPins: pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantA)),
     });
 
     // Replaced on the order's day: neither does a replacement of every link.
@@ -1482,10 +1629,7 @@ describe('captureOrderProfitSnapshot', () => {
     await expect(capture(twin)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
     expect(await readItemSnapshot(twin.itemA)).toEqual({
       ...twinABefore,
-      snapshotCostProfileVersionIds: await linkedCostVersionIds(
-        parcel.organizationId,
-        parcel.variantA,
-      ),
+      snapshotCostPins: pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantA)),
     });
   });
 
@@ -1739,14 +1883,10 @@ describe('captureOrderProfitSnapshot', () => {
     await capture(parcel);
 
     const itemA = await readItemSnapshot(parcel.itemA);
-    expect(sorted(itemA.snapshotCostProfileVersionIds)).toEqual(
-      sorted([...cogsVersionIds, inForceId]),
-    );
-    expect(itemA.snapshotCostProfileVersionIds).not.toContain(latestId);
+    expect(itemA.snapshotCostPins).toEqual(pinsOf([...cogsVersionIds, inForceId]));
+    expect(pinnedVersionIds(itemA)).not.toContain(latestId);
     // The stored list is in ascending id order.
-    expect(itemA.snapshotCostProfileVersionIds).toEqual(
-      sorted(itemA.snapshotCostProfileVersionIds),
-    );
+    expect(pinnedVersionIds(itemA)).toEqual(sorted(pinnedVersionIds(itemA)));
   });
 
   it('skips a cost profile whose version in force at the day end is archived', async () => {
@@ -1771,7 +1911,7 @@ describe('captureOrderProfitSnapshot', () => {
     await capture(parcel);
 
     const itemA = await readItemSnapshot(parcel.itemA);
-    expect(itemA.snapshotCostProfileVersionIds).toEqual(sorted([...cogsVersionIds, liveInForceId]));
+    expect(itemA.snapshotCostPins).toEqual(pinsOf([...cogsVersionIds, liveInForceId]));
   });
 
   it("a cost linked after the order's business day does not fill an empty cost list", async () => {
@@ -1788,7 +1928,7 @@ describe('captureOrderProfitSnapshot', () => {
     ]);
     await capture(parcel);
     const itemABefore = await readItemSnapshot(parcel.itemA);
-    expect(itemABefore.snapshotCostProfileVersionIds).toEqual([]);
+    expect(itemABefore.snapshotCostPins).toEqual([]);
 
     // The seller attaches a new profile now, long after the order's day ended: the
     // order's cost was decided at its day end, so the late link never reaches it.
@@ -1828,7 +1968,7 @@ describe('captureOrderProfitSnapshot', () => {
     await capture(parcel);
 
     const itemA = await readItemSnapshot(parcel.itemA);
-    expect(itemA.snapshotCostProfileVersionIds).toEqual(sorted([...cogsVersionIds, atDayEndId]));
+    expect(itemA.snapshotCostPins).toEqual(pinsOf([...cogsVersionIds, atDayEndId]));
   });
 
   // Same-day edit window (plan PR-1, P1-08): a capture reads the seller inputs in
@@ -1847,7 +1987,7 @@ describe('captureOrderProfitSnapshot', () => {
     await capture(parcel);
 
     const itemA = await readItemSnapshot(parcel.itemA);
-    expect(itemA.snapshotCostProfileVersionIds).toEqual(cogsVersionIds);
+    expect(itemA.snapshotCostPins).toEqual(pinsOf(cogsVersionIds));
   });
 
   it("a past-day first capture takes the desi in force at the order's day end", async () => {
@@ -1893,10 +2033,8 @@ describe('captureOrderProfitSnapshot', () => {
     await capture(parcel);
 
     const itemA = await readItemSnapshot(parcel.itemA);
-    expect(itemA.snapshotCostProfileVersionIds).toEqual(
-      sorted([...cogsVersionIds, archivedAfterDayLiveId]),
-    );
-    expect(itemA.snapshotCostProfileVersionIds).not.toContain(archivedSameDayLiveId);
+    expect(itemA.snapshotCostPins).toEqual(pinsOf([...cogsVersionIds, archivedAfterDayLiveId]));
+    expect(pinnedVersionIds(itemA)).not.toContain(archivedSameDayLiveId);
   });
 
   it("today's empty list is filled by a cost attached the same day", async () => {
@@ -1909,7 +2047,7 @@ describe('captureOrderProfitSnapshot', () => {
     });
     await capture(parcel);
     const itemABefore = await readItemSnapshot(parcel.itemA);
-    expect(itemABefore.snapshotCostProfileVersionIds).toEqual([]);
+    expect(itemABefore.snapshotCostPins).toEqual([]);
 
     // The seller enters the cost the same day (stamped at the order instant, so the
     // test cannot straddle midnight).
@@ -1923,9 +2061,9 @@ describe('captureOrderProfitSnapshot', () => {
     });
     await expect(capture(parcel)).resolves.toEqual({ orderWritten: false, itemsWritten: 1 });
     const itemAAfter = await readItemSnapshot(parcel.itemA);
-    expect(itemAAfter.snapshotCostProfileVersionIds).toHaveLength(1);
-    expect(itemAAfter.snapshotCostProfileVersionIds).toEqual(
-      await linkedCostVersionIds(parcel.organizationId, parcel.variantA),
+    expect(itemAAfter.snapshotCostPins).toHaveLength(1);
+    expect(itemAAfter.snapshotCostPins).toEqual(
+      pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantA)),
     );
     expect(itemAAfter.profitSnapshotAt).toEqual(itemABefore.profitSnapshotAt);
   });
@@ -1955,10 +2093,10 @@ describe('captureOrderProfitSnapshot', () => {
     await capture(parcel);
 
     const itemA = await readItemSnapshot(parcel.itemA);
-    expect(itemA.snapshotCostProfileVersionIds).toEqual(
-      sorted([...cogsVersionIds, restoredId, restoredAfterOrderId]),
+    expect(itemA.snapshotCostPins).toEqual(
+      pinsOf([...cogsVersionIds, restoredId, restoredAfterOrderId]),
     );
-    expect(itemA.snapshotCostProfileVersionIds).not.toContain(liveAtOrderId);
+    expect(pinnedVersionIds(itemA)).not.toContain(liveAtOrderId);
   });
 
   it('the day-end version is pinned when the amount was edited later the same day', async () => {
@@ -1981,8 +2119,8 @@ describe('captureOrderProfitSnapshot', () => {
     await capture(parcel);
 
     const itemA = await readItemSnapshot(parcel.itemA);
-    expect(itemA.snapshotCostProfileVersionIds).toEqual(sorted([...cogsVersionIds, editedId]));
-    expect(itemA.snapshotCostProfileVersionIds).not.toContain(orderTimeId);
+    expect(itemA.snapshotCostPins).toEqual(pinsOf([...cogsVersionIds, editedId]));
+    expect(pinnedVersionIds(itemA)).not.toContain(orderTimeId);
   });
 
   it('a profile created after the order instant is pinned with its version in force at the day end', async () => {
@@ -2011,8 +2149,8 @@ describe('captureOrderProfitSnapshot', () => {
     await capture(parcel);
 
     const itemA = await readItemSnapshot(parcel.itemA);
-    expect(itemA.snapshotCostProfileVersionIds).toEqual(sorted([...cogsVersionIds, inForceId]));
-    expect(itemA.snapshotCostProfileVersionIds).not.toContain(firstId);
+    expect(itemA.snapshotCostPins).toEqual(pinsOf([...cogsVersionIds, inForceId]));
+    expect(pinnedVersionIds(itemA)).not.toContain(firstId);
   });
 
   it("keeps an item's captured values when its variant is deleted", async () => {
@@ -2052,12 +2190,10 @@ describe('captureOrderProfitSnapshot', () => {
     expect(itemAAfter.snapshotUnitDesi?.toString()).toBe('1');
     expect(itemAAfter.snapshotDesiSource).toBe(SnapshotDesiSource.SYNCED);
     expect(itemAAfter.snapshotSyncedCommissionRatePct).toBeNull();
-    expect(itemAAfter.snapshotCostProfileVersionIds).toEqual(
-      await linkedCostVersionIds(parcel.organizationId, parcel.variantB),
+    expect(itemAAfter.snapshotCostPins).toEqual(
+      pinsOf(await linkedCostVersionIds(parcel.organizationId, parcel.variantB)),
     );
-    expect(itemAAfter.snapshotCostProfileVersionIds).not.toEqual(
-      itemABefore.snapshotCostProfileVersionIds,
-    );
+    expect(itemAAfter.snapshotCostPins).not.toEqual(itemABefore.snapshotCostPins);
     // A fresh capture: the item's capture time moves to it.
     expect(itemAAfter.profitSnapshotAt?.getTime()).toBeGreaterThan(
       itemABefore.profitSnapshotAt?.getTime() ?? Number.POSITIVE_INFINITY,
@@ -2085,7 +2221,7 @@ describe('captureOrderProfitSnapshot', () => {
       expect(item.profitSnapshotAt).toBeNull();
       expect(item.snapshotProductVariantId).toBeNull();
       expect(item.snapshotUnitDesi).toBeNull();
-      expect(item.snapshotCostProfileVersionIds).toEqual([]);
+      expect(item.snapshotCostPins).toEqual([]);
     }
   });
 });

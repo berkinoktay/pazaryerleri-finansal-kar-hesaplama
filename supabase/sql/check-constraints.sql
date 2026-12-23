@@ -205,3 +205,23 @@ ALTER TABLE cost_profiles DROP CONSTRAINT IF EXISTS cost_profiles_scope_shape_ch
 ALTER TABLE cost_profiles ADD CONSTRAINT cost_profiles_scope_shape_check
   CHECK ((scope = 'SHARED' AND name IS NOT NULL AND owner_variant_id IS NULL)
          OR (scope = 'LISTING_OWN' AND type::text = 'COGS'));
+
+-- --- Cost link quantity -----------------------------------------------------
+-- A cost link holds a whole number of pieces of its profile, at least 1, and so
+-- does every closed period in the removal log. Which links may hold more than 1 is
+-- a question about the linked profile, so trg_guard_cost_link_purchase_source
+-- (triggers.sql) answers it. An order item's cost pins are a JSON array of
+-- { versionId, quantity }; the CHECK pins only the outer shape, and the profit
+-- reader refuses a malformed element.
+-- Mirror: prisma/migrations/20261223140509_cost_link_quantity.
+ALTER TABLE product_variant_cost_profiles DROP CONSTRAINT IF EXISTS product_variant_cost_profiles_quantity_positive_check;
+ALTER TABLE product_variant_cost_profiles ADD CONSTRAINT product_variant_cost_profiles_quantity_positive_check
+  CHECK (quantity > 0);
+
+ALTER TABLE cost_link_removals DROP CONSTRAINT IF EXISTS cost_link_removals_quantity_positive_check;
+ALTER TABLE cost_link_removals ADD CONSTRAINT cost_link_removals_quantity_positive_check
+  CHECK (quantity > 0);
+
+ALTER TABLE order_items DROP CONSTRAINT IF EXISTS order_items_snapshot_cost_pins_array_check;
+ALTER TABLE order_items ADD CONSTRAINT order_items_snapshot_cost_pins_array_check
+  CHECK (jsonb_typeof(snapshot_cost_pins) = 'array');
