@@ -11,6 +11,7 @@ import type { Prisma } from '@pazarsync/db';
 import { ProductVariantStatus } from '@pazarsync/db/enums';
 import { PURCHASE_COST_PROFILE_TYPE } from '@pazarsync/utils';
 
+import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
 import { enumInWhere, rangeWhere } from '../lib/where-builders';
 import { fetchCostAggregates } from './cost-aggregate.service';
 import { SHIPPING_ESTIMATE_CTE_SQL, type ShippingEstimateRow } from './shipping-estimator.sql';
@@ -174,14 +175,27 @@ export async function list(opts: {
   const { organizationId, storeId, filters } = opts;
 
   // Variant-level filters compose with AND: the status (or, without one, the
-  // default listing scope), overrideMissing and vatRateIn. The parent is
-  // included if at least one variant matches them all, and the response
+  // default listing scope), overrideMissing, costProfileId and vatRateIn. The
+  // parent is included if at least one variant matches them all, and the response
   // variants[] holds exactly those variants, so the scope always applies.
   const variantConditions: Prisma.ProductVariantWhereInput[] = [
     filters.status !== undefined ? variantStatusWhere(filters.status) : LISTED_VARIANT_WHERE,
   ];
   if (filters.overrideMissing !== undefined) {
     variantConditions.push(variantOverrideMissingWhere(filters.overrideMissing));
+  }
+  if (filters.costProfileId !== undefined) {
+    // SHARED only: the id of a quick amount's own profile lists nothing, exactly
+    // like an unknown id, so its existence never leaks.
+    variantConditions.push({
+      costProfileLinks: {
+        some: {
+          profileId: filters.costProfileId,
+          organizationId,
+          profile: SHARED_COST_PROFILE_WHERE,
+        },
+      },
+    });
   }
   // vatRateIn (Advanced Filtering) is variant-level too: a product matches when
   // ≥1 variant carries one of the listed rates — composes with status/override

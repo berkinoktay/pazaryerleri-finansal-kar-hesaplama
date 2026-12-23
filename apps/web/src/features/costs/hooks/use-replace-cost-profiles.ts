@@ -39,7 +39,8 @@ interface MutationContext {
  * Optimistic UX: each variant's cached `variantAttachments(vid)` entry gets
  * `optimisticProfiles` as its profile list in onMutate (a variant with no cached
  * entry gets none). On error the snapshots are restored.
- * On settled, both the per-variant cache and the products list are invalidated.
+ * On settled, the per-variant cache, the products list and the profile lists (each
+ * profile's variant count) are invalidated.
  * On success only, the live performance root is refreshed: today's orders carry
  * the new cost set (refreshLivePerformance).
  *
@@ -101,6 +102,8 @@ export function useReplaceCostProfiles() {
       // The missing-cost banner counts the same variants as the products
       // list's cost tab, so it refreshes with the list.
       void queryClient.invalidateQueries({ queryKey: costsKeys.missingCostStats(variables.orgId) });
+      // Each listed profile carries how many variants use it.
+      void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
     },
   });
 }

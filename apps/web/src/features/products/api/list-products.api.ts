@@ -29,6 +29,8 @@ export interface ListProductsArgs {
   brandId?: string;
   categoryId?: string;
   productId?: string;
+  /** Only products with a variant linked to this shared cost profile. */
+  costProfileId?: string;
   overrideMissing?: ListProductsQuery['overrideMissing'];
   // Advanced Filtering (PR-B2 backend / PR-F1 frontend). Multi-selects are
   // comma-separated strings (the wire format the backend csvParam expects).
@@ -72,6 +74,9 @@ export async function listProducts(args: ListProductsArgs): Promise<ListProducts
             : {}),
           ...(query.productId !== undefined && query.productId.length > 0
             ? { productId: query.productId }
+            : {}),
+          ...(query.costProfileId !== undefined && query.costProfileId.length > 0
+            ? { costProfileId: query.costProfileId }
             : {}),
           ...(query.overrideMissing !== undefined
             ? { overrideMissing: query.overrideMissing }

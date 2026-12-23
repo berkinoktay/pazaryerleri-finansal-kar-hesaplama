@@ -3522,19 +3522,19 @@
           "variantCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "Number of variants in the `variants[]` array on this response: the variants that match the variant-level filters (`status`, or the default listing scope when it is omitted, so archived and delisted variants count only when asked for; narrowed further by `overrideMissing` and `vatRateIn`). The contract is intentionally \"what you see is what you count\" — UI can use this for the variant count chip, the multi-variant expand affordance, and the Beden chip overflow with no separate length lookup."
+            "description": "Number of variants in the `variants[]` array on this response: the variants that match the variant-level filters (`status`, or the default listing scope when it is omitted, so archived and delisted variants count only when asked for; narrowed further by `overrideMissing`, `costProfileId` and `vatRateIn`). The contract is intentionally \"what you see is what you count\" — UI can use this for the variant count chip, the multi-variant expand affordance, and the Beden chip overflow with no separate length lookup."
           },
           "missingCostVariantCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "Variants in `variants[]` whose costStatus is NO_PURCHASE_COST (no purchase cost: no quick amount and no active product cost (COGS) profile; an extra expense alone does not count). Same scope as `variantCount`: what you see is what you count, so variants hidden by `status`, `overrideMissing` or `vatRateIn` are not counted. 0 when every listed variant is costed; on the overrideMissing=cost list it normally equals `variantCount`, but a cost written while the list is read can make it smaller, so a client never assumes the two are equal."
+            "description": "Variants in `variants[]` whose costStatus is NO_PURCHASE_COST (no purchase cost: no quick amount and no active product cost (COGS) profile; an extra expense alone does not count). Same scope as `variantCount`: what you see is what you count, so variants hidden by `status`, `overrideMissing`, `costProfileId` or `vatRateIn` are not counted. 0 when every listed variant is costed; on the overrideMissing=cost list it normally equals `variantCount`, but a cost written while the list is read can make it smaller, so a client never assumes the two are equal."
           },
           "variants": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/VariantSummary"
             },
-            "description": "Only the variants matching the variant-level filters: the `status` value when one is supplied, otherwise the default listing scope, narrowed further by `overrideMissing` and `vatRateIn`."
+            "description": "Only the variants matching the variant-level filters: the `status` value when one is supplied, otherwise the default listing scope, narrowed further by `overrideMissing`, `costProfileId` and `vatRateIn`."
           },
           "lastSyncedAt": {
             "type": "string",
@@ -4517,7 +4517,7 @@
           "data": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/CostProfile"
+              "$ref": "#/components/schemas/CostProfileListItem"
             }
           },
           "meta": {
@@ -4527,6 +4527,135 @@
         "required": [
           "data",
           "meta"
+        ]
+      },
+      "CostProfileListItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+          },
+          "organizationId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
+          },
+          "storeId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "c5f3d2b1-0e4a-58f6-9b2c-7d6e5f4a3b2c"
+          },
+          "name": {
+            "type": "string",
+            "example": "Flag 100x150"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "COGS",
+              "OTHER"
+            ],
+            "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
+            "example": "COGS"
+          },
+          "amountGross": {
+            "type": "string",
+            "description": "KDV-dahil tutar (decimal string)",
+            "example": "25.50"
+          },
+          "vatRate": {
+            "type": "number",
+            "example": 18
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": null
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "example": null
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "example": null
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-05-09T12:00:00Z"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-05-09T12:00:00Z"
+          },
+          "attachedVariantCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of variants in the default listing scope (not delisted, not ARCHIVED) this profile is attached to: the variants the products list shows for this profile (`costProfileId`) when no other filter is set.",
+            "example": 9
+          }
+        },
+        "required": [
+          "id",
+          "organizationId",
+          "storeId",
+          "name",
+          "type",
+          "amountGross",
+          "vatRate",
+          "note",
+          "archivedAt",
+          "createdBy",
+          "updatedBy",
+          "createdAt",
+          "updatedAt",
+          "attachedVariantCount"
+        ]
+      },
+      "CursorMeta": {
+        "type": "object",
+        "properties": {
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "eyJ2IjoxLCJzb3J0Ijoib3JkZXJfZGF0ZTpkZXNjIiwidmFsdWVzIjp7Im9yZGVyX2RhdGUiOiIyMDI2LTA0LTE1VDE0OjMwOjAwWiIsImlkIjoiYWJjLTEyMyJ9fQ",
+            "description": "Base64-encoded opaque cursor for the next page; null if no more results"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nextCursor",
+          "hasMore",
+          "limit"
         ]
       },
       "CostProfile": {
@@ -4625,30 +4754,6 @@
           "updatedBy",
           "createdAt",
           "updatedAt"
-        ]
-      },
-      "CursorMeta": {
-        "type": "object",
-        "properties": {
-          "nextCursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "example": "eyJ2IjoxLCJzb3J0Ijoib3JkZXJfZGF0ZTpkZXNjIiwidmFsdWVzIjp7Im9yZGVyX2RhdGUiOiIyMDI2LTA0LTE1VDE0OjMwOjAwWiIsImlkIjoiYWJjLTEyMyJ9fQ",
-            "description": "Base64-encoded opaque cursor for the next page; null if no more results"
-          },
-          "hasMore": {
-            "type": "boolean"
-          },
-          "limit": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "nextCursor",
-          "hasMore",
-          "limit"
         ]
       },
       "CreateCostProfileInput": {
@@ -13846,11 +13951,11 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 100,
-              "description": "Search across Product.title, Product.productMainId, ProductVariant.barcode, and ProductVariant.stockCode (case-insensitive substring match). A barcode or stock code hit counts only on a variant that passes the variant-level filters (`status`, or the default listing scope when it is omitted, plus `overrideMissing` and `vatRateIn`), so a hidden variant never surfaces its parent.",
+              "description": "Search across Product.title, Product.productMainId, ProductVariant.barcode, and ProductVariant.stockCode (case-insensitive substring match). A barcode or stock code hit counts only on a variant that passes the variant-level filters (`status`, or the default listing scope when it is omitted, plus `overrideMissing`, `costProfileId` and `vatRateIn`), so a hidden variant never surfaces its parent.",
               "example": "keten"
             },
             "required": false,
-            "description": "Search across Product.title, Product.productMainId, ProductVariant.barcode, and ProductVariant.stockCode (case-insensitive substring match). A barcode or stock code hit counts only on a variant that passes the variant-level filters (`status`, or the default listing scope when it is omitted, plus `overrideMissing` and `vatRateIn`), so a hidden variant never surfaces its parent.",
+            "description": "Search across Product.title, Product.productMainId, ProductVariant.barcode, and ProductVariant.stockCode (case-insensitive substring match). A barcode or stock code hit counts only on a variant that passes the variant-level filters (`status`, or the default listing scope when it is omitted, plus `overrideMissing`, `costProfileId` and `vatRateIn`), so a hidden variant never surfaces its parent.",
             "name": "q",
             "in": "query"
           },
@@ -13931,6 +14036,18 @@
             "required": false,
             "description": "Filter by internal Product.id (UUID). Used for deep links from feature pages like the cost-profile detail (Bağlı varyantlar tab) where the seller clicks a variant and lands on the products page with that single product visible.",
             "name": "productId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Variant-level filter: only products with a variant linked to this shared cost profile; the variant must also pass the other variant-level filters (status, or the default listing scope when status is omitted, overrideMissing and vatRateIn), and the response variants[] is filtered to matching variants. An unknown or hidden profile id matches nothing.",
+              "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+            },
+            "required": false,
+            "description": "Variant-level filter: only products with a variant linked to this shared cost profile; the variant must also pass the other variant-level filters (status, or the default listing scope when status is omitted, overrideMissing and vatRateIn), and the response variants[] is filtered to matching variants. An unknown or hidden profile id matches nothing.",
+            "name": "costProfileId",
             "in": "query"
           },
           {

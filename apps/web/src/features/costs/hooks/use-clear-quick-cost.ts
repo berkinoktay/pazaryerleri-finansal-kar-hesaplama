@@ -31,7 +31,7 @@ interface MutationContext {
  * with no cached entry gets none, and the server facts (`currentCostTry`,
  * `defaultQuickVatRate`) stay as cached until the settle-time refetch. On error
  * the snapshots are restored. On settled, the per-variant caches, the products
- * list and the missing-cost stats are invalidated. On success only, the live
+ * list, the missing-cost stats and the profile lists are invalidated. On success only, the live
  * performance root is refreshed: today's orders lose the cost
  * (refreshLivePerformance).
  *
@@ -83,6 +83,8 @@ export function useClearQuickCost(options?: {
       // The missing-cost banner counts the same variants as the products
       // list's cost tab, so it refreshes with the list.
       void queryClient.invalidateQueries({ queryKey: costsKeys.missingCostStats(variables.orgId) });
+      // The profile lists refresh with every cost write, so their variant counts are current.
+      void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
     },
   });
 }

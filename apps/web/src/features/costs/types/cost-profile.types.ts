@@ -19,6 +19,8 @@ export type { CostProfileType as CostProfileTypeValue } from '@pazarsync/db/enum
 
 // ─── API response / request shapes ────────────────────────────────────
 export type CostProfile = components['schemas']['CostProfile'];
+/** A row of the profile list: the profile plus how many listed variants use it. */
+export type CostProfileListItem = components['schemas']['CostProfileListItem'];
 export type CostProfileVersion = components['schemas']['CostProfileVersion'];
 export type AttachedVariant = components['schemas']['AttachedVariant'];
 export type CreateCostProfileInput = components['schemas']['CreateCostProfileInput'];

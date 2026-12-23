@@ -24,6 +24,7 @@ const ORG_ID = '00000000-0000-0000-0000-000000000099';
 const VARIANT_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const CLEAR_URL = `http://localhost:3001/v1/organizations/${ORG_ID}/quick-costs/clear`;
 const PRODUCTS_LIST_KEY = ['products', 'list', { storeId: 'store-1' }];
+const PROFILES_LIST_KEY = costsKeys.profilesList(ORG_ID, 'store-1', { archived: 'false' });
 const LIVE_ROOT_INVALIDATION = { queryKey: ['live-performance'] };
 
 const CLEAR_OK = { clearedVariantCount: 1 };
@@ -48,6 +49,7 @@ function makeClient(): QueryClient {
   client.setQueryData(PRODUCTS_LIST_KEY, { data: [] });
   client.setQueryData(costsKeys.missingCostStats(ORG_ID), { count: 1 });
   client.setQueryData(costsKeys.variantAttachments(VARIANT_ID), SEEDED_ENTRY);
+  client.setQueryData(PROFILES_LIST_KEY, { data: [], meta: { nextCursor: null, hasMore: false } });
   return client;
 }
 
@@ -114,7 +116,7 @@ describe('useClearQuickCost', () => {
     expect(readCache(client)).toEqual(SEEDED_ENTRY);
   });
 
-  it('invalidates the variant, the products list and the missing-cost stats, and refreshes live performance', async () => {
+  it('invalidates the variant, the products list, the missing-cost stats and the profile lists, and refreshes live performance', async () => {
     server.use(http.post(CLEAR_URL, () => HttpResponse.json(CLEAR_OK)));
     const client = makeClient();
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
@@ -131,6 +133,7 @@ describe('useClearQuickCost', () => {
     );
     expect(client.getQueryState(PRODUCTS_LIST_KEY)?.isInvalidated).toBe(true);
     expect(client.getQueryState(costsKeys.missingCostStats(ORG_ID))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(PROFILES_LIST_KEY)?.isInvalidated).toBe(true);
     expect(invalidateSpy).toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
@@ -152,6 +155,7 @@ describe('useClearQuickCost', () => {
     );
     expect(client.getQueryState(PRODUCTS_LIST_KEY)?.isInvalidated).toBe(true);
     expect(client.getQueryState(costsKeys.missingCostStats(ORG_ID))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(PROFILES_LIST_KEY)?.isInvalidated).toBe(true);
     expect(invalidateSpy).not.toHaveBeenCalledWith(LIVE_ROOT_INVALIDATION);
     expect(onSuccess).not.toHaveBeenCalled();
   });

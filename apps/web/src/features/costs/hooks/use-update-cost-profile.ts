@@ -1,14 +1,37 @@
 'use client';
 
-import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
+import {
+  useMutation,
+  useQueryClient,
+  type InfiniteData,
+  type UseMutationResult,
+} from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
 import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import { updateCostProfile, type UpdateCostProfileArgs } from '../api/update-cost-profile.api';
-import type { CostProfile, ListVariantCostProfilesResponse } from '../types/cost-profile.types';
+import type {
+  CostProfile,
+  ListCostProfilesResponse,
+  ListVariantCostProfilesResponse,
+} from '../types/cost-profile.types';
 
 import { costsKeys } from './costs-keys';
+
+/** What a profile list key holds: one page (the pickers) or pages (the infinite lists). */
+type CachedProfileList = ListCostProfilesResponse | InfiniteData<ListCostProfilesResponse>;
+
+/** The page with the saved profile's row updated; the row keeps its variant count. */
+function withSavedRow(
+  page: ListCostProfilesResponse,
+  saved: CostProfile,
+): ListCostProfilesResponse {
+  return {
+    ...page,
+    data: page.data.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)),
+  };
+}
 
 /**
  * Mutation hook for updating a cost profile.
@@ -16,7 +39,9 @@ import { costsKeys } from './costs-keys';
  * Invalidation matrix (spec §7.6):
  *   - profile(id) — refresh the detail view
  *   - profileVersions(id) — new version row was inserted
- *   - profiles() — name/amount shown in the list may have changed
+ *   - profiles() — patched with the saved profile first, so a list row, and the editor or the
+ *     dialog it opens, starts from the saved values even while the refetch is slow or fails;
+ *     then invalidated, since a new name or role may change what a filtered list holds
  *   - ['products'] — live currentCostTry in the products table may have changed
  *   - All variantAttachments — patched with the saved profile first, so a popover row shows
  *     the new amount as soon as the save answers (also an entry cached while its popover
@@ -52,16 +77,27 @@ export function useUpdateCostProfile(): UseMutationResult<
       void queryClient.invalidateQueries({
         queryKey: costsKeys.profileVersions(variables.profileId),
       });
-      void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
-      // The popovers list the profile's amount: write the saved profile into every cached
-      // variant attachments entry before the refetch. Only the listed profile changes;
-      // currentCostTry and the quick amount are server facts the refetch brings. The prefix
-      // also holds the disabled placeholder, which never has data: hence the undefined guard.
-      // A read already in flight is cancelled first, a closed popover's included (the
-      // invalidation below cancels only active ones): landing later, it would overwrite the
-      // patch with the old amount.
+      // The profile lists and the popovers show the profile's amount: write the saved profile
+      // into every cached entry before the refetch. A read already in flight is cancelled
+      // first, a closed popover's included (the invalidations below cancel only active ones):
+      // landing later, it would overwrite the patch with the old amount.
+      const profileLists = costsKeys.profiles(variables.orgId);
       const variantLists = [...costsKeys.all, 'variant'];
-      await queryClient.cancelQueries({ queryKey: variantLists });
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: profileLists }),
+        queryClient.cancelQueries({ queryKey: variantLists }),
+      ]);
+      queryClient.setQueriesData<CachedProfileList>({ queryKey: profileLists }, (old) => {
+        if (old === undefined) return old;
+        if ('pages' in old) {
+          return { ...old, pages: old.pages.map((page) => withSavedRow(page, data)) };
+        }
+        return withSavedRow(old, data);
+      });
+      void queryClient.invalidateQueries({ queryKey: profileLists });
+      // Only the listed profile changes; currentCostTry and the quick amount are server facts
+      // the refetch brings. The prefix also holds the disabled placeholder, which never has
+      // data: hence the undefined guard.
       queryClient.setQueriesData<ListVariantCostProfilesResponse>(
         { queryKey: variantLists },
         (old) =>

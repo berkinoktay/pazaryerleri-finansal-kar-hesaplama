@@ -131,6 +131,8 @@ export function AdvancedFilterAddButton({
 export interface AdvancedFilterChipsProps extends AdvancedFilterMenuProps {
   /** Renders the "Clear all" link at the end of the chip row. */
   onClearAll?: () => void;
+  /** Chips of filters outside `value`, appended to the same row. */
+  extraChips?: FilterChip[];
   className?: string;
 }
 
@@ -146,6 +148,7 @@ export function AdvancedFilterChips({
   value,
   onApply,
   onClearAll,
+  extraChips = [],
   className,
 }: AdvancedFilterChipsProps): React.ReactElement | null {
   const t = useTranslations('common.advancedFilter');
@@ -228,7 +231,13 @@ export function AdvancedFilterChips({
     ];
   });
 
-  return <FilterChipGroup chips={chips} onClearAll={onClearAll} className={className} />;
+  return (
+    <FilterChipGroup
+      chips={[...chips, ...extraChips]}
+      onClearAll={onClearAll}
+      className={className}
+    />
+  );
 }
 
 // ─── Add-filter: field list + adjacent value-editor card (two cards) ─────────

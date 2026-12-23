@@ -45,6 +45,7 @@ function fixtureResponse(): ListProductsResponse {
 const DEFAULT_PAGE_FILTERS: ProductsFilters = {
   q: '',
   productId: '',
+  costProfileId: '',
   overrideMissing: null,
   filters: [],
   page: 1,

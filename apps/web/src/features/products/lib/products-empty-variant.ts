@@ -15,7 +15,7 @@ export interface ProductsEmptyVariantInput {
   /** The server's row count for the whole filtered list, not just this page. */
   total: number;
   overrideMissing: ProductOverrideMissing | null;
-  /** A search term or an advanced-filter chip narrows the list. */
+  /** A search term, an advanced-filter chip or the cost profile chip narrows the list. */
   hasActiveSearchOrFilter: boolean;
 }
 

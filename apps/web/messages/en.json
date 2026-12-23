@@ -2980,7 +2980,8 @@
     "page": {
       "title": "Products",
       "description": "Approved products and variants from your store",
-      "intent": "Approved products synced from your Trendyol store"
+      "intent": "Approved products synced from your Trendyol store",
+      "costProfilesButton": "Cost profiles"
     },
     "advancedFilters": {
       "groups": {
@@ -3006,7 +3007,10 @@
         "BLACKLISTED": "Blacklisted",
         "ARCHIVED": "Archived",
         "DELISTED": "Removed from Trendyol"
-      }
+      },
+      "profileChipLabel": "Profile: {name}",
+      "profileChipLoading": "Profile",
+      "removeProfileFilter": "Remove the profile filter"
     },
     "statusBadge": {
       "outOfStock": "Out of stock",
@@ -3352,6 +3356,19 @@
         "COGS": "The purchase cost of the product. You can attach it to every product that sells the same item.",
         "OTHER": "An expense added on top of the purchase cost, such as a shipping bag or a gift card."
       }
+    },
+    "panel": {
+      "title": "Cost profiles",
+      "description": "This store's product cost and extra expense profiles.",
+      "searchPlaceholder": "Search profiles",
+      "new": "New",
+      "typeAll": "All",
+      "variantCount": "{count, plural, =0 {No products} one {# variant} other {# variants}}",
+      "showProductsAria": "Show the products that use {name}",
+      "editAria": "Edit {name}",
+      "editAmountAria": "Edit the amount of {name}",
+      "noMatch": "No matching profile.",
+      "history": "Price history"
     },
     "convertDialog": {
       "title": "Turn the quick amount into a profile",

@@ -82,6 +82,11 @@ interface CostProfileCreateDialogProps {
    */
   presetType?: CostProfileType;
   /**
+   * Rendered inside the form, above its Cancel and Save buttons (the price history of the
+   * edited profile). It may grow: the form scrolls inside the dialog.
+   */
+  extraSection?: React.ReactNode;
+  /**
    * Passed to the dialog content: where the focus goes when the dialog closes. A dialog
    * opened without a trigger of its own (a row action, a cost popover footer) would leave
    * it on the body: call `event.preventDefault()` and focus the control the flow started
@@ -93,8 +98,8 @@ interface CostProfileCreateDialogProps {
 /**
  * Dialog wrapping `CostProfileForm` for both create and edit flows.
  *
- * - Create: opened from the Costs page CTA or the cost-cell popover "+ Yeni"
- * - Edit: opened from the table row actions "Düzenle"
+ * - Create: opened from the Costs page, the cost profiles panel or a cost popover's footer
+ * - Edit: opened from a row of the Costs page's table or of the cost profiles panel
  *
  * On success, closes itself and calls `onSuccess(profile)` if provided.
  * No custom toast: the global QueryProvider error pipeline toasts a failed save.
@@ -108,6 +113,10 @@ interface CostProfileCreateDialogProps {
  * open on cancel); a name-only or note-only save never asks. An unchanged save is still sent: the cached
  * profile may be stale, so only the API judges it, and it answers an unchanged patch
  * without a version or a recompute.
+ *
+ * The dialog is never taller than the screen: the header and its close button stay, and the
+ * form scrolls under them, so an open `extraSection` or a short phone screen never pushes the
+ * fields or the buttons out of reach.
  */
 export function CostProfileCreateDialog({
   orgId,
@@ -117,6 +126,7 @@ export function CostProfileCreateDialog({
   editProfile,
   onSuccess,
   presetType,
+  extraSection,
   onCloseAutoFocus,
 }: CostProfileCreateDialogProps): React.ReactElement {
   const t = useTranslations('costs');
@@ -140,6 +150,9 @@ export function CostProfileCreateDialog({
   const editSavedRef = React.useRef(false);
 
   function handleOpenChange(next: boolean) {
+    // A save already sent keeps the dialog open until it answers: its success closes the
+    // dialog, which could be another profile's by then.
+    if (!next && (createMutation.isPending || updateMutation.isPending)) return;
     // Closing while a priced edit is still being checked drops that save.
     if (!next && editGate.isChecking && editGate.pending === null) editGate.cancel();
     onOpenChange(next);
@@ -257,32 +270,40 @@ export function CostProfileCreateDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="max-w-modal" onCloseAutoFocus={onCloseAutoFocus}>
-          <DialogHeader>
+        <DialogContent
+          className="max-w-modal max-h-modal-tall flex flex-col"
+          onCloseAutoFocus={onCloseAutoFocus}
+        >
+          <DialogHeader className="shrink-0">
             <DialogTitle>{isEditing ? editProfile?.name : t(createCopy.title)}</DialogTitle>
             <DialogDescription>
               {isEditing ? t('createDialog.editDescription') : t(createCopy.description)}
             </DialogDescription>
           </DialogHeader>
 
-          <CostProfileForm
-            initialValues={
-              isEditing && editProfile !== null ? profileToFormValues(editProfile) : undefined
-            }
-            onSubmit={handleSubmit}
-            onCancel={() => handleOpenChange(false)}
-            isSubmitting={isSubmitting}
-            submitRef={submitRef}
-            {...(!isEditing && presetType !== undefined ? { lockedType: presetType } : {})}
-            {...(editProfile !== null && editProfile !== undefined
-              ? { savedType: editProfile.type }
-              : {})}
-            footerNote={
-              editProfile !== null && editProfile !== undefined ? (
-                <CostProfileEditImpactNote orgId={orgId} profile={editProfile} />
-              ) : undefined
-            }
-          />
+          {/* The scroll box clips at its edge: the padding (taken back by the margin) keeps the
+              focus ring of a full-width field whole. */}
+          <div className="-m-2xs p-2xs min-h-0 flex-1 overflow-y-auto">
+            <CostProfileForm
+              initialValues={
+                isEditing && editProfile !== null ? profileToFormValues(editProfile) : undefined
+              }
+              onSubmit={handleSubmit}
+              onCancel={() => handleOpenChange(false)}
+              isSubmitting={isSubmitting}
+              submitRef={submitRef}
+              {...(!isEditing && presetType !== undefined ? { lockedType: presetType } : {})}
+              {...(editProfile !== null && editProfile !== undefined
+                ? { savedType: editProfile.type }
+                : {})}
+              footerNote={
+                editProfile !== null && editProfile !== undefined ? (
+                  <CostProfileEditImpactNote orgId={orgId} profile={editProfile} />
+                ) : undefined
+              }
+              beforeActions={extraSection}
+            />
+          </div>
         </DialogContent>
       </Dialog>
 

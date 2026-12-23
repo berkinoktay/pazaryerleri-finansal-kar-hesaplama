@@ -1,15 +1,23 @@
 'use client';
 
 import { CAPABILITIES } from '@pazarsync/utils';
+import { Tag01Icon } from 'hugeicons-react';
+import { useTranslations } from 'next-intl';
 import * as React from 'react';
 
 import { PageHeader } from '@/components/patterns/page-header';
 import { SyncCenter } from '@/components/patterns/sync-center';
+import { Button } from '@/components/ui/button';
+import { CostProfilesPanel } from '@/features/costs/components/cost-profiles-panel';
+import { useCostProfile } from '@/features/costs/hooks/use-cost-profile';
+import type { CostProfileListItem } from '@/features/costs/types/cost-profile.types';
 import { PageSyncControl } from '@/features/sync/components/page-sync-control';
 import { PageSyncFooterTrace } from '@/features/sync/components/page-sync-footer-trace';
 import { StaleDataBanner } from '@/features/sync/components/stale-data-banner';
 import { useStoreSyncs } from '@/features/sync/hooks/use-store-syncs';
 import { toSyncCenterLogs } from '@/features/sync/lib/derive-sync-snapshot';
+import { ApiError } from '@/lib/api-error';
+import { returnFocusOnClose } from '@/lib/is-focus-lost';
 import { useUrlSearchDraft } from '@/lib/use-url-search-draft';
 import { useCan } from '@/providers/current-scope';
 
@@ -40,11 +48,13 @@ interface ProductsPageClientProps {
  * Top-level client component for the products page. Owns:
  *   - URL state (via useProductsFilters / nuqs) — q, filters (FilterRow[]
  *     carrying status/brand/category and the range dimensions),
- *     overrideMissing, productId, page, perPage, sort.
+ *     overrideMissing, productId, costProfileId, page, perPage, sort.
  *   - Server state (via useProducts / useProductFacets — React Query).
  *   - Sync surface (active sync logs via REST + Realtime overlay). Freshness
  *     and the manual PRODUCTS trigger live in the header's PageSyncControl; the
  *     SyncCenter sheet is a history-only surface here.
+ *   - The cost profiles side panel, opened from the header; its link to the
+ *     products of a profile sets the costProfileId filter here.
  *   - Composition of header + tab strip + table + sync center.
  *
  * The toolbar (search input + the advancedFilter add-button/chip row) and
@@ -57,7 +67,9 @@ export function ProductsPageClient({
   pageTitle,
   pageIntent,
 }: ProductsPageClientProps): React.ReactElement {
-  const { filters, setFilters, replacePage } = useProductsFilters();
+  const t = useTranslations('products.filters');
+  const tPage = useTranslations('products.page');
+  const { filters, setFilters, replacePage, dropCostProfile } = useProductsFilters();
   // Stable while the filter setter is, so an unrelated re-render does not restart the debounce.
   const writeSearch = React.useCallback(
     // setFilters also moves to page 1 and clears a deep-linked productId.
@@ -71,8 +83,30 @@ export function ProductsPageClient({
     setDraft: setQInput,
   } = useUrlSearchDraft(filters.q, writeSearch);
   const [syncCenterOpen, setSyncCenterOpen] = React.useState(false);
+  const [costProfilesOpen, setCostProfilesOpen] = React.useState(false);
+  // The panel has no trigger of its own: this button takes the focus back when it closes.
+  const costProfilesButtonRef = React.useRef<HTMLButtonElement | null>(null);
 
   const noStoreSelected = orgId === null || storeId === null;
+
+  // Names the filter's chip and tells which store the profile belongs to.
+  const profileQuery = useCostProfile(
+    orgId,
+    filters.costProfileId.length > 0 ? filters.costProfileId : null,
+    { silent: true },
+  );
+  // A profile belongs to one store, but the URL keeps the filter through a store or org switch
+  // (Back or an old link can bring one too), and there it matches no product. Such a filter is
+  // left out of the request and the chip at once, and the effect below takes it out of the URL.
+  // A 404 is a profile of another org or of a store the reader has no access to.
+  const isProfileOfAnotherStore =
+    !noStoreSelected &&
+    ((profileQuery.data !== undefined && profileQuery.data.storeId !== storeId) ||
+      (profileQuery.error instanceof ApiError && profileQuery.error.status === 404));
+  const hasProfileFilter = filters.costProfileId.length > 0 && !isProfileOfAnotherStore;
+  React.useEffect(() => {
+    if (isProfileOfAnotherStore) void dropCostProfile();
+  }, [isProfileOfAnotherStore, dropCostProfile]);
 
   // No status chip means no status param: the backend applies its default
   // listing scope (not delisted, not archived), so the page never narrows
@@ -80,7 +114,12 @@ export function ProductsPageClient({
   // and the selection's rowSetKey together.
   const listArgs = noStoreSelected
     ? null
-    : filtersToListProductsArgs(orgId, storeId, { ...filters, q });
+    : filtersToListProductsArgs(orgId, storeId, {
+        ...filters,
+        q,
+        // What the URL holds once the filter is dropped, so the list is asked for only once.
+        ...(isProfileOfAnotherStore ? { costProfileId: '', page: 1 } : {}),
+      });
   const productsQuery = useProducts(listArgs);
   const facetsQuery = useProductFacets(orgId, storeId);
   const { activeSyncs, recentSyncs } = useStoreSyncs(storeId);
@@ -137,9 +176,30 @@ export function ProductsPageClient({
   // error state with a retry instead of an empty-state copy that would claim
   // the tab is clear. A failed background refetch keeps the cached rows.
   const listFailed = productsQuery.isError && productsQuery.data === undefined;
-  // Advanced-filter chips are the single filter system now (search aside) —
-  // status/brand/category all live inside filters.filters.
-  const hasActiveSearchOrFilter = q.length > 0 || filters.filters.length > 0;
+  // Advanced-filter chips are the filter system (status/brand/category all live
+  // inside filters.filters); the search and the cost profile are the other two.
+  const hasActiveSearchOrFilter = q.length > 0 || filters.filters.length > 0 || hasProfileFilter;
+
+  function clearSearchAndFilters(): void {
+    setQInput('');
+    void setFilters({ q: '', filters: [], costProfileId: '', page: 1 });
+  }
+
+  // The panel counts a profile's variants over the default listing scope, so everything that
+  // would narrow or replace that scope goes: the search, the advanced filters (a status one
+  // replaces the scope) and the missing-cost or missing-desi tab. The list then shows exactly
+  // the counted variants. The sort and the page size stay.
+  function showProductsOfProfile(profile: CostProfileListItem): void {
+    setQInput('');
+    void setFilters({
+      costProfileId: profile.id,
+      q: '',
+      filters: [],
+      overrideMissing: null,
+      page: 1,
+    });
+    setCostProfilesOpen(false);
+  }
 
   const syncCenterLogs = toSyncCenterLogs(activeSyncs, recentSyncs);
 
@@ -169,16 +229,29 @@ export function ProductsPageClient({
               <ProductsSummary counts={facetsQuery.data?.overrideCounts} />
             )
           }
-          // Controls row: the unified PageSyncControl owns freshness + the manual
+          // Controls row: the cost profiles panel's button (every member may read the
+          // profiles), then the unified PageSyncControl, which owns freshness + the manual
           // PRODUCTS sync trigger + the source breakdown popover. onFlowsSettled
           // invalidates the list + facet caches when a products-page sync
           // completes (there was never a standalone "Yenile" button here).
           actions={
-            <PageSyncControl
-              pageKey="products"
-              onOpenHistory={() => setSyncCenterOpen(true)}
-              onFlowsSettled={() => refresh.mutate()}
-            />
+            <>
+              <Button
+                ref={costProfilesButtonRef}
+                type="button"
+                variant="outline"
+                size="sm"
+                leadingIcon={<Tag01Icon />}
+                onClick={() => setCostProfilesOpen(true)}
+              >
+                {tPage('costProfilesButton')}
+              </Button>
+              <PageSyncControl
+                pageKey="products"
+                onOpenHistory={() => setSyncCenterOpen(true)}
+                onFlowsSettled={() => refresh.mutate()}
+              />
+            </>
           }
         />
 
@@ -188,7 +261,11 @@ export function ProductsPageClient({
         <MissingCostWarningBanner
           orgId={orgId}
           storeId={storeId}
-          onFilterClick={() => void setFilters({ overrideMissing: 'cost', page: 1 })}
+          // The banner counts the whole store, and no variant of a product cost profile misses
+          // its cost: a kept profile filter would open a shorter or an empty tab.
+          onFilterClick={() =>
+            void setFilters({ overrideMissing: 'cost', costProfileId: '', page: 1 })
+          }
         />
 
         <ProductsMissingShippingBanner counts={shippingCounts} />
@@ -209,10 +286,7 @@ export function ProductsPageClient({
             emptyVariant !== undefined ? (
               <ProductsEmptyState
                 variant={emptyVariant}
-                onClearFilters={() => {
-                  setQInput('');
-                  void setFilters({ q: '', filters: [], page: 1 });
-                }}
+                onClearFilters={clearSearchAndFilters}
                 canSync={canSync}
               />
             ) : undefined
@@ -224,6 +298,18 @@ export function ProductsPageClient({
           filterFields={filterFields}
           filterRows={filters.filters}
           onFiltersApply={(rows) => void setFilters({ filters: rows, page: 1 })}
+          onFiltersClear={clearSearchAndFilters}
+          profileFilter={
+            hasProfileFilter
+              ? {
+                  label:
+                    profileQuery.data !== undefined
+                      ? t('profileChipLabel', { name: profileQuery.data.name })
+                      : t('profileChipLoading'),
+                  onRemove: () => void setFilters({ costProfileId: '' }),
+                }
+              : null
+          }
           overrideTab={tabValue}
           overrideCounts={facetsQuery.data?.overrideCounts}
           facetsLoading={facetsQuery.isLoading}
@@ -239,6 +325,15 @@ export function ProductsPageClient({
           onPerPageChange={(next) => void setFilters({ perPage: next, page: 1 })}
         />
       </div>
+
+      <CostProfilesPanel
+        orgId={orgId}
+        storeId={storeId}
+        open={costProfilesOpen}
+        onOpenChange={setCostProfilesOpen}
+        onShowProducts={showProductsOfProfile}
+        onCloseAutoFocus={(event) => returnFocusOnClose(event, costProfilesButtonRef.current)}
+      />
 
       <SyncCenter
         open={syncCenterOpen}

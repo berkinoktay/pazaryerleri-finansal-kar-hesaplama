@@ -4,6 +4,7 @@
 // other org's rows. The service anchors organizationId + storeId first; these
 // prove every new filter rides that anchor.
 
+import { z } from '@hono/zod-openapi';
 import { prisma } from '@pazarsync/db';
 import { ProductVariantStatus } from '@pazarsync/db/enums';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -12,9 +13,19 @@ import { createApp } from '@/app';
 
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
-import { createMembership, createOrganization, createStore } from '../../helpers/factories';
+import {
+  createCostProfile,
+  createMembership,
+  createOrganization,
+  createStore,
+} from '../../helpers/factories';
 
 const app = createApp();
+
+// The parts of a list body the cost profile filter test reads.
+const ProductTitleListSchema = z.object({
+  data: z.array(z.object({ title: z.string() })),
+});
 
 interface Tenant {
   accessToken: string;
@@ -119,6 +130,40 @@ describe('Tenant isolation — GET /products Advanced Filtering params', () => {
       // And the A match is actually present (the filter isn't matching nothing).
       expect(body.data.map((p) => p.title)).toContain('A-product');
     }
+  });
+
+  it("Org B's profile id under Org A's store lists nothing, 200 and empty", async () => {
+    const a = await makeTenant('A');
+    const b = await makeTenant('B');
+    const profileB = await createCostProfile(b.orgId, { storeId: b.storeId });
+    // One listed variant of each org links Org B's profile. The link on Org A's variant
+    // stands for a corrupted row: its organization_id is Org B's, so Org A must not see it.
+    for (const storeId of [a.storeId, b.storeId]) {
+      const variant = await prisma.productVariant.findFirstOrThrow({
+        where: { storeId, status: ProductVariantStatus.ON_SALE, delistedAt: null },
+      });
+      await prisma.productVariantCostProfile.create({
+        data: {
+          organizationId: b.orgId,
+          productVariantId: variant.id,
+          profileId: profileB.id,
+        },
+      });
+    }
+
+    const listTitles = async (tenant: Tenant): Promise<string[]> => {
+      const res = await app.request(
+        `/v1/organizations/${tenant.orgId}/stores/${tenant.storeId}/products?costProfileId=${profileB.id}`,
+        { headers: { Authorization: bearer(tenant.accessToken) } },
+      );
+      expect(res.status).toBe(200);
+      const body = ProductTitleListSchema.parse(await res.json());
+      return body.data.map((product) => product.title);
+    };
+
+    expect(await listTitles(a)).toEqual([]);
+    // Control: the same id does match in its own store, so the empty list above is isolation.
+    expect(await listTitles(b)).toEqual(['B-product']);
   });
 
   it('cross-org path with a filter 404s (storeB under orgA) — no existence disclosure', async () => {

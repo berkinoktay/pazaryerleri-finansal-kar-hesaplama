@@ -225,6 +225,8 @@
   --spacing-sheet-wide: var(--size-sheet-wide);
   --spacing-sheet-detail: var(--size-sheet-detail);
   --spacing-modal: var(--size-modal);
+  /* The height cap of a dialog whose body scrolls (`max-h-modal-tall`). */
+  --spacing-modal-tall: var(--size-modal-tall);
   --spacing-dropdown-popover: var(--size-dropdown-popover);
   /* Width left for a Radix popover panel inside the viewport (`max-w-popover-available`).
      Mapped straight to the Radix variable, not through a `--size-*` alias: Radix defines

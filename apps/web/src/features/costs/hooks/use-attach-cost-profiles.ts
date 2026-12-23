@@ -52,8 +52,9 @@ interface MutationContext {
  *     onMutate so the popover shows the new attached row immediately; a variant
  *     with no cached entry gets none.
  *   - On error, snapshots are restored.
- *   - On settled, the per-variant cache and the products list are invalidated
- *     so badges/aggregate values reconcile with server state.
+ *   - On settled, the per-variant cache, the products list and the profile lists
+ *     (each profile's variant count) are invalidated so badges/aggregate values
+ *     reconcile with server state.
  *   - On success only, the live performance root is refreshed: today's orders
  *     gain the cost (refreshLivePerformance).
  *
@@ -126,6 +127,8 @@ export function useAttachCostProfiles(options?: {
       // The missing-cost banner counts the same variants as the products
       // list's cost tab, so it refreshes with the list.
       void queryClient.invalidateQueries({ queryKey: costsKeys.missingCostStats(variables.orgId) });
+      // Each listed profile carries how many variants use it.
+      void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
     },
   });
 }

@@ -40,7 +40,7 @@ function makeWrapper(client: QueryClient) {
 
 function listResponse(id: string, name: string): ListCostProfilesResponse {
   return {
-    data: [makeCostProfile({ id, name })],
+    data: [{ ...makeCostProfile({ id, name }), attachedVariantCount: 0 }],
     meta: { nextCursor: null, hasMore: false, limit: 25 },
   };
 }
