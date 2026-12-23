@@ -16,8 +16,9 @@ export interface CostProfileHistoryDisclosureProps {
 }
 
 /**
- * The price history of a profile as a collapsed section of its edit dialog. The versions are
- * read only once the section is opened: its content mounts then, and the read starts with it.
+ * The price history of a profile as a collapsed section of its edit or read-only dialog. The
+ * versions are read only once the section is opened: its content mounts then, and the read
+ * starts with it.
  *
  * @useWhen showing a cost profile's history beside other content, collapsed by default (use CostProfileHistoryList for a history that is always on screen)
  */

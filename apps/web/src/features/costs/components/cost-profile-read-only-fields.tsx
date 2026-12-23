@@ -18,9 +18,9 @@ export interface CostProfileReadOnlyFieldsProps {
 /**
  * A cost profile's saved values as text, for a reader without DATA_WRITE.
  *
- * A viewer sees no write control, so the detail tab shows the profile instead of its form: a
- * disabled form would still render inputs and a save button. The terms are the form's own
- * field labels, and the values are the API's as sent (the amount is formatted, never computed).
+ * A viewer sees no write control, so these stand where a writer gets the edit form: a disabled
+ * form would still render inputs and a save button. The terms are the form's own field labels,
+ * and the values are the API's as sent (the amount is formatted, never computed).
  *
  * @useWhen showing a cost profile's fields to a reader who cannot edit it
  */

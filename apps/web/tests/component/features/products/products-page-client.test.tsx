@@ -243,4 +243,29 @@ describe('ProductsPageClient - cost profiles panel', () => {
     ).toBeInTheDocument();
     await waitFor(() => expect(panelButton()).toHaveFocus());
   });
+
+  it('the chip of an archived profile says so', async () => {
+    serveStore();
+    server.use(
+      http.get(`${COST_PROFILES_URL}/${PROFILE.id}`, () =>
+        HttpResponse.json(
+          makeCostProfile({
+            id: PROFILE.id,
+            name: PROFILE.name,
+            archivedAt: '2026-05-02T00:00:00Z',
+          }),
+        ),
+      ),
+    );
+    renderPage('OWNER', { costProfileId: PROFILE.id });
+
+    expect(
+      await screen.findByText(
+        tProducts('filters.profileChipLabelArchived', { name: PROFILE.name }),
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(tProducts('filters.profileChipLabel', { name: PROFILE.name })),
+    ).toBeNull();
+  });
 });

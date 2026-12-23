@@ -3009,6 +3009,7 @@
         "DELISTED": "Removed from Trendyol"
       },
       "profileChipLabel": "Profile: {name}",
+      "profileChipLabelArchived": "Archived profile: {name}",
       "profileChipLoading": "Profile",
       "removeProfileFilter": "Remove the profile filter"
     },
@@ -3368,7 +3369,20 @@
       "editAria": "Edit {name}",
       "editAmountAria": "Edit the amount of {name}",
       "noMatch": "No matching profile.",
-      "history": "Price history"
+      "history": "Price history",
+      "showArchived": "Show archived",
+      "archivedListLabel": "Archived cost profiles",
+      "noArchived": "No archived profiles.",
+      "rowActionsAria": "Actions for {name}",
+      "actions": {
+        "edit": "Edit",
+        "archive": "Archive",
+        "restore": "Restore"
+      },
+      "viewAria": "Show the details of {name}",
+      "viewTitle": "Profile details",
+      "viewDescription": "The profile's saved values and price history.",
+      "archivedBadge": "Archived"
     },
     "convertDialog": {
       "title": "Turn the quick amount into a profile",

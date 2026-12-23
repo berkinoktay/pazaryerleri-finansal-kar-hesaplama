@@ -1,14 +1,16 @@
 'use client';
 
 import { CAPABILITIES, COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
-import { PlusSignIcon } from 'hugeicons-react';
+import { Archive01Icon, ArrowReloadVerticalIcon, Edit01Icon, PlusSignIcon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 import { toast } from 'sonner';
 
+import { DataTableRowActions, type RowAction } from '@/components/patterns/data-table-row-actions';
 import { SearchInput } from '@/components/patterns/search-input';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
 import {
   Sheet,
   SheetContent,
@@ -17,13 +19,16 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { focusFirst, isFocusLost } from '@/lib/is-focus-lost';
+import { pickNeighbourId } from '@/lib/pick-neighbour-id';
 import { useTodayImpactGate } from '@/lib/today-order-impact/use-today-impact-gate';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { SEARCH_DEBOUNCE_MS } from '@/lib/use-url-search-draft';
 import { useCan } from '@/providers/current-scope';
 
+import { useCostProfileRowFlows } from '../hooks/use-cost-profile-row-flows';
 import { useCostProfilesInfinite } from '../hooks/use-cost-profiles';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
 import { isCostWriteValidationRefusal, isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
@@ -39,7 +44,13 @@ import { CostProfileCreateDialog } from './cost-profile-create-dialog';
 import { CostProfileEmptyState } from './cost-profile-empty-state';
 import { CostProfileTypeIconSquare, ProfileAmount } from './cost-profile-glyphs';
 import { CostProfileHistoryDisclosure } from './cost-profile-history-disclosure';
-import { CostProfilePickerLoadError, pickerStateOf } from './cost-profile-picker-status';
+import {
+  CostProfilePickerLoadError,
+  type CostProfilePickerState,
+  pickerStateOf,
+} from './cost-profile-picker-status';
+import { CostProfileRestoreConfirm } from './cost-profile-restore-confirm';
+import { CostProfileViewDialog } from './cost-profile-view-dialog';
 
 export interface CostProfilesPanelProps {
   orgId: string;
@@ -70,21 +81,45 @@ function handFocusBack(...controls: (HTMLElement | null | undefined)[]): void {
   if (isFocusLost() || isOnContainer) focusFirst(...controls);
 }
 
+/** Keeps a row's button by profile id while it is mounted. */
+function trackButton(
+  buttons: Map<string, HTMLButtonElement>,
+  profileId: string,
+  button: HTMLButtonElement | null,
+): void {
+  if (button === null) {
+    buttons.delete(profileId);
+    return;
+  }
+  buttons.set(profileId, button);
+}
+
+/** The ids of the listed profiles, in the order the seller sees the rows. */
+function idsOf(listed: readonly CostProfileListItem[]): string[] {
+  return listed.map((profile) => profile.id);
+}
+
+/** The control of a row that opened its edit dialog, and takes the focus back from it. */
+type EditOpener = 'name' | 'menu';
+
 /**
- * The store's active cost profiles in a side panel over the page: search, a tab per role, the
- * amount edited in the row, a dialog for the other fields and the price history, and a link
- * to the products that use each profile.
+ * The store's cost profiles in a side panel over the page, the active ones or the archived
+ * ones: search, a tab per role, the amount edited in the row, a dialog for the other fields and
+ * the price history, a menu that archives or restores a profile, and a link to the products
+ * that use each one.
  *
  * An amount save asks first when another product also uses the profile, as the edit dialog
- * does; every linked product counts, since the edit starts from no product. A viewer sees the
- * list and the product links only (the server refuses the writes on its own).
+ * does; every linked product counts, since the edit starts from no product. An archive and a
+ * restore always ask. A viewer gets the lists, the product links and a read-only view of each
+ * profile (the server refuses the writes on its own).
  *
- * The dialogs and the confirm are siblings of the sheet, not children: each is a modal of its
+ * The dialogs and the confirms are siblings of the sheet, not children: each is a modal of its
  * own on top of it, so Escape closes the top one and leaves the panel open. In a row's amount
  * editor Escape leaves the editor only. None of them has a trigger of its own, so each hands
- * the focus back by hand: an edit to its row, a new profile to the header's create button.
+ * the focus back by hand: an edit or a view to its row, a new profile to the header's create
+ * button, an archive or a restore to its row, or to a neighbour when the row left the list.
  *
- * @useWhen managing a store's cost profiles beside the page that uses them (use CostProfileTable for the full costs page)
+ * @useWhen managing a store's cost profiles (edit, archive, restore) beside the page that uses them
  */
 export function CostProfilesPanel({
   orgId,
@@ -99,25 +134,48 @@ export function CostProfilesPanel({
 
   // ─── Dialogs ────────────────────────────────────────────────────────────
   const [createOpen, setCreateOpen] = React.useState(false);
+  // Keys the list, so each created profile starts it over: the archived view, a role tab or a
+  // search would hide the new profile, and nothing else says that it was saved.
+  const [createdCount, setCreatedCount] = React.useState(0);
   // The profile the edit dialog shows; kept after it closes so the closing dialog keeps its
   // text. Null until the first edit.
   const [editedProfile, setEditedProfile] = React.useState<CostProfile | null>(null);
   const [editOpen, setEditOpen] = React.useState(false);
+  // The profile a viewer's read-only dialog shows, kept after it closes for the same reason.
+  const [viewedProfile, setViewedProfile] = React.useState<CostProfile | null>(null);
+  const [viewOpen, setViewOpen] = React.useState(false);
   // The header's create button: also where a dialog's focus goes when its row is gone. Always
   // rendered for a writer, unlike the empty list's button.
   const newButtonRef = React.useRef<HTMLButtonElement | null>(null);
-  // Each row's name button by profile id, kept as the rows mount and unmount.
+  // Each row's name and menu button by profile id, kept as the rows mount and unmount.
   const nameButtonsRef = React.useRef(new Map<string, HTMLButtonElement>());
   const registerNameButton = React.useCallback(
-    (profileId: string, button: HTMLButtonElement | null): void => {
-      if (button === null) {
-        nameButtonsRef.current.delete(profileId);
-        return;
-      }
-      nameButtonsRef.current.set(profileId, button);
-    },
+    (profileId: string, button: HTMLButtonElement | null): void =>
+      trackButton(nameButtonsRef.current, profileId, button),
     [],
   );
+  const menuButtonsRef = React.useRef(new Map<string, HTMLButtonElement>());
+  const registerMenuButton = React.useCallback(
+    (profile: CostProfile, button: HTMLButtonElement | null): void =>
+      trackButton(menuButtonsRef.current, profile.id, button),
+    [],
+  );
+  // Read only when the edit dialog closes.
+  const editOpenerRef = React.useRef<EditOpener>('name');
+
+  // ─── Archive and restore ────────────────────────────────────────────────
+  const {
+    archiveGate,
+    restoreGate,
+    restoreLinks,
+    setRestoreLinks,
+    restorePending,
+    startArchive,
+    startRestore,
+    readLastFlow,
+  } = useCostProfileRowFlows({ orgId, storeId });
+  // The row that takes the focus if the row of the latest archive or restore leaves the list.
+  const flowNeighbourRef = React.useRef<string | null>(null);
 
   // ─── The amount edited in its row ───────────────────────────────────────
   const { mutateAsync: updateProfile, isPending: updatePending } = useUpdateCostProfile();
@@ -217,10 +275,48 @@ export function CostProfilesPanel({
     setCreateOpen(true);
   }
 
-  function handleEdit(profile: CostProfile): void {
+  function handleEdit(profile: CostProfile, opener: EditOpener): void {
     abandonAmountEdit();
+    editOpenerRef.current = opener;
     setEditedProfile(profile);
     setEditOpen(true);
+  }
+
+  function handleEditCloseAutoFocus(event: Event, profileId: string): void {
+    event.preventDefault();
+    const nameButton = nameButtonsRef.current.get(profileId);
+    const opener =
+      editOpenerRef.current === 'menu' ? menuButtonsRef.current.get(profileId) : nameButton;
+    handFocusBack(opener, nameButton, newButtonRef.current);
+  }
+
+  function handleView(profile: CostProfile): void {
+    setViewedProfile(profile);
+    setViewOpen(true);
+  }
+
+  // The neighbour comes from the listed profiles, not from the mounted menu buttons: a row in
+  // its amount editor has no menu until the editor, abandoned here, has left.
+  function handleArchive(profile: CostProfile, listed: readonly CostProfileListItem[]): void {
+    abandonAmountEdit();
+    flowNeighbourRef.current = pickNeighbourId(idsOf(listed), profile.id);
+    startArchive(profile);
+  }
+
+  function handleRestore(profile: CostProfile, listed: readonly CostProfileListItem[]): void {
+    abandonAmountEdit();
+    flowNeighbourRef.current = pickNeighbourId(idsOf(listed), profile.id);
+    startRestore(profile);
+  }
+
+  // The archive or restore confirm closed: a row that left the list hands the focus to its
+  // neighbour, a cancelled or refused one keeps it.
+  function handleRowFlowConfirmCloseAutoFocus(event: Event): void {
+    event.preventDefault();
+    const flow = readLastFlow();
+    const rowId = flow === null || flow.rowLeft ? flowNeighbourRef.current : flow.profileId;
+    const menuButton = rowId === null ? null : menuButtonsRef.current.get(rowId);
+    handFocusBack(menuButton, newButtonRef.current);
   }
 
   function handleShowProducts(profile: CostProfileListItem): void {
@@ -265,11 +361,12 @@ export function CostProfilesPanel({
           </SheetHeader>
 
           <ProfilesPanelList
+            key={createdCount}
             orgId={orgId}
             storeId={storeId}
             onListChange={abandonAmountEdit}
             onCreate={canWrite ? handleCreate : undefined}
-            renderRow={(profile) =>
+            renderRow={(profile, _index, listed) =>
               profile.id === editingAmountOf ? (
                 <CostProfileAmountEditor
                   key={profile.id}
@@ -286,19 +383,23 @@ export function CostProfilesPanel({
                   key={profile.id}
                   profile={profile}
                   onShowProducts={() => handleShowProducts(profile)}
-                  editing={
-                    canWrite
-                      ? {
-                          onEdit: () => handleEdit(profile),
-                          onNameButton: registerNameButton,
-                          nameDisabled: updatePending,
+                  onNameButton={registerNameButton}
+                  {...(canWrite
+                    ? {
+                        editing: {
+                          onEdit: (opener) => handleEdit(profile, opener),
+                          onArchive: () => handleArchive(profile, listed),
+                          onRestore: () => handleRestore(profile, listed),
+                          onMenuButton: registerMenuButton,
+                          editDisabled: updatePending,
                           onEditAmount: () => startAmountEdit(profile.id),
                           amountDisabled: amountBusy,
                           focusAmount: focusAmountOf === profile.id,
                           onAmountFocused: clearFocusAmount,
-                        }
-                      : null
-                  }
+                        },
+                        onView: null,
+                      }
+                    : { editing: null, onView: () => handleView(profile) })}
                 />
               )
             }
@@ -311,6 +412,7 @@ export function CostProfilesPanel({
         storeId={storeId}
         open={createOpen}
         onOpenChange={setCreateOpen}
+        onSuccess={() => setCreatedCount((count) => count + 1)}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           handFocusBack(newButtonRef.current);
@@ -327,9 +429,19 @@ export function CostProfilesPanel({
           onOpenChange={setEditOpen}
           editProfile={editedProfile}
           extraSection={<CostProfileHistoryDisclosure orgId={orgId} profileId={editedProfile.id} />}
+          onCloseAutoFocus={(event) => handleEditCloseAutoFocus(event, editedProfile.id)}
+        />
+      ) : null}
+
+      {viewedProfile !== null ? (
+        <CostProfileViewDialog
+          orgId={orgId}
+          profile={viewedProfile}
+          open={viewOpen}
+          onOpenChange={setViewOpen}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            handFocusBack(nameButtonsRef.current.get(editedProfile.id), newButtonRef.current);
+            handFocusBack(nameButtonsRef.current.get(viewedProfile.id));
           }}
         />
       ) : null}
@@ -344,11 +456,28 @@ export function CostProfilesPanel({
         tone="default"
         onCloseAutoFocus={handleAmountConfirmCloseAutoFocus}
       />
+
+      <TodayImpactConfirm
+        gate={archiveGate}
+        title={t('archive.confirmTitle')}
+        description={t('archive.confirmDescription')}
+        confirmLabel={t('archive.confirm')}
+        tone="default"
+        onCloseAutoFocus={handleRowFlowConfirmCloseAutoFocus}
+      />
+
+      <CostProfileRestoreConfirm
+        gate={restoreGate}
+        links={restoreLinks}
+        onLinksChange={setRestoreLinks}
+        isPending={restorePending}
+        onCloseAutoFocus={handleRowFlowConfirmCloseAutoFocus}
+      />
     </>
   );
 }
 
-// ─── Search, role tabs and list ──────────────────────────────────────────────
+// ─── Search, role tabs, archived switch and list ──────────────────────────────────────────────
 
 const ALL_ROLES = 'ALL';
 type RoleTab = typeof ALL_ROLES | CostProfileType;
@@ -360,18 +489,22 @@ function isRoleTab(value: string): value is RoleTab {
 interface ProfilesPanelListProps {
   orgId: string;
   storeId: string;
-  /** The seller asked for another list (a typed search, another tab). */
+  /** The seller asked for another list (a typed search, another tab, the archived ones). */
   onListChange: () => void;
   /** Creates a profile from the empty list; undefined for a viewer. */
   onCreate: (() => void) | undefined;
-  /** Renders one `li`, keyed by the profile id. */
-  renderRow: (profile: CostProfileListItem) => React.ReactNode;
+  /** Renders one `li`, keyed by the profile id; `listed` is every listed profile, in order. */
+  renderRow: (
+    profile: CostProfileListItem,
+    index: number,
+    listed: readonly CostProfileListItem[],
+  ) => React.ReactNode;
 }
 
 /**
- * The panel's body. It lives inside the sheet's content, so it mounts with each opening: the
- * search and the tab start over, the list is read only while the panel is open, and the
- * closing panel keeps the rows it showed.
+ * The panel's body. It lives inside the sheet's content, so it mounts with each opening (and
+ * again after each create): the search, the tab and the archived switch start over, the list is
+ * read only while the panel is open, and the closing panel keeps the rows it showed.
  */
 function ProfilesPanelList({
   orgId,
@@ -384,6 +517,9 @@ function ProfilesPanelList({
   const tCommon = useTranslations('common');
   const [search, setSearch] = React.useState('');
   const [role, setRole] = React.useState<RoleTab>(ALL_ROLES);
+  // The archived profiles instead of the active ones.
+  const [archivedView, setArchivedView] = React.useState(false);
+  const archivedSwitchId = React.useId();
   const searchRef = React.useRef<HTMLInputElement | null>(null);
 
   const debouncedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
@@ -391,12 +527,24 @@ function ProfilesPanelList({
     orgId,
     storeId,
     filters: {
-      archived: 'false',
+      archived: archivedView ? 'true' : 'false',
       q: debouncedSearch,
       ...(role !== ALL_ROLES ? { type: role } : {}),
     },
   });
   const profiles = query.data?.pages.flatMap((page) => page.data) ?? [];
+  // Not `isFetching`, which is false while a read waits for the connection.
+  const isReading = query.fetchStatus !== 'idle';
+
+  // An empty list kept from an earlier visit is no answer while it is read again, or once that
+  // read failed: an archive, a restore or a create may have put a profile in it since. Listed
+  // rows stay on screen through both.
+  function listState(): CostProfilePickerState {
+    const state = pickerStateOf(query);
+    if (state !== 'ready' || profiles.length > 0) return state;
+    if (isReading) return 'loading';
+    return query.isError ? 'error' : 'ready';
+  }
 
   function changeSearch(next: string): void {
     onListChange();
@@ -409,8 +557,25 @@ function ProfilesPanelList({
     setRole(next);
   }
 
+  function changeArchivedView(next: boolean): void {
+    onListChange();
+    setArchivedView(next);
+  }
+
+  function renderEmptyList(): React.ReactElement {
+    // Judged by the search the list answers, not by the text still being typed.
+    const isWholeList = debouncedSearch.trim() === '' && role === ALL_ROLES;
+    // A store with no archived profile may well have active ones: never the first-profile text.
+    if (isWholeList && !archivedView) return <CostProfileEmptyState onCreateClick={onCreate} />;
+    return (
+      <p role="status" className="text-muted-foreground py-lg text-center text-sm">
+        {isWholeList ? t('panel.noArchived') : t('panel.noMatch')}
+      </p>
+    );
+  }
+
   function renderList(): React.ReactElement {
-    const state = pickerStateOf(query);
+    const state = listState();
     switch (state) {
       case 'loading':
         return (
@@ -440,7 +605,10 @@ function ProfilesPanelList({
         if (profiles.length > 0) {
           return (
             <>
-              <ul aria-label={t('panel.title')} className="divide-border flex flex-col divide-y">
+              <ul
+                aria-label={archivedView ? t('panel.archivedListLabel') : t('panel.title')}
+                className="divide-border flex flex-col divide-y"
+              >
                 {profiles.map(renderRow)}
               </ul>
               {query.hasNextPage ? (
@@ -449,7 +617,9 @@ function ProfilesPanelList({
                     variant="outline"
                     size="sm"
                     onClick={() => void query.fetchNextPage()}
-                    disabled={query.isFetchingNextPage}
+                    // Asking for more cancels a read under way, such as the one that takes an
+                    // archived row away, and the list would keep that row.
+                    disabled={isReading}
                   >
                     {t('table.loadMore')}
                   </Button>
@@ -458,14 +628,7 @@ function ProfilesPanelList({
             </>
           );
         }
-        // Judged by the search the list answers, not by the text still being typed.
-        return debouncedSearch.trim() === '' && role === ALL_ROLES ? (
-          <CostProfileEmptyState onCreateClick={onCreate} />
-        ) : (
-          <p role="status" className="text-muted-foreground py-lg text-center text-sm">
-            {t('panel.noMatch')}
-          </p>
-        );
+        return renderEmptyList();
       default: {
         const _exhaustive: never = state;
         throw new Error(`Unhandled profile list state: ${String(_exhaustive)}`);
@@ -501,6 +664,19 @@ function ProfilesPanelList({
             </TabsTrigger>
           ))}
         </TabsList>
+        <div className="gap-xs flex items-center justify-end pointer-coarse:min-h-11">
+          <Label
+            htmlFor={archivedSwitchId}
+            className="cursor-pointer pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+          >
+            {t('panel.showArchived')}
+          </Label>
+          <Switch
+            id={archivedSwitchId}
+            checked={archivedView}
+            onCheckedChange={changeArchivedView}
+          />
+        </div>
       </div>
       {/* One panel for whichever tab is active, so a tab change swaps the rows only. A plain
           overflow body, not ScrollArea: Radix wraps ScrollArea content in a display:table box
@@ -516,13 +692,15 @@ function ProfilesPanelList({
 
 /** What a writer can do on a row. */
 interface ProfileRowEditing {
-  onEdit: () => void;
-  onNameButton: (profileId: string, button: HTMLButtonElement | null) => void;
+  onEdit: (opener: EditOpener) => void;
+  onArchive: () => void;
+  onRestore: () => void;
+  onMenuButton: (profile: CostProfile, button: HTMLButtonElement | null) => void;
   /**
    * True while an amount save is sent: until it answers the row still holds the old amount,
    * and an edit dialog filled from it would write that amount back.
    */
-  nameDisabled: boolean;
+  editDisabled: boolean;
   onEditAmount: () => void;
   /** True while an amount save is checked, asks or is sent. */
   amountDisabled: boolean;
@@ -532,43 +710,61 @@ interface ProfileRowEditing {
   onAmountFocused: () => void;
 }
 
-interface ProfileRowProps {
+interface ProfileRowBaseProps {
   profile: CostProfileListItem;
   onShowProducts: () => void;
-  /** Null for a viewer: the name and the amount are then plain text. */
-  editing: ProfileRowEditing | null;
+  onNameButton: (profileId: string, button: HTMLButtonElement | null) => void;
 }
 
 /**
- * One profile: role, name, amount and how many listed variants use it. On a phone the name
- * has the first line to itself and the rest follows on a second one. The break is `md`, not
- * `sm`: the sheet takes three quarters of the screen, too little for one line below that.
+ * What the name opens, always one of the two: a writer's row edits the profile. A viewer's
+ * shows it read-only, with the amount as plain text and no menu.
  */
-function ProfileRow({ profile, onShowProducts, editing }: ProfileRowProps): React.ReactElement {
+type ProfileRowProps = ProfileRowBaseProps &
+  ({ editing: ProfileRowEditing; onView: null } | { editing: null; onView: () => void });
+
+/**
+ * One profile: role, name, amount, how many listed variants use it and, for a writer, the
+ * row's menu. On a phone the first line holds the name and the menu, and the rest follows on a
+ * second one: the same one menu button is moved there by `order`, since a second button hidden
+ * by breakpoint could not take the focus. The break is `md`, not `sm`: the sheet takes three
+ * quarters of the screen, too little for one line below that.
+ */
+function ProfileRow({
+  profile,
+  onShowProducts,
+  onNameButton,
+  editing,
+  onView,
+}: ProfileRowProps): React.ReactElement {
   const t = useTranslations('costs');
   const amountId = React.useId();
   const countId = React.useId();
   const count = t('panel.variantCount', { count: profile.attachedVariantCount });
 
   return (
-    <li className="py-xs gap-x-sm flex flex-col md:flex-row md:items-center">
-      <div className="gap-sm flex min-w-0 items-center md:flex-1">
+    <li className="py-xs gap-x-sm flex flex-wrap items-center">
+      <div className="gap-sm flex min-w-0 flex-1 items-center">
         <CostProfileTypeIconSquare type={profile.type} />
         {editing !== null ? (
           <ProfileNameButton
             profile={profile}
-            onEdit={editing.onEdit}
-            onNameButton={editing.onNameButton}
-            nameDisabled={editing.nameDisabled}
+            label={t('panel.editAria', { name: profile.name })}
+            onClick={() => editing.onEdit('name')}
+            onNameButton={onNameButton}
+            disabled={editing.editDisabled}
           />
         ) : (
-          <span className="text-foreground py-2xs line-clamp-2 min-w-0 text-sm break-words">
-            {profile.name}
-          </span>
+          <ProfileNameButton
+            profile={profile}
+            label={t('panel.viewAria', { name: profile.name })}
+            onClick={onView}
+            onNameButton={onNameButton}
+          />
         )}
       </div>
       {/* pl-9: the second line of a phone row starts under the name, past the role icon. */}
-      <div className="gap-sm flex items-center pl-9 md:shrink-0 md:pl-0">
+      <div className="gap-sm order-3 flex basis-full items-center pl-9 md:order-none md:shrink-0 md:basis-auto md:pl-0">
         <span className="text-muted-foreground mr-auto text-xs md:w-20">
           {t(`types.${profile.type}`)}
         </span>
@@ -609,25 +805,67 @@ function ProfileRow({ profile, onShowProducts, editing }: ProfileRowProps): Reac
           <span className="text-muted-foreground text-right text-xs md:w-24">{count}</span>
         )}
       </div>
+      {editing !== null ? (
+        <div className="order-2 shrink-0 md:order-none">
+          <ProfileRowMenu profile={profile} editing={editing} />
+        </div>
+      ) : null}
     </li>
   );
 }
 
-interface ProfileNameButtonProps extends Pick<
-  ProfileRowEditing,
-  'onEdit' | 'onNameButton' | 'nameDisabled'
-> {
-  profile: CostProfile;
+interface ProfileRowMenuProps {
+  profile: CostProfileListItem;
+  editing: ProfileRowEditing;
 }
 
-/** The profile's name as the button that opens its edit dialog. */
+/** Edit, and archive or restore, whichever the profile's state allows. */
+function ProfileRowMenu({ profile, editing }: ProfileRowMenuProps): React.ReactElement {
+  const t = useTranslations('costs.panel');
+  const editAction: RowAction<CostProfileListItem> = {
+    label: t('actions.edit'),
+    icon: <Edit01Icon />,
+    onSelect: () => editing.onEdit('menu'),
+    disabled: () => editing.editDisabled,
+  };
+  const archiveAction: RowAction<CostProfileListItem> = {
+    label: t('actions.archive'),
+    icon: <Archive01Icon />,
+    onSelect: editing.onArchive,
+    tone: 'warning',
+    separatorBefore: true,
+  };
+  const restoreAction: RowAction<CostProfileListItem> = {
+    label: t('actions.restore'),
+    icon: <ArrowReloadVerticalIcon />,
+    onSelect: editing.onRestore,
+    separatorBefore: true,
+  };
+  return (
+    <DataTableRowActions
+      row={profile}
+      actions={[editAction, profile.archivedAt === null ? archiveAction : restoreAction]}
+      triggerLabel={t('rowActionsAria', { name: profile.name })}
+      onTriggerRef={editing.onMenuButton}
+    />
+  );
+}
+
+interface ProfileNameButtonProps extends Pick<ProfileRowBaseProps, 'onNameButton'> {
+  profile: CostProfile;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}
+
+/** The profile's name as the button that opens its edit dialog, or its read-only one. */
 function ProfileNameButton({
   profile,
-  onEdit,
+  label,
+  onClick,
   onNameButton,
-  nameDisabled,
+  disabled = false,
 }: ProfileNameButtonProps): React.ReactElement {
-  const t = useTranslations('costs.panel');
   const profileId = profile.id;
   const buttonRef = React.useCallback(
     (node: HTMLButtonElement | null): void => onNameButton(profileId, node),
@@ -637,9 +875,9 @@ function ProfileNameButton({
     <button
       ref={buttonRef}
       type="button"
-      aria-label={t('editAria', { name: profile.name })}
-      onClick={onEdit}
-      disabled={nameDisabled}
+      aria-label={label}
+      onClick={onClick}
+      disabled={disabled}
       className="text-foreground duration-fast flex min-w-0 cursor-pointer items-center text-left text-sm underline-offset-4 transition-colors hover:underline disabled:cursor-default disabled:no-underline pointer-coarse:min-h-11"
     >
       <span className="py-2xs line-clamp-2 min-w-0 break-words">{profile.name}</span>

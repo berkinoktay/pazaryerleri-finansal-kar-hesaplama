@@ -201,6 +201,15 @@ export function ProductsPageClient({
     setCostProfilesOpen(false);
   }
 
+  // An archived profile is named as such: the rows' cost popovers do not list it.
+  function profileChipLabel(): string {
+    const profile = profileQuery.data;
+    if (profile === undefined) return t('profileChipLoading');
+    return profile.archivedAt === null
+      ? t('profileChipLabel', { name: profile.name })
+      : t('profileChipLabelArchived', { name: profile.name });
+  }
+
   const syncCenterLogs = toSyncCenterLogs(activeSyncs, recentSyncs);
 
   const tabValue: ProductsOverrideTab = filters.overrideMissing ?? 'all';
@@ -302,10 +311,7 @@ export function ProductsPageClient({
           profileFilter={
             hasProfileFilter
               ? {
-                  label:
-                    profileQuery.data !== undefined
-                      ? t('profileChipLabel', { name: profileQuery.data.name })
-                      : t('profileChipLoading'),
+                  label: profileChipLabel(),
                   onRemove: () => void setFilters({ costProfileId: '' }),
                 }
               : null
