@@ -4,7 +4,7 @@ import { todayImpactKeys } from '@/lib/today-order-impact/today-order-impact-key
 
 /**
  * Query-key root of every live performance query. Shared because cost and desi
- * writes on other pages (costs, products) must refresh the live page, and a
+ * writes in other features (costs, products) must refresh the live page, and a
  * feature may not import another feature's key factory.
  */
 export const LIVE_PERFORMANCE_QUERY_ROOT = ['live-performance'] as const;

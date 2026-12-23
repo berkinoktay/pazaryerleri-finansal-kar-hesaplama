@@ -311,7 +311,6 @@
     "orders": "Orders",
     "returns": "Returns",
     "products": "Products",
-    "costs": "Costs",
     "profitability": "Profitability",
     "reconciliation": "Reconciliation",
     "expenses": "Expenses",
@@ -3281,44 +3280,11 @@
     }
   },
   "costs": {
-    "page": {
-      "title": "Costs",
-      "description": "Reusable cost profiles attached to product variants.",
-      "createCta": "New cost profile"
-    },
     "empty": {
       "title": "No cost profiles yet",
       "description": "Create cost profiles to attach to your products. A profile is either a product cost or an extra expense.",
       "descriptionReadOnly": "Cost profiles added for this store appear here. A profile is either a product cost or an extra expense.",
       "action": "Create your first cost profile"
-    },
-    "noStore": {
-      "title": "Select a store first",
-      "description": "Cost profiles are store-specific. Select a connected store to create and manage them.",
-      "cta": "Go to stores"
-    },
-    "table": {
-      "columns": {
-        "type": "Type",
-        "name": "Cost name",
-        "amount": "Amount",
-        "vatRate": "VAT",
-        "lastUpdated": "Updated",
-        "actions": "Actions"
-      },
-      "filters": {
-        "searchPlaceholder": "Search costs…",
-        "showArchived": "Show archived",
-        "typeLabel": "Type",
-        "groupLabel": "Filters"
-      },
-      "actions": {
-        "edit": "Edit",
-        "archive": "Archive",
-        "restore": "Restore"
-      },
-      "archived": "Archived",
-      "loadMore": "Load more"
     },
     "types": {
       "COGS": "Product cost",
@@ -3381,8 +3347,9 @@
       },
       "viewAria": "Show the details of {name}",
       "viewTitle": "Profile details",
-      "viewDescription": "The profile's saved values and price history.",
-      "archivedBadge": "Archived"
+      "viewDescription": "The profile's saved values and price history. A change to the amount or VAT rate also reaches today's orders until the day closes at 00:00; orders of earlier days do not change.",
+      "archivedBadge": "Archived",
+      "loadMore": "Load more"
     },
     "convertDialog": {
       "title": "Turn the quick amount into a profile",
@@ -3429,38 +3396,6 @@
       "toastRemove": "{count, plural, =0 {Profile restored.} one {Profile restored; its link to # variant was removed.} other {Profile restored; its links to # variants were removed.}}"
     },
     "detail": {
-      "tabs": {
-        "detail": "Details",
-        "history": "History",
-        "attachedVariants": "Attached variants"
-      },
-      "header": {
-        "backToList": "Costs",
-        "archivedBadge": "Archived",
-        "lastUpdated": "Last updated"
-      },
-      "detailTab": {
-        "title": "Profile details",
-        "description": "A change to the amount or VAT rate also reaches today's orders until the day closes at 00:00; orders of earlier days do not change."
-      },
-      "historyTab": {
-        "title": "Change history",
-        "description": "Each row is one change made to this profile."
-      },
-      "variantsTab": {
-        "title": "Attached product variants",
-        "description": "Variants whose cost uses this profile."
-      },
-      "actions": {
-        "archive": "Archive",
-        "restore": "Restore"
-      },
-      "archiveConfirm": {
-        "title": "Archive profile",
-        "description": "This cost profile will be archived and can no longer be added to new variants. An order whose day ends without a cost stays out of profit. You can restore it later: restoring it with its links prices again only the orders of the restore day for the variants still linked to it; earlier days stay as they ended.",
-        "confirm": "Archive",
-        "cancel": "Cancel"
-      },
       "history": {
         "empty": {
           "title": "No history yet",
@@ -3487,24 +3422,6 @@
           "note": "Note",
           "archivedAt": "Archived"
         }
-      },
-      "attachedVariants": {
-        "empty": {
-          "title": "No attached variants",
-          "description": "This cost profile is not attached to any product variant yet."
-        },
-        "detach": "Detach",
-        "detachLabel": "Detach variant {stockCode}",
-        "viewProductLabel": "Go to product {title}",
-        "columns": {
-          "product": "Product",
-          "stockCode": "Stock code",
-          "attachedAt": "Attached"
-        }
-      },
-      "editForm": {
-        "title": "Profile details",
-        "savedSuccess": "Profile updated."
       }
     },
     "editConfirm": {

@@ -330,37 +330,3 @@ export const ListCostProfileVersionsResponseSchema = z
     meta: CursorMetaSchema,
   })
   .openapi('ListCostProfileVersionsResponse');
-
-// ─── Attached-variant response ────────────────────────────────────────────────
-
-export const AttachedVariantSchema = z
-  .object({
-    linkId: z.string().uuid().openapi({ description: 'product_variant_cost_profiles.id' }),
-    productVariantId: z.string().uuid(),
-    barcode: z.string(),
-    stockCode: z.string(),
-    productId: z.string().uuid(),
-    productTitle: z.string(),
-    productImageUrl: z
-      .string()
-      .url()
-      .nullable()
-      .openapi({
-        description:
-          "URL of the product's primary image (imageUrls[0]), or null if the " +
-          'product has no images. Used by the cost-profile detail page "Bağlı varyantlar" tab to ' +
-          'render each variant alongside its product thumbnail.',
-      }),
-    attachedAt: z.string().datetime(),
-    attachedBy: z.string().uuid().nullable(),
-  })
-  .openapi('AttachedVariant');
-
-export type AttachedVariantResponse = z.infer<typeof AttachedVariantSchema>;
-
-export const ListAttachedVariantsResponseSchema = z
-  .object({
-    data: z.array(AttachedVariantSchema),
-    meta: CursorMetaSchema,
-  })
-  .openapi('ListAttachedVariantsResponse');

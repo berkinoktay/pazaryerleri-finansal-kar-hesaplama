@@ -70,7 +70,7 @@ type HistoryTranslator = ReturnType<typeof useTranslations<'costs.detail.history
 
 // How each field reads in the timeline; null renders as a dash. The role reads as its
 // name ("product cost"), never the enum literal, and a stored value that is no longer a
-// role falls back to the raw text. Amount and VAT read as on the costs table. Display
+// role falls back to the raw text. Amount and VAT read as they do everywhere else. Display
 // formatting only: no amount is computed here.
 const FIELD_FORMATTERS = {
   name: (version, fmt) => version.name ?? fmt.quickAmountLabel,
@@ -307,7 +307,7 @@ function VersionRow({ version, previousVersion, isLast }: VersionRowProps): Reac
  * (created / converted / updated / archived / restored) so the seller reads the
  * timeline as a sequence of actions rather than version numbers.
  *
- * @useWhen displaying the audit history of a cost profile in the Geçmiş tab
+ * @useWhen displaying the audit history of a cost profile (CostProfileHistoryDisclosure loads and shows it)
  */
 export function CostProfileHistoryList({
   versions,

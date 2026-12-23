@@ -8,6 +8,7 @@ import { CostProfileCreateDialog } from '@/features/costs/components/cost-profil
 import type { CostProfile } from '@/features/costs/types/cost-profile.types';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
+import enMessages from '../../../../messages/en.json';
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
 import { pickFormVatRate } from '../../../helpers/cost-profile-form';
@@ -29,6 +30,11 @@ const tCreate = createTranslator({
 const tImpact = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'todayImpact' });
 const tCommon = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'common' });
 const tTypes = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.types' });
+const tVatRates = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.vatRates',
+});
 // The amount form reuses the in-place editor's message for an amount with more
 // than two fraction digits.
 const tPopover = createTranslator({
@@ -552,6 +558,12 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(dialog).not.toHaveAccessibleDescription(tForm('fields.note'));
   });
 
+  it('the edit description names the 00:00 close in both catalogs', () => {
+    expect(tCreate('editDescription')).toMatch(/00:00/);
+    expect(enMessages.costs.createDialog.editDescription).toMatch(/00:00/);
+    expect(enMessages.costs.createDialog.editDescription).toMatch(/today/i);
+  });
+
   it('create mode keeps its own description', () => {
     render(
       <CostProfileCreateDialog orgId={ORG_ID} storeId={STORE_ID} open onOpenChange={vi.fn()} />,
@@ -710,6 +722,63 @@ describe('CostProfileCreateDialog in edit mode', () => {
       expect(amountInput).toHaveValue('10');
       expect(patchCalls()).toBe(1);
       expect(onOpenChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a stored 18% rate, which is no longer a current one', () => {
+    const OLD_RATE_PROFILE: CostProfile = { ...PROFILE, amountGross: '25.50', vatRate: 18 };
+    const vatSelect = (): HTMLElement =>
+      screen.getByRole('combobox', { name: tForm('fields.vatRate') });
+
+    it('pre-fills the saved amount and the stored 18% rate; an untouched save sends them back in one PATCH', async () => {
+      const previewCalls = serveImpact(SHARED_IMPACT);
+      const { bodies } = servePatch();
+      const { user } = renderEditDialog(OLD_RATE_PROFILE);
+
+      expect(screen.getByLabelText(tForm('fields.amountGross'))).toHaveValue('25,50');
+      expect(vatSelect()).toHaveTextContent(tPopover('vatOption', { rate: 18 }));
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toEqual({
+        name: PROFILE.name,
+        amountGross: '25.50',
+        vatRate: 18,
+        note: null,
+      });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      // Not a priced change: neither a note nor the gate asked for a preview.
+      expect(previewCalls()).toBe(0);
+    });
+
+    it('an 18% profile shows its rate and offers it next to the current rates', async () => {
+      const { user } = renderEditDialog(OLD_RATE_PROFILE);
+      expect(vatSelect()).toHaveTextContent(tPopover('vatOption', { rate: 18 }));
+
+      await user.click(vatSelect());
+
+      const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+      expect(options.map((option) => option.textContent)).toEqual([
+        tVatRates('0'),
+        tVatRates('1'),
+        tVatRates('10'),
+        tPopover('vatOption', { rate: 18 }),
+        tVatRates('20'),
+      ]);
+    });
+
+    it('choosing 20% on an 18% profile is a priced change', async () => {
+      const previewCalls = serveImpact(SIZES_ONLY_IMPACT);
+      const { bodies } = servePatch();
+      const { user } = renderEditDialog(OLD_RATE_PROFILE);
+
+      await pickFormVatRate(user, '20');
+      expect(await screen.findByText(tImpact('note', { count: 2 }))).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ vatRate: 20 });
+      expect(previewCalls()).toBeGreaterThan(0);
     });
   });
 

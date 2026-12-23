@@ -1374,37 +1374,6 @@ describe('Cost profile routes', () => {
     });
   });
 
-  // ─── GET .../attached-variants ───────────────────────────────────────────────
-
-  describe('GET /v1/organizations/:orgId/cost-profiles/:id/attached-variants', () => {
-    it('returns 200 with an empty list when no variants are attached', async () => {
-      const user = await createAuthenticatedTestUser();
-      const org = await createOrganization();
-      await createMembership(org.id, user.id);
-      const profile = await seedProfile(org.id);
-
-      const res = await app.request(
-        `/v1/organizations/${org.id}/cost-profiles/${profile.id}/attached-variants`,
-        { headers: { Authorization: bearer(user.accessToken) } },
-      );
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as { data: unknown[] };
-      expect(body.data).toEqual([]);
-    });
-
-    it('returns 404 when profile does not belong to the org', async () => {
-      const user = await createAuthenticatedTestUser();
-      const orgA = await createOrganization();
-      await createMembership(orgA.id, user.id);
-
-      const res = await app.request(
-        `/v1/organizations/${orgA.id}/cost-profiles/00000000-0000-0000-0000-000000000000/attached-variants`,
-        { headers: { Authorization: bearer(user.accessToken) } },
-      );
-      expect(res.status).toBe(404);
-    });
-  });
-
   // ─── Own (quick amount) profiles are hidden (cost entry slice 1, plan D9) ───
 
   describe('own (quick amount) profiles', () => {
@@ -1505,9 +1474,9 @@ describe('Cost profile routes', () => {
       }
     });
 
-    it('answers 404 for an own profile id on get, versions and attached-variants', async () => {
+    it('answers 404 for an own profile id on get and versions', async () => {
       const fixture = await seedOwnProfile();
-      for (const suffix of ['', '/versions', '/attached-variants']) {
+      for (const suffix of ['', '/versions']) {
         await expectProfileNotFound(
           await call(fixture, `/cost-profiles/${fixture.ownProfileId}${suffix}`),
         );

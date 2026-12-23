@@ -49,7 +49,7 @@ const NOT_ARCHIVED_STATUS = 409;
 const NOT_FOUND_STATUS = 404;
 
 // A stale row: another tab restored the profile, or deleted it. The list is read again in
-// both cases; the profile (and its tabs) only while it still exists, since a deleted one
+// both cases; the profile (and its history) only while it still exists, since a deleted one
 // would answer 404 to each read.
 const STALE_ROW_CASES: ReadonlyArray<{
   status: number;
@@ -99,7 +99,7 @@ describe('useRestoreCostProfile', () => {
   });
 
   it.each(RESTORE_CASES)(
-    'sends links $links, exposes changedVariantCount and invalidates the profile, its tabs and the lists',
+    'sends links $links, exposes changedVariantCount and invalidates the profile, its price history and the lists',
     async ({ links, changedVariantCount }) => {
       const bodies: unknown[] = [];
       server.use(
@@ -118,13 +118,8 @@ describe('useRestoreCostProfile', () => {
         data: [{ ...RESTORED_PROFILE, archivedAt: '2026-05-08T15:00:00Z' }],
         meta: {},
       });
-      // The detail page's tabs hang under the profile key, so a restore that removes
-      // the links refreshes the attached-variants tab through it.
+      // The price history hangs under the profile key, so it is read again with the profile.
       queryClient.setQueryData(costsKeys.profileVersions(PROFILE_ID), { data: [], meta: {} });
-      queryClient.setQueryData(costsKeys.profileAttachedVariants(PROFILE_ID), {
-        data: [],
-        meta: {},
-      });
 
       // The products list and the missing-cost banner change with the profile's
       // archived state.
@@ -147,9 +142,6 @@ describe('useRestoreCostProfile', () => {
       expect(queryClient.getQueryState(costsKeys.profileVersions(PROFILE_ID))?.isInvalidated).toBe(
         true,
       );
-      expect(
-        queryClient.getQueryState(costsKeys.profileAttachedVariants(PROFILE_ID))?.isInvalidated,
-      ).toBe(true);
       expect(queryClient.getQueryState(costsKeys.profiles(ORG_ID))?.isInvalidated).toBe(true);
       expect(queryClient.getQueryState(productsListKey)?.isInvalidated).toBe(true);
       expect(queryClient.getQueryState(costsKeys.missingCostStats(ORG_ID))?.isInvalidated).toBe(
@@ -161,7 +153,7 @@ describe('useRestoreCostProfile', () => {
   );
 
   it.each(STALE_ROW_CASES)(
-    'a $status $code invalidates the list (profile and its tabs read again: $profileReadAgain)',
+    'a $status $code invalidates the list (profile and its price history read again: $profileReadAgain)',
     async ({ status, code, profileReadAgain }) => {
       server.use(
         http.post(RESTORE_URL, () =>
@@ -181,10 +173,6 @@ describe('useRestoreCostProfile', () => {
         meta: {},
       });
       queryClient.setQueryData(costsKeys.profileVersions(PROFILE_ID), { data: [], meta: {} });
-      queryClient.setQueryData(costsKeys.profileAttachedVariants(PROFILE_ID), {
-        data: [],
-        meta: {},
-      });
       const productsListKey = ['products', 'list', { storeId: 'store-1' }];
       queryClient.setQueryData(productsListKey, { data: [] });
 
@@ -203,9 +191,6 @@ describe('useRestoreCostProfile', () => {
       expect(queryClient.getQueryState(costsKeys.profileVersions(PROFILE_ID))?.isInvalidated).toBe(
         profileReadAgain,
       );
-      expect(
-        queryClient.getQueryState(costsKeys.profileAttachedVariants(PROFILE_ID))?.isInvalidated,
-      ).toBe(profileReadAgain);
       // Nothing was restored, so the products list keeps its data.
       expect(queryClient.getQueryState(productsListKey)?.isInvalidated).toBe(false);
     },

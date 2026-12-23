@@ -22,13 +22,11 @@ export type CostProfile = components['schemas']['CostProfile'];
 /** A row of the profile list: the profile plus how many listed variants use it. */
 export type CostProfileListItem = components['schemas']['CostProfileListItem'];
 export type CostProfileVersion = components['schemas']['CostProfileVersion'];
-export type AttachedVariant = components['schemas']['AttachedVariant'];
 export type CreateCostProfileInput = components['schemas']['CreateCostProfileInput'];
 export type UpdateCostProfileInput = components['schemas']['UpdateCostProfileInput'];
 export type ListCostProfilesResponse = components['schemas']['ListCostProfilesResponse'];
 export type ListCostProfileVersionsResponse =
   components['schemas']['ListCostProfileVersionsResponse'];
-export type ListAttachedVariantsResponse = components['schemas']['ListAttachedVariantsResponse'];
 export type AttachResponse = components['schemas']['AttachResponse'];
 export type DetachResponse = components['schemas']['DetachResponse'];
 export type ReplaceResponse = components['schemas']['ReplaceResponse'];
@@ -65,7 +63,7 @@ const COST_PROFILE_TYPE_SET: ReadonlySet<string> = new Set(Object.values(CostPro
 
 /**
  * True when the text is one of the current profile roles. Guards a value read from
- * outside the typed client (a URL filter, a version row's stored type) before it is
+ * outside the typed client (a tab's value, a version row's stored type) before it is
  * used as a role.
  */
 export function isCostProfileType(value: string): value is CostProfileType {

@@ -33,7 +33,6 @@ export const costsKeys = {
     [...costsKeys.profiles(orgId), storeId, filters] as const,
   profile: (id: string) => [...costsKeys.all, 'profile', id] as const,
   profileVersions: (id: string) => [...costsKeys.profile(id), 'versions'] as const,
-  profileAttachedVariants: (id: string) => [...costsKeys.profile(id), 'attached-variants'] as const,
   variantAttachments: (vid: string) => [...costsKeys.all, 'variant', vid] as const,
   missingCostStats: (orgId: string) => [...costsKeys.all, 'missing-stats', orgId] as const,
 };

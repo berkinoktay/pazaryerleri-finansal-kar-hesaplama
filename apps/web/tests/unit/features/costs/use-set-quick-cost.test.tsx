@@ -266,10 +266,7 @@ describe('useSetQuickCost optimistic patch', () => {
       currentCostTry: SEEDED_TOTAL,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
     });
-    const variables = setVariables({
-      detachPurchaseProfiles: true,
-      detachedProfileIds: [PURCHASE_PROFILE_ID],
-    });
+    const variables = setVariables({ detachPurchaseProfiles: true });
 
     expect(await cacheDuringSet(entry, variables)).toEqual({
       data: [PACKAGING_PROFILE],
@@ -409,26 +406,18 @@ describe('useSetQuickCost settle', () => {
     );
     // Without a detach no profile changed what it reaches.
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: costsKeys.profiles(ORG_ID) });
-    expect(invalidateSpy).not.toHaveBeenCalledWith({
-      queryKey: costsKeys.profileAttachedVariants(PURCHASE_PROFILE_ID),
-    });
   });
 
-  it('with a detach also invalidates the profile lists and the detached profiles', async () => {
+  it('with a detach also invalidates the profile lists', async () => {
     capturePut();
     const client = makeClient();
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useSetQuickCost(), { wrapper: makeWrapper(client) });
 
-    result.current.mutate(
-      setVariables({ detachPurchaseProfiles: true, detachedProfileIds: [PURCHASE_PROFILE_ID] }),
-    );
+    result.current.mutate(setVariables({ detachPurchaseProfiles: true }));
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: costsKeys.profiles(ORG_ID) });
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: costsKeys.profileAttachedVariants(PURCHASE_PROFILE_ID),
-    });
   });
 
   it('a failed write still invalidates but does not refresh live performance', async () => {

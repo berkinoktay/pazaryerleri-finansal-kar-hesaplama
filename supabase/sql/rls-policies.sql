@@ -340,8 +340,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS sync_logs_active_slot_uniq
 -- ─── cost_profiles — org-scoped read ─────────────────────────────────
 -- Writes are API-only via the postgres role. The Hono backend handles
 -- create/update/archive through the cost-profile service, which checks
--- organization scope before every mutation. RLS here just guards
--- authenticated-client SELECTs for the Costs page.
+-- organization scope before every mutation. RLS here guards every
+-- authenticated-client SELECT.
 ALTER TABLE cost_profiles ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS cost_profiles_org_member_read ON cost_profiles;
 CREATE POLICY cost_profiles_org_member_read ON cost_profiles

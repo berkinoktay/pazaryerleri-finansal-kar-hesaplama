@@ -15,7 +15,8 @@ import { costsKeys } from './costs-keys';
  * Mutation hook for updating a cost profile.
  *
  * Invalidation matrix (spec §7.6):
- *   - profile(id) — refresh the detail view
+ *   - profile(id) — refresh a reader of the single profile (the products filter chip, the
+ *     quick cost conflict dialog)
  *   - profileVersions(id) — new version row was inserted
  *   - profiles() — patched with the saved profile first, so a list row, and the editor or the
  *     dialog it opens, starts from the saved values even while the refetch is slow or fails;

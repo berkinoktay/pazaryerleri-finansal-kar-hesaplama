@@ -361,19 +361,6 @@ describe('Tenant isolation — cost-profile routes', () => {
     expect(raw).not.toContain(outsider.email);
   });
 
-  // ─── GET /cost-profiles/:id/attached-variants — 404 for cross-org ────────────
-
-  it("Org A user gets 404 when listing Org B's attached variants", async () => {
-    const { userA, orgA } = await setupOrgAUser();
-    const { profile: profileB } = await seedOrgBProfile();
-
-    const res = await app.request(
-      `/v1/organizations/${orgA.id}/cost-profiles/${profileB.id}/attached-variants`,
-      { headers: { Authorization: bearer(userA.accessToken) } },
-    );
-    expect(res.status).toBe(404);
-  });
-
   // ─── Non-member access to Org B routes directly ───────────────────────────────
 
   it('Org A user gets 403 (not 404) when accessing Org B URL directly (not a member)', async () => {

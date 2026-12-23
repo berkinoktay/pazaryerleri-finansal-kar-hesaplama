@@ -93,7 +93,7 @@ describe('Store-access isolation — by-id cost-profile routes', () => {
     return { member, org, storeA, storeB, profileA, profileB, variantB };
   }
 
-  // ─── READ by id — GET / versions / attached-variants ───────────────────────
+  // ─── READ by id — GET / versions ───────────────────────────────────────────
 
   it('MEMBER granted store A gets 404 reading a store B profile by id', async () => {
     const { member, org, profileB } = await setupMemberGrantedStoreA();
@@ -122,16 +122,6 @@ describe('Store-access isolation — by-id cost-profile routes', () => {
 
     const res = await app.request(
       `/v1/organizations/${org.id}/cost-profiles/${profileB.id}/versions`,
-      { headers: { Authorization: bearer(member.accessToken) } },
-    );
-    expect(res.status).toBe(404);
-  });
-
-  it('MEMBER granted store A gets 404 listing a store B profile attached-variants', async () => {
-    const { member, org, profileB } = await setupMemberGrantedStoreA();
-
-    const res = await app.request(
-      `/v1/organizations/${org.id}/cost-profiles/${profileB.id}/attached-variants`,
       { headers: { Authorization: bearer(member.accessToken) } },
     );
     expect(res.status).toBe(404);

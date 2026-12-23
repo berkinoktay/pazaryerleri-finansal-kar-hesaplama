@@ -52,7 +52,6 @@ const messages = {
     livePerformance: 'Canlı Performans',
     orders: 'Siparişler',
     products: 'Ürünler',
-    costs: 'Maliyetler',
     profitability: 'Karlılık',
     reconciliation: 'Mutabakat',
     tools: 'Maliyet & Araçlar',
@@ -85,7 +84,7 @@ const messages = {
         noDesi: 'Desisiz',
         lowStock: 'Düşük stok',
       },
-      meta: { title: 'Ek bilgiler', costs: 'Maliyetler' },
+      meta: { title: 'Ek bilgiler' },
     },
     profitability: {
       reports: {

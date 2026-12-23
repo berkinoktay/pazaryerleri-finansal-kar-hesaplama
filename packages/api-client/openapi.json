@@ -5096,81 +5096,6 @@
           "changeReason"
         ]
       },
-      "ListAttachedVariantsResponse": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AttachedVariant"
-            }
-          },
-          "meta": {
-            "$ref": "#/components/schemas/CursorMeta"
-          }
-        },
-        "required": [
-          "data",
-          "meta"
-        ]
-      },
-      "AttachedVariant": {
-        "type": "object",
-        "properties": {
-          "linkId": {
-            "type": "string",
-            "format": "uuid",
-            "description": "product_variant_cost_profiles.id"
-          },
-          "productVariantId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "barcode": {
-            "type": "string"
-          },
-          "stockCode": {
-            "type": "string"
-          },
-          "productId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "productTitle": {
-            "type": "string"
-          },
-          "productImageUrl": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uri",
-            "description": "URL of the product's primary image (imageUrls[0]), or null if the product has no images. Used by the cost-profile detail page \"Bağlı varyantlar\" tab to render each variant alongside its product thumbnail."
-          },
-          "attachedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "attachedBy": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          }
-        },
-        "required": [
-          "linkId",
-          "productVariantId",
-          "barcode",
-          "stockCode",
-          "productId",
-          "productTitle",
-          "productImageUrl",
-          "attachedAt",
-          "attachedBy"
-        ]
-      },
       "AttachResponse": {
         "type": "object",
         "properties": {
@@ -14030,11 +13955,11 @@
             "schema": {
               "type": "string",
               "format": "uuid",
-              "description": "Filter by internal Product.id (UUID). Used for deep links from feature pages like the cost-profile detail (Bağlı varyantlar tab) where the seller clicks a variant and lands on the products page with that single product visible.",
+              "description": "Only this product; used by deep links.",
               "example": "b4e2c1a0-9d3f-47e5-8a1b-6c5d4e3f2a1b"
             },
             "required": false,
-            "description": "Filter by internal Product.id (UUID). Used for deep links from feature pages like the cost-profile detail (Bağlı varyantlar tab) where the seller clicks a variant and lands on the products page with that single product visible.",
+            "description": "Only this product; used by deep links.",
             "name": "productId",
             "in": "query"
           },
@@ -16618,150 +16543,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ListCostProfileVersionsResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid auth token",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Not a member of this organization",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Cost profile not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded",
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "integer",
-                  "description": "Seconds to wait before retrying"
-                },
-                "required": true,
-                "description": "Seconds to wait before retrying"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/organizations/{orgId}/cost-profiles/{id}/attached-variants": {
-      "get": {
-        "tags": [
-          "CostProfiles"
-        ],
-        "summary": "List product variants attached to a cost profile",
-        "description": "Returns product variants linked to the cost profile via product_variant_cost_profiles. Ordered by attachedAt descending. Includes the variant barcode, stockCode, and parent product title for display.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": true,
-            "name": "orgId",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "Opaque cursor from previous page."
-            },
-            "required": false,
-            "description": "Opaque cursor from previous page.",
-            "name": "cursor",
-            "in": "query"
-          },
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "default": 25,
-              "example": 25
-            },
-            "required": false,
-            "name": "limit",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Paginated list of attached variants",
-            "headers": {
-              "X-RateLimit-Limit": {
-                "schema": {
-                  "type": "integer",
-                  "description": "Maximum requests permitted in the current window"
-                },
-                "required": true,
-                "description": "Maximum requests permitted in the current window"
-              },
-              "X-RateLimit-Remaining": {
-                "schema": {
-                  "type": "integer",
-                  "description": "Requests remaining in the current window"
-                },
-                "required": true,
-                "description": "Requests remaining in the current window"
-              },
-              "X-RateLimit-Reset": {
-                "schema": {
-                  "type": "integer",
-                  "description": "Epoch seconds when the current window resets"
-                },
-                "required": true,
-                "description": "Epoch seconds when the current window resets"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ListAttachedVariantsResponse"
                 }
               }
             }

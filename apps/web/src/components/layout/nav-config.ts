@@ -18,7 +18,6 @@ import {
   ReturnRequestIcon,
   SaleTag01Icon,
   ShoppingBag01Icon,
-  Tag01Icon,
 } from 'hugeicons-react';
 
 import type { Platform } from '@pazarsync/db/enums';
@@ -205,12 +204,6 @@ export const NAV_GROUPS: readonly NavGroupConfig[] = [
         labelKey: 'nav.products',
         href: '/products',
         icon: PackageIcon,
-      },
-      {
-        key: 'costs',
-        labelKey: 'nav.costs',
-        href: '/costs',
-        icon: Tag01Icon,
       },
     ],
   },

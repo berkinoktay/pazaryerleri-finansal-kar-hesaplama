@@ -45,18 +45,6 @@ export interface RestoreCostProfileResult {
   changedVariantCount: number;
 }
 
-export interface AttachedVariantDTO {
-  linkId: string;
-  productVariantId: string;
-  barcode: string;
-  stockCode: string;
-  productId: string;
-  productTitle: string;
-  productImageUrl: string | null;
-  attachedAt: Date;
-  attachedBy: string | null;
-}
-
 /** A profile of the list with the number of listed variants it is attached to. */
 export interface CostProfileListItem extends CostProfile {
   attachedVariantCount: number;
@@ -826,68 +814,4 @@ export async function getCostProfileVersions(
     items: items.map((v) => ({ ...v, ...describeChanger(v.changedBy) })),
     nextCursor,
   };
-}
-
-/**
- * Paginate through product variants attached to a cost profile.
- * Ordered by attachedAt descending. Cursor is the link row id.
- */
-export async function getAttachedVariants(
-  orgId: string,
-  profileId: string,
-  opts: PaginationOpts,
-): Promise<{ items: AttachedVariantDTO[]; nextCursor: string | null }> {
-  // Verify org ownership first (non-disclosure). Store-access narrowing for a
-  // MEMBER/VIEWER is enforced one layer up by requireCostProfileStoreAccess in
-  // the route, against the profile's own store. An own profile id is a 404 too.
-  const profileExists = await prisma.costProfile.findFirst({
-    where: { id: profileId, organizationId: orgId, ...SHARED_COST_PROFILE_WHERE },
-    select: { id: true },
-  });
-  if (profileExists === null) {
-    throw new CostProfileNotFoundError(profileId);
-  }
-
-  const limit = opts.limit ?? 25;
-  const cursorId = opts.cursor !== undefined ? decodeCursor(opts.cursor) : undefined;
-
-  const rows = await prisma.productVariantCostProfile.findMany({
-    where: { profileId, organizationId: orgId },
-    include: {
-      productVariant: {
-        include: {
-          product: {
-            select: {
-              id: true,
-              title: true,
-              // imageUrls[0] is the primary image (Trendyol order).
-              imageUrls: true,
-            },
-          },
-        },
-      },
-    },
-    orderBy: [{ attachedAt: 'desc' }],
-    take: limit + 1,
-    ...(cursorId !== undefined ? { cursor: { id: cursorId }, skip: 1 } : {}),
-  });
-
-  const hasMore = rows.length > limit;
-  const items = hasMore ? rows.slice(0, limit) : rows;
-  const lastItem = items[items.length - 1];
-  const nextCursor = hasMore && lastItem !== undefined ? encodeCursor(lastItem.id) : null;
-
-  const dtos: AttachedVariantDTO[] = items.map((link) => ({
-    linkId: link.id,
-    productVariantId: link.productVariantId,
-    barcode: link.productVariant.barcode,
-    stockCode: link.productVariant.stockCode,
-    productId: link.productVariant.product.id,
-    productTitle: link.productVariant.product.title,
-    productImageUrl: link.productVariant.product.imageUrls[0] ?? null,
-    attachedAt: link.attachedAt,
-    attachedBy: link.attachedBy,
-  }));
-
-  return { items: dtos, nextCursor };
 }

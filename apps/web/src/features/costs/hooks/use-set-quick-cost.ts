@@ -18,16 +18,13 @@ import {
 import { costsKeys } from './costs-keys';
 
 /**
- * Variables carry two wire-invisible extras next to the request fields; the api
+ * Variables carry one wire-invisible extra next to the request fields; the api
  * function builds its body from the request fields only.
  *   - `cacheVariantIds`: the variants whose attachment caches are patched and
  *     invalidated (the target's ids).
- *   - `detachedProfileIds`: the purchase cost profiles a detach removes, so their
- *     attached-variant lists are invalidated too.
  */
 export interface UseSetQuickCostVariables extends SetQuickCostArgs {
   cacheVariantIds: string[];
-  detachedProfileIds?: string[];
 }
 
 type SnapshotEntry = readonly [
@@ -73,8 +70,7 @@ function patchAfterSet(
  *     overwrite the patch; a variant with no cached entry gets none.
  *   - On error, snapshots are restored.
  *   - On settled, the per-variant caches, the products list and the missing-cost
- *     stats are invalidated; with a detach, the profile lists and the detached
- *     profiles' attached-variant lists too.
+ *     stats are invalidated; with a detach, the profile lists too.
  *   - On success only, the live performance root is refreshed: today's orders
  *     gain the cost (refreshLivePerformance).
  *
@@ -132,11 +128,6 @@ export function useSetQuickCost(options?: {
       if (!variables.detachPurchaseProfiles) return;
       // A detach changes which variants the purchase cost profiles reach.
       void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
-      for (const profileId of variables.detachedProfileIds ?? []) {
-        void queryClient.invalidateQueries({
-          queryKey: costsKeys.profileAttachedVariants(profileId),
-        });
-      }
     },
   });
 }

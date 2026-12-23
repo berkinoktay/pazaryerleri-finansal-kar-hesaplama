@@ -547,7 +547,7 @@ describe('CostProfilesPanel archive', () => {
     );
     const { user } = renderPanel();
     const loadMore = (): HTMLElement =>
-      screen.getByRole('button', { name: tCosts('table.loadMore') });
+      screen.getByRole('button', { name: tCosts('panel.loadMore') });
     await confirmArchive(user, await openArchive(user, FLAG.name));
     await dialogClosed();
 
@@ -631,6 +631,22 @@ describe('CostProfilesPanel archive', () => {
 
       await dialogClosed();
       await waitFor(() => expect(menuButton(BAG.name)).toHaveFocus());
+    });
+
+    it("opening and cancelling the confirm keeps every row's menu button mounted", async () => {
+      // A remounted button is a new node: a focus handed to the old one would land nowhere.
+      serveArchive(serveProfiles([FLAG, BAG]));
+      serveImpact(BARE_IMPACT);
+      const { user } = renderPanel();
+      await screen.findByText(FLAG.name);
+      const ownBefore = menuButton(FLAG.name);
+      const otherBefore = menuButton(BAG.name);
+
+      await cancel(user, await openArchive(user, FLAG.name));
+      await dialogClosed();
+
+      expect(menuButton(FLAG.name)).toBe(ownBefore);
+      expect(menuButton(BAG.name)).toBe(otherBefore);
     });
 
     it("an archived row hands the focus to the next row's menu button", async () => {
@@ -1010,6 +1026,21 @@ describe('CostProfilesPanel restore', () => {
 
       await dialogClosed();
       await waitFor(() => expect(menuButton(OLD_BAG.name)).toHaveFocus());
+    });
+
+    it("opening and cancelling the confirm keeps every row's menu button mounted", async () => {
+      serveRestore(serveProfiles([OLD_FLAG, OLD_BAG]));
+      serveImpact(RESTORE_IMPACT);
+      const user = await renderArchivedView();
+      await screen.findByText(OLD_FLAG.name);
+      const ownBefore = menuButton(OLD_FLAG.name);
+      const otherBefore = menuButton(OLD_BAG.name);
+
+      await cancel(user, await openRestore(user, OLD_FLAG.name));
+      await dialogClosed();
+
+      expect(menuButton(OLD_FLAG.name)).toBe(ownBefore);
+      expect(menuButton(OLD_BAG.name)).toBe(otherBefore);
     });
   });
 });

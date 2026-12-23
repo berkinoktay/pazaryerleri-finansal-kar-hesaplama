@@ -136,8 +136,6 @@ export function createRowActionsColumn<TData>(
   options?: {
     id?: string;
     triggerLabel?: string;
-    /** See `DataTableRowActionsProps.onTriggerRef`. */
-    onTriggerRef?: (row: TData, trigger: HTMLButtonElement | null) => void;
   },
 ): ColumnDef<TData> {
   return {
@@ -153,7 +151,6 @@ export function createRowActionsColumn<TData>(
         row={row.original}
         actions={actions}
         triggerLabel={options?.triggerLabel}
-        onTriggerRef={options?.onTriggerRef}
       />
     ),
   };
