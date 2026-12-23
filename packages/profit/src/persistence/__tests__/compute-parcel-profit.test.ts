@@ -37,7 +37,7 @@ import {
   truncateAll,
 } from './helpers/melontik-parcel';
 
-/** The margin columns are numeric(12,4); round the computed margins the same way the writer does. */
+/** The margin columns are numeric(30,4); round the computed margins the same way the writer does. */
 const PERCENT_SCALE = 4;
 
 /** Runs the writer in its own transaction with a generous lock-wait budget. */

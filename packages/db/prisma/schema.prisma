@@ -2164,8 +2164,8 @@ model ProfitLine {
   certainty ProfitLineCertainty
   source    ProfitLineSource
 
-  amountGross Decimal  @map("amount_gross") @db.Decimal(14, 2)
-  amountVat   Decimal  @map("amount_vat") @db.Decimal(14, 2)
+  amountGross Decimal  @map("amount_gross") @db.Decimal(24, 2)
+  amountVat   Decimal  @map("amount_vat") @db.Decimal(24, 2)
   vatRatePct  Decimal? @map("vat_rate_pct") @db.Decimal(7, 4)
 
   inputs Json
@@ -2203,8 +2203,8 @@ model ProfitLineAllocation {
   profitLineId   String @map("profit_line_id") @db.Uuid
   orderItemId    String @map("order_item_id") @db.Uuid
 
-  amountGross Decimal               @map("amount_gross") @db.Decimal(14, 2)
-  amountVat   Decimal               @map("amount_vat") @db.Decimal(14, 2)
+  amountGross Decimal               @map("amount_gross") @db.Decimal(24, 2)
+  amountVat   Decimal               @map("amount_vat") @db.Decimal(24, 2)
   basis       ProfitAllocationBasis
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -2238,20 +2238,20 @@ model OrderProfitStatement {
   // or not-computable order. The ESTIMATE view is always NOT_SETTLED.
   reconciliationStatus ReconciliationStatus @default(NOT_SETTLED) @map("reconciliation_status")
 
-  saleGross     Decimal @map("sale_gross") @db.Decimal(14, 2)
-  costGross     Decimal @map("cost_gross") @db.Decimal(14, 2)
-  vatOutput     Decimal @map("vat_output") @db.Decimal(14, 2)
-  vatInput      Decimal @map("vat_input") @db.Decimal(14, 2)
-  vatNet        Decimal @map("vat_net") @db.Decimal(14, 2)
-  vatEffective  Decimal @map("vat_effective") @db.Decimal(14, 2)
-  stoppageGross Decimal @map("stoppage_gross") @db.Decimal(14, 2)
+  saleGross     Decimal @map("sale_gross") @db.Decimal(24, 2)
+  costGross     Decimal @map("cost_gross") @db.Decimal(24, 2)
+  vatOutput     Decimal @map("vat_output") @db.Decimal(24, 2)
+  vatInput      Decimal @map("vat_input") @db.Decimal(24, 2)
+  vatNet        Decimal @map("vat_net") @db.Decimal(24, 2)
+  vatEffective  Decimal @map("vat_effective") @db.Decimal(24, 2)
+  stoppageGross Decimal @map("stoppage_gross") @db.Decimal(24, 2)
 
   stoppageIncluded Boolean @map("stoppage_included")
 
-  netProfit Decimal? @map("net_profit") @db.Decimal(14, 2)
+  netProfit Decimal? @map("net_profit") @db.Decimal(24, 2)
 
-  saleMarginPct Decimal? @map("sale_margin_pct") @db.Decimal(12, 4)
-  costMarkupPct Decimal? @map("cost_markup_pct") @db.Decimal(12, 4)
+  saleMarginPct Decimal? @map("sale_margin_pct") @db.Decimal(30, 4)
+  costMarkupPct Decimal? @map("cost_markup_pct") @db.Decimal(30, 4)
 
   issues           Json
   settingsSnapshot Json @map("settings_snapshot")

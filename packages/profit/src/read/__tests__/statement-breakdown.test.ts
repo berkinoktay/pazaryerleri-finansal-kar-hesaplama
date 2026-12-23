@@ -360,7 +360,7 @@ describe('buildStatementBreakdown', () => {
   });
 
   it('writes four-decimal margins when asked', () => {
-    // The stored margins are numeric(12,4); a quote screen renders them at full
+    // The stored margins are numeric(30,4); a quote screen renders them at full
     // precision, while an order keeps the default two decimals. A four-decimal
     // negative zero normalizes just like the two-decimal one.
     const totals: StatementTotals = {

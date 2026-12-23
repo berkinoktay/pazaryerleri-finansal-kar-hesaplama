@@ -21,7 +21,7 @@ export function roundMoney(value: Decimal): Decimal {
 /** A stored money amount is denominated in kurus: at most two decimal places. */
 export const KURUS_DECIMALS = 2;
 
-/** The margin/percent columns are numeric(12,4): round in the app, not in Postgres. */
+/** The margin/percent columns are numeric(30,4): round in the app, not in Postgres. */
 export const PERCENT_SCALE = 4;
 
 /**

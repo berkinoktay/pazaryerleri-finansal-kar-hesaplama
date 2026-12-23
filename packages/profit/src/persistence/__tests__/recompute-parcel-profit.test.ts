@@ -22,11 +22,15 @@ import {
   ProfitStatus,
   ReconciliationStatus,
 } from '@pazarsync/db/enums';
+import { COST_AMOUNT_GROSS_MAX, MAX_COST_LINK_QUANTITY } from '@pazarsync/utils';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { type ProfitStatement } from '../../core/profit-statement';
 import { costDecisionTime } from '../../core/seller-costs/cost-profile-in-force';
 import { estimateTrendyolParcel } from '../../marketplaces/trendyol/estimate-parcel';
 import { TRENDYOL_CARGO_RETURN_ITEM_TYPE } from '../../marketplaces/trendyol/settlement-records';
+import { roundMoney, roundPercent } from '../../money';
+import { type ComputedParcelProfit, computeParcelProfit } from '../compute-parcel-profit';
 import { ParcelNotFoundError } from '../errors';
 import { loadTrendyolParcel } from '../load-trendyol-parcel';
 import {
@@ -44,6 +48,7 @@ import {
   MELONTIK,
   melontikCargoInvoiceInput,
   melontikSaleCycleRecordInputs,
+  type MelontikParcel,
   seedMelontikParcel,
   truncateAll,
 } from './helpers/melontik-parcel';
@@ -196,6 +201,178 @@ function requirePersistedLine(
     throw new Error(`expected exactly one ${certainty} ${type} line, got ${matches.length}`);
   }
   return line;
+}
+
+/** Item A as the extreme-amount tests need it: its sale, its quantity and its one cost. */
+interface ItemAOverride {
+  readonly saleGross: string;
+  readonly quantity: number;
+  readonly costAmountGross: string;
+  readonly linkQuantity: number;
+}
+
+/** Rewrites item A of a seeded parcel: no discount, and one purchase cost profile. */
+async function overrideItemA(parcel: MelontikParcel, override: ItemAOverride): Promise<void> {
+  const { organizationId, storeId, itemA, variantA } = parcel;
+  await prisma.orderItem.update({
+    where: { id: itemA, organizationId },
+    data: {
+      quantity: override.quantity,
+      lineListGross: override.saleGross,
+      lineSaleGross: override.saleGross,
+      lineSellerDiscountGross: '0',
+    },
+  });
+  // The whole line keeps weighing one desi, so the parcel stays inside the test carrier's
+  // tariff rows whatever the quantity.
+  await prisma.productVariant.update({
+    where: { id: variantA, organizationId },
+    data: { syncedDimensionalWeight: new Decimal(1).div(override.quantity).toFixed(2) },
+  });
+  await prisma.productVariantCostProfile.deleteMany({
+    where: { organizationId, productVariantId: variantA },
+  });
+  // Fixture setup, not history: the variant only ever had this desi and the cost below.
+  await clearSellerInputHistory(organizationId);
+  await attachCostProfile({
+    organizationId,
+    storeId,
+    productVariantId: variantA,
+    amountGross: override.costAmountGross,
+    vatRate: MELONTIK.costVatRate,
+    quantity: override.linkQuantity,
+  });
+}
+
+/** Every number column of one statement view as text, at the column's scale. */
+interface StatementNumbers {
+  readonly view: ProfitStatementView;
+  readonly saleGross: string;
+  readonly costGross: string;
+  readonly vatOutput: string;
+  readonly vatInput: string;
+  readonly vatNet: string;
+  readonly vatEffective: string;
+  readonly stoppageGross: string;
+  readonly netProfit: string | null;
+  readonly saleMarginPct: string | null;
+  readonly costMarkupPct: string | null;
+}
+
+/** The numbers of a parcel's stored rows, or of its computation, in one comparable shape. */
+interface ProfitNumbers {
+  readonly lines: readonly string[];
+  readonly allocations: readonly string[];
+  readonly statements: readonly StatementNumbers[];
+}
+
+function computedStatementNumbers(statement: ProfitStatement): StatementNumbers {
+  return {
+    view: statement.view,
+    saleGross: statement.saleGross.toFixed(2),
+    costGross: statement.costGross.toFixed(2),
+    vatOutput: statement.vat.output.toFixed(2),
+    vatInput: statement.vat.input.toFixed(2),
+    vatNet: statement.vat.net.toFixed(2),
+    vatEffective: statement.vat.effective.toFixed(2),
+    stoppageGross: statement.stoppageGross.toFixed(2),
+    netProfit: statement.netProfit?.toFixed(2) ?? null,
+    saleMarginPct:
+      statement.saleMarginPct === null ? null : roundPercent(statement.saleMarginPct).toFixed(4),
+    costMarkupPct:
+      statement.costMarkupPct === null ? null : roundPercent(statement.costMarkupPct).toFixed(4),
+  };
+}
+
+/** The numbers the engine computes for a parcel, before any column touches them. */
+async function computeProfitNumbers(parcel: MelontikParcel): Promise<ProfitNumbers> {
+  const computed: ComputedParcelProfit = await prisma.$transaction((tx) =>
+    computeParcelProfit(tx, { organizationId: parcel.organizationId, orderId: parcel.orderId }),
+  );
+  return {
+    lines: computed.lines
+      .map((line) =>
+        [
+          line.type,
+          line.certainty,
+          line.orderItemId ?? '',
+          line.amount.gross.toFixed(2),
+          line.amount.vat.toFixed(2),
+        ].join('|'),
+      )
+      .sort(),
+    allocations: computed.allocations
+      .map(({ lineIndex, allocation }) =>
+        [
+          computed.lines[lineIndex]?.type ?? '',
+          allocation.orderItemId,
+          allocation.amount.gross.toFixed(2),
+          allocation.amount.vat.toFixed(2),
+        ].join('|'),
+      )
+      .sort(),
+    statements: [computed.bestKnown, computed.estimate].map(computedStatementNumbers),
+  };
+}
+
+/** The numbers a parcel's stored line, allocation and statement rows carry. */
+async function readProfitNumbers(parcel: MelontikParcel): Promise<ProfitNumbers> {
+  const { organizationId, orderId } = parcel;
+  const lineRows = await prisma.profitLine.findMany({
+    where: { orderId, organizationId },
+    include: { allocations: true },
+  });
+  const statementRows = await prisma.orderProfitStatement.findMany({
+    where: { orderId, organizationId },
+  });
+  return {
+    lines: lineRows
+      .map((row) =>
+        [
+          row.type,
+          row.certainty,
+          row.orderItemId ?? '',
+          row.amountGross.toFixed(2),
+          row.amountVat.toFixed(2),
+        ].join('|'),
+      )
+      .sort(),
+    allocations: lineRows
+      .flatMap((row) =>
+        row.allocations.map((share) =>
+          [
+            row.type,
+            share.orderItemId,
+            share.amountGross.toFixed(2),
+            share.amountVat.toFixed(2),
+          ].join('|'),
+        ),
+      )
+      .sort(),
+    statements: statementRows
+      .map((row) => ({
+        view: row.view,
+        saleGross: row.saleGross.toFixed(2),
+        costGross: row.costGross.toFixed(2),
+        vatOutput: row.vatOutput.toFixed(2),
+        vatInput: row.vatInput.toFixed(2),
+        vatNet: row.vatNet.toFixed(2),
+        vatEffective: row.vatEffective.toFixed(2),
+        stoppageGross: row.stoppageGross.toFixed(2),
+        netProfit: row.netProfit?.toFixed(2) ?? null,
+        saleMarginPct: row.saleMarginPct?.toFixed(4) ?? null,
+        costMarkupPct: row.costMarkupPct?.toFixed(4) ?? null,
+      }))
+      .sort((a, b) => compareKeys(a.view, b.view)),
+  };
+}
+
+/** `part / base` in percent, rounded to the stored four decimals. */
+function percentOf(part: string | null | undefined, base: string | undefined): string {
+  if (part === null || part === undefined || base === undefined) {
+    throw new Error('expected a computed profit and its base');
+  }
+  return roundPercent(new Decimal(part).div(base).mul(100)).toFixed(4);
 }
 
 describe('recomputeParcelProfit', () => {
@@ -1276,6 +1453,80 @@ describe('recomputeParcelProfit', () => {
     // vat_rate_pct is numeric(7,4): the melontik cost VAT rate (10%) keeps its decimals.
     expect(cost.vatRatePct).not.toBeNull();
     expect(new Decimal(String(cost.vatRatePct)).toFixed(4)).toBe('10.0000');
+  });
+
+  it('stores the exact result of the highest cost amount and link quantity on a small sale', async () => {
+    const parcel = await seedMelontikParcel();
+    const quantity = 2;
+    await overrideItemA(parcel, {
+      saleGross: '9.90',
+      quantity,
+      costAmountGross: COST_AMOUNT_GROSS_MAX,
+      linkQuantity: MAX_COST_LINK_QUANTITY,
+    });
+
+    const result = await recompute(parcel.organizationId, parcel.orderId);
+    expect(result.changed).toBe(true);
+    expect(result.bestKnown.status).toBe(ProfitStatus.ESTIMATED);
+
+    const stored = await readProfitNumbers(parcel);
+    expect(stored.statements).toHaveLength(2);
+    expect(stored.allocations.length).toBeGreaterThan(0);
+    expect(stored).toEqual(await computeProfitNumbers(parcel));
+
+    // The cost worked out by hand: amount x link quantity x ordered quantity.
+    const costGross = new Decimal(COST_AMOUNT_GROSS_MAX).mul(MAX_COST_LINK_QUANTITY).mul(quantity);
+    const vatRate = new Decimal(MELONTIK.costVatRate);
+    const costVat = roundMoney(costGross.mul(vatRate).div(vatRate.add(100)));
+    expect(costGross.toFixed(2)).toBe('199979999999800.02');
+    expect(stored.lines).toContain(
+      [
+        ProfitLineType.COST_COGS,
+        ProfitLineCertainty.ACTUAL,
+        parcel.itemA,
+        costGross.toFixed(2),
+        costVat.toFixed(2),
+      ].join('|'),
+    );
+    for (const statement of stored.statements) {
+      expect(statement.costGross).toBe(costGross.add(MELONTIK.items.b.costGross).toFixed(2));
+      expect(statement.saleMarginPct).toBe(percentOf(statement.netProfit, statement.saleGross));
+      expect(statement.costMarkupPct).toBe(percentOf(statement.netProfit, statement.costGross));
+    }
+  });
+
+  it('stores the exact cost markup of the highest sale on a one-kurus cost', async () => {
+    const parcel = await seedMelontikParcel();
+    await overrideItemA(parcel, {
+      saleGross: '9999999999.99',
+      quantity: 1,
+      costAmountGross: '0.01',
+      linkQuantity: 1,
+    });
+    // Item B costs nothing: a zero purchase cost counts as entered and writes no line.
+    await prisma.productVariantCostProfile.deleteMany({
+      where: { organizationId: parcel.organizationId, productVariantId: parcel.variantB },
+    });
+    await clearSellerInputHistory(parcel.organizationId);
+    await attachCostProfile({
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      productVariantId: parcel.variantB,
+      amountGross: '0',
+      vatRate: MELONTIK.costVatRate,
+    });
+
+    const result = await recompute(parcel.organizationId, parcel.orderId);
+    expect(result.changed).toBe(true);
+    expect(result.bestKnown.status).toBe(ProfitStatus.ESTIMATED);
+
+    const stored = await readProfitNumbers(parcel);
+    expect(stored.statements).toHaveLength(2);
+    expect(stored).toEqual(await computeProfitNumbers(parcel));
+    for (const statement of stored.statements) {
+      expect(statement.costGross).toBe('0.01');
+      expect(statement.costMarkupPct).toBe(percentOf(statement.netProfit, statement.costGross));
+    }
   });
 
   it('waits for a parcel lock held by another transaction', async () => {

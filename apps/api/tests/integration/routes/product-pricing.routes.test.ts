@@ -978,7 +978,7 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/product-pricing/quote �
     // priceDelta = solved − current sale price (532.81 − 500.00 = 32.81), signed.
     expect(body.priceDelta).toBe('32.81');
     expect(body.breakdown?.netProfit).toBe('80.00');
-    // Quote margins render the stored numeric(12,4) precision: 80.00 / 200 × 100.
+    // Quote margins render the stored numeric(30,4) precision: 80.00 / 200 × 100.
     expect(body.breakdown?.costMarkupPct).toBe('40.0000');
     // The solver returns the LOWEST kurus meeting the target, so the target still holds.
     expect(Number(body.breakdown?.costMarkupPct)).toBeGreaterThanOrEqual(40);
