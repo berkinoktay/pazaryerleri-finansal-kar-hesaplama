@@ -499,6 +499,35 @@ describe('CostProfilesPanel archive', () => {
     expect(await screen.findByText(FLAG.name)).toBeInTheDocument();
   });
 
+  it('an archived row leaves the list even when the read after it fails', async () => {
+    const archives = serveArchive(serveProfiles([FLAG, BAG]));
+    serveImpact(BARE_IMPACT);
+    let failedReads = 0;
+    server.use(
+      http.get(LIST_URL, () => {
+        if (archives.length === 0) {
+          return HttpResponse.json({
+            data: [FLAG, BAG],
+            meta: { nextCursor: null, hasMore: false },
+          });
+        }
+        failedReads += 1;
+        return HttpResponse.json(
+          { type: 'about:blank', title: 'x', status: 500, code: 'INTERNAL_ERROR', detail: 'x' },
+          { status: 500 },
+        );
+      }),
+    );
+    const { user } = renderPanel();
+    await confirmArchive(user, await openArchive(user, FLAG.name));
+    await dialogClosed();
+    await waitFor(() => expect(failedReads).toBeGreaterThan(0));
+
+    // A row still offering "archive" would look as if the write had done nothing.
+    expect(screen.queryByText(FLAG.name)).toBeNull();
+    expect(screen.getByText(BAG.name)).toBeInTheDocument();
+  });
+
   it('load more cannot cut off the list read that takes the archived row away', async () => {
     const archives = serveArchive(serveProfiles([FLAG, BAG]));
     serveImpact(BARE_IMPACT);
@@ -621,21 +650,26 @@ describe('CostProfilesPanel archive', () => {
       const { user } = renderPanel();
       const dialog = await openArchive(user, FLAG.name);
       // The read after the archive is held until the focus has moved, as a slow network does.
+      // It also brings a profile made elsewhere, which tells when it has landed.
+      const ELSEWHERE = { ...BAG, id: '00000000-0000-0000-0000-0000000000c4', name: 'Elsewhere' };
       const reread = hold();
       server.use(
         http.get(LIST_URL, async () => {
           await reread.promise;
-          return HttpResponse.json({ data: [BAG], meta: { nextCursor: null, hasMore: false } });
+          return HttpResponse.json({
+            data: [BAG, ELSEWHERE],
+            meta: { nextCursor: null, hasMore: false },
+          });
         }),
       );
       serveArchive(store);
 
       await confirmArchive(user, dialog);
       await waitFor(() => expect(menuButton(BAG.name)).toHaveFocus());
-      expect(screen.getByText(FLAG.name)).toBeInTheDocument();
+      expect(screen.queryByText(FLAG.name)).toBeNull();
       reread.release();
 
-      await waitFor(() => expect(screen.queryByText(FLAG.name)).toBeNull());
+      expect(await screen.findByText(ELSEWHERE.name)).toBeInTheDocument();
       expect(menuButton(BAG.name)).toHaveFocus();
     });
 

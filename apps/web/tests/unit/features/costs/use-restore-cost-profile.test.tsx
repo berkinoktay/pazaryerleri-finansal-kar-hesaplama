@@ -66,6 +66,38 @@ const RESTORE_CASES: ReadonlyArray<{ links: RestoreLinksMode; changedVariantCoun
 ];
 
 describe('useRestoreCostProfile', () => {
+  it('takes the profile off the cached archived list at once and keeps the rest', async () => {
+    server.use(
+      http.post(RESTORE_URL, () =>
+        HttpResponse.json({ ...RESTORED_PROFILE, changedVariantCount: 0 }),
+      ),
+    );
+    const queryClient = makeQueryClient();
+    const archived = { ...RESTORED_PROFILE, archivedAt: '2026-05-08T15:00:00Z' };
+    const other = { ...archived, id: 'cccccccc-cccc-cccc-cccc-cccccccccccc', name: 'Other' };
+    const meta = { nextCursor: null, hasMore: false };
+    const archivedKey = [
+      ...costsKeys.profilesList(ORG_ID, 'store-1', { archived: 'true' }),
+      'infinite',
+    ];
+    queryClient.setQueryData(archivedKey, {
+      pages: [{ data: [archived, other], meta }],
+      pageParams: [undefined],
+    });
+
+    const { result } = renderHook(() => useRestoreCostProfile(), {
+      wrapper: makeWrapper(queryClient),
+    });
+    result.current.mutate({ orgId: ORG_ID, profileId: PROFILE_ID, links: 'KEEP' });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(queryClient.getQueryData(archivedKey)).toEqual({
+      pages: [{ data: [other], meta }],
+      pageParams: [undefined],
+    });
+    expect(queryClient.getQueryState(archivedKey)?.isInvalidated).toBe(true);
+  });
+
   it.each(RESTORE_CASES)(
     'sends links $links, exposes changedVariantCount and invalidates the profile, its tabs and the lists',
     async ({ links, changedVariantCount }) => {

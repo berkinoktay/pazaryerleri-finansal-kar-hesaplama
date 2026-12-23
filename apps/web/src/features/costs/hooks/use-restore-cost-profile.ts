@@ -9,6 +9,7 @@ import { restoreCostProfile } from '../api/restore-cost-profile.api';
 import { isStaleCostProfileRefusal } from '../lib/stale-cost-profile-refusal';
 import type { RestoreCostProfileResponse, RestoreLinksMode } from '../types/cost-profile.types';
 
+import { moveProfileOffCachedLists } from './cached-profile-lists';
 import { costsKeys } from './costs-keys';
 
 export interface RestoreCostProfileArgs {
@@ -27,7 +28,8 @@ export interface RestoreCostProfileArgs {
  *   - profile(id) — archivedAt is now null. The key is a prefix of profileVersions(id)
  *     and profileAttachedVariants(id), so a REMOVE refreshes the attached-variants tab
  *     through it too.
- *   - profiles() — restored profile re-appears in the default list view
+ *   - profiles() — the row leaves every cached list at once; the read after it brings the
+ *     profile back in the active ones (moveProfileOffCachedLists)
  *   - All variantAttachments — restored profile becomes selectable in combobox
  *   - live performance root: today's orders regain this cost (refreshLivePerformance)
  *
@@ -49,9 +51,8 @@ export function useRestoreCostProfile(): UseMutationResult<
   return useMutation<RestoreCostProfileResponse, Error, RestoreCostProfileArgs>({
     mutationFn: ({ orgId, profileId, links }) => restoreCostProfile(orgId, profileId, { links }),
     networkMode: WRITE_NETWORK_MODE,
-    onSuccess: (_data, variables) => {
+    onSuccess: async (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: costsKeys.profile(variables.profileId) });
-      void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
       // Invalidate all variant attachments — restored profile re-enters combobox
       void queryClient.invalidateQueries({ queryKey: [...costsKeys.all, 'variant'] });
       // A restored profile counts as a cost again, so the products list's cost tab
@@ -59,6 +60,7 @@ export function useRestoreCostProfile(): UseMutationResult<
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       void queryClient.invalidateQueries({ queryKey: costsKeys.missingCostStats(variables.orgId) });
       refreshLivePerformance(queryClient);
+      await moveProfileOffCachedLists(queryClient, variables.orgId, variables.profileId);
     },
     onError: (error, variables) => {
       if (!isStaleCostProfileRefusal(error)) return;

@@ -8,6 +8,7 @@ import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 import { archiveCostProfile } from '../api/archive-cost-profile.api';
 import type { CostProfile } from '../types/cost-profile.types';
 
+import { moveProfileOffCachedLists } from './cached-profile-lists';
 import { costsKeys } from './costs-keys';
 
 interface ArchiveArgs {
@@ -20,7 +21,8 @@ interface ArchiveArgs {
  *
  * Invalidation matrix (spec §7.6):
  *   - profile(id) — archivedAt is now set
- *   - profiles() — archived profiles are filtered from the default list view
+ *   - profiles() — the row leaves every cached list at once, then the lists are read again
+ *     (moveProfileOffCachedLists)
  *   - All variantAttachments — archived profiles are excluded from popover combobox
  *   - live performance root: today's orders lose this cost (refreshLivePerformance)
  *
@@ -34,9 +36,8 @@ export function useArchiveCostProfile() {
   return useMutation<CostProfile, Error, ArchiveArgs>({
     mutationFn: ({ orgId, profileId }) => archiveCostProfile(orgId, profileId),
     networkMode: WRITE_NETWORK_MODE,
-    onSuccess: (_data, variables) => {
+    onSuccess: async (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: costsKeys.profile(variables.profileId) });
-      void queryClient.invalidateQueries({ queryKey: costsKeys.profiles(variables.orgId) });
       // Invalidate all variant attachments — archived profile drops from combobox
       void queryClient.invalidateQueries({ queryKey: [...costsKeys.all, 'variant'] });
       // An archived profile no longer counts as a cost, so the products list's cost tab
@@ -44,6 +45,7 @@ export function useArchiveCostProfile() {
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       void queryClient.invalidateQueries({ queryKey: costsKeys.missingCostStats(variables.orgId) });
       refreshLivePerformance(queryClient);
+      await moveProfileOffCachedLists(queryClient, variables.orgId, variables.profileId);
     },
   });
 }

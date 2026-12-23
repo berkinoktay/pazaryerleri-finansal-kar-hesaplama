@@ -1,37 +1,15 @@
 'use client';
 
-import {
-  useMutation,
-  useQueryClient,
-  type InfiniteData,
-  type UseMutationResult,
-} from '@tanstack/react-query';
+import { useMutation, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
 
 import { refreshLivePerformance } from '@/lib/live-performance-refresh';
 import { WRITE_NETWORK_MODE } from '@/lib/write-network-mode';
 
 import { updateCostProfile, type UpdateCostProfileArgs } from '../api/update-cost-profile.api';
-import type {
-  CostProfile,
-  ListCostProfilesResponse,
-  ListVariantCostProfilesResponse,
-} from '../types/cost-profile.types';
+import type { CostProfile, ListVariantCostProfilesResponse } from '../types/cost-profile.types';
 
+import { patchCachedProfileRows } from './cached-profile-lists';
 import { costsKeys } from './costs-keys';
-
-/** What a profile list key holds: one page (the pickers) or pages (the infinite lists). */
-type CachedProfileList = ListCostProfilesResponse | InfiniteData<ListCostProfilesResponse>;
-
-/** The page with the saved profile's row updated; the row keeps its variant count. */
-function withSavedRow(
-  page: ListCostProfilesResponse,
-  saved: CostProfile,
-): ListCostProfilesResponse {
-  return {
-    ...page,
-    data: page.data.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)),
-  };
-}
 
 /**
  * Mutation hook for updating a cost profile.
@@ -87,13 +65,10 @@ export function useUpdateCostProfile(): UseMutationResult<
         queryClient.cancelQueries({ queryKey: profileLists }),
         queryClient.cancelQueries({ queryKey: variantLists }),
       ]);
-      queryClient.setQueriesData<CachedProfileList>({ queryKey: profileLists }, (old) => {
-        if (old === undefined) return old;
-        if ('pages' in old) {
-          return { ...old, pages: old.pages.map((page) => withSavedRow(page, data)) };
-        }
-        return withSavedRow(old, data);
-      });
+      // The saved profile carries no variant count: the row keeps its own.
+      patchCachedProfileRows(queryClient, variables.orgId, (rows) =>
+        rows.map((row) => (row.id === data.id ? { ...row, ...data } : row)),
+      );
       void queryClient.invalidateQueries({ queryKey: profileLists });
       // Only the listed profile changes; currentCostTry and the quick amount are server facts
       // the refetch brings. The prefix also holds the disabled placeholder, which never has
