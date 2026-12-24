@@ -1,4 +1,4 @@
-import { CostProfileType } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType } from '@pazarsync/db/enums';
 import { chooseOrderCostVersion, costDecisionTime, loadSellerInputsAt } from '@pazarsync/profit';
 import { getBusinessDateAnchor, getBusinessDayRange } from '@pazarsync/utils';
 import { Decimal } from 'decimal.js';
@@ -900,6 +900,55 @@ describe('GET /v1/.../live-performance/today-products', () => {
       profileCount: 2,
       sharedProfileCount: 1,
       quickAmount: { amountGross: '40.00', vatRate: 20 },
+    });
+  });
+
+  it('an expense charged once per order is counted but is not in the current cost', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+
+    const costedId = await createVariant(org.id, store.id, {
+      title: 'Costed With A Bag Variant',
+      barcode: 'BC-BAG-COSTED',
+      seq: 33,
+    });
+    const bagOnlyId = await createVariant(org.id, store.id, {
+      title: 'Bag Only Variant',
+      barcode: 'BC-BAG-ONLY',
+      seq: 34,
+    });
+    const cogs = await createCostProfile(org.id, { storeId: store.id, amountGross: '30.00' });
+    const bag = await createCostProfile(org.id, {
+      storeId: store.id,
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      amountGross: '4.00',
+    });
+    await attachProfile(org.id, costedId, cogs.id);
+    await attachProfile(org.id, costedId, bag.id);
+    await attachProfile(org.id, bagOnlyId, bag.id);
+    await sellInOrders(org.id, store.id, costedId, { count: 1, lineSaleGross: '100.00' });
+    await sellInOrders(org.id, store.id, bagOnlyId, { count: 1, lineSaleGross: '100.00' });
+
+    const rows = await fetchTodayProducts(app, {
+      orgId: org.id,
+      storeId: store.id,
+      accessToken: user.accessToken,
+    });
+    const costed = rows.find((row) => row.variantId === costedId);
+    expect(costed).toMatchObject({
+      costStatus: 'costed',
+      currentCostTry: '30.00',
+      profileCount: 2,
+    });
+    // The table shows the unit total only, so the response names no second total.
+    expect(costed).not.toHaveProperty('perOrderCostTry');
+    expect(rows.find((row) => row.variantId === bagOnlyId)).toMatchObject({
+      costStatus: 'missing',
+      currentCostTry: null,
+      profileCount: 1,
     });
   });
 

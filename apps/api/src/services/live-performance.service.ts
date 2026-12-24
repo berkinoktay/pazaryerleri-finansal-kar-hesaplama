@@ -530,11 +530,13 @@ export interface TodayProductRow extends VariantDesiFields {
   /** 'costed' when the variant has a purchase cost in force (its quick amount or an active
    *  product cost profile); an extra expense alone leaves it 'missing'. */
   costStatus: 'costed' | 'missing';
-  /** Sum of the variant's active cost profiles of any role, each amount times its link's
-   *  quantity, VAT included, per unit sold; null when it has none. Non-null on a 'missing'
-   *  row that has only extra expenses. */
+  /** Sum of the variant's active per-unit cost profiles of any role, each amount times its
+   *  link's quantity, VAT included, per unit sold; null when it has none. The expenses
+   *  charged once per order are not in it. Non-null on a 'missing' row that has only
+   *  per-unit extra expenses. */
   currentCostTry: string | null;
-  /** Number of active (non-archived) cost profiles linked to the variant; 0 on an unresolved row. */
+  /** Number of active (non-archived) cost profiles linked to the variant, the ones charged
+   *  once per order included; 0 on an unresolved row. */
   profileCount: number;
   /** Active SHARED profiles only (the quick amount is counted in profileCount); 0 on an unresolved row. */
   sharedProfileCount: number;
@@ -640,15 +642,17 @@ function identityForBarcode(
  * `orders`(today) ∪ `buffer`(today). Volume (orderCount / unitsSold / revenue) is
  * known the moment the order arrives — no cost required. The cost fields come from the
  * live cost aggregate (fetchCostAggregates, the products page's own sum):
- * currentCostTry is the sum of the variant's active (non-archived) cost profiles of any
- * role, each amount times its link's quantity, VAT included, per unit sold -- the cost
- * today's orders of the variant carry until the day ends (the cost rule prices an open
- * day's orders with the current links and versions); profileCount counts those profiles. costStatus is the aggregate's own
- * status: 'costed' only when the variant has a purchase cost (its quick amount or an
- * active product cost profile), so an extra expense alone leaves it 'missing' with a
- * non-null currentCostTry. The variant's quick amount is one of the profiles;
- * sharedProfileCount and quickAmount split it out. No profit line or estimate statement is read for this table, so a product shows its
- * cost before any of its orders is calculated. An unresolved row is 'missing' with a
+ * currentCostTry is the sum of the variant's active (non-archived) per-unit cost profiles
+ * of any role, each amount times its link's quantity, VAT included, per unit sold -- the
+ * cost today's orders of the variant carry for each unit until the day ends (the cost rule
+ * prices an open day's orders with the current links and versions). The extra expenses
+ * charged once per order are not in it and have no field here; profileCount counts the
+ * profiles of both kinds. costStatus is the aggregate's own status: 'costed' only when the
+ * variant has a purchase cost (its quick amount or an active product cost profile), so a
+ * per-unit extra expense alone leaves it 'missing' with a non-null currentCostTry. The
+ * variant's quick amount is one of the profiles; sharedProfileCount and quickAmount split
+ * it out. No profit line or estimate statement is read for this table, so a product shows
+ * its cost before any of its orders is calculated. An unresolved row is 'missing' with a
  * null cost and a zero count. There is NO per-product profit (an order's net profit
  * can't be cleanly attributed to one line). Rows are returned sorted by unitsSold desc
  * for deterministic output; the frontend owns the live re-sort. An order line without a
@@ -810,8 +814,8 @@ export async function getTodayProducts(args: {
     for (const item of items) addOrderItem(acc, item);
   }
 
-  // Current cost: the live cost aggregate (sum and count of the active cost profiles,
-  // and its purchase-cost status), authoritative and independent of buffer/orders
+  // Current cost: the live cost aggregate (the unit total and the count of the active cost
+  // profiles, and its purchase-cost status), authoritative and independent of buffer/orders
   // presence; scoped by organizationId + storeId. Fallback rows carry no variant id
   // (their map key is `barcode:`-prefixed), so they never reach the aggregate and stay
   // 'missing'.

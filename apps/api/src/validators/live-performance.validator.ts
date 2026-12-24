@@ -57,14 +57,21 @@ export const LivePerformanceKpisSchema = z
       .openapi({
         description:
           "Net profit / costed cost * 100 (decimal string), over today's orders whose estimate " +
-          'is computed. Null when no costed order.',
+          'is computed; the cost includes the extra expenses charged once per order. Null when ' +
+          'no costed order, and when on every costed order of the day the product cost and the ' +
+          'per-unit extra expenses, less what a return took back, add up to 0, for example after ' +
+          'a full return: the expenses charged once per order alone are no base for a ratio.',
         example: '38.40',
       }),
-    profitCostRatioYesterday: z.string().nullable().openapi({
-      description:
-        "Yesterday's profit/cost ratio, as profitCostRatioToday; null when no costed order.",
-      example: '37.10',
-    }),
+    profitCostRatioYesterday: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "Yesterday's profit/cost ratio, as profitCostRatioToday and null under the same " +
+          'conditions.',
+        example: '37.10',
+      }),
     // ── Pending gap (today only: universe − costed) — drives the profit-card hint ──
     pendingRevenueToday: z.string().openapi({
       description: "Today's revenue counted but not yet costed, decimal string",
@@ -172,11 +179,12 @@ const TodayProductRowSchema = z.object({
     .nullable()
     .openapi({
       description:
-        'Live TL sum of all active cost profiles of any role, each amount multiplied by its ' +
-        "link quantity (VAT included, per unit sold): the cost that today's orders of this " +
-        'variant carry until the day ends. Null when profileCount is 0; non-null on a missing ' +
-        'row that has only extra expenses, so it does not say whether the variant is costed. ' +
-        'Decimal string.',
+        'Live TL cost of one unit sold, VAT included: the sum of the active PER_UNIT cost ' +
+        "profiles of any role, each amount multiplied by its link quantity, that today's orders " +
+        'of this variant carry until the day ends. The extra expenses charged once per order ' +
+        '(PER_ORDER) are not in it, though profileCount counts them. Null when no active ' +
+        'PER_UNIT profile is attached; non-null on a missing row that has only per-unit extra ' +
+        'expenses, so it does not say whether the variant is costed. Decimal string.',
       example: '42.00',
     }),
   profileCount: z
@@ -185,8 +193,8 @@ const TodayProductRowSchema = z.object({
     .nonnegative()
     .openapi({
       description:
-        'Number of active (non-archived) cost profiles attached to this variant. 0 on an ' +
-        'unresolved row.',
+        'Number of active (non-archived) cost profiles attached to this variant, PER_UNIT and ' +
+        'PER_ORDER together. 0 on an unresolved row.',
       example: 1,
     }),
   sharedProfileCount: z

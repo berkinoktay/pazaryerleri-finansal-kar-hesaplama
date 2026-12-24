@@ -2,7 +2,8 @@
  * Integration tests for the cost-aggregate fields on the products list response.
  *
  * Each variant carries:
- *   currentCostTry: string | null
+ *   currentCostTry: string | null   (per-unit profiles only)
+ *   perOrderCostTry: string | null  (the expenses charged once per order)
  *   profileCount: number
  *   costStatus: 'OK' | 'NO_PURCHASE_COST'
  *
@@ -22,7 +23,7 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
-import { CostProfileType, ProductVariantStatus } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType, ProductVariantStatus } from '@pazarsync/db/enums';
 
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
@@ -120,6 +121,7 @@ interface VariantBody {
   quickAmount: { amountGross: string; vatRate: number } | null;
   costStatus: string;
   currentCostTry: string | null;
+  perOrderCostTry: string | null;
 }
 
 async function getVariants(ctx: TestCtx): Promise<VariantBody[]> {
@@ -192,6 +194,7 @@ describe('GET /products — cost aggregate fields', () => {
     expect(variants[0]?.profileCount).toBe(0);
     expect(variants[0]?.costStatus).toBe('NO_PURCHASE_COST');
     expect(variants[0]?.currentCostTry).toBeNull();
+    expect(variants[0]?.perOrderCostTry).toBeNull();
     expect(variants[0]?.sharedProfileCount).toBe(0);
     expect(variants[0]?.quickAmount).toBeNull();
   });
@@ -219,6 +222,7 @@ describe('GET /products — cost aggregate fields', () => {
       costStatus: 'OK',
       // 50.00 + 2.50 = 52.50
       currentCostTry: '52.50',
+      perOrderCostTry: null,
     });
   });
 
@@ -249,6 +253,39 @@ describe('GET /products — cost aggregate fields', () => {
     expect(variants[0]?.costStatus).toBe('OK');
     // 15.00 + 5.00 = 20.00
     expect(variants[0]?.currentCostTry).toBe('20.00');
+  });
+
+  it('a per-order expense is its own total and changes neither the unit total nor the status', async () => {
+    const ctx = await setup();
+    const product = await seedProduct(ctx.orgId, ctx.storeId);
+    const costed = await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    const bagOnly = await seedVariant(ctx.orgId, ctx.storeId, product.id);
+    const cogs = await seedProfile(ctx.orgId, ctx.storeId, { amount: '25.50' });
+    const bag = await createCostProfile(ctx.orgId, {
+      storeId: ctx.storeId,
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      amountGross: '4.00',
+    });
+    await attachProfile(ctx.orgId, cogs.id, costed.id);
+    await attachProfile(ctx.orgId, bag.id, costed.id);
+    await attachProfile(ctx.orgId, bag.id, bagOnly.id);
+
+    const variants = await getVariants(ctx);
+    expect(variants.find((v) => v.id === costed.id)).toMatchObject({
+      profileCount: 2,
+      purchaseProfileCount: 1,
+      costStatus: 'OK',
+      currentCostTry: '25.50',
+      perOrderCostTry: '4.00',
+    });
+    expect(variants.find((v) => v.id === bagOnly.id)).toMatchObject({
+      profileCount: 1,
+      purchaseProfileCount: 0,
+      costStatus: 'NO_PURCHASE_COST',
+      currentCostTry: null,
+      perOrderCostTry: '4.00',
+    });
   });
 
   it('excludes an archived profile from the cost total', async () => {

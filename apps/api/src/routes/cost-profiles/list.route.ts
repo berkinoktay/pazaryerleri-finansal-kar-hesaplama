@@ -79,6 +79,7 @@ app.openapi(listCostProfilesRoute, async (c) => {
       storeId: p.storeId,
       name: requireSharedProfileName(p),
       type: p.type,
+      chargeBasis: p.chargeBasis,
       amountGross: p.amountGross.toString(),
       vatRate: Number(p.vatRate),
       note: p.note,

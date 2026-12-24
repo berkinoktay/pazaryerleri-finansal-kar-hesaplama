@@ -718,11 +718,12 @@ export async function replaceCostProfilesForVariants(
  * profile's amount and VAT, read through the variant's own LINK (a clear deletes the
  * link and keeps the profile), or null when the variant has no own link.
  *
- * `currentCostTry` is the variant's cost aggregate (`fetchCostAggregates`), the same
- * value and format as the products list field of that name; null when the variant
- * has no active link. `defaultQuickVatRate` is the rate a quick-cost set without
+ * `currentCostTry` (per unit sold) and `perOrderCostTry` (the expenses charged once per
+ * order) are the variant's cost aggregate (`fetchCostAggregates`), the same values and
+ * format as the products list fields of those names; each is null when the variant has no
+ * active link of its basis. `defaultQuickVatRate` is the rate a quick-cost set without
  * `vatRate` would apply (`readDefaultQuickVatRates`, the resolver the set itself uses).
- * Both read the variant's own store, from the store-scoped variant read above them.
+ * All three read the variant's own store, from the store-scoped variant read above them.
  */
 export async function listCostProfilesForVariant(
   orgId: string,
@@ -732,6 +733,7 @@ export async function listCostProfilesForVariant(
   profiles: (CostProfile & { linkQuantity: number })[];
   quickAmount: QuickAmount | null;
   currentCostTry: string | null;
+  perOrderCostTry: string | null;
   defaultQuickVatRate: number | null;
 }> {
   const variant = await prisma.productVariant.findFirst({
@@ -777,14 +779,17 @@ export async function listCostProfilesForVariant(
     readDefaultQuickVatRates(prisma, orgId, variant.storeId, [variant.id]),
   ]);
 
+  // Keyed by the database's id (`variant.id`), never the path parameter's spelling.
+  const aggregate = aggregates.get(variant.id);
+
   return {
     profiles: links.map((link) => ({ ...link.profile, linkQuantity: link.quantity })),
     quickAmount:
       ownLink === null
         ? null
         : toQuickAmount(ownLink.profile.amountGross.toString(), ownLink.profile.vatRate.toString()),
-    // Keyed by the database's id (`variant.id`), never the path parameter's spelling.
-    currentCostTry: aggregates.get(variant.id)?.currentCostTry ?? null,
+    currentCostTry: aggregate?.currentCostTry ?? null,
+    perOrderCostTry: aggregate?.perOrderCostTry ?? null,
     defaultQuickVatRate: defaultVatRates.get(variant.id) ?? null,
   };
 }

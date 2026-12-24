@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { CostChargeBasis } from '@pazarsync/db/enums';
 import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import {
@@ -140,6 +141,29 @@ describe('createCostProfileSchema', () => {
     expect(issueCodes(result, 'type')).toHaveLength(1);
     expect(result.error?.issues).toHaveLength(1);
   });
+
+  it('leaves an omitted chargeBasis undefined: the service picks the basis, not the schema', () => {
+    const result = createCostProfileSchema.safeParse({ ...base, type: 'OTHER' });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.chargeBasis).toBeUndefined();
+    }
+  });
+
+  it.each(Object.values(CostChargeBasis))('accepts the basis %s', (chargeBasis) => {
+    const result = createCostProfileSchema.safeParse({ ...base, type: 'OTHER', chargeBasis });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.chargeBasis).toBe(chargeBasis);
+    }
+  });
+
+  it.each(['PER_PACKAGE', null])('refuses the unknown basis %s', (chargeBasis) => {
+    const result = createCostProfileSchema.safeParse({ ...base, type: 'OTHER', chargeBasis });
+    expect(result.success).toBe(false);
+    expect(issueCodes(result, 'chargeBasis')).toHaveLength(1);
+    expect(result.error?.issues).toHaveLength(1);
+  });
 });
 
 // ─── updateCostProfileSchema ──────────────────────────────────────────────────
@@ -226,6 +250,32 @@ describe('updateCostProfileSchema', () => {
     if (result.success) {
       expect(result.data.note).toBeNull();
     }
+  });
+
+  it('leaves an omitted chargeBasis undefined: a PATCH without it cannot reset the saved basis', () => {
+    const result = updateCostProfileSchema.safeParse({ amountGross: '30.00' });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.chargeBasis).toBeUndefined();
+    }
+  });
+
+  it.each(Object.values(CostChargeBasis))(
+    'accepts a PATCH of the basis %s alone',
+    (chargeBasis) => {
+      const result = updateCostProfileSchema.safeParse({ chargeBasis });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data).toEqual({ chargeBasis });
+      }
+    },
+  );
+
+  it.each(['PER_PACKAGE', null])('refuses the unknown basis %s', (chargeBasis) => {
+    const result = updateCostProfileSchema.safeParse({ chargeBasis });
+    expect(result.success).toBe(false);
+    expect(issueCodes(result, 'chargeBasis')).toHaveLength(1);
+    expect(result.error?.issues).toHaveLength(1);
   });
 });
 

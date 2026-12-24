@@ -35,6 +35,7 @@ const PROFILE_RESPONSE = {
   storeId: STORE_ID,
   name: 'Test COGS',
   type: 'COGS' as const,
+  chargeBasis: 'PER_UNIT' as const,
   amountGross: '10.00',
   vatRate: 18,
   note: null,

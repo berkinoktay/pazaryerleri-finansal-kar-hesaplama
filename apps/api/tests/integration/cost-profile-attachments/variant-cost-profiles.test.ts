@@ -5,7 +5,7 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
-import { CostProfileType } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType } from '@pazarsync/db/enums';
 
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
@@ -22,13 +22,24 @@ const VariantCostProfilesBodySchema = z.object({
   data: z.array(z.object({ id: z.string(), linkQuantity: z.number() })),
   quickAmount: z.object({ amountGross: z.string(), vatRate: z.number() }).nullable(),
   currentCostTry: z.string().nullable(),
+  perOrderCostTry: z.string().nullable(),
   defaultQuickVatRate: z.number().nullable(),
+});
+
+const VariantProfileBasesSchema = z.object({
+  data: z.array(z.object({ id: z.string(), chargeBasis: z.string() })),
 });
 
 const ProductsListBodySchema = z.object({
   data: z.array(
     z.object({
-      variants: z.array(z.object({ id: z.string(), currentCostTry: z.string().nullable() })),
+      variants: z.array(
+        z.object({
+          id: z.string(),
+          currentCostTry: z.string().nullable(),
+          perOrderCostTry: z.string().nullable(),
+        }),
+      ),
     }),
   ),
 });
@@ -162,6 +173,45 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
     ]);
   });
 
+  it('each listed profile carries its charge basis', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+    const variant = await seedVariant(org.id, store.id);
+    const bag = await createCostProfile(org.id, {
+      storeId: store.id,
+      name: 'Bag',
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+    });
+    const card = await createCostProfile(org.id, {
+      storeId: store.id,
+      name: 'Card',
+      type: CostProfileType.OTHER,
+    });
+    const flag = await createCostProfile(org.id, { storeId: store.id, name: 'Flag' });
+    await prisma.productVariantCostProfile.createMany({
+      data: [bag, card, flag].map((profile) => ({
+        profileId: profile.id,
+        productVariantId: variant.id,
+        organizationId: org.id,
+      })),
+    });
+
+    const res = await app.request(
+      `/v1/organizations/${org.id}/variants/${variant.id}/cost-profiles`,
+      { headers: { Authorization: bearer(user.accessToken) } },
+    );
+
+    expect(res.status).toBe(200);
+    expect(VariantProfileBasesSchema.parse(await res.json()).data).toEqual([
+      { id: bag.id, chargeBasis: CostChargeBasis.PER_ORDER },
+      { id: card.id, chargeBasis: CostChargeBasis.PER_UNIT },
+      { id: flag.id, chargeBasis: CostChargeBasis.PER_UNIT },
+    ]);
+  });
+
   it('the list is ordered by name and does not reorder after a quantity edit', async () => {
     const user = await createAuthenticatedTestUser();
     const org = await createOrganization();
@@ -251,9 +301,9 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
     expect(afterBody.quickAmount).toBeNull();
   });
 
-  // The popover total and the VAT rate a quick set without vatRate applies: both are
-  // read from the backend, never computed on the web (cost entry slice 2, plan D2).
-  describe('currentCostTry and defaultQuickVatRate', () => {
+  // The popover totals and the VAT rate a quick set without vatRate applies: all are read
+  // from the backend, never computed on the web.
+  describe('currentCostTry, perOrderCostTry and defaultQuickVatRate', () => {
     interface Fixture {
       readonly token: string;
       readonly orgId: string;
@@ -287,7 +337,10 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
       return VariantCostProfilesBodySchema.parse(await res.json());
     }
 
-    async function listCurrentCostTry(fx: Fixture, variantId: string): Promise<string | null> {
+    async function listTotals(
+      fx: Fixture,
+      variantId: string,
+    ): Promise<{ currentCostTry: string | null; perOrderCostTry: string | null }> {
       const res = await app.request(`/v1/organizations/${fx.orgId}/stores/${fx.storeId}/products`, {
         headers: { Authorization: bearer(fx.token) },
       });
@@ -297,7 +350,7 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
         .flatMap((product) => product.variants)
         .find((row) => row.id === variantId);
       if (variant === undefined) throw new Error(`variant ${variantId} missing from the list`);
-      return variant.currentCostTry;
+      return { currentCostTry: variant.currentCostTry, perOrderCostTry: variant.perOrderCostTry };
     }
 
     async function sendQuickCost(
@@ -313,13 +366,14 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
       expect(res.status).toBe(200);
     }
 
-    it('a variant without any cost link has a null currentCostTry', async () => {
+    it('a variant without any cost link has two null totals', async () => {
       const fx = await seedOwner();
       const variantId = await seedVariantWithVat(fx, 20);
 
       const body = await readVariant(fx, variantId);
 
       expect(body.currentCostTry).toBeNull();
+      expect(body.perOrderCostTry).toBeNull();
     });
 
     it('a quick amount plus a SHARED extra expense profile reads the products list currentCostTry', async () => {
@@ -336,7 +390,7 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
       });
 
       const body = await readVariant(fx, variantId);
-      const listed = await listCurrentCostTry(fx, variantId);
+      const listed = (await listTotals(fx, variantId)).currentCostTry;
 
       expect(listed).not.toBeNull();
       expect(body.currentCostTry).toBe(listed);
@@ -367,7 +421,40 @@ describe('GET /v1/organizations/:orgId/variants/:variantId/cost-profiles', () =>
 
       // 4.50 x 10 + 12.30
       expect(body.currentCostTry).toBe('57.30');
-      expect(await listCurrentCostTry(fx, variantId)).toBe('57.30');
+      expect((await listTotals(fx, variantId)).currentCostTry).toBe('57.30');
+    });
+
+    it('the products list and the variant read return the same two totals', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedVariantWithVat(fx, 20);
+      await createQuickCost(fx.orgId, fx.storeId, variantId, {
+        amountGross: '150.00',
+        vatRate: 20,
+      });
+      const card = await createCostProfile(fx.orgId, {
+        storeId: fx.storeId,
+        type: CostProfileType.OTHER,
+        amountGross: '1.00',
+      });
+      const bag = await createCostProfile(fx.orgId, {
+        storeId: fx.storeId,
+        type: CostProfileType.OTHER,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+        amountGross: '4.00',
+      });
+      await prisma.productVariantCostProfile.createMany({
+        data: [card, bag].map((profile) => ({
+          profileId: profile.id,
+          productVariantId: variantId,
+          organizationId: fx.orgId,
+        })),
+      });
+
+      const body = await readVariant(fx, variantId);
+
+      const totals = { currentCostTry: '151.00', perOrderCostTry: '4.00' };
+      expect(body).toMatchObject(totals);
+      expect(await listTotals(fx, variantId)).toEqual(totals);
     });
 
     it('defaultQuickVatRate is the own profile rate while the quick amount exists', async () => {

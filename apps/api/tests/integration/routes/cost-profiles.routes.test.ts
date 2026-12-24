@@ -5,7 +5,12 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
-import { CostProfileType, ProductVariantStatus } from '@pazarsync/db/enums';
+import {
+  CostChargeBasis,
+  CostProfileType,
+  ProductVariantStatus,
+  ProfitRecomputeReason,
+} from '@pazarsync/db/enums';
 import { COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
 
 import { createApp } from '../../../src/app';
@@ -66,6 +71,10 @@ const VersionListSchema = z.object({
     }),
   ),
 });
+
+// The parts of a profile body and of a list or version history body the basis tests read.
+const ProfileBasisSchema = z.object({ id: z.string(), chargeBasis: z.string() });
+const BasisListSchema = z.object({ data: z.array(z.object({ chargeBasis: z.string() })) });
 
 // The ceiling of the Decimal(12,2) amount column, and the first amount above it.
 const AMOUNT_CEILING = '9999999999.99';
@@ -581,6 +590,97 @@ describe('Cost profile routes', () => {
         expect(await prisma.costProfile.count({ where: { organizationId: orgId } })).toBe(0);
       });
     });
+
+    describe('charge basis', () => {
+      async function postProfile(
+        input: Record<string, unknown>,
+      ): Promise<{ res: Response; orgId: string }> {
+        const user = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, user.id);
+        const store = await createStore(org.id);
+        const res = await app.request(`/v1/organizations/${org.id}/cost-profiles`, {
+          method: 'POST',
+          headers: { Authorization: bearer(user.accessToken), 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            storeId: store.id,
+            name: 'Shipping bag',
+            amountGross: '4.00',
+            vatRate: 20,
+            ...input,
+          }),
+        });
+        return { res, orgId: org.id };
+      }
+
+      /** The basis stored on the profile row and on each of its versions, oldest first. */
+      async function storedBases(
+        profileId: string,
+      ): Promise<{ profile: CostChargeBasis; versions: CostChargeBasis[] }> {
+        const stored = await prisma.costProfile.findUniqueOrThrow({
+          where: { id: profileId },
+          include: { versions: { orderBy: { version: 'asc' } } },
+        });
+        return {
+          profile: stored.chargeBasis,
+          versions: stored.versions.map((version) => version.chargeBasis),
+        };
+      }
+
+      it('create without chargeBasis stores PER_UNIT on the profile and on version 1', async () => {
+        const { res } = await postProfile({ type: CostProfileType.OTHER });
+
+        expect(res.status).toBe(201);
+        const body = ProfileBasisSchema.parse(await res.json());
+        expect(body.chargeBasis).toBe(CostChargeBasis.PER_UNIT);
+        expect(await storedBases(body.id)).toEqual({
+          profile: CostChargeBasis.PER_UNIT,
+          versions: [CostChargeBasis.PER_UNIT],
+        });
+      });
+
+      it('an extra expense with PER_ORDER stores it on the profile and on version 1', async () => {
+        const { res } = await postProfile({
+          type: CostProfileType.OTHER,
+          chargeBasis: CostChargeBasis.PER_ORDER,
+        });
+
+        expect(res.status).toBe(201);
+        const body = ProfileBasisSchema.parse(await res.json());
+        expect(body.chargeBasis).toBe(CostChargeBasis.PER_ORDER);
+        expect(await storedBases(body.id)).toEqual({
+          profile: CostChargeBasis.PER_ORDER,
+          versions: [CostChargeBasis.PER_ORDER],
+        });
+      });
+
+      it('a product cost with PER_ORDER is a 422 on chargeBasis and writes nothing', async () => {
+        const { res, orgId } = await postProfile({
+          type: CostProfileType.COGS,
+          chargeBasis: CostChargeBasis.PER_ORDER,
+        });
+
+        expect(res.status).toBe(422);
+        const body = ValidationProblemSchema.parse(await res.json());
+        expect(body.code).toBe('VALIDATION_ERROR');
+        expect(body.errors).toEqual([
+          { field: 'chargeBasis', code: 'CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE' },
+        ]);
+        expect(await prisma.costProfile.count({ where: { organizationId: orgId } })).toBe(0);
+        expect(await prisma.costProfileVersion.count({ where: { organizationId: orgId } })).toBe(0);
+      });
+
+      it('a product cost with PER_UNIT is accepted', async () => {
+        const { res } = await postProfile({
+          type: CostProfileType.COGS,
+          chargeBasis: CostChargeBasis.PER_UNIT,
+        });
+
+        expect(res.status).toBe(201);
+        const body = ProfileBasisSchema.parse(await res.json());
+        expect(body.chargeBasis).toBe(CostChargeBasis.PER_UNIT);
+      });
+    });
   });
 
   // ─── GET /v1/organizations/:orgId/cost-profiles/:id ─────────────────────────
@@ -923,6 +1023,199 @@ describe('Cost profile routes', () => {
         });
         expect(sameTypeRes.status).toBe(200);
         expect(await sameTypeRes.json()).toMatchObject({ type: CostProfileType.COGS });
+      });
+    });
+
+    describe('charge basis', () => {
+      interface BasisFixture {
+        accessToken: string;
+        orgId: string;
+        profileId: string;
+        openOrderId: string;
+        finalOrderId: string;
+      }
+
+      /**
+       * A profile (one version) linked to a variant that a non-final and a final order
+       * carry, and nothing queued.
+       */
+      async function seedLinkedProfile(
+        type: CostProfileType,
+        chargeBasis: CostChargeBasis,
+      ): Promise<BasisFixture> {
+        const user = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, user.id);
+        const store = await createStore(org.id);
+        const profile = await createCostProfile(org.id, { storeId: store.id, type, chargeBasis });
+        const product = await createProduct(org.id, store.id);
+        const variant = await createProductVariant(org.id, store.id, product.id);
+        await prisma.productVariantCostProfile.create({
+          data: { organizationId: org.id, profileId: profile.id, productVariantId: variant.id },
+        });
+        const open = await createOrder(org.id, store.id);
+        const final = await createOrder(org.id, store.id, { sellerInputsFinalAt: new Date() });
+        for (const order of [open, final]) {
+          await createOrderItem(order.id, org.id, { productVariantId: variant.id });
+        }
+        return {
+          accessToken: user.accessToken,
+          orgId: org.id,
+          profileId: profile.id,
+          openOrderId: open.id,
+          finalOrderId: final.id,
+        };
+      }
+
+      function patch(fixture: BasisFixture, body: Record<string, unknown>): Promise<Response> {
+        return Promise.resolve(
+          app.request(`/v1/organizations/${fixture.orgId}/cost-profiles/${fixture.profileId}`, {
+            method: 'PATCH',
+            headers: {
+              Authorization: bearer(fixture.accessToken),
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(body),
+          }),
+        );
+      }
+
+      async function versionsOf(
+        profileId: string,
+      ): Promise<{ chargeBasis: CostChargeBasis; changedFields: string[] }[]> {
+        return prisma.costProfileVersion.findMany({
+          where: { profileId },
+          orderBy: { version: 'asc' },
+          select: { chargeBasis: true, changedFields: true },
+        });
+      }
+
+      it('a basis-only change writes one version with changedFields chargeBasis and queues the open orders, no final order', async () => {
+        const fixture = await seedLinkedProfile(CostProfileType.OTHER, CostChargeBasis.PER_UNIT);
+
+        const res = await patch(fixture, { chargeBasis: CostChargeBasis.PER_ORDER });
+
+        expect(res.status).toBe(200);
+        expect(ProfileBasisSchema.parse(await res.json()).chargeBasis).toBe(
+          CostChargeBasis.PER_ORDER,
+        );
+        const stored = await prisma.costProfile.findUniqueOrThrow({
+          where: { id: fixture.profileId },
+        });
+        expect(stored.chargeBasis).toBe(CostChargeBasis.PER_ORDER);
+        expect(await versionsOf(fixture.profileId)).toEqual([
+          { chargeBasis: CostChargeBasis.PER_UNIT, changedFields: [] },
+          { chargeBasis: CostChargeBasis.PER_ORDER, changedFields: ['chargeBasis'] },
+        ]);
+        const queued = await prisma.profitRecomputeRequest.findMany({
+          select: { orderId: true, reason: true },
+        });
+        expect(queued).toEqual([
+          { orderId: fixture.openOrderId, reason: ProfitRecomputeReason.COST_CHANGED },
+        ]);
+      });
+
+      it('a PATCH without chargeBasis keeps PER_ORDER on the profile and on the new version', async () => {
+        const fixture = await seedLinkedProfile(CostProfileType.OTHER, CostChargeBasis.PER_ORDER);
+
+        const res = await patch(fixture, { amountGross: '4.50' });
+
+        expect(res.status).toBe(200);
+        expect(ProfileBasisSchema.parse(await res.json()).chargeBasis).toBe(
+          CostChargeBasis.PER_ORDER,
+        );
+        const stored = await prisma.costProfile.findUniqueOrThrow({
+          where: { id: fixture.profileId },
+        });
+        expect(stored.chargeBasis).toBe(CostChargeBasis.PER_ORDER);
+        expect(await versionsOf(fixture.profileId)).toEqual([
+          { chargeBasis: CostChargeBasis.PER_ORDER, changedFields: [] },
+          { chargeBasis: CostChargeBasis.PER_ORDER, changedFields: ['amountGross'] },
+        ]);
+      });
+
+      it('the same basis again writes no version and queues nothing', async () => {
+        const fixture = await seedLinkedProfile(CostProfileType.OTHER, CostChargeBasis.PER_ORDER);
+
+        const res = await patch(fixture, { chargeBasis: CostChargeBasis.PER_ORDER });
+
+        expect(res.status).toBe(200);
+        expect(await versionsOf(fixture.profileId)).toHaveLength(1);
+        expect(await prisma.profitRecomputeRequest.count()).toBe(0);
+      });
+
+      it('PER_ORDER on a product cost is a 422 on chargeBasis and changes nothing, whatever else the PATCH sends', async () => {
+        const fixture = await seedLinkedProfile(CostProfileType.COGS, CostChargeBasis.PER_UNIT);
+        const before = await prisma.costProfile.findUniqueOrThrow({
+          where: { id: fixture.profileId },
+        });
+
+        // A type in the body is stripped, so it cannot open the way for the basis.
+        const res = await patch(fixture, {
+          type: CostProfileType.OTHER,
+          amountGross: '99.00',
+          chargeBasis: CostChargeBasis.PER_ORDER,
+        });
+
+        expect(res.status).toBe(422);
+        const body = ValidationProblemSchema.parse(await res.json());
+        expect(body.code).toBe('VALIDATION_ERROR');
+        expect(body.errors).toEqual([
+          { field: 'chargeBasis', code: 'CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE' },
+        ]);
+        expect(
+          await prisma.costProfile.findUniqueOrThrow({ where: { id: fixture.profileId } }),
+        ).toEqual(before);
+        expect(await versionsOf(fixture.profileId)).toHaveLength(1);
+        expect(await prisma.profitRecomputeRequest.count()).toBe(0);
+      });
+
+      it('PER_UNIT on a product cost is accepted and is no change', async () => {
+        const fixture = await seedLinkedProfile(CostProfileType.COGS, CostChargeBasis.PER_UNIT);
+
+        const res = await patch(fixture, { chargeBasis: CostChargeBasis.PER_UNIT });
+
+        expect(res.status).toBe(200);
+        expect(await versionsOf(fixture.profileId)).toHaveLength(1);
+      });
+
+      it('the single read, the list, archive, restore and the history return the basis', async () => {
+        const fixture = await seedLinkedProfile(CostProfileType.OTHER, CostChargeBasis.PER_ORDER);
+        const { storeId } = await prisma.costProfile.findUniqueOrThrow({
+          where: { id: fixture.profileId },
+        });
+        const base = `/v1/organizations/${fixture.orgId}/cost-profiles`;
+        const request = async (path: string, method = 'GET'): Promise<unknown> => {
+          const res = await app.request(`${base}${path}`, {
+            method,
+            headers: { Authorization: bearer(fixture.accessToken) },
+          });
+          expect(res.status, `${method} ${path}`).toBe(200);
+          return res.json();
+        };
+
+        const single = ProfileBasisSchema.parse(await request(`/${fixture.profileId}`));
+        expect(single.chargeBasis).toBe(CostChargeBasis.PER_ORDER);
+        const list = BasisListSchema.parse(await request(`?storeId=${storeId}`));
+        expect(list.data).toEqual([{ chargeBasis: CostChargeBasis.PER_ORDER }]);
+
+        for (const action of ['archive', 'restore']) {
+          const body = await request(`/${fixture.profileId}/${action}`, 'POST');
+          expect(ProfileBasisSchema.parse(body).chargeBasis, action).toBe(
+            CostChargeBasis.PER_ORDER,
+          );
+        }
+
+        const changed = await patch(fixture, { chargeBasis: CostChargeBasis.PER_UNIT });
+        expect(changed.status).toBe(200);
+        const history = BasisListSchema.parse(await request(`/${fixture.profileId}/versions`));
+        // Newest first: the basis change, the restore, the archive, the creation.
+        expect(history.data.map((version) => version.chargeBasis)).toEqual([
+          CostChargeBasis.PER_UNIT,
+          CostChargeBasis.PER_ORDER,
+          CostChargeBasis.PER_ORDER,
+          CostChargeBasis.PER_ORDER,
+        ]);
       });
     });
   });

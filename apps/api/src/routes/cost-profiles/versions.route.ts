@@ -87,6 +87,7 @@ app.openapi(listVersionsRoute, async (c) => {
       version: v.version,
       name: v.name,
       type: v.type,
+      chargeBasis: v.chargeBasis,
       amountGross: v.amountGross.toString(),
       vatRate: Number(v.vatRate),
       note: v.note,

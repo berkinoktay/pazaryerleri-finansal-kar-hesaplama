@@ -4,7 +4,7 @@
 
 import { z } from '@hono/zod-openapi';
 import { prisma } from '@pazarsync/db';
-import { ProductVariantStatus } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType, ProductVariantStatus } from '@pazarsync/db/enums';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '@/app';
@@ -80,6 +80,7 @@ async function makeTenantWithProducts(brandSeed: number): Promise<TenantSetup> {
 const VariantCostSchema = z.object({
   id: z.string(),
   currentCostTry: z.string().nullable(),
+  perOrderCostTry: z.string().nullable(),
   profileCount: z.number(),
   costStatus: z.string(),
 });
@@ -205,6 +206,46 @@ describe('Tenant isolation — GET /products + /facets', () => {
     expect(own.currentCostTry).toBe('40.00');
     expect(own.profileCount).toBe(1);
     expect(own.costStatus).toBe('OK');
+  });
+
+  it("another organization's per-order profile is not in either total", async () => {
+    const a = await makeTenantWithProducts(1);
+    const orgB = await createOrganization();
+    const variantA = await prisma.productVariant.findFirstOrThrow({
+      where: { organizationId: a.orgId, storeId: a.storeId, barcode: 'bc-1-1' },
+    });
+    const bagB = await createCostProfile(orgB.id, {
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      amountGross: '9.00',
+    });
+    // As above, a row no writer produces: org A's link to org B's profile.
+    await prisma.productVariantCostProfile.create({
+      data: { organizationId: a.orgId, productVariantId: variantA.id, profileId: bagB.id },
+    });
+
+    expect(await listVariantCost(a, variantA.id)).toMatchObject({
+      currentCostTry: null,
+      perOrderCostTry: null,
+      profileCount: 0,
+    });
+
+    // Positive control: org A's own per-order profile on the same variant is summed.
+    const bagA = await createCostProfile(a.orgId, {
+      storeId: a.storeId,
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      amountGross: '4.00',
+    });
+    await prisma.productVariantCostProfile.create({
+      data: { organizationId: a.orgId, productVariantId: variantA.id, profileId: bagA.id },
+    });
+
+    expect(await listVariantCost(a, variantA.id)).toMatchObject({
+      currentCostTry: null,
+      perOrderCostTry: '4.00',
+      profileCount: 1,
+    });
   });
 });
 

@@ -62,6 +62,7 @@ const PROFILE: CostProfile = {
   storeId: STORE_ID,
   name: 'Packaging cost',
   type: 'OTHER',
+  chargeBasis: 'PER_UNIT',
   amountGross: '10.00',
   vatRate: 20,
   note: null,

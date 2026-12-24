@@ -1,7 +1,7 @@
 import { z } from '@hono/zod-openapi';
 import { Decimal } from 'decimal.js';
 
-import { CostProfileType } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType } from '@pazarsync/db/enums';
 import {
   COST_AMOUNT_GROSS_MAX,
   COST_PROFILE_NAME_MAX_LENGTH,
@@ -18,6 +18,15 @@ const CostProfileTypeSchema = z.enum(CostProfileType).openapi({
   description:
     "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
   example: 'COGS',
+});
+
+const CHARGE_BASIS_DESCRIPTION =
+  'How the amount is charged. PER_UNIT: for every unit sold. PER_ORDER: once per package of an ' +
+  'order, however many products and units it holds, split equally over its products.';
+
+const ChargeBasisSchema = z.enum(CostChargeBasis).openapi({
+  description: `${CHARGE_BASIS_DESCRIPTION} A product cost (COGS) is always PER_UNIT.`,
+  example: 'PER_UNIT',
 });
 
 // The VAT rate field WITHOUT a default. Zod 4 still applies a default inside
@@ -82,6 +91,13 @@ const costProfileBaseObject = z.object({
     example: '25.50',
   }),
   vatRate: vatRateSchema.openapi(VAT_RATE_OPENAPI),
+  chargeBasis: ChargeBasisSchema.optional().openapi({
+    description:
+      `${CHARGE_BASIS_DESCRIPTION} Only an extra expense (OTHER) can be PER_ORDER; on a ` +
+      'product cost (COGS) it answers 422 CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE. Omitted when ' +
+      'creating: PER_UNIT. Omitted when updating: the saved basis stays.',
+    example: 'PER_ORDER',
+  }),
   note: noteSchema.optional().openapi({
     description: 'Optional free-text note for the profile.',
     example: 'Kumaş + dikiş maliyeti',
@@ -188,6 +204,7 @@ const costProfileResponseObject = z.object({
   storeId: z.string().uuid().openapi({ example: 'c5f3d2b1-0e4a-58f6-9b2c-7d6e5f4a3b2c' }),
   name: z.string().openapi({ example: 'Flag 100x150' }),
   type: CostProfileTypeSchema,
+  chargeBasis: ChargeBasisSchema,
   amountGross: z
     .string()
     .openapi({ description: 'KDV-dahil tutar (decimal string)', example: '25.50' }),
@@ -231,7 +248,7 @@ export const VariantCostProfileSchema = costProfileResponseObject
       .positive()
       .openapi({
         description:
-          "How many of the profile's unit the variant contains: the profile costs the " +
+          "How many of the profile's unit the variant contains: a PER_UNIT profile costs the " +
           'variant `amountGross` times this quantity. Always 1 on an extra expense (OTHER) ' +
           'profile.',
         example: 10,
@@ -316,6 +333,7 @@ export const CostProfileVersionSchema = z
         'Null for a version written while the profile was a quick amount, before it was turned into a named profile.',
     }),
     type: CostProfileTypeSchema,
+    chargeBasis: ChargeBasisSchema,
     amountGross: z.string().openapi({ description: 'KDV-dahil tutar (decimal string)' }),
     vatRate: z.number(),
     note: z.string().nullable(),

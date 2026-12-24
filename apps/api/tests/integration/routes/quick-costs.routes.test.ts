@@ -4,7 +4,12 @@ import { z } from '@hono/zod-openapi';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
-import { CostProfileScope, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
+import {
+  CostChargeBasis,
+  CostProfileScope,
+  CostProfileType,
+  ProfitRecomputeReason,
+} from '@pazarsync/db/enums';
 import { COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
 
 import { createApp } from '../../../src/app';
@@ -49,6 +54,7 @@ const VersionListSchema = z.object({
     }),
   ),
 });
+const ProfileBasisSchema = z.object({ id: z.string(), chargeBasis: z.string() });
 const ProblemSchema = z.object({
   code: z.string(),
   errors: z.array(z.object({ field: z.string(), code: z.string() })).optional(),
@@ -1109,6 +1115,27 @@ describe('Quick cost routes', () => {
         [3, PROFILE_NAME],
       ]);
       expect(rows[2]?.changedFields).toEqual(['name', 'scope']);
+    });
+
+    it('a quick amount, its update and its conversion to a profile write PER_UNIT versions', async () => {
+      const fx = await seedOwner();
+      const variantId = await seedTwoVersionQuickAmount(fx);
+
+      const res = await convertQuickCost(fx, { variantId, name: PROFILE_NAME });
+
+      expect(res.status).toBe(200);
+      const body = ProfileBasisSchema.parse(await res.json());
+      expect(body.chargeBasis).toBe(CostChargeBasis.PER_UNIT);
+      const profile = await prisma.costProfile.findUniqueOrThrow({
+        where: { id: body.id },
+        include: { versions: { orderBy: { version: 'asc' } } },
+      });
+      expect(profile.chargeBasis).toBe(CostChargeBasis.PER_UNIT);
+      expect(profile.versions.map((v) => [v.version, v.chargeBasis])).toEqual([
+        [1, CostChargeBasis.PER_UNIT],
+        [2, CostChargeBasis.PER_UNIT],
+        [3, CostChargeBasis.PER_UNIT],
+      ]);
     });
 
     it("the variant's profile list shows it as a profile and quickAmount null", async () => {

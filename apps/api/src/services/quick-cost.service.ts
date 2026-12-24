@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 
 import { Prisma, prisma } from '@pazarsync/db';
 import type { CostProfile, PrismaClient } from '@pazarsync/db';
-import { CostProfileScope, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
+import {
+  CostChargeBasis,
+  CostProfileScope,
+  CostProfileType,
+  ProfitRecomputeReason,
+} from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
 import { PURCHASE_COST_PROFILE_TYPE } from '@pazarsync/utils';
 
@@ -77,6 +82,9 @@ export interface ConvertQuickCostArgs {
 }
 
 const NOTHING_SET: SetQuickCostResult = { changedVariantCount: 0, bufferEntriesPromoted: 0 };
+
+/** A quick amount is a purchase cost, so each of its versions is charged per unit. */
+const QUICK_COST_CHARGE_BASIS = CostChargeBasis.PER_UNIT;
 
 /** The fields a quick amount version may record as changed. */
 type QuickCostChangedField = 'amountGross' | 'vatRate';
@@ -530,6 +538,7 @@ export async function setQuickCost(args: SetQuickCostArgs): Promise<SetQuickCost
           version: 1,
           name: null,
           type: PURCHASE_COST_PROFILE_TYPE,
+          chargeBasis: QUICK_COST_CHARGE_BASIS,
           amountGross,
           vatRate: create.vatRate,
           note: null,
@@ -563,6 +572,7 @@ export async function setQuickCost(args: SetQuickCostArgs): Promise<SetQuickCost
           version: update.profile.latestVersion + 1,
           name: null,
           type: update.profile.type,
+          chargeBasis: QUICK_COST_CHARGE_BASIS,
           amountGross,
           vatRate: update.vatRate,
           note: update.profile.note,
@@ -712,6 +722,7 @@ export async function convertQuickCostToProfile(args: ConvertQuickCostArgs): Pro
           version: own.latestVersion + 1,
           name,
           type: own.type,
+          chargeBasis: QUICK_COST_CHARGE_BASIS,
           amountGross: own.amountGross,
           vatRate: own.vatRate,
           note: own.note,

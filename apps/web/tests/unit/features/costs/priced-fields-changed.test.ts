@@ -1,3 +1,4 @@
+import { CostChargeBasis } from '@pazarsync/db/enums';
 import { describe, expect, it } from 'vitest';
 
 import { pricedFieldsChanged } from '@/features/costs/lib/priced-fields-changed';
@@ -10,6 +11,7 @@ const PROFILE: CostProfile = {
   storeId: '00000000-0000-0000-0000-0000000000a1',
   name: 'Raw material',
   type: CostProfileType.COGS,
+  chargeBasis: CostChargeBasis.PER_UNIT,
   amountGross: '45.00',
   vatRate: 18,
   note: null,
