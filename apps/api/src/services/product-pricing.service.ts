@@ -37,6 +37,7 @@ import {
 
 import { InvalidReferenceError, mapPrismaError } from '@pazarsync/sync-core';
 
+import { SALE_PRICE_GROSS_MAX } from '../config/sale-price-limits';
 import type { QuoteReason } from '../validators/product-pricing.validator';
 
 import { deriveCalculable } from './product-pricing-assembly';
@@ -579,7 +580,8 @@ export function quoteBreakdownFromStatement(params: {
  * Solves for the sale price that achieves a given margin / markup / profit target for a
  * single variant with the scenario engine. Throws `InvalidReferenceError` (422) if the
  * variant does not exist in this store. Returns `{ calculable: false }` with a reason
- * when cost is missing (gate) or the solver finds no price.
+ * when cost is missing (gate), the solver finds no price, or its price is above
+ * `SALE_PRICE_GROSS_MAX`.
  *
  * Decision 5 (plan): no margin/profit target is ever solved against a missing cost. The
  * cost gate reads the SAME view the list does -- the loaded scenario base -- rather than
@@ -653,6 +655,12 @@ export async function quoteProductPrice(
       variantId: input.variantId,
       reason: SCENARIO_FAILURE_TO_QUOTE_REASON[solved.reason],
     };
+  }
+
+  // The solver returns the lowest price that meets the target; above the ceiling the price
+  // write would refuse it, so no price that can be saved reaches the target.
+  if (solved.unitPrice.gt(SALE_PRICE_GROSS_MAX)) {
+    return { calculable: false, variantId: input.variantId, reason: 'UNREACHABLE_TARGET' };
   }
 
   const breakdown = quoteBreakdownFromStatement({ statement: solved.statement });

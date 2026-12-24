@@ -1042,6 +1042,18 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/product-pricing/quote â€
     expect(body.reason).toBe('UNREACHABLE_TARGET');
   });
 
+  it('a target only a price above the column ceiling meets â†’ calculable:false, UNREACHABLE_TARGET', async () => {
+    // A profit above 9,999,999,999.99 needs a price the marketplace write would refuse
+    // (SALE_PRICE_TOO_LARGE), so the quote must not offer it.
+    const res = await sendQuote(ctx.calculableVariantId, 'profit', '10000000000', ctx.accessToken);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      calculable: false,
+      variantId: ctx.calculableVariantId,
+      reason: 'UNREACHABLE_TARGET',
+    });
+  });
+
   it('returns 401 without an auth token', async () => {
     const res = await app.request(
       `/v1/organizations/${ctx.orgId}/stores/${ctx.storeId}/product-pricing/quote`,
