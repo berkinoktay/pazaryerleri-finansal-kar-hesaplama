@@ -1,5 +1,7 @@
 import { z } from '@hono/zod-openapi';
+import { Decimal } from 'decimal.js';
 
+import { SALE_PRICE_GROSS_MAX } from '../config/sale-price-limits';
 import { TablePaginationQuerySchema, tablePaginated } from '../openapi';
 import { COST_STATUSES } from './product.validator';
 
@@ -58,7 +60,8 @@ export const QuoteReasonSchema = z
     description:
       'Why the price could not be solved. NOT_PRICE_SENSITIVE = net profit does not ' +
       'increase with price (commission + fees > margin). UNREACHABLE_TARGET = the ' +
-      'requested margin/markup target cannot be reached at any positive price. ' +
+      'requested target cannot be reached at any positive price, or only at one above ' +
+      `${SALE_PRICE_GROSS_MAX}, the highest price that can be saved. ` +
       'NO_COST = the scenario has no usable purchase cost (same rule as the list ' +
       'NO_PURCHASE_COST), ' +
       'checked before the solver runs. ' +
@@ -348,24 +351,34 @@ export type QuoteResponse = z.infer<typeof QuoteResponseSchema>;
 
 // ─── Price write request ───────────────────────────────────────────────────────
 
+const SALE_PRICE_FORMAT = /^\d+(\.\d{1,2})?$/;
+
 /**
- * Positive GROSS (VAT-inclusive) money string: 1–2 decimals, strictly > 0.
- * The regex requires at least one non-zero digit so "0", "0.00" are rejected at
- * the pattern level — a sale price must be a positive amount.
+ * A GROSS (VAT-inclusive) sale price: at most two decimals, above zero and no higher than
+ * the price columns hold. Zod still runs the refines after the format check has failed,
+ * and `new Decimal('abc')` throws, so each one passes a string the format check refuses
+ * and leaves it to that check.
  */
-const positiveMoneyString = z
+const salePriceString = z
   .string()
-  .regex(/^\d+(\.\d{1,2})?$/, 'INVALID_MONEY_FORMAT')
-  .refine((v) => Number(v) > 0, 'INVALID_SALE_PRICE');
+  .regex(SALE_PRICE_FORMAT, 'INVALID_MONEY_FORMAT')
+  .refine(
+    (value) => !SALE_PRICE_FORMAT.test(value) || new Decimal(value).gt(0),
+    'INVALID_SALE_PRICE',
+  )
+  .refine(
+    (value) => !SALE_PRICE_FORMAT.test(value) || new Decimal(value).lte(SALE_PRICE_GROSS_MAX),
+    'SALE_PRICE_TOO_LARGE',
+  );
 
 export const UpdatePriceInputSchema = z
   .object({
     variantId: z.string().uuid('INVALID_VARIANT_ID'),
-    salePrice: positiveMoneyString.openapi({
+    salePrice: salePriceString.openapi({
       description:
         'New sale price to write to the marketplace (GROSS, VAT-inclusive), decimal string. ' +
-        'Must be strictly positive. This is the price the product is offered at on the marketplace ' +
-        'storefront (Trendyol `buyingPrice`).',
+        `Must be strictly positive and at most ${SALE_PRICE_GROSS_MAX}. This is the price the ` +
+        'product is offered at on the marketplace storefront (Trendyol `buyingPrice`).',
       example: '1499.90',
     }),
   })

@@ -4483,7 +4483,7 @@
           "salePrice": {
             "type": "string",
             "pattern": "^\\d+(\\.\\d{1,2})?$",
-            "description": "New sale price to write to the marketplace (GROSS, VAT-inclusive), decimal string. Must be strictly positive. This is the price the product is offered at on the marketplace storefront (Trendyol `buyingPrice`).",
+            "description": "New sale price to write to the marketplace (GROSS, VAT-inclusive), decimal string. Must be strictly positive and at most 9999999999.99. This is the price the product is offered at on the marketplace storefront (Trendyol `buyingPrice`).",
             "example": "1499.90"
           }
         },

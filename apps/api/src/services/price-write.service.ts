@@ -52,7 +52,7 @@ function sleep(ms: number): Promise<void> {
 
 export interface UpdateVariantPriceInput {
   variantId: string;
-  /** New sale price (GROSS, VAT-inclusive) as a decimal string. Validated > 0 upstream. */
+  /** New sale price (GROSS, VAT-inclusive) as a decimal string. Validated > 0 and <= SALE_PRICE_GROSS_MAX upstream. */
   salePrice: string;
   /** The authenticated caller (audit attribution). From the request context, never the body. */
   userId: string;

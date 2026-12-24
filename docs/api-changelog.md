@@ -239,6 +239,15 @@ section "Versioning" for details.
 
 ### Changed
 
+- **Sale price ceiling on the price write and the quote**
+  (`POST /v1/organizations/{orgId}/stores/{storeId}/product-pricing/price` and `…/quote`).
+  - The price write answers 422 `VALIDATION_ERROR` with `SALE_PRICE_TOO_LARGE` (new field code) on
+    `salePrice` for a price above 9999999999.99, the highest the price columns hold. It was a 500.
+    Nothing is sent to the marketplace. A malformed price now reports `INVALID_MONEY_FORMAT` alone,
+    without a second `INVALID_SALE_PRICE`.
+  - The quote answers `calculable: false` with `UNREACHABLE_TARGET` when only a price above that
+    ceiling meets the target, so it never offers a price the write would refuse.
+
 - **`currentCostTry` multiplies each amount by its link quantity.** On the products list variants
   (`GET /v1/organizations/{orgId}/stores/{storeId}/products`), live-performance today products
   (`GET .../live-performance/today-products`) and the variant cost profiles

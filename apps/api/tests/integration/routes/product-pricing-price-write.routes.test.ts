@@ -232,6 +232,27 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/product-pricing/price', 
     },
   );
 
+  it('a price the columns cannot hold → 422 SALE_PRICE_TOO_LARGE, nothing sent or logged', async () => {
+    const ctx = await setupStoreWithVariant('OWNER');
+    mockTrendyolPriceBatch([]);
+
+    const res = await app.request(priceWritePath(ctx.orgId, ctx.storeId), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: bearer(ctx.accessToken) },
+      body: JSON.stringify({ variantId: ctx.variantId, salePrice: '10000000000.00' }),
+    });
+
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      errors: [{ field: 'salePrice', code: 'SALE_PRICE_TOO_LARGE' }],
+    });
+    expect(vi.mocked(global.fetch).mock.calls.map(([input]) => String(input))).not.toContainEqual(
+      expect.stringContaining('/price-and-inventory'),
+    );
+    expect(await prisma.priceChangeLog.count()).toBe(0);
+  });
+
   it('adapter item FAILED → 422 MARKETPLACE_WRITE_FAILED, log FAILED, DB salePrice unchanged', async () => {
     const ctx = await setupStoreWithVariant('OWNER');
     mockTrendyolPriceBatch([
