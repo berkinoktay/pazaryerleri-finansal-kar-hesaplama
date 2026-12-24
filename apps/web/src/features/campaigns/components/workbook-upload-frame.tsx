@@ -255,7 +255,7 @@ export function WorkbookUploadFrame({
   // A two-column page puts its own fields beside the file (one column below `md`).
   const body =
     vertical.layout === 'split' ? (
-      <div className="gap-lg grid md:grid-cols-2">
+      <div className="gap-lg grid grid-cols-1 md:grid-cols-2">
         {fileBlock}
         {children}
       </div>

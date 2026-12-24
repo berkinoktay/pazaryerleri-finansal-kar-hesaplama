@@ -265,7 +265,8 @@ export function BulkActionBar({
       aria-busy={busy || undefined}
       data-state={state}
       className={cn(
-        'gap-sm border-border bg-card text-foreground p-xs flex items-center rounded-full border',
+        // Below sm the gaps tighten and the divider goes, so the count keeps two lines.
+        'gap-xs sm:gap-sm border-border bg-card text-foreground p-xs flex items-center rounded-full border',
         // Floating lifts off the page → the richer shadow-lg (with the dark-mode
         // inset top highlight) reads as the topmost layer; inline sits in flow.
         position === 'floating' ? 'shadow-lg' : 'shadow-md',
@@ -289,13 +290,13 @@ export function BulkActionBar({
           <Cancel01Icon className="size-icon-sm" />
         </Button>
       ) : null}
-      <span className="text-foreground px-3xs gap-2xs flex items-center text-sm font-medium tabular-nums">
+      <span className="text-foreground px-3xs gap-2xs flex items-center text-sm leading-tight font-medium tabular-nums">
         {busy ? <Spinner size="sm" label={t('processing')} /> : null}
         {resolvedCountLabel}
       </span>
       {actions.length > 0 ? (
         <>
-          <Separator orientation="vertical" className="h-5" />
+          <Separator orientation="vertical" className="hidden h-5 sm:block" />
           <div className="gap-3xs flex items-center">
             {inlineActions.map((action, index) => (
               <React.Fragment key={action.id}>

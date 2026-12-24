@@ -187,11 +187,13 @@ export function AppShell({
           scroll inside their own DataTable instead. */}
       <SidebarInset id="main" className="min-w-0">
         <header className="border-border gap-xs px-sm py-3xs flex h-12 items-center justify-between border-b md:hidden">
-          <div className="gap-xs flex items-center">
+          <div className="gap-xs flex shrink-0 items-center">
             <SidebarTrigger aria-label={t('nav.toggleSidebar')} />
             <Wordmark withText={false} />
           </div>
-          <div className="gap-xs flex items-center">
+          {/* min-w-0: the account button truncates its name and email instead of growing with
+              them, which pushed the whole page past the screen of a phone. */}
+          <div className="gap-xs flex min-w-0 items-center">
             <NotificationBell entries={NO_NOTIFICATIONS} unreadCount={0} />
             <UserMenu placement="header" />
           </div>

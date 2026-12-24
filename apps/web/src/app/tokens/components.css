@@ -51,7 +51,6 @@ table tr[data-depth='1'] > td:first-child {
    fixed). Unlayered so it overrides DialogContent's base max-w-modal, the same
    documented escape hatch as .order-detail-modal / .image-modal-img. */
 .advantage-upload-modal {
-  width: 100%;
   max-width: var(--size-modal-md);
   max-height: var(--size-modal-tall);
 }

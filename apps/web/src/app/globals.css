@@ -225,6 +225,9 @@
   --spacing-sheet-wide: var(--size-sheet-wide);
   --spacing-sheet-detail: var(--size-sheet-detail);
   --spacing-modal: var(--size-modal);
+  /* The width of a dialog narrower than its cap, so it never touches the edges of a phone
+   * screen (`w-modal-fluid`, next to a `max-w-*` role). */
+  --spacing-modal-fluid: var(--size-modal-fluid);
   /* The height cap of a dialog whose body scrolls (`max-h-modal-tall`). */
   --spacing-modal-tall: var(--size-modal-tall);
   --spacing-dropdown-popover: var(--size-dropdown-popover);
