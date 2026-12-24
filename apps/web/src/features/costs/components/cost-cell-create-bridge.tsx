@@ -25,6 +25,11 @@ export interface CostCellCreateBridgeProps {
    */
   presetType?: CostProfileType;
   /**
+   * How many units of the new profile the variant contains; the server links it with 1 when
+   * omitted. Only for a purchase cost profile: the server refuses it for an extra expense.
+   */
+  quantity?: number;
+  /**
    * Passed to the dialog: where the focus goes when it closes. The popover that opened it
    * is already shut, so the popover's trigger takes it.
    */
@@ -39,8 +44,9 @@ export interface CostCellCreateBridgeProps {
  *   1. User clicks a "new profile" footer button in the cost-cell popover.
  *   2. Popover closes, this bridge opens the dialog.
  *   3. On dialog submit success → `useAttachCostProfiles` fires with the
- *      new profile id + current variant id, and grafts the created profile
- *      into the variant's cached attachments at once.
+ *      new profile id + current variant id (and the quantity, when one was typed
+ *      in the popover), and grafts the created profile into the variant's cached
+ *      attachments at once.
  *   4. Dialog closes. Cache for `costsKeys.variantAttachments(variantId)`
  *      is invalidated by the attach hook, refreshing the popover on next open.
  *
@@ -56,6 +62,7 @@ export function CostCellCreateBridge({
   onOpenChange,
   onChanged,
   presetType,
+  quantity,
   onCloseAutoFocus,
 }: CostCellCreateBridgeProps): React.ReactElement {
   const attachMutation = useAttachCostProfiles({ onSuccess: onChanged });
@@ -65,6 +72,7 @@ export function CostCellCreateBridge({
       orgId,
       profileIds: [profile.id],
       variantIds: [variantId],
+      ...(quantity === undefined ? {} : { quantity }),
       optimisticProfiles: [profile],
     });
   }
@@ -78,6 +86,7 @@ export function CostCellCreateBridge({
       onSuccess={handleSuccess}
       onCloseAutoFocus={onCloseAutoFocus}
       {...(presetType === undefined ? {} : { presetType })}
+      {...(quantity === undefined ? {} : { linkQuantity: quantity })}
     />
   );
 }

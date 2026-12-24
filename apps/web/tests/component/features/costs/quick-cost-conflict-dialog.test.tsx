@@ -98,7 +98,7 @@ interface ServeOptions {
 
 // The first PUT answers the conflict; a retry with detach answers `retry`.
 function serve(options: ServeOptions = {}): Traffic {
-  const meta = options.meta ?? { profileIds: [PROFILE_ID] };
+  const meta = options.meta ?? { profileIds: [PROFILE_ID], allLinksSingleQuantity: true };
   const retry = options.retry ?? {
     status: 200,
     body: { changedVariantCount: 1, bufferEntriesPromoted: 0 },
@@ -464,7 +464,9 @@ describe('QuickCostConflictDialog with one profile', () => {
 
 describe('QuickCostConflictDialog without a profile update', () => {
   it('two profile ids: no update option, the no-update text, no profile or preview request', async () => {
-    const traffic = serve({ meta: { profileIds: [PROFILE_ID, SECOND_PROFILE_ID] } });
+    const traffic = serve({
+      meta: { profileIds: [PROFILE_ID, SECOND_PROFILE_ID], allLinksSingleQuantity: true },
+    });
     await openDialog();
 
     // The title counts the two purchase profiles instead of naming a single one.
@@ -484,9 +486,37 @@ describe('QuickCostConflictDialog without a profile update', () => {
     expect(traffic.previews).toHaveLength(0);
   });
 
+  it('a link with a quantity above 1: only this product is offered, no profile or preview request', async () => {
+    const traffic = serve({
+      meta: { profileIds: [PROFILE_ID], allLinksSingleQuantity: false },
+    });
+    await openDialog();
+
+    expect(
+      screen.getByRole('dialog', { name: tConflict('single.title', { count: 1 }) }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(tConflict('single.descriptionNoUpdate', { count: 1 })),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: tConflict('updateProfile') }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: tConflict('onlyThis') })).toBeEnabled();
+    expect(screen.getByRole('button', { name: tCommon('cancel') })).toBeEnabled();
+    // Give a stray profile read or preview a chance to fire before counting.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(traffic.profileReads()).toBe(0);
+    expect(traffic.previews).toHaveLength(0);
+  });
+
   it('BULK counts the conflicting products and offers writing to all of them', async () => {
     serve({
-      meta: { profileIds: [PROFILE_ID], conflictingVariantCount: 3, targetVariantCount: 5 },
+      meta: {
+        profileIds: [PROFILE_ID],
+        conflictingVariantCount: 3,
+        targetVariantCount: 5,
+        allLinksSingleQuantity: true,
+      },
     });
     await openDialog({ mode: 'BULK' });
 

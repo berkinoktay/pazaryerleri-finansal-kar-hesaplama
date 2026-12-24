@@ -1,6 +1,6 @@
 'use client';
 
-import { COST_PROFILE_NAME_MAX_LENGTH } from '@pazarsync/utils';
+import { COST_PROFILE_NAME_MAX_LENGTH, MAX_COST_LINK_QUANTITY } from '@pazarsync/utils';
 import { useIsMutating } from '@tanstack/react-query';
 import { Cancel01Icon, Edit01Icon, PlusSignIcon } from 'hugeicons-react';
 import { useTranslations } from 'next-intl';
@@ -18,6 +18,8 @@ import {
 } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CostLinkQuantityEditor } from '@/features/costs/components/cost-link-quantity-editor';
+import { CostLinkQuantityField } from '@/features/costs/components/cost-link-quantity-field';
 import { CostProfileAmountEditor } from '@/features/costs/components/cost-profile-amount-editor';
 import {
   CostProfileTypeIconSquare,
@@ -45,9 +47,15 @@ import {
   type QuickCostEntry,
   type QuickCostSubmitInput,
 } from '@/features/costs/hooks/use-quick-cost-entry';
+import { useSetCostLinkQuantity } from '@/features/costs/hooks/use-set-cost-link-quantity';
 import { useUpdateCostProfile } from '@/features/costs/hooks/use-update-cost-profile';
 import { useVariantCostProfiles } from '@/features/costs/hooks/use-variant-cost-profiles';
-import type { CostProfile, QuickAmount } from '@/features/costs/types/cost-profile.types';
+import { parseLinkQuantity } from '@/features/costs/lib/link-quantity';
+import type {
+  CostProfile,
+  QuickAmount,
+  VariantCostProfile,
+} from '@/features/costs/types/cost-profile.types';
 import { CostProfileType, isPurchaseProfile } from '@/features/costs/types/cost-profile.types';
 import { EM_DASH } from '@/lib/format-percent';
 import { focusFirst, focusIfLost, isFocusLost, returnFocusOnClose } from '@/lib/is-focus-lost';
@@ -80,9 +88,9 @@ export interface CostCellPopoverProps {
    */
   variantId: string;
   /**
-   * Called after an attach, a detach, an amount edit, a create-and-attach, a quick
-   * cost write or its turning into a profile succeeds; never on error. Lets an outside caller (e.g. live
-   * performance) refresh its own queries. Fires even if the popover unmounts
+   * Called after an attach, a detach, an amount edit, a quantity edit, a create-and-attach, a
+   * quick cost write or its turning into a profile succeeds; never on error. Lets an outside
+   * caller (e.g. live performance) refresh its own queries. Fires even if the popover unmounts
    * before the request settles.
    */
   onChanged?: () => void;
@@ -219,6 +227,12 @@ export function CostCellPopover({
   );
 }
 
+/** The attached row in edit mode, and what is edited: the profile's amount or the link's quantity. */
+interface RowEdit {
+  profileId: string;
+  field: 'amount' | 'quantity';
+}
+
 /**
  * The cost panel anchored to a cost cell, for a single variant. It renders no
  * quick-cost conflict dialog and no clear confirmation: the owner of `entry`
@@ -229,6 +243,7 @@ export function CostCellPopover({
  *   Purchase cost: the quick amount form, then the attached purchase cost profiles
  *   Extra expenses: the attached profiles of every other type, or an empty line
  *   Total unit cost (the backend total, a skeleton while anything may change it)
+ *   Optional quantity of the next purchase cost profile, picked or created
  *   Flat search input with the store's profiles in two groups
  *   Footer: a new purchase cost profile, a new extra expense
  * When the variant's costs cannot be read, one neutral line replaces the two
@@ -252,6 +267,17 @@ export function CostCellPopover({
  * Enter or Save commits; Escape or Cancel leaves edit mode without a request.
  * When another product also uses the profile the save asks first, through
  * the same kind of impact dialog (other sizes of this product never ask).
+ *
+ * An attached purchase cost row also says how many units of the profile this product contains;
+ * that line is a button that edits the quantity in place, under the same rules. A quantity
+ * reaches this product only, so its save never asks. It goes through the update-only quantity
+ * route: when another session removed the link meanwhile, the refetch takes the row away
+ * instead of linking the profile again. Extra expenses and the quick amount have no quantity.
+ *
+ * The quantity field above the picker belongs to the next purchase cost profile, picked from the
+ * list or created from the footer: empty, a new link gets 1. An extra expense is linked without
+ * a quantity and leaves the field as it is. A text that is not a quantity disables the list and
+ * the new purchase cost profile button, so it can never end up as a link with 1.
  *
  * The search uses `Command` (cmdk) inline so the input and option list
  * live in the same layer as the panel. Borders between sections come
@@ -289,16 +315,21 @@ export function CostCellPopoverView({
   // The type the create dialog presets; kept after it closes so the closing
   // dialog never flashes its role choice.
   const [createType, setCreateType] = React.useState<CostProfileType>(CostProfileType.COGS);
+  // The quantity a purchase cost profile created in that dialog is linked with. Taken when the
+  // dialog opens, since the popover closes with it and empties its field; undefined means 1.
+  const [createQuantity, setCreateQuantity] = React.useState<number | undefined>(undefined);
   // The quick amount the convert dialog names; kept after it closes so the closing dialog
   // keeps its text. Null until the first convert: a table renders this view once per row, so
   // the dialog mounts only when it is needed.
   const [convertQuickAmount, setConvertQuickAmount] = React.useState<QuickAmount | null>(null);
   const [convertOpen, setConvertOpen] = React.useState(false);
-  // The attached row whose amount is being edited; one row at a time.
-  const [editingProfileId, setEditingProfileId] = React.useState<string | null>(null);
-  // The row whose edit button takes the focus once it is back and enabled: the editor held
-  // the focus, and its removal would drop it on the body. Cleared once handed over.
-  const [focusEditOf, setFocusEditOf] = React.useState<string | null>(null);
+  // The attached row in edit mode (its amount or its quantity); one row at a time.
+  const [editing, setEditing] = React.useState<RowEdit | null>(null);
+  const editingProfileId = editing?.profileId ?? null;
+  // The editor that closed: the button that opened it takes the focus once it is back and
+  // enabled. The editor held the focus, and its removal would drop it on the body. Cleared
+  // once handed over.
+  const [focusEditOf, setFocusEditOf] = React.useState<RowEdit | null>(null);
   // The row whose remove button takes the focus once it is enabled: the next row after a
   // removal made at once (the removed row held the focus), or the restored row after a failed
   // one. Cleared once handed over.
@@ -317,6 +348,9 @@ export function CostCellPopoverView({
   // The picker's search text. Controlled so an attach clears it: the attached profile leaves
   // the list at once, and a search left behind would filter what remains to "no results".
   const [pickerSearch, setPickerSearch] = React.useState('');
+  // The quantity the next purchase cost profile (picked or created) is linked with, as typed;
+  // empty means 1.
+  const [pickerQuantityText, setPickerQuantityText] = React.useState('');
   // The picker's search box: a retry takes the focus there, since the retry button leaves the
   // DOM with the error row and the non-modal popover would drop the focus on the body.
   const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -334,6 +368,13 @@ export function CostCellPopoverView({
     pickerSearch.trim() !== debouncedPickerSearch.trim() || allProfilesQuery.isPlaceholderData;
   const pickerState = searchSettling ? 'loading' : pickerStateOf(allProfilesQuery);
 
+  const pickerQuantity = parseLinkQuantity(pickerQuantityText);
+  // An empty field is the quantity 1 and never refused; anything else must be a quantity, or a
+  // pick would link a pack product with 1.
+  const pickerQuantityRefused = pickerQuantityText.trim() !== '' && pickerQuantity === null;
+  // No listed row can be picked, neither by a click nor by Enter.
+  const pickerLocked = searchSettling || pickerQuantityRefused;
+
   const attachMutation = useAttachCostProfiles({ onSuccess: onChanged });
   const detachMutation = useDetachCostProfiles({ onSuccess: onChanged });
   const detachGate = useTodayImpactGate({ orgId, storeId });
@@ -346,9 +387,11 @@ export function CostCellPopoverView({
   // The preview failed, so whether another product shares the cost is unknown.
   const editImpactUnknown = editGate.pending?.preview.status === 'failed';
   const editBusy = editGateBusy || updateMutation.isPending;
-  // One check, dialog or write at a time: a detach and an amount save never
+  const quantityMutation = useSetCostLinkQuantity({ onSuccess: onChanged });
+  // One check, dialog or write at a time: a detach, an amount save and a quantity save never
   // stack, and no second detach is previewed while the first one is written.
-  const rowActionsBusy = detachGateBusy || detachMutation.isPending || editBusy;
+  const rowActionsBusy =
+    detachGateBusy || detachMutation.isPending || editBusy || quantityMutation.isPending;
   // The listed rows may already show a change whose total the cache does not
   // hold yet: the total waits for the refetch instead of showing the old one.
   const totalPending =
@@ -356,6 +399,7 @@ export function CostCellPopoverView({
     attachMutation.isPending ||
     detachMutation.isPending ||
     updateMutation.isPending ||
+    quantityMutation.isPending ||
     entry.isBusy;
 
   const attached = attachedQuery.data;
@@ -374,14 +418,32 @@ export function CostCellPopoverView({
   // close, the owner's included) must not pull the focus to a row at the next opening.
   if (!open && focusEditOf !== null) setFocusEditOf(null);
   if (!open && focusRemoveOf !== null) setFocusRemoveOf(null);
-  // Every opening starts with an empty search, whichever way the popover was closed.
+  // Every opening starts with an empty search and no quantity, whichever way the popover was
+  // closed.
   if (!open && pickerSearch !== '') setPickerSearch('');
+  if (!open && pickerQuantityText !== '') setPickerQuantityText('');
   const quickAmount = attached?.quickAmount ?? null;
   const attachedProfiles = attached?.data ?? [];
   const purchaseProfiles = attachedProfiles.filter(isPurchaseProfile);
   const extraProfiles = attachedProfiles.filter((profile) => !isPurchaseProfile(profile));
-  // A hand-over whose row left the list or opened its amount editor (which has no remove
-  // button) is dropped, so that button cannot take the focus later in the same opening.
+  // An editor whose row left the list (another session removed the link) goes with it: left
+  // behind, it would swallow the next Escape and reopen if the profile were attached again.
+  const [editorsLost, setEditorsLost] = React.useState(0);
+  if (
+    editingProfileId !== null &&
+    attached !== undefined &&
+    !attachedProfiles.some((profile) => profile.id === editingProfileId)
+  ) {
+    setEditing(null);
+    setEditorsLost((count) => count + 1);
+  }
+  // Such an editor may have held the focus, and no row button is left to take it: the search box
+  // does, so the focus stays inside the panel. A focus the seller moved on stays where it went.
+  React.useEffect(() => {
+    if (editorsLost > 0) focusIfLost(pickerInputRef.current);
+  }, [editorsLost]);
+  // A hand-over whose row left the list or opened its editor (which has no remove button) is
+  // dropped, so that button cannot take the focus later in the same opening.
   if (
     focusRemoveOf !== null &&
     attached !== undefined &&
@@ -419,7 +481,7 @@ export function CostCellPopoverView({
   function setOpen(next: boolean): void {
     // Every opening starts on the lists, whichever way the popover was closed.
     if (!next) {
-      setEditingProfileId(null);
+      setEditing(null);
       setPurchaseAttachCount(0);
     }
     if (openProp === undefined) setUncontrolledOpen(next);
@@ -431,20 +493,31 @@ export function CostCellPopoverView({
     // The picked row is taken as it was listed: once the search is cleared the list that held
     // it is gone, so it is never looked up afterwards.
     setPickerSearch('');
+    const typedQuantity = pickerQuantityText;
     const purchase = isPurchaseProfile(profile);
-    if (purchase) setPurchaseAttachCount((count) => count + 1);
+    if (purchase) {
+      // The quantity belongs to this purchase cost profile only: left behind, it would go to the
+      // next one too. An extra expense does not use it, so it stays for the profile it is for.
+      setPickerQuantityText('');
+      setPurchaseAttachCount((count) => count + 1);
+    }
     attachMutation.mutate(
       {
         orgId,
         profileIds: [profile.id],
         variantIds: [variantId],
+        // The server refuses a quantity for an extra expense.
+        ...(purchase && pickerQuantity !== null ? { quantity: pickerQuantity } : {}),
         optimisticProfiles: [profile],
       },
       {
         // Runs after the hook restored the cache: the bump is undone (never below the 0 a
-        // close set) and the form remounts to read the quick amount again.
+        // close set) and the form remounts to read the quick amount again. The typed quantity
+        // comes back, unless another one was typed since: a second try with an empty field
+        // would link the product with 1.
         onError: () => {
           if (!purchase) return;
+          setPickerQuantityText((current) => (current === '' ? typedQuantity : current));
           setPurchaseAttachCount((count) => Math.max(0, count - 1));
           setPurchaseAttachFailures((failures) => failures + 1);
         },
@@ -457,7 +530,7 @@ export function CostCellPopoverView({
     const profileIds = [profile.id];
     const variantIds = [variantId];
     // The row that takes the focus once this one leaves, in the order the panel lists them.
-    // Only rows with a remove button count: the row in edit mode shows its amount editor.
+    // Only rows with a remove button count: the row in edit mode shows its editor.
     const neighbourId = pickNeighbourId(
       [...purchaseProfiles, ...extraProfiles]
         .map((p) => p.id)
@@ -522,7 +595,7 @@ export function CostCellPopoverView({
 
   function handleOpenChange(next: boolean) {
     // Every open starts on the list, whichever way the popover was closed.
-    if (next) setEditingProfileId(null);
+    if (next) setEditing(null);
     // Closing while an amount save or a detach is still being checked drops it.
     // Once its dialog is up the popover is already closed. A quick-cost clear
     // is never dropped here: its confirmation lives at the owner.
@@ -534,29 +607,29 @@ export function CostCellPopoverView({
   }
 
   function leaveEditMode() {
-    // Leaving while the save is still being checked drops it as well.
+    // Leaving while an amount save is still being checked drops it as well.
     dropCheckingSave();
     // Escape, Cancel and an unchanged Enter all leave from the editor's own controls.
-    setFocusEditOf(editingProfileId);
-    setEditingProfileId(null);
+    setFocusEditOf(editing);
+    setEditing(null);
   }
 
-  // Stable, so a row's edit-button ref runs again only when its hand-over or its busy state
-  // changes, not on every render of the panel.
+  // Stable, so the ref of the button an editor hands the focus to runs again only when the
+  // hand-over or the busy state changes, not on every render of the panel.
   const clearFocusEdit = React.useCallback((): void => setFocusEditOf(null), []);
   // Stable for the same reason, for a row's remove-button ref.
   const clearFocusRemove = React.useCallback((): void => setFocusRemoveOf(null), []);
 
-  function startEditing(profileId: string) {
+  function startEditing(edit: RowEdit) {
     setFocusEditOf(null);
-    setEditingProfileId(profileId);
+    setEditing(edit);
   }
 
   /**
    * A confirm or dialog this panel opened (a detach, an amount save that reaches another
-   * product, a new profile, a quick amount turned into one) has closed. The popover shut when it opened and the dialog has no
-   * trigger of its own, so Radix would leave the focus on the body: the popover's trigger
-   * takes it. A focus that already moved on stays where it went.
+   * product, a new profile, a quick amount turned into one) has closed. The popover shut when
+   * it opened and the dialog has no trigger of its own, so Radix would leave the focus on the
+   * body: the popover's trigger takes it. A focus that already moved on stays where it went.
    */
   function handleConfirmCloseAutoFocus(event: Event): void {
     returnFocusOnClose(event, triggerRef.current);
@@ -567,6 +640,8 @@ export function CostCellPopoverView({
     // dropped, as on any other close.
     handleOpenChange(false);
     setCreateType(type);
+    // The server refuses a quantity for an extra expense.
+    setCreateQuantity(isPurchaseProfile({ type }) ? (pickerQuantity ?? undefined) : undefined);
     setCreateOpen(true);
   }
 
@@ -614,11 +689,36 @@ export function CostCellPopoverView({
     }
     // The row's edit button takes the focus only if it is still lost: a seller who moved on
     // while the save ran keeps the focus where it went.
-    setFocusEditOf(profile.id);
-    setEditingProfileId(null);
+    setFocusEditOf({ profileId: profile.id, field: 'amount' });
+    setEditing(null);
   }
 
-  function renderAttachedRow(profile: CostProfile): React.ReactElement {
+  async function handleSaveQuantity(profileId: string, quantity: number): Promise<void> {
+    if (rowActionsBusy) return;
+    try {
+      await quantityMutation.mutateAsync({ orgId, variantId, profileId, quantity });
+    } catch {
+      // The hook restored the row and the global toast has fired. The editor keeps the typed
+      // quantity for another try; when the link is gone, the refetch takes the row and its
+      // editor away and the search box takes the focus.
+      return;
+    }
+    setFocusEditOf({ profileId, field: 'quantity' });
+    setEditing(null);
+  }
+
+  function renderAttachedRow(profile: VariantCostProfile): React.ReactElement {
+    if (editing?.profileId === profile.id && editing.field === 'quantity') {
+      return (
+        <CostLinkQuantityEditor
+          key={profile.id}
+          profile={profile}
+          isPending={rowActionsBusy}
+          onSave={(quantity) => void handleSaveQuantity(profile.id, quantity)}
+          onCancel={leaveEditMode}
+        />
+      );
+    }
     if (profile.id === editingProfileId) {
       return (
         <CostProfileAmountEditor
@@ -633,13 +733,26 @@ export function CostCellPopoverView({
         />
       );
     }
+    const focusedEditor = focusEditOf?.profileId === profile.id ? focusEditOf.field : null;
     return (
       <AttachedProfileRow
         key={profile.id}
         profile={profile}
-        onEdit={() => startEditing(profile.id)}
+        quantityLine={
+          isPurchaseProfile(profile) ? (
+            <LinkQuantityButton
+              name={profile.name}
+              quantity={profile.linkQuantity}
+              onEdit={() => startEditing({ profileId: profile.id, field: 'quantity' })}
+              disabled={rowActionsBusy}
+              focus={focusedEditor === 'quantity'}
+              onFocused={clearFocusEdit}
+            />
+          ) : null
+        }
+        onEdit={() => startEditing({ profileId: profile.id, field: 'amount' })}
         editLabel={t('editAmountLabel', { name: profile.name })}
-        focusEdit={focusEditOf === profile.id}
+        focusEdit={focusedEditor === 'amount'}
         onEditFocused={clearFocusEdit}
         onRemove={(removeButton) => void handleDetach(profile, removeButton)}
         removeLabel={t('removeLabel', { name: profile.name })}
@@ -648,6 +761,17 @@ export function CostCellPopoverView({
         isPending={rowActionsBusy}
       />
     );
+  }
+
+  /**
+   * The first focus of an opening. Radix gives it to the first field of the panel, which is the
+   * purchase form. While that form still waits for its read and no row is listed, the first field
+   * is the optional quantity: a profile name or an amount typed right after opening would land
+   * there as a quantity, so the search box takes the focus instead.
+   */
+  function handleOpenAutoFocus(event: Event): void {
+    if (purchaseFormShown || attachedProfiles.length > 0) return;
+    if (focusFirst(pickerInputRef.current)) event.preventDefault();
   }
 
   return (
@@ -661,6 +785,7 @@ export function CostCellPopoverView({
           sideOffset={6}
           aria-labelledby={titleId}
           className={COST_POPOVER_CONTENT_CLASS}
+          onOpenAutoFocus={handleOpenAutoFocus}
           onEscapeKeyDown={(event) => {
             // Escape in edit mode leaves edit mode; the popover stays open.
             if (editingProfileId === null) return;
@@ -724,6 +849,21 @@ export function CostCellPopoverView({
             </>
           )}
 
+          {/* Outside the Command: its key handler would pick the highlighted profile on Enter. */}
+          <div className="border-border px-md py-sm border-t">
+            <CostLinkQuantityField
+              label={t('pickerQuantity.label')}
+              hint={t('pickerQuantity.hint')}
+              error={
+                pickerQuantityRefused
+                  ? t('quantity.invalid', { max: MAX_COST_LINK_QUANTITY })
+                  : null
+              }
+              value={pickerQuantityText}
+              onChange={setPickerQuantityText}
+            />
+          </div>
+
           {/* Inline cmdk — flat input integrates with the panel via wrapperClassName override.
               The server answers the search, so cmdk's own filter is off. */}
           <Command
@@ -762,7 +902,7 @@ export function CostCellPopoverView({
                       key={profile.id}
                       profile={profile}
                       onSelect={() => handleAttach(profile)}
-                      disabled={attachMutation.isPending || searchSettling}
+                      disabled={attachMutation.isPending || pickerLocked}
                     />
                   ))}
                 </CommandGroup>
@@ -774,7 +914,7 @@ export function CostCellPopoverView({
                       key={profile.id}
                       profile={profile}
                       onSelect={() => handleAttach(profile)}
-                      disabled={attachMutation.isPending || searchSettling}
+                      disabled={attachMutation.isPending || pickerLocked}
                     />
                   ))}
                 </CommandGroup>
@@ -793,6 +933,8 @@ export function CostCellPopoverView({
               size="sm"
               leadingIcon={<PlusSignIcon />}
               className="text-primary w-full justify-start"
+              // Like the list: a refused quantity is never dropped for a link with 1.
+              disabled={pickerQuantityRefused}
               onClick={() => openCreateDialog(CostProfileType.COGS)}
             >
               {t('newPurchaseProfile')}
@@ -819,6 +961,7 @@ export function CostCellPopoverView({
         onOpenChange={setCreateOpen}
         onChanged={onChanged}
         presetType={createType}
+        quantity={createQuantity}
         onCloseAutoFocus={handleConfirmCloseAutoFocus}
       />
 
@@ -945,8 +1088,10 @@ interface CostLineRowProps {
   name: string;
   /** VAT included, as the backend sends it. */
   amountGross: string;
-  /** A muted second line under the name (the quick amount's VAT rate). */
+  /** A muted second line under the name (the quick amount's VAT rate, a link's quantity). */
   detail?: string;
+  /** A control on the second line, in the detail's place (the writer's quantity button). */
+  detailControl?: React.ReactNode;
   className?: string;
   /** The row's actions; the read-only breakdown passes none. */
   children?: React.ReactNode;
@@ -961,6 +1106,7 @@ export function CostLineRow({
   name,
   amountGross,
   detail,
+  detailControl,
   className,
   children,
 }: CostLineRowProps): React.ReactElement {
@@ -972,6 +1118,7 @@ export function CostLineRow({
         {detail !== undefined ? (
           <span className="text-muted-foreground text-2xs block truncate">{detail}</span>
         ) : null}
+        {detailControl}
       </span>
       <ProfileAmount amount={amountGross} className="text-foreground shrink-0 text-xs" />
       {children}
@@ -1051,6 +1198,8 @@ function PickerItem({ profile, onSelect, disabled }: PickerItemProps): React.Rea
 
 interface AttachedProfileRowProps {
   profile: CostProfile;
+  /** The quantity button under the name; null for an extra expense, which has no quantity. */
+  quantityLine: React.ReactNode;
   onEdit: () => void;
   editLabel: string;
   /**
@@ -1081,12 +1230,88 @@ const ROW_ICON_BUTTON_CLASS = cn(
 );
 
 /**
- * Dense attached-profile row: the shared display part plus the edit and remove
- * buttons. The buttons stay visible at low opacity so the affordances are
- * discoverable; full opacity on hover.
+ * The ref of a button that takes the focus over while `wanted` holds, if the focus is still lost
+ * (what held it left the panel). A disabled button cannot take the focus: while a write still
+ * runs the hand-over waits, and the ref runs again once the button is enabled. `onSettled` runs
+ * when the hand-over is settled, whether the button took the focus or the seller had moved on.
+ */
+function useFocusHandOverRef(
+  wanted: boolean,
+  disabled: boolean,
+  onSettled: (() => void) | undefined,
+): React.RefCallback<HTMLButtonElement> {
+  return React.useCallback(
+    (node: HTMLButtonElement | null): void => {
+      if (node === null || !wanted || disabled) return;
+      if (isFocusLost()) node.focus();
+      onSettled?.();
+    },
+    [wanted, disabled, onSettled],
+  );
+}
+
+interface LinkQuantityButtonProps {
+  /** The profile's name, for the button's accessible name. */
+  name: string;
+  /** How many units of the profile this product contains. */
+  quantity: number;
+  onEdit: () => void;
+  disabled: boolean;
+  /** The button takes the focus once enabled, if the focus is still lost (its editor held it). */
+  focus: boolean;
+  onFocused: () => void;
+}
+
+/**
+ * The quantity of an attached purchase cost row; pressing it opens the quantity editor in the
+ * row's place. The shown text is short because the row names the profile; a screen reader hears
+ * the profile and the current quantity in one name.
+ *
+ * It waits for every attach in flight, the create bridge's included: an attach shows its row at
+ * once, and an edit sent before the server made the link would be refused as not found.
+ */
+function LinkQuantityButton({
+  name,
+  quantity,
+  onEdit,
+  disabled,
+  focus,
+  onFocused,
+}: LinkQuantityButtonProps): React.ReactElement {
+  const t = useTranslations('products.costCell.popover');
+  const isMounted = useIsMounted();
+  const attachesInFlight = useIsMutating({ mutationKey: COST_ATTACH_MUTATION_KEY });
+  const waiting = disabled || (isMounted && attachesInFlight > 0);
+  const buttonRef = useFocusHandOverRef(focus, waiting, onFocused);
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      onClick={onEdit}
+      disabled={waiting}
+      className={cn(
+        'text-muted-foreground hover:text-foreground text-2xs duration-fast transition-colors',
+        'relative flex max-w-full cursor-pointer items-center rounded-sm text-left',
+        'underline decoration-dotted underline-offset-2',
+        'pointer-coarse:min-h-11',
+        'disabled:cursor-not-allowed disabled:opacity-50',
+      )}
+    >
+      <span aria-hidden="true">{t('linkQuantity', { count: quantity })}</span>
+      <span className="sr-only">{t('linkQuantityButtonLabel', { name, count: quantity })}</span>
+    </button>
+  );
+}
+
+/**
+ * Dense attached-profile row: the shared display part, the quantity button of a purchase cost
+ * row on its second line, and the edit and remove icon buttons. The icon buttons stay visible at
+ * low opacity so the affordances are discoverable; full opacity on hover. The quantity button is
+ * never faded; the panel builds it, with its own disabled rule and focus hand-over.
  */
 function AttachedProfileRow({
   profile,
+  quantityLine,
   onEdit,
   editLabel,
   focusEdit = false,
@@ -1097,29 +1322,14 @@ function AttachedProfileRow({
   onRemoveFocused,
   isPending = false,
 }: AttachedProfileRowProps): React.ReactElement {
-  // A disabled button cannot take the focus: while a write still runs the hand-over waits, and
-  // the ref runs again once the button is enabled.
-  const editButtonRef = React.useCallback(
-    (node: HTMLButtonElement | null): void => {
-      if (node === null || !focusEdit || isPending) return;
-      if (isFocusLost()) node.focus();
-      onEditFocused?.();
-    },
-    [focusEdit, isPending, onEditFocused],
-  );
-  const removeButtonRef = React.useCallback(
-    (node: HTMLButtonElement | null): void => {
-      if (node === null || !focusRemove || isPending) return;
-      if (isFocusLost()) node.focus();
-      onRemoveFocused?.();
-    },
-    [focusRemove, isPending, onRemoveFocused],
-  );
+  const editButtonRef = useFocusHandOverRef(focusEdit, isPending, onEditFocused);
+  const removeButtonRef = useFocusHandOverRef(focusRemove, isPending, onRemoveFocused);
   return (
     <CostLineRow
       type={profile.type}
       name={profile.name}
       amountGross={profile.amountGross}
+      detailControl={quantityLine}
       className="group hover:bg-muted/60 duration-fast transition-colors"
     >
       <button

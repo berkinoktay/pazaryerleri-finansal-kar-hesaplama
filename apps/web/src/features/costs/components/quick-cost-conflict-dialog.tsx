@@ -52,8 +52,8 @@ type PendingAction = 'DETACH' | 'UPDATE';
  * Asks what a typed purchase cost should change when the product's purchase
  * cost comes from a cost profile: only these products (they are detached from
  * the profile), or the profile itself (offered only when every target is on
- * that one profile and the profile could be read; the dialog is its
- * confirmation, no second impact dialog follows), or nothing.
+ * that one profile with quantity 1 and the profile could be read; the dialog is
+ * its confirmation, no second impact dialog follows), or nothing.
  *
  * The owner mounts it only while `entry.conflictState` is set, outside any
  * popover content. Cancel takes the first focus: the dialog often opens right

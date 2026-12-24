@@ -43,7 +43,7 @@ export interface CostProfileAmountEditorProps {
 
 // Outside the component, so a re-render (a keystroke) never scrolls again; 'nearest' leaves a
 // row that is already visible where it is.
-function scrollRowIntoView(row: HTMLLIElement | null): void {
+export function scrollRowIntoView(row: HTMLLIElement | null): void {
   row?.scrollIntoView({ block: 'nearest' });
 }
 

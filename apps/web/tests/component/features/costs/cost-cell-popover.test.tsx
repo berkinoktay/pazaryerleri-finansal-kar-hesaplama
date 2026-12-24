@@ -1582,6 +1582,7 @@ const CONFLICT: WriteReply = {
   status: 409,
   body: problemApiError(409, 'QUICK_COST_PURCHASE_PROFILE_CONFLICT', {
     profileIds: ['profile-uuid-001'],
+    allLinksSingleQuantity: true,
   }).problem,
 };
 const VAT_REQUIRED: WriteReply = {

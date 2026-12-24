@@ -14,6 +14,8 @@ export interface QuickCostConflict {
   profileIds: string[];
   conflictingVariantCount: number | null;
   targetVariantCount: number | null;
+  /** True only when the API said that every one of those links has quantity 1. */
+  allLinksSingleQuantity: boolean;
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -39,6 +41,8 @@ export function readQuickCostConflict(error: unknown): QuickCostConflict | null 
     profileIds: [...profileIds],
     conflictingVariantCount: readCount(problemMetaValue(error, 'conflictingVariantCount')),
     targetVariantCount: readCount(problemMetaValue(error, 'targetVariantCount')),
+    // Anything but a literal true reads as false, the answer that offers no profile update.
+    allLinksSingleQuantity: problemMetaValue(error, 'allLinksSingleQuantity') === true,
   };
 }
 
