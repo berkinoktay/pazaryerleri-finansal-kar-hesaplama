@@ -916,7 +916,7 @@
               "string",
               "null"
             ],
-            "description": "Cost markup % (ROI, decimal string) from the best-known profit statement: net profit / total cost gross * 100, the total including the extra expenses charged once per order. Null until a statement exists, and when the product cost and the per-unit extra expenses, less what a return took back, add up to 0, for example after a full return: the expenses charged once per order are not taken back and are no base for the ratio alone.",
+            "description": "Cost markup % (ROI, decimal string) from the best-known profit statement: net profit / total cost gross * 100, the total including the extra expenses charged once per order. Null until a statement exists, and when no cost is left on units that were not returned, for example after a full return. A return does not take back the expenses charged once per order nor, on orders from the first day of the rule that a return takes back only the purchase cost, the per-unit extra expenses of the returned units; these alone are no base for the ratio. A micro export return takes back no cost, so such an order keeps its ratio.",
             "example": "38.40"
           },
           "profitBlockers": {
@@ -1491,7 +1491,7 @@
           },
           "costGross": {
             "type": "string",
-            "description": "Total seller cost incl. VAT (decimal string), less the cost a return took back. It includes the extra expenses charged once per order, which a return does not take back."
+            "description": "Total seller cost incl. VAT (decimal string), less the cost a return took back. On orders from the first day of the rule that a return takes back only the purchase cost, that is the purchase cost of the returned units; on earlier orders it is every per-unit cost of them, extra expenses included. A micro export return takes back no cost. The total includes the extra expenses charged once per order, which a return never takes back."
           },
           "costVat": {
             "type": "string"
@@ -1565,7 +1565,7 @@
               "string",
               "null"
             ],
-            "description": "Net profit / costGross * 100 (decimal string). Null when the product cost and the per-unit extra expenses, less what a return took back, add up to 0, for example after a full return: the extra expenses charged once per order are no base for the ratio alone."
+            "description": "Net profit / costGross * 100 (decimal string). Null when no cost is left on units that were not returned, for example after a full return: the expenses a return does not take back (see costGross) are no base for the ratio alone. A micro export return takes back no cost, so such an order keeps its ratio."
           },
           "marketplaceFeesGross": {
             "type": "string",
@@ -1928,11 +1928,11 @@
           },
           "costReturnGross": {
             "type": "string",
-            "description": "Sum of cost returns (incl. VAT, decimal string); a cost return is counted when its order item's sale-return line falls in the period."
+            "description": "Sum of cost returns (incl. VAT, decimal string): the purchase cost given back for the returned units. On orders before the first day of the rule that a return takes back only the purchase cost, it also holds the per-unit extra expenses of those units. A cost return is counted when its order item's sale-return line falls in the period."
           },
           "netImpactGross": {
             "type": "string",
-            "description": "commissionRefund + costReturn - refundDeduction (decimal string); usually negative.",
+            "description": "commissionRefund + costReturn - refundDeduction (decimal string); usually negative. An extra expense that a return leaves spent is not part of it.",
             "example": "-471.30"
           }
         },
@@ -2184,7 +2184,7 @@
               "string",
               "null"
             ],
-            "description": "Net profit / costed cost * 100 (decimal string), over today's orders whose estimate is computed; the cost includes the extra expenses charged once per order. Null when no costed order, and when on every costed order of the day the product cost and the per-unit extra expenses, less what a return took back, add up to 0, for example after a full return: the expenses charged once per order alone are no base for a ratio.",
+            "description": "Net profit / costed cost * 100 (decimal string), over today's orders whose estimate is computed; the cost includes the extra expenses charged once per order. Null when no costed order, and when no costed order of the day has cost left on units that were not returned, for example when each was fully returned: the expenses a return does not take back (charged once per order and, on orders from the first day of the rule that a return takes back only the purchase cost, the per-unit extra expenses of the returned units) are no base for a ratio alone. A micro export return takes back no cost, so such an order still counts as having cost left.",
             "example": "38.40"
           },
           "profitCostRatioYesterday": {
@@ -12394,7 +12394,7 @@
           "Claims"
         ],
         "summary": "Return-claims KPI summary for a store",
-        "description": "KPI strip data for the returns page: current open-claim count, resolved count in the period, and the financial totals of the return trio (SALE_RETURN / COMMISSION_REFUND / COST_RETURN) from profit_lines dated into the period. Count KPIs use claimDate; financial KPIs use the settlement record's transaction date. Period defaults to the last 30 days.",
+        "description": "KPI strip data for the returns page: current open-claim count, resolved count in the period, and the financial totals of the return trio (SALE_RETURN / COMMISSION_REFUND / COST_RETURN) from profit_lines dated into the period. COST_RETURN is the purchase cost given back; on orders before the first day of the rule that a return takes back only the purchase cost, it also holds the per-unit extra expenses. Count KPIs use claimDate; financial KPIs use the settlement record's transaction date. Period defaults to the last 30 days.",
         "security": [
           {
             "bearerAuth": []

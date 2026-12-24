@@ -126,6 +126,12 @@ function indexCosts(
   return byItemId;
 }
 
+/**
+ * The inputs of a cost line that say which version of which profile its amount comes from.
+ * A cost return line copies them from the line it takes back.
+ */
+export const COST_SOURCE_IDENTITY_INPUTS = ['profileId', 'versionEffectiveFrom'] as const;
+
 /** What a cost line records about where its amount comes from. */
 function costLineInputs(params: {
   readonly profileId: string;

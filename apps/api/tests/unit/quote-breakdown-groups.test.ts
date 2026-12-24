@@ -66,6 +66,7 @@ function plainSaleStatement(extra: readonly ProfitLine[] = []): ProfitStatement 
     isExportSale: false,
     isCancelled: false,
     isExcluded: false,
+    returnedCostKeptGross: new Decimal(0),
     issues: [],
   });
 }

@@ -58,9 +58,12 @@ export const LivePerformanceKpisSchema = z
         description:
           "Net profit / costed cost * 100 (decimal string), over today's orders whose estimate " +
           'is computed; the cost includes the extra expenses charged once per order. Null when ' +
-          'no costed order, and when on every costed order of the day the product cost and the ' +
-          'per-unit extra expenses, less what a return took back, add up to 0, for example after ' +
-          'a full return: the expenses charged once per order alone are no base for a ratio.',
+          'no costed order, and when no costed order of the day has cost left on units that were ' +
+          'not returned, for example when each was fully returned: the expenses a return does not ' +
+          'take back (charged once per order and, on orders from the first day of the rule that a ' +
+          'return takes back only the purchase cost, the per-unit extra expenses of the returned ' +
+          'units) are no base for a ratio alone. A micro export return takes back no cost, so ' +
+          'such an order still counts as having cost left.',
         example: '38.40',
       }),
     profitCostRatioYesterday: z

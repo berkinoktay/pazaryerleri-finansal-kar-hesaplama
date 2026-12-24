@@ -38,3 +38,15 @@ export async function purchaseCostRuleFrom(businessDate: Date): Promise<void> {
 export async function perOrderExpenseRuleFrom(businessDate: Date): Promise<void> {
   await setProfitRuleCutover(ProfitRule.PER_ORDER_EXPENSE, getBusinessDayRange(businessDate).start);
 }
+
+/**
+ * Puts the return cost rule in force from the Istanbul start of the business day that
+ * contains `businessDate`: an accepted return of an order of that day or later takes back
+ * only the purchase cost, a return of an order of an earlier day every cost line.
+ */
+export async function returnRuleFrom(businessDate: Date): Promise<void> {
+  await setProfitRuleCutover(
+    ProfitRule.RETURN_PURCHASE_COST_ONLY,
+    getBusinessDayRange(businessDate).start,
+  );
+}

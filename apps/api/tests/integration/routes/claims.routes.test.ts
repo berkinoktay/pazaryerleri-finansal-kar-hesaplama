@@ -31,7 +31,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * it (a single id here); `recordTransactionDate` places that record in or out of
  * the period; an omitted amount skips that line. The COST_RETURN line is ACTUAL +
  * SELLER_INPUT (its engine shape) and counts only when the same item also gets a
- * SALE_RETURN line.
+ * SALE_RETURN line. `extraExpenseGross` is the item's own COST_OTHER expense line, which a
+ * return may leave spent.
  */
 async function seedReturnLines(args: {
   orgId: string;
@@ -40,6 +41,7 @@ async function seedReturnLines(args: {
   saleReturnGross?: string;
   commissionRefundGross?: string;
   costReturnGross?: string;
+  extraExpenseGross?: string;
 }): Promise<void> {
   const order = await createOrder(args.orgId, args.storeId);
   const orderItem = await createOrderItem(order.id, args.orgId, { quantity: 1 });
@@ -78,6 +80,15 @@ async function seedReturnLines(args: {
       certainty: 'ACTUAL',
       source: 'SELLER_INPUT',
       amountGross: args.costReturnGross,
+    });
+  }
+  if (args.extraExpenseGross !== undefined) {
+    await createProfitLine(order.id, args.orgId, args.storeId, {
+      orderItemId: orderItem.id,
+      type: 'COST_OTHER',
+      certainty: 'ACTUAL',
+      source: 'SELLER_INPUT',
+      amountGross: args.extraExpenseGross,
     });
   }
 }
@@ -669,6 +680,35 @@ describe('Claims routes', () => {
       commissionRefundGross: '0.00',
       costReturnGross: '48.00',
       netImpactGross: '-72.00',
+    });
+  });
+
+  it('SUMMARY: counts the cost return lines as stored, so an extra expense left on a returned unit is not in the total', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+
+    await seedReturnLines({
+      orgId: org.id,
+      storeId: store.id,
+      recordTransactionDate: new Date(),
+      saleReturnGross: '200.00',
+      commissionRefundGross: '40.00',
+      costReturnGross: '90.00',
+      extraExpenseGross: '5.00',
+    });
+
+    const res = await app.request(`/v1/organizations/${org.id}/stores/${store.id}/claims/summary`, {
+      headers: { Authorization: bearer(user.accessToken) },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      refundDeductionGross: '200.00',
+      commissionRefundGross: '40.00',
+      costReturnGross: '90.00',
+      // -200 + 40 + 90; the 5.00 of extra expense is in neither figure.
+      netImpactGross: '-70.00',
     });
   });
 

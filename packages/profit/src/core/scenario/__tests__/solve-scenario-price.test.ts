@@ -114,6 +114,7 @@ function toyEvaluate(options: ToyOptions = {}): (unitPrice: Decimal) => ProfitSt
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues,
     });
   };
@@ -146,6 +147,7 @@ function kinkEvaluate(
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: [],
     });
 }
@@ -268,6 +270,7 @@ describe('solveScenarioPrice', () => {
           isExportSale: false,
           isCancelled: false,
           isExcluded: false,
+          returnedCostKeptGross: new Decimal(0),
           issues: [],
         }),
       breakpoints: [],
@@ -294,6 +297,7 @@ describe('solveScenarioPrice', () => {
         isExportSale: false,
         isCancelled: false,
         isExcluded: false,
+        returnedCostKeptGross: new Decimal(0),
         issues: [],
       });
     const solve = (target: ScenarioPriceTarget): ScenarioSolveResult =>

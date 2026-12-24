@@ -28,6 +28,7 @@ const statementOf = (lines: ProfitLine[], overrides: Partial<ProfitStatementInpu
     isExportSale: false,
     isCancelled: false,
     isExcluded: false,
+    returnedCostKeptGross: new Decimal(0),
     issues: [],
     ...overrides,
   });
@@ -44,6 +45,13 @@ const basic = (): ProfitLine[] => [
   makeLine({ type: ProfitLineType.SHIPPING, gross: '6', vat: '1' }),
   makeLine({ type: ProfitLineType.STOPPAGE, gross: '1' }),
 ];
+const sellerCost = (type: ProfitLineType, gross: string): ProfitLine =>
+  makeLine({
+    type,
+    gross,
+    certainty: ProfitLineCertainty.ACTUAL,
+    source: ProfitLineSource.SELLER_INPUT,
+  });
 const includedSum = (s: ProfitStatement) =>
   s.rows
     .filter((r) => r.includedInProfit)
@@ -145,13 +153,6 @@ describe('computeProfitStatement', () => {
 });
 
 describe('computeProfitStatement with a per-order expense', () => {
-  const sellerCost = (type: ProfitLineType, gross: string): ProfitLine =>
-    makeLine({
-      type,
-      gross,
-      certainty: ProfitLineCertainty.ACTUAL,
-      source: ProfitLineSource.SELLER_INPUT,
-    });
   /** Sale 140.00, purchase cost 100.00, per-order expense 12.00, no VAT. */
   const withOrderExpense = (): ProfitLine[] => [
     makeLine({ type: ProfitLineType.SALE, gross: '140' }),
@@ -192,6 +193,108 @@ describe('computeProfitStatement with a per-order expense', () => {
     expect(s.costGross.toFixed(2)).toBe('62.00');
     expect(s.netProfit?.toFixed(2)).toBe('8.00');
     expect(s.costMarkupPct?.toFixed(2)).toBe('12.90');
+  });
+});
+
+describe('computeProfitStatement with extra expenses left on returned units', () => {
+  const sale = (gross: string): ProfitLine => makeLine({ type: ProfitLineType.SALE, gross });
+  const saleReturn = (gross: string): ProfitLine =>
+    makeLine({ type: ProfitLineType.SALE_RETURN, gross });
+  /** Sale 140.00, purchase cost 100.00, per-unit extra 5.00, per-order expense 12.00, no VAT. */
+  const soldLines = (): ProfitLine[] => [
+    sale('140'),
+    sellerCost(ProfitLineType.COST_COGS, '100'),
+    sellerCost(ProfitLineType.COST_OTHER, '5'),
+    sellerCost(ProfitLineType.SELLER_ORDER_EXPENSE, '12'),
+  ];
+
+  /** The cost total, the net profit and the return on cost, as text. */
+  function figuresOf(lines: ProfitLine[], keptGross: string): unknown {
+    const s = statementOf(lines, { returnedCostKeptGross: new Decimal(keptGross) });
+    return {
+      costGross: s.costGross.toFixed(2),
+      netProfit: s.netProfit?.toFixed(2) ?? null,
+      costMarkupPct: s.costMarkupPct?.toFixed(2) ?? null,
+    };
+  }
+
+  it('an order without a return reports its return on cost over every cost', () => {
+    expect(figuresOf(soldLines(), '0')).toEqual({
+      costGross: '117.00',
+      netProfit: '23.00',
+      costMarkupPct: '19.66',
+    });
+  });
+
+  it('a full return that keeps the per-unit extra reports no return on cost', () => {
+    const lines = [
+      ...soldLines(),
+      saleReturn('140'),
+      sellerCost(ProfitLineType.COST_RETURN, '100'),
+    ];
+
+    expect(figuresOf(lines, '5')).toEqual({
+      costGross: '17.00',
+      netProfit: '-17.00',
+      costMarkupPct: null,
+    });
+  });
+
+  it('a partial return keeps the return on cost', () => {
+    const lines = [...soldLines(), saleReturn('70'), sellerCost(ProfitLineType.COST_RETURN, '50')];
+
+    // The whole extra stays in the cost: 50.00 + 5.00 + 12.00.
+    expect(figuresOf(lines, '2.50')).toEqual({
+      costGross: '67.00',
+      netProfit: '3.00',
+      costMarkupPct: '4.48',
+    });
+  });
+
+  it('one item fully returned next to a kept item keeps the return on cost', () => {
+    const lines = [
+      sale('90'),
+      sale('50'),
+      sellerCost(ProfitLineType.COST_COGS, '60'),
+      sellerCost(ProfitLineType.COST_COGS, '40'),
+      sellerCost(ProfitLineType.COST_OTHER, '5'),
+      saleReturn('90'),
+      sellerCost(ProfitLineType.COST_RETURN, '60'),
+    ];
+
+    expect(figuresOf(lines, '5')).toEqual({
+      costGross: '45.00',
+      netProfit: '5.00',
+      costMarkupPct: '11.11',
+    });
+  });
+
+  it('a zero purchase cost with an extra expense keeps its return on cost', () => {
+    const lines = [sale('140'), sellerCost(ProfitLineType.COST_OTHER, '5')];
+
+    expect(figuresOf(lines, '0')).toEqual({
+      costGross: '5.00',
+      netProfit: '135.00',
+      costMarkupPct: '2700.00',
+    });
+  });
+
+  it('a zero purchase cost with an extra expense loses it when everything came back', () => {
+    const lines = [sale('140'), sellerCost(ProfitLineType.COST_OTHER, '5'), saleReturn('140')];
+
+    expect(figuresOf(lines, '5')).toEqual({
+      costGross: '5.00',
+      netProfit: '-5.00',
+      costMarkupPct: null,
+    });
+  });
+
+  it('a settled sale return without a cost return keeps its return on cost', () => {
+    expect(figuresOf([...soldLines(), saleReturn('140')], '0')).toEqual({
+      costGross: '117.00',
+      netProfit: '-117.00',
+      costMarkupPct: '-100.00',
+    });
   });
 });
 

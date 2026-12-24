@@ -30,6 +30,9 @@ export interface ProfitStatementInput {
   readonly isExportSale: boolean;
   readonly isCancelled: boolean;
   readonly isExcluded: boolean;
+  // The gross of the per-unit extra expenses that stay spent on returned units; zero when
+  // every returned cost line was taken back. Only the return on cost reads it.
+  readonly returnedCostKeptGross: Decimal;
   readonly issues: readonly ProfitIssue[]; // every issue the engine recorded, for both views
 }
 
@@ -50,13 +53,16 @@ export interface ProfitStatement {
   readonly selectedLines: readonly ProfitLine[];
   readonly rows: readonly ProfitStatementRow[];
   readonly saleGross: Decimal; // sum SALE - sum SALE_RETURN
-  readonly costGross: Decimal; // sum product cost and per-order expenses - sum COST_RETURN
+  // Everything spent and not taken back: per-unit costs and per-order expenses - COST_RETURN.
+  readonly costGross: Decimal;
   readonly vat: VatTotals & { readonly effective: Decimal };
   readonly stoppageGross: Decimal; // sum STOPPAGE - sum STOPPAGE_REFUND (ignores settings)
   readonly stoppageIncluded: boolean;
   readonly netProfit: Decimal | null; // null when NOT_COMPUTABLE or EXCLUDED
   readonly saleMarginPct: Decimal | null;
-  readonly costMarkupPct: Decimal | null; // over costGross; null when the net product cost is zero
+  // Over costGross; also null when no per-unit cost is left on units that were not returned
+  // (an export return takes back no cost, so it never empties the ratio).
+  readonly costMarkupPct: Decimal | null;
   readonly issues: readonly ProfitIssue[]; // this view's issues (see `issuesForView`)
 }
 
@@ -128,16 +134,23 @@ function ratioPct(numerator: Decimal | null, base: Decimal): Decimal | null {
 }
 
 /**
- * The return on cost: the net profit over the whole seller cost. Also null when the net
- * product cost is zero, as after a full return: an expense charged once per order is not
- * taken back, and a ratio over that expense alone would say nothing about the order.
+ * The return on cost: the net profit over `costGross`, the whole seller cost that was not
+ * taken back (the per-unit costs and the expenses charged once per order). Also null when no
+ * per-unit cost is left on units that were not returned, as after a full return: what is
+ * left then is the expenses charged once per order and the extra expenses that stay spent on
+ * the returned units (`returnedCostKeptGross`), and a ratio over those alone would say
+ * nothing about the order. An export return writes no `COST_RETURN` and leaves
+ * `returnedCostKeptGross` at zero, so such an order keeps its return on cost.
  */
-function costMarkupPctOf(
-  netProfit: Decimal | null,
-  costGross: Decimal,
-  lines: readonly ProfitLine[],
-): Decimal | null {
-  return costGrossOf(lines, PRODUCT_COST_GROUP).isZero() ? null : ratioPct(netProfit, costGross);
+function costMarkupPctOf(params: {
+  readonly netProfit: Decimal | null;
+  readonly costGross: Decimal;
+  readonly returnedCostKeptGross: Decimal;
+  readonly lines: readonly ProfitLine[];
+}): Decimal | null {
+  const { netProfit, costGross, returnedCostKeptGross, lines } = params;
+  const keptUnitsCost = costGrossOf(lines, PRODUCT_COST_GROUP).sub(returnedCostKeptGross);
+  return keptUnitsCost.isZero() ? null : ratioPct(netProfit, costGross);
 }
 
 /**
@@ -207,7 +220,12 @@ export function computeProfitStatement(input: ProfitStatementInput): ProfitState
     stoppageIncluded: input.settings.includeStopaj,
     netProfit,
     saleMarginPct: ratioPct(netProfit, saleGross),
-    costMarkupPct: costMarkupPctOf(netProfit, costGross, selectedLines),
+    costMarkupPct: costMarkupPctOf({
+      netProfit,
+      costGross,
+      returnedCostKeptGross: input.returnedCostKeptGross,
+      lines: selectedLines,
+    }),
     issues,
   };
 }

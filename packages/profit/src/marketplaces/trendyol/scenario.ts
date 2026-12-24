@@ -185,6 +185,7 @@ function computeScenarioStatement(input: TrendyolScenarioInput): {
     isExportSale: input.isExportSale,
     isCancelled: false,
     isExcluded: false,
+    returnedCostKeptGross: estimate.returnedCostKeptGross,
     issues: estimate.issues,
   });
   return { estimate, statement };

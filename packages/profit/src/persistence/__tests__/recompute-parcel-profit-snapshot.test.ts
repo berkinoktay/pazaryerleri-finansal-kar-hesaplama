@@ -19,8 +19,8 @@
  *
  * The suite never truncates: shared reference tables (carriers, commission rules) are
  * touched only through this suite's own TEST_-prefixed carrier and its own category
- * id, which are deleted before every test and at the end. The per-order expense tests
- * store that rule's cutover and delete it after each test, so every other test runs with
+ * id, which are deleted before every test and at the end. The tests of a profit rule
+ * store its cutover and delete it after each test, so every other test runs with
  * no rule in force. Every test builds a fresh melontik organization; those are deleted at
  * the end (their rows cascade).
  *
@@ -48,6 +48,7 @@ import { computeParcelProfit, type ComputedParcelProfit } from '../compute-parce
 import { profitContentHash } from '../content-hash';
 import { recomputeParcelProfit, type RecomputeParcelResult } from '../recompute-parcel-profit';
 import {
+  acceptReturn,
   attachCostProfile,
   attachQuickCost,
   attachSharedExtraExpense,
@@ -65,7 +66,7 @@ import {
   sellFiveUnitsOfItemA,
   upsertCarrierWithTariffs,
 } from './helpers/melontik-parcel';
-import { perOrderExpenseRuleFrom } from './helpers/profit-rule-cutovers';
+import { perOrderExpenseRuleFrom, returnRuleFrom } from './helpers/profit-rule-cutovers';
 
 /** This suite's own categories and brands; no seeded commission rule uses them. */
 const TEST_CATEGORY_ID = 9_990_801n;
@@ -250,6 +251,39 @@ async function setLinkQuantity(
   });
 }
 
+/**
+ * Gives a variant's purchase cost a new amount, as a new version in force at the order
+ * date (versions are never edited in place).
+ */
+async function changePurchaseCost(
+  parcel: MelontikParcel,
+  productVariantId: string,
+  amountGross: string,
+): Promise<void> {
+  const { organizationId } = parcel;
+  const { profile } = await prisma.productVariantCostProfile.findFirstOrThrow({
+    where: { organizationId, productVariantId, profile: { type: CostProfileType.COGS } },
+    select: { profile: { select: { id: true, name: true } } },
+  });
+  await prisma.costProfile.update({
+    where: { id: profile.id, organizationId },
+    data: { amountGross },
+  });
+  await prisma.costProfileVersion.create({
+    data: {
+      profileId: profile.id,
+      organizationId,
+      version: 2,
+      name: profile.name,
+      type: CostProfileType.COGS,
+      amountGross,
+      vatRate: '10',
+      changedFields: ['amountGross'],
+      effectiveFrom: BEFORE_ORDER_DATE,
+    },
+  });
+}
+
 /** Moves the parcel's order to another order date (time-relative tests pass "now"-based dates). */
 async function setOrderDate(parcel: MelontikParcel, orderDate: Date): Promise<void> {
   await prisma.order.update({
@@ -410,30 +444,9 @@ const LIVE_INPUT_CHANGES = {
       data: { attachedAt: ON_ORDER_DAY },
     });
   },
-  // Seller cost: item B's profile gets a new amount as a new version in force at the
-  // order date (versions are never edited in place).
+  // Seller cost: item B's profile gets a new amount.
   costAmount: async (parcel) => {
-    const linkB = await prisma.productVariantCostProfile.findFirstOrThrow({
-      where: { organizationId: parcel.organizationId, productVariantId: parcel.variantB },
-      select: { profileId: true },
-    });
-    await prisma.costProfile.update({
-      where: { id: linkB.profileId },
-      data: { amountGross: '199.00' },
-    });
-    await prisma.costProfileVersion.create({
-      data: {
-        profileId: linkB.profileId,
-        organizationId: parcel.organizationId,
-        version: 2,
-        name: 'COGS bc-b',
-        type: CostProfileType.COGS,
-        amountGross: '199.00',
-        vatRate: '10',
-        changedFields: ['amountGross'],
-        effectiveFrom: BEFORE_ORDER_DATE,
-      },
-    });
+    await changePurchaseCost(parcel, parcel.variantB, '199.00');
   },
   // Product card: item A becomes digital, so it leaves the parcel desi (2 -> 1).
   digitalFlag: async (parcel) => {
@@ -1139,6 +1152,127 @@ describe('recomputeParcelProfit with the order profit snapshot', () => {
           .map((line) => line.amount.gross.toFixed(2))
           .sort(),
       ).toEqual(['20.00', '4.00']);
+    });
+  });
+
+  describe('an accepted return under the return cost rule', () => {
+    /** The melontik order's business day ends exactly at a cutover set from this date. */
+    const NEXT_DAY = new Date(MELONTIK.orderDate.getTime() + 24 * 60 * 60 * 1000);
+
+    afterEach(async () => {
+      await prisma.profitRuleCutover.deleteMany({
+        where: { rule: ProfitRule.RETURN_PURCHASE_COST_ONLY },
+      });
+    });
+
+    /**
+     * The order's stored lines and both statement views: every figure and the lines'
+     * inputs, without row ids, timestamps and the engine version, in a stable order.
+     */
+    async function readStoredProfit(parcel: MelontikParcel) {
+      const where = { orderId: parcel.orderId, organizationId: parcel.organizationId };
+      const lines = await prisma.profitLine.findMany({
+        where,
+        orderBy: [{ type: 'asc' }, { certainty: 'asc' }, { amountGross: 'asc' }],
+        omit: { id: true, engineVersion: true, createdAt: true, updatedAt: true },
+      });
+      const statements = await prisma.orderProfitStatement.findMany({
+        where,
+        orderBy: { view: 'asc' },
+        omit: {
+          id: true,
+          engineVersion: true,
+          computedAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+      return { lines, statements };
+    }
+
+    /** The stored cost return lines with their gross and inputs, the largest first. */
+    async function readCostReturns(parcel: MelontikParcel) {
+      const rows = await prisma.profitLine.findMany({
+        where: {
+          orderId: parcel.orderId,
+          organizationId: parcel.organizationId,
+          type: ProfitLineType.COST_RETURN,
+        },
+        orderBy: { amountGross: 'desc' },
+        select: { amountGross: true, inputs: true },
+      });
+      return rows.map((row) => ({ amountGross: row.amountGross.toFixed(2), inputs: row.inputs }));
+    }
+
+    it('a final order of the cutover day returns the purchase cost it was frozen with', async () => {
+      await returnRuleFrom(MELONTIK.orderDate);
+      const parcel = await seedSnapshotParcel(FINAL);
+      await sellFiveUnitsOfItemA(parcel);
+      await attachSharedExtraExpense(parcel, CostChargeBasis.PER_UNIT);
+      // Positive control: an uncaptured order of the same items on the same day.
+      const twinOrderId = await seedUncapturedTwin(parcel);
+      await recompute(parcel);
+      expect((await readCostGross(parcel.orderId)).map((row) => row.costGross)).toEqual([
+        '1354',
+        '1354',
+      ]);
+
+      // In force at the order's day end, so only the final marker keeps the order on 233.00.
+      await changePurchaseCost(parcel, parcel.variantA, '300.00');
+      await acceptReturn(parcel, parcel.itemA, 2);
+      expect((await recompute(parcel)).changed).toBe(true);
+
+      const returned = await readCostReturns(parcel);
+      expect(returned).toHaveLength(1);
+      expect(returned[0]).toMatchObject({
+        amountGross: '466.00',
+        inputs: { returnOf: ProfitLineType.COST_COGS },
+      });
+      expect((await readCostGross(parcel.orderId)).map((row) => row.costGross)).toEqual([
+        '888',
+        '888',
+      ]);
+
+      // The new amount did reach the uncaptured order of the same day: item A 300 x 5.
+      const twin = await computeReadOnly(parcel.organizationId, twinOrderId);
+      expect(
+        twin.lines
+          .filter((line) => line.type === ProfitLineType.COST_COGS)
+          .map((line) => line.amount.gross.toFixed(2))
+          .sort(),
+      ).toEqual(['1500.00', '165.00']);
+    });
+
+    it('a final returned order of an earlier day keeps its lines and figures through an engine recompute', async () => {
+      const parcel = await seedSnapshotParcel(FINAL);
+      await sellFiveUnitsOfItemA(parcel);
+      await attachSharedExtraExpense(parcel, CostChargeBasis.PER_UNIT);
+      await acceptReturn(parcel, parcel.itemA, 2);
+      await recompute(parcel);
+      const before = await readStoredProfit(parcel);
+      expect(before.statements.map((row) => row.costGross.toFixed(2))).toEqual([
+        '880.00',
+        '880.00',
+      ]);
+      expect(await readCostReturns(parcel)).toEqual([
+        { amountGross: '466.00', inputs: { returnOf: ProfitLineType.COST_COGS } },
+        { amountGross: '8.00', inputs: { returnOf: ProfitLineType.COST_OTHER } },
+      ]);
+
+      // The rule starts on a later day, and an engine bump requeues final orders too: the
+      // stored statements look like an earlier engine's, so this recompute writes them again.
+      await returnRuleFrom(NEXT_DAY);
+      await prisma.orderProfitStatement.updateMany({
+        where: { orderId: parcel.orderId, organizationId: parcel.organizationId },
+        data: { engineVersion: PROFIT_ENGINE_VERSION - 1, contentHash: 'earlier-engine' },
+      });
+      expect((await recompute(parcel)).changed).toBe(true);
+      expect(await readStoredProfit(parcel)).toEqual(before);
+
+      // Positive control: the same order under a rule from its own day keeps the expense spent.
+      await returnRuleFrom(MELONTIK.orderDate);
+      expect((await recompute(parcel)).changed).toBe(true);
+      expect((await readCostReturns(parcel)).map((row) => row.amountGross)).toEqual(['466.00']);
     });
   });
 });

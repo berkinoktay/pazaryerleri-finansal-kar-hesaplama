@@ -1091,6 +1091,36 @@ export async function editChargeBasis(params: {
   });
 }
 
+/** Records `units` accepted return units of an item, claimed now. */
+export async function acceptReturn(
+  parcel: MelontikParcel,
+  orderItemId: string,
+  units: number,
+): Promise<void> {
+  const claim = await prisma.orderClaim.create({
+    data: {
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      orderId: parcel.orderId,
+      marketplaceClaimId: `claim-${randomUUID().slice(0, 8)}`,
+      claimDate: new Date(),
+      resolved: true,
+    },
+  });
+  await prisma.orderClaimItem.createMany({
+    data: Array.from({ length: units }, () => ({
+      claimId: claim.id,
+      orderItemId,
+      marketplaceClaimItemId: `acc-${randomUUID()}`,
+      reasonCode: 'DAMAGEDITEM',
+      reasonName: 'reason',
+      status: 'Accepted',
+      acceptedBySeller: true,
+      resolved: true,
+    })),
+  });
+}
+
 /** The rows a quick amount consists of. */
 export interface QuickCostRows {
   readonly profileId: string;

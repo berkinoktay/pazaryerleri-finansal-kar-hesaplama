@@ -129,6 +129,8 @@ export {
 } from './core/seller-costs/purchase-cost-rule';
 // The per-order expense rule: an extra expense charged once for the whole parcel
 export { chargedOncePerOrder } from './core/seller-costs/per-order-expense-rule';
+// The return cost rule: an accepted return takes back only the purchase cost
+export { returnTakesBackOnlyPurchaseCost } from './core/seller-costs/return-cost-rule';
 export { loadProfitRuleCutovers } from './persistence/profit-rule-cutovers';
 export { buildCostReturnLines } from './core/seller-costs/build-cost-return-lines';
 export {

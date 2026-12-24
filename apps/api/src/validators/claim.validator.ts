@@ -138,12 +138,15 @@ export const ClaimsSummaryResponseSchema = z
     }),
     costReturnGross: z.string().openapi({
       description:
-        'Sum of cost returns (incl. VAT, decimal string); a cost return is counted when its order ' +
-        "item's sale-return line falls in the period.",
+        'Sum of cost returns (incl. VAT, decimal string): the purchase cost given back for the ' +
+        'returned units. On orders before the first day of the rule that a return takes back only ' +
+        'the purchase cost, it also holds the per-unit extra expenses of those units. A cost ' +
+        "return is counted when its order item's sale-return line falls in the period.",
     }),
     netImpactGross: z.string().openapi({
       description:
-        'commissionRefund + costReturn - refundDeduction (decimal string); usually negative.',
+        'commissionRefund + costReturn - refundDeduction (decimal string); usually negative. An ' +
+        'extra expense that a return leaves spent is not part of it.',
       example: '-471.30',
     }),
   })

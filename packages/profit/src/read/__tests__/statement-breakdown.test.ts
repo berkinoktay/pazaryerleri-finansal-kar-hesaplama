@@ -49,6 +49,7 @@ function statementOf(
     isExportSale: flags.isExportSale ?? false,
     isCancelled: flags.isCancelled ?? false,
     isExcluded: flags.isExcluded ?? false,
+    returnedCostKeptGross: new Decimal(0),
     issues: [],
   });
 }

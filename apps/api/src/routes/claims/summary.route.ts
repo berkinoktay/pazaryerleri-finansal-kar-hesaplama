@@ -30,9 +30,11 @@ const claimsSummaryRoute = createRoute({
   description:
     'KPI strip data for the returns page: current open-claim count, resolved count in the ' +
     'period, and the financial totals of the return trio (SALE_RETURN / ' +
-    'COMMISSION_REFUND / COST_RETURN) from profit_lines dated into the period. Count KPIs use ' +
-    "claimDate; financial KPIs use the settlement record's transaction date. Period defaults " +
-    'to the last 30 days.',
+    'COMMISSION_REFUND / COST_RETURN) from profit_lines dated into the period. COST_RETURN is ' +
+    'the purchase cost given back; on orders before the first day of the rule that a return ' +
+    'takes back only the purchase cost, it also holds the per-unit extra expenses. Count KPIs ' +
+    "use claimDate; financial KPIs use the settlement record's transaction date. Period " +
+    'defaults to the last 30 days.',
   security: [{ bearerAuth: [] }],
   request: {
     params: storeScopeParams,

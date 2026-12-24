@@ -21,5 +21,6 @@ export async function loadProfitRuleCutovers(
   return {
     [ProfitRule.PURCHASE_COST_REQUIRED]: effectiveFromOf(ProfitRule.PURCHASE_COST_REQUIRED),
     [ProfitRule.PER_ORDER_EXPENSE]: effectiveFromOf(ProfitRule.PER_ORDER_EXPENSE),
+    [ProfitRule.RETURN_PURCHASE_COST_ONLY]: effectiveFromOf(ProfitRule.RETURN_PURCHASE_COST_ONLY),
   };
 }

@@ -325,7 +325,7 @@ export async function loadTrendyolParcel(
     issues: loadIssues,
   });
   // The stored profit rule cutovers (global reference data, one row per rule); the cost
-  // module judges them at the order's business-day end.
+  // lines and the cost returns judge them at the order's business-day end.
   const cutovers = await loadProfitRuleCutovers(tx);
   // The order's own carrier (the one Trendyol assigned, named by cargoProviderName)
   // drives the shipping estimate; the store default is never used on an order. When the
