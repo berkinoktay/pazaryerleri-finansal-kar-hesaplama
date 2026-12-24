@@ -5,7 +5,7 @@ import { getBusinessDayRange } from '@pazarsync/utils';
 /**
  * Profit rule cutovers for the persistence tests (the profit package does not import
  * the API test helpers). `truncateAll` empties `profit_rule_cutovers`, so every test
- * starts with no rule in force (the old cost rule) and a test of a rule opts in here,
+ * starts with no rule in force (the old rules) and a test of a rule opts in here,
  * after `truncateAll`.
  */
 
@@ -28,4 +28,13 @@ export async function purchaseCostRuleFrom(businessDate: Date): Promise<void> {
     ProfitRule.PURCHASE_COST_REQUIRED,
     getBusinessDayRange(businessDate).start,
   );
+}
+
+/**
+ * Puts the per-order expense rule in force from the Istanbul start of the business day
+ * that contains `businessDate`: orders of that day and later are charged once for an extra
+ * expense whose version is per order, orders of earlier days for every unit.
+ */
+export async function perOrderExpenseRuleFrom(businessDate: Date): Promise<void> {
+  await setProfitRuleCutover(ProfitRule.PER_ORDER_EXPENSE, getBusinessDayRange(businessDate).start);
 }

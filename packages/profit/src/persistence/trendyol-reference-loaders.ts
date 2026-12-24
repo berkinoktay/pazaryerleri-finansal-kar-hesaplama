@@ -12,6 +12,7 @@ import { Decimal } from 'decimal.js';
 import type { FeeDefinition, OrderFeeType, Prisma } from '@pazarsync/db';
 import {
   CommissionRuleKind,
+  type CostChargeBasis,
   type CostProfileType,
   Platform,
   ProfitIssueCode,
@@ -66,6 +67,7 @@ export function decOrNull(value: Prisma.Decimal | null): Decimal | null {
 interface CostProfileVersionRow {
   readonly id: string;
   readonly type: CostProfileType;
+  readonly chargeBasis: CostChargeBasis;
   readonly effectiveFrom: Date;
   readonly version: number;
   readonly amountGross: Prisma.Decimal;
@@ -75,12 +77,13 @@ interface CostProfileVersionRow {
 
 /**
  * One cost profile version row -> the pure cost version input (decision 6: the version's
- * effective date). The version row's own type travels with it: the engine prices an item
- * with the type of the version it chose, never the profile row's type today.
+ * effective date). The version row's own type and charge basis travel with it: the engine
+ * prices an item with those of the version it chose, never the profile row's today.
  */
 function toCostVersion(version: CostProfileVersionRow): CostProfileVersionInput {
   return {
     type: version.type,
+    chargeBasis: version.chargeBasis,
     effectiveFrom: version.effectiveFrom,
     versionNumber: version.version,
     amountGross: dec(version.amountGross),
@@ -247,9 +250,9 @@ export interface PinnedCostVersion {
  * snapshot), by version id, org-filtered, in a single query. The caller prices an item
  * with exactly the pinned version, whatever its links or newer versions are, and takes
  * the quantity from the item's own pin: two items may pin one version with different
- * quantities. As on every cost path (captured, uncaptured, price scenario), the type
- * that prices the item is the one stored on the version row (the profile's type when
- * the version was written), never the profile's type today; the pinned path only
+ * quantities. As on every cost path (captured, uncaptured, price scenario), the type and
+ * the charge basis that price the item are the ones stored on the version row (the
+ * profile's when the version was written), never the profile's today; the pinned path only
  * differs in which version is read. An id that is not this organization's is absent
  * from the map.
  */

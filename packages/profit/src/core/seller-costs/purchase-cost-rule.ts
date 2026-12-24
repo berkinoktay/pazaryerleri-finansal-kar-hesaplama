@@ -9,6 +9,9 @@ import { getBusinessDayRange, isPurchaseCostType } from '@pazarsync/utils';
  * keep the role-blind rule they were computed with. Which links count and which version
  * prices them is `cost-profile-in-force.ts`; this module only decides whether the
  * chosen version's role counts.
+ *
+ * The module also holds what every profit rule shares: the cutovers, whether a rule is in
+ * force at an instant (`profitRuleInForceAt`), and when a cutover may be stored.
  */
 
 /** The instant each profit rule takes effect, or null while the rule is not in force. */
@@ -17,17 +20,27 @@ export type ProfitRuleCutovers = Readonly<Record<ProfitRule, Date | null>>;
 /** No rule in force: the state of a database without cutover rows, and the fixture default. */
 export const NO_PROFIT_RULE_CUTOVERS: ProfitRuleCutovers = {
   [ProfitRule.PURCHASE_COST_REQUIRED]: null,
+  [ProfitRule.PER_ORDER_EXPENSE]: null,
 };
 
 /**
- * True when the purchase cost rule applies to an order whose cost decision time (its
- * Istanbul business-day end, `costDecisionTime(orderDate)`) is `at`. The cutover is a day
- * start, so a day end strictly after it belongs to a business day that started at or
- * after the cutover. Without a row the rule is not in force.
+ * True when `rule` applies to an order whose cost decision time (its Istanbul
+ * business-day end, `costDecisionTime(orderDate)`) is `at`. The cutover is a day start, so
+ * a day end strictly after it belongs to a business day that started at or after the
+ * cutover. Without a row the rule is not in force.
  */
-export function purchaseCostRequiredAt(cutovers: ProfitRuleCutovers, at: Date): boolean {
-  const from = cutovers[ProfitRule.PURCHASE_COST_REQUIRED];
+export function profitRuleInForceAt(
+  cutovers: ProfitRuleCutovers,
+  rule: ProfitRule,
+  at: Date,
+): boolean {
+  const from = cutovers[rule];
   return from !== null && at.getTime() > from.getTime();
+}
+
+/** True when the purchase cost rule applies to an order whose cost decision time is `at`. */
+export function purchaseCostRequiredAt(cutovers: ProfitRuleCutovers, at: Date): boolean {
+  return profitRuleInForceAt(cutovers, ProfitRule.PURCHASE_COST_REQUIRED, at);
 }
 
 /** True when the version counts as a purchase cost for an order under `required`. */

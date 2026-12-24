@@ -16,7 +16,7 @@
 // rate override. `overrides` tweak the price-relevant fields; keep it generic for Task 8.
 
 import { Decimal } from 'decimal.js';
-import { CostProfileType, ShippingTariffSource } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType, ShippingTariffSource } from '@pazarsync/db/enums';
 import {
   NO_PROFIT_RULE_CUTOVERS,
   type ItemCostProfileInput,
@@ -89,6 +89,7 @@ function cogs(amountGross: Decimal, vatRatePct: Decimal): ItemCostProfileInput[]
       versions: [
         {
           type: CostProfileType.COGS,
+          chargeBasis: CostChargeBasis.PER_UNIT,
           effectiveFrom: new Date('2026-01-01T00:00:00Z'),
           versionNumber: 1,
           amountGross,

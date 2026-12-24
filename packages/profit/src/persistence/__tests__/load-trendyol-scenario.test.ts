@@ -10,6 +10,7 @@
 import { Decimal } from 'decimal.js';
 import { prisma, type Prisma } from '@pazarsync/db';
 import {
+  CostChargeBasis,
   CostProfileType,
   Platform,
   ProfitIssueCode,
@@ -30,9 +31,11 @@ import { loadTrendyolParcel } from '../load-trendyol-parcel';
 import { loadTrendyolScenarioBases } from '../load-trendyol-scenario';
 import {
   attachCostProfile,
+  attachSharedExtraExpense,
   createAdditionalStore,
   createOwnTariffVersion,
   createTrendyolOrg,
+  editChargeBasis,
   ensureDbReachable,
   MELONTIK,
   seedMelontikFeeDefinitions,
@@ -41,7 +44,7 @@ import {
   upsertCarrierWithTariffVersions,
   upsertMelontikCarrier,
 } from './helpers/melontik-parcel';
-import { purchaseCostRuleFrom } from './helpers/profit-rule-cutovers';
+import { perOrderExpenseRuleFrom, purchaseCostRuleFrom } from './helpers/profit-rule-cutovers';
 
 /**
  * Wraps a transaction client so every model-delegate method call (`tx.store.findMany`,
@@ -895,6 +898,50 @@ describe('loadTrendyolScenarioBases', () => {
       expect(evaluated.estimate.issues).not.toContainEqual(MISSING_COST_ISSUE);
       expect(sellerCostLineTypes(evaluated)).toEqual([ProfitLineType.COST_OTHER]);
     });
+  });
+
+  it('the price scenario reads the basis of the current version', async () => {
+    await perOrderExpenseRuleFrom(MELONTIK.orderDate);
+    const parcel = await seedMelontikParcel();
+    const profileId = await attachSharedExtraExpense(parcel, CostChargeBasis.PER_UNIT);
+    const edit = { organizationId: parcel.organizationId, profileId };
+    // Per order from the start of October; back to per unit now, after the scenario date,
+    // so the profile row says per unit while the version in force then says per order.
+    await editChargeBasis({
+      ...edit,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      effectiveFrom: new Date('2026-10-01T00:00:00Z'),
+    });
+    await editChargeBasis({ ...edit, chargeBasis: CostChargeBasis.PER_UNIT });
+
+    /** The extra expense's lines for a basket of three units scored at `scenarioDate`. */
+    const expenseLinesAt = async (scenarioDate: Date): Promise<string[][]> => {
+      const bases = await loadTrendyolScenarioBases(prisma, {
+        organizationId: parcel.organizationId,
+        storeId: parcel.storeId,
+        scenarioDate,
+        variants: [{ variantId: parcel.variantA }],
+      });
+      const result = bases.get(parcel.variantA);
+      if (result?.kind !== 'ready') {
+        throw new Error('expected variant A scenario base to be ready');
+      }
+      return evaluateTrendyolScenario({
+        ...result.base,
+        quantity: 3,
+        unitPrice: new Decimal('1000'),
+      })
+        .estimate.lines.filter((line) => line.inputs.profileId === profileId)
+        .map((line) => [line.type, line.amount.gross.toFixed(2)]);
+    };
+
+    expect(await expenseLinesAt(MELONTIK.orderDate)).toEqual([
+      [ProfitLineType.SELLER_ORDER_EXPENSE, '4.00'],
+    ]);
+    // Scored a minute from now, the newest version (per unit) is the one in force.
+    expect(await expenseLinesAt(new Date(Date.now() + 60_000))).toEqual([
+      [ProfitLineType.COST_OTHER, '12.00'],
+    ]);
   });
 
   it('throws FeeDefinitionNotFoundError when no fee definition covers the scenario date', async () => {

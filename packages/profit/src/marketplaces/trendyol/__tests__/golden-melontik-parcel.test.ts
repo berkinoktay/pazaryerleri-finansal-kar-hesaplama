@@ -1,5 +1,10 @@
 import { Decimal } from 'decimal.js';
-import { CostProfileType, ProfitLineType, ProfitStatus } from '@pazarsync/db/enums';
+import {
+  CostChargeBasis,
+  CostProfileType,
+  ProfitLineType,
+  ProfitStatus,
+} from '@pazarsync/db/enums';
 import { describe, expect, it } from 'vitest';
 
 import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builders';
@@ -47,6 +52,7 @@ function tryCogs(orderItemId: string, amountGross: string): ItemCostInput {
         versions: [
           {
             type: CostProfileType.COGS,
+            chargeBasis: CostChargeBasis.PER_UNIT,
             effectiveFrom: new Date('2026-01-01T00:00:00Z'),
             versionNumber: 1,
             amountGross: new Decimal(amountGross),

@@ -19,25 +19,27 @@
  *
  * The suite never truncates: shared reference tables (carriers, commission rules) are
  * touched only through this suite's own TEST_-prefixed carrier and its own category
- * id, which are deleted before every test and at the end. Every test builds a fresh
- * melontik organization; those are deleted at the end (their rows cascade).
+ * id, which are deleted before every test and at the end. The per-order expense tests
+ * store that rule's cutover and delete it after each test, so every other test runs with
+ * no rule in force. Every test builds a fresh melontik organization; those are deleted at
+ * the end (their rows cascade).
  *
  * Requires: `supabase start` + `pnpm db:test-setup` before running.
  */
 
-import { randomUUID } from 'node:crypto';
-
 import { prisma } from '@pazarsync/db';
 import {
   CommissionRuleKind,
+  CostChargeBasis,
   CostProfileType,
   Platform,
   ProfitIssueCode,
   ProfitLineType,
+  ProfitRule,
   ProfitStatementView,
   ProfitStatus,
 } from '@pazarsync/db/enums';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { PROFIT_ENGINE_VERSION } from '../../core/engine-version';
 import { type ProfitLine } from '../../core/profit-line';
@@ -48,8 +50,10 @@ import { recomputeParcelProfit, type RecomputeParcelResult } from '../recompute-
 import {
   attachCostProfile,
   attachQuickCost,
+  attachSharedExtraExpense,
   backdateSellerInputHistory,
   clearSellerInputHistory,
+  editChargeBasis,
   ensureDbReachable,
   insertFinanceRecord,
   MELONTIK,
@@ -57,8 +61,11 @@ import {
   melontikSaleCycleRecordInputs,
   type SeedMelontikOptions,
   seedMelontikParcel,
+  seedUncapturedTwin,
+  sellFiveUnitsOfItemA,
   upsertCarrierWithTariffs,
 } from './helpers/melontik-parcel';
+import { perOrderExpenseRuleFrom } from './helpers/profit-rule-cutovers';
 
 /** This suite's own categories and brands; no seeded commission rule uses them. */
 const TEST_CATEGORY_ID = 9_990_801n;
@@ -274,50 +281,6 @@ function findLine(
   orderItemId: string | null = null,
 ): ProfitLine | undefined {
   return computed.lines.find((line) => line.type === type && line.orderItemId === orderItemId);
-}
-
-/**
- * A second order in the parcel's store with the same items (same variants, amounts
- * and order rates) and the same cargo name. It is never recomputed, so it has no
- * capture and the engine prices it with the live values: the control for the
- * captured order.
- */
-async function seedUncapturedTwin(parcel: MelontikParcel): Promise<string> {
-  const source = await prisma.order.findFirstOrThrow({
-    where: { id: parcel.orderId, organizationId: parcel.organizationId },
-    include: { items: true },
-  });
-  const twin = await prisma.order.create({
-    data: {
-      organizationId: parcel.organizationId,
-      storeId: parcel.storeId,
-      platformOrderId: `twin-${randomUUID().slice(0, 8)}`,
-      orderDate: source.orderDate,
-      status: source.status,
-      isExportSale: source.isExportSale,
-      fastDelivery: source.fastDelivery,
-      fastDeliveryType: source.fastDeliveryType,
-      usesSellerCargoAgreement: source.usesSellerCargoAgreement,
-      cargoProviderName: source.cargoProviderName,
-    },
-  });
-  for (const item of source.items) {
-    await prisma.orderItem.create({
-      data: {
-        orderId: twin.id,
-        organizationId: parcel.organizationId,
-        productVariantId: item.productVariantId,
-        quantity: item.quantity,
-        barcode: item.barcode,
-        lineListGross: item.lineListGross,
-        lineSaleGross: item.lineSaleGross,
-        lineSellerDiscountGross: item.lineSellerDiscountGross,
-        saleVatRate: item.saleVatRate,
-        orderCommissionRatePct: item.orderCommissionRatePct,
-      },
-    });
-  }
-  return twin.id;
 }
 
 /**
@@ -1048,5 +1011,134 @@ describe('recomputeParcelProfit with the order profit snapshot', () => {
     expect(await readCostGross(parcel.orderId)).toEqual(costBefore);
     const costB = await readStoredItemLine(parcel, ProfitLineType.COST_COGS, parcel.itemB);
     expect(costB?.amountGross.toString()).toBe('165');
+  });
+
+  describe('an extra expense whose charge basis changes', () => {
+    afterEach(async () => {
+      await prisma.profitRuleCutover.deleteMany({ where: { rule: ProfitRule.PER_ORDER_EXPENSE } });
+    });
+
+    /** The stored lines of the extra expense as [type, gross], the largest first. */
+    async function readExpenseLines(orderId: string): Promise<string[][]> {
+      const rows = await prisma.profitLine.findMany({
+        where: {
+          orderId,
+          type: { in: [ProfitLineType.COST_OTHER, ProfitLineType.SELLER_ORDER_EXPENSE] },
+        },
+        orderBy: { amountGross: 'desc' },
+        select: { type: true, amountGross: true },
+      });
+      return rows.map((row) => [row.type, row.amountGross.toFixed(2)]);
+    }
+
+    // Item A sells five units and item B one: 4.00 a unit is 24.00 in two item lines.
+    const PER_UNIT_LINES = [
+      [ProfitLineType.COST_OTHER, '20.00'],
+      [ProfitLineType.COST_OTHER, '4.00'],
+    ];
+    const PER_ORDER_LINES = [[ProfitLineType.SELLER_ORDER_EXPENSE, '4.00']];
+
+    it('a same-day basis change reprices the open order', async () => {
+      const now = new Date();
+      await perOrderExpenseRuleFrom(now);
+      const parcel = await seedSnapshotParcel();
+      await setOrderDate(parcel, now);
+      await sellFiveUnitsOfItemA(parcel);
+      const profileId = await attachSharedExtraExpense(parcel, CostChargeBasis.PER_UNIT);
+      const edit = { organizationId: parcel.organizationId, profileId };
+
+      await recompute(parcel);
+      expect(await readExpenseLines(parcel.orderId)).toEqual(PER_UNIT_LINES);
+      expect((await readCostGross(parcel.orderId)).map((row) => row.costGross)).toEqual([
+        '1354',
+        '1354',
+      ]);
+
+      await editChargeBasis({ ...edit, chargeBasis: CostChargeBasis.PER_ORDER });
+      expect((await recompute(parcel)).changed).toBe(true);
+      expect(await readExpenseLines(parcel.orderId)).toEqual(PER_ORDER_LINES);
+      expect((await readCostGross(parcel.orderId)).map((row) => row.costGross)).toEqual([
+        '1334',
+        '1334',
+      ]);
+
+      await editChargeBasis({ ...edit, chargeBasis: CostChargeBasis.PER_UNIT });
+      expect((await recompute(parcel)).changed).toBe(true);
+      expect(await readExpenseLines(parcel.orderId)).toEqual(PER_UNIT_LINES);
+      expect((await readCostGross(parcel.orderId)).map((row) => row.costGross)).toEqual([
+        '1354',
+        '1354',
+      ]);
+    });
+
+    it("a basis change stamped after the day end leaves the earlier day's open order at 24.00", async () => {
+      await perOrderExpenseRuleFrom(MELONTIK.orderDate);
+      const parcel = await seedSnapshotParcel();
+      await sellFiveUnitsOfItemA(parcel);
+      const profileId = await attachSharedExtraExpense(parcel, CostChargeBasis.PER_UNIT);
+      await recompute(parcel);
+
+      // Stamped now by the database, long after the melontik order's day ended.
+      await editChargeBasis({
+        organizationId: parcel.organizationId,
+        profileId,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+      });
+      expect((await recompute(parcel)).changed).toBe(false);
+      expect(await readExpenseLines(parcel.orderId)).toEqual(PER_UNIT_LINES);
+
+      // Positive control: the same edit placed on the order's day reprices it.
+      await prisma.costProfileVersion.updateMany({
+        where: { organizationId: parcel.organizationId, profileId, version: 2 },
+        data: { effectiveFrom: ON_ORDER_DAY },
+      });
+      expect((await recompute(parcel)).changed).toBe(true);
+      expect(await readExpenseLines(parcel.orderId)).toEqual(PER_ORDER_LINES);
+    });
+
+    it('a final order keeps its lines after a basis change and after an engine recompute', async () => {
+      await perOrderExpenseRuleFrom(MELONTIK.orderDate);
+      const parcel = await seedSnapshotParcel(FINAL);
+      await sellFiveUnitsOfItemA(parcel);
+      const profileId = await attachSharedExtraExpense(parcel, CostChargeBasis.PER_ORDER);
+      // Positive control: an uncaptured order of the same items on the same day.
+      const twinOrderId = await seedUncapturedTwin(parcel);
+      await recompute(parcel);
+      const statementsBefore = await readStatements(parcel.orderId);
+      const pinsBefore = await readCostPins(parcel);
+      expect(await readExpenseLines(parcel.orderId)).toEqual(PER_ORDER_LINES);
+
+      // In force at the order's day end, so only the final marker keeps the order as it is.
+      await editChargeBasis({
+        organizationId: parcel.organizationId,
+        profileId,
+        chargeBasis: CostChargeBasis.PER_UNIT,
+        effectiveFrom: ON_ORDER_DAY,
+      });
+      expect((await recompute(parcel)).changed).toBe(false);
+      expect(await readExpenseLines(parcel.orderId)).toEqual(PER_ORDER_LINES);
+      expect(await readCostPins(parcel)).toEqual(pinsBefore);
+
+      // An engine bump requeues final orders too: the stored statements look like an
+      // earlier engine's, so this recompute writes them again.
+      await prisma.orderProfitStatement.updateMany({
+        where: { orderId: parcel.orderId, organizationId: parcel.organizationId },
+        data: { engineVersion: PROFIT_ENGINE_VERSION - 1, contentHash: 'earlier-engine' },
+      });
+      expect((await recompute(parcel)).changed).toBe(true);
+      expect(await readStatements(parcel.orderId)).toEqual(statementsBefore);
+      expect(await readExpenseLines(parcel.orderId)).toEqual(PER_ORDER_LINES);
+      expect(await readCostPins(parcel)).toEqual(pinsBefore);
+
+      // The edit did reach the uncaptured order of the same day.
+      const twin = await computeReadOnly(parcel.organizationId, twinOrderId);
+      expect(findLine(twin, ProfitLineType.SELLER_ORDER_EXPENSE)).toBeUndefined();
+      expect(
+        twin.lines
+          .filter((line) => line.type === ProfitLineType.COST_OTHER)
+          .map((line) => line.amount.gross.toFixed(2))
+          .sort(),
+      ).toEqual(['20.00', '4.00']);
+    });
   });
 });

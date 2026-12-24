@@ -1,18 +1,23 @@
 import { Decimal } from 'decimal.js';
 import {
   BaremTier,
+  CostChargeBasis,
   CostProfileType,
   ProfitLineType,
   ProfitStatus,
   ShippingTariffSource,
 } from '@pazarsync/db/enums';
-import { type ResolvedProfitSettings } from '@pazarsync/utils';
+import { getBusinessDayRange, type ResolvedProfitSettings } from '@pazarsync/utils';
 import { describe, expect, it } from 'vitest';
 
-import { NO_PROFIT_RULE_CUTOVERS } from '../../../__tests__/fixtures/profit-rule-cutovers';
+import {
+  NO_PROFIT_RULE_CUTOVERS,
+  perOrderExpenseCutoversFrom,
+} from '../../../__tests__/fixtures/profit-rule-cutovers';
 import { arasmpScenarioReference } from '../../../__tests__/fixtures/trendyol-reference';
 import { type ProfitLine } from '../../../core/profit-line';
 import { type ItemCostProfileInput } from '../../../core/seller-costs/build-seller-cost-lines';
+import { type ProfitRuleCutovers } from '../../../core/seller-costs/purchase-cost-rule';
 import {
   buildTrendyolScenarioParcel,
   evaluateTrendyolScenario,
@@ -69,6 +74,7 @@ function cogsProfiles(amountGross: string, vatRatePct = '20'): ItemCostProfileIn
       versions: [
         {
           type: CostProfileType.COGS,
+          chargeBasis: CostChargeBasis.PER_UNIT,
           effectiveFrom: new Date('2026-01-01T00:00:00Z'),
           versionNumber: 1,
           amountGross: new Decimal(amountGross),
@@ -89,6 +95,7 @@ interface ScenarioOverrides {
   readonly settings?: ResolvedProfitSettings;
   readonly costs?: readonly ItemCostProfileInput[];
   readonly reference?: TrendyolReferenceData;
+  readonly cutovers?: ProfitRuleCutovers;
 }
 
 /** The default scenario input at a given unit price, with per-field overrides. */
@@ -107,7 +114,7 @@ function scenarioInput(
     reference: overrides.reference ?? arasmpScenarioReference(),
     costs: overrides.costs ?? cogsProfiles('130'),
     settings: overrides.settings ?? INCLUDE_NEGATIVE,
-    cutovers: NO_PROFIT_RULE_CUTOVERS,
+    cutovers: overrides.cutovers ?? NO_PROFIT_RULE_CUTOVERS,
   };
 }
 
@@ -288,6 +295,66 @@ describe('evaluateTrendyolScenario', () => {
     );
     const overriddenCommission = requireLine(overridden.estimate.lines, ProfitLineType.COMMISSION);
     expect(overriddenCommission.amount.gross.toFixed(2)).toBe('53.20');
+  });
+});
+
+describe('evaluateTrendyolScenario with an extra expense charged once per order', () => {
+  const SCENARIO_DAY = getBusinessDayRange(SCENARIO_DATE);
+
+  /** A purchase cost of 130.00 and a bag of 4.00 charged once per order. */
+  function costsWithBag(): ItemCostProfileInput[] {
+    return [
+      ...cogsProfiles('130'),
+      {
+        profileId: 'bag',
+        linkQuantity: 1,
+        versions: [
+          {
+            type: CostProfileType.OTHER,
+            chargeBasis: CostChargeBasis.PER_ORDER,
+            effectiveFrom: new Date('2026-01-01T00:00:00Z'),
+            versionNumber: 1,
+            amountGross: new Decimal('4.00'),
+            vatRatePct: new Decimal('20'),
+            archivedAt: null,
+          },
+        ],
+      },
+    ];
+  }
+
+  it.each([
+    { name: 'one unit', quantity: 1, costGross: '134.00' },
+    { name: 'a basket of three', quantity: 3, costGross: '394.00' },
+  ])('$name carries 4.00 once', ({ quantity, costGross }) => {
+    const { estimate, statement } = evaluateTrendyolScenario(
+      scenarioInput('299.00', {
+        quantity,
+        costs: costsWithBag(),
+        cutovers: perOrderExpenseCutoversFrom(SCENARIO_DAY.start),
+      }),
+    );
+
+    const bag = estimate.lines.filter((line) => line.inputs.profileId === 'bag');
+    expect(bag.map((line) => line.type)).toEqual([ProfitLineType.SELLER_ORDER_EXPENSE]);
+    expect(bag[0]?.amount.gross.toFixed(2)).toBe('4.00');
+    expect(bag[0]?.amount.vat.toFixed(2)).toBe('0.67');
+    expect(statement.costGross.toFixed(2)).toBe(costGross);
+  });
+
+  it('a basket of three before the cutover carries it for every unit', () => {
+    const { estimate, statement } = evaluateTrendyolScenario(
+      scenarioInput('299.00', {
+        quantity: 3,
+        costs: costsWithBag(),
+        cutovers: perOrderExpenseCutoversFrom(SCENARIO_DAY.end),
+      }),
+    );
+
+    const bag = estimate.lines.filter((line) => line.inputs.profileId === 'bag');
+    expect(bag.map((line) => line.type)).toEqual([ProfitLineType.COST_OTHER]);
+    expect(bag[0]?.amount.gross.toFixed(2)).toBe('12.00');
+    expect(statement.costGross.toFixed(2)).toBe('402.00');
   });
 });
 

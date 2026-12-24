@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
 import { prisma, type Prisma } from '@pazarsync/db';
-import { CostProfileType, type BaremTier, type OrderStatus } from '@pazarsync/db/enums';
+import {
+  CostChargeBasis,
+  CostProfileType,
+  type BaremTier,
+  type OrderStatus,
+} from '@pazarsync/db/enums';
 
 import { TRENDYOL_CARGO_OUTBOUND_ITEM_TYPE } from '../../../marketplaces/trendyol/settlement-records';
 
@@ -902,7 +907,7 @@ export async function backdateSellerInputHistory(organizationId: string, at: Dat
 /**
  * Attaches an extra single-version profile to a variant and returns the profile id. The
  * role defaults to COGS (a product cost); `type: CostProfileType.OTHER` makes it an extra
- * expense. The version's `effectiveFrom` and the link's `attachedAt` default to
+ * expense, which alone may be charged once per order (`chargeBasis`). The version's `effectiveFrom` and the link's `attachedAt` default to
  * COST_FIXTURE_EPOCH.
  */
 export async function attachCostProfile(params: {
@@ -912,6 +917,8 @@ export async function attachCostProfile(params: {
   readonly amountGross: string;
   readonly vatRate: string;
   readonly type?: CostProfileType;
+  /** How the profile and its version are charged (default per unit). */
+  readonly chargeBasis?: CostChargeBasis;
   readonly changedAt?: Date;
   readonly effectiveFrom?: Date;
   readonly attachedAt?: Date;
@@ -919,12 +926,14 @@ export async function attachCostProfile(params: {
   readonly quantity?: number;
 }): Promise<string> {
   const type = params.type ?? CostProfileType.COGS;
+  const chargeBasis = params.chargeBasis ?? CostChargeBasis.PER_UNIT;
   const profile = await prisma.costProfile.create({
     data: {
       organizationId: params.organizationId,
       storeId: params.storeId,
       name: `${type} ${randomUUID().slice(0, 8)}`,
       type,
+      chargeBasis,
       amountGross: params.amountGross,
       vatRate: params.vatRate,
     },
@@ -936,6 +945,7 @@ export async function attachCostProfile(params: {
       version: 1,
       name: profile.name,
       type,
+      chargeBasis,
       amountGross: params.amountGross,
       vatRate: params.vatRate,
       changedFields: [],
@@ -953,6 +963,132 @@ export async function attachCostProfile(params: {
     },
   });
   return profile.id;
+}
+
+/**
+ * A second order in the parcel's store with the same items (same variants, amounts
+ * and order rates) and the same cargo name. Until it is recomputed it has no capture and
+ * the engine prices it with the live values: the control for a captured order.
+ */
+export async function seedUncapturedTwin(parcel: MelontikParcel): Promise<string> {
+  const source = await prisma.order.findFirstOrThrow({
+    where: { id: parcel.orderId, organizationId: parcel.organizationId },
+    include: { items: true },
+  });
+  const twin = await prisma.order.create({
+    data: {
+      organizationId: parcel.organizationId,
+      storeId: parcel.storeId,
+      platformOrderId: `twin-${randomUUID().slice(0, 8)}`,
+      orderDate: source.orderDate,
+      status: source.status,
+      isExportSale: source.isExportSale,
+      fastDelivery: source.fastDelivery,
+      fastDeliveryType: source.fastDeliveryType,
+      usesSellerCargoAgreement: source.usesSellerCargoAgreement,
+      cargoProviderName: source.cargoProviderName,
+    },
+  });
+  for (const item of source.items) {
+    await prisma.orderItem.create({
+      data: {
+        orderId: twin.id,
+        organizationId: parcel.organizationId,
+        productVariantId: item.productVariantId,
+        quantity: item.quantity,
+        barcode: item.barcode,
+        lineListGross: item.lineListGross,
+        lineSaleGross: item.lineSaleGross,
+        lineSellerDiscountGross: item.lineSellerDiscountGross,
+        saleVatRate: item.saleVatRate,
+        orderCommissionRatePct: item.orderCommissionRatePct,
+      },
+    });
+  }
+  return twin.id;
+}
+
+/**
+ * Makes item A sell five units next to item B's one. Each unit of both products weighs a
+ * fifth of a desi, so the parcel stays inside the test carriers' tariff rows.
+ */
+export async function sellFiveUnitsOfItemA(parcel: MelontikParcel): Promise<void> {
+  const { organizationId } = parcel;
+  await prisma.orderItem.update({
+    where: { id: parcel.itemA, organizationId },
+    data: { quantity: 5 },
+  });
+  await prisma.productVariant.updateMany({
+    where: { organizationId, id: { in: [parcel.variantA, parcel.variantB] } },
+    data: { syncedDimensionalWeight: '0.20' },
+  });
+  // Fixture setup, not history: the products only ever had this desi.
+  await clearSellerInputHistory(organizationId);
+}
+
+/**
+ * Attaches one extra expense of 4.00 (VAT 20) to both products of the parcel, charged by
+ * `chargeBasis`, and returns its profile id. It is in force at any order date.
+ */
+export async function attachSharedExtraExpense(
+  parcel: MelontikParcel,
+  chargeBasis: CostChargeBasis,
+): Promise<string> {
+  const { organizationId, storeId } = parcel;
+  const profileId = await attachCostProfile({
+    organizationId,
+    storeId,
+    productVariantId: parcel.variantA,
+    amountGross: '4.00',
+    vatRate: '20',
+    type: CostProfileType.OTHER,
+    chargeBasis,
+  });
+  await prisma.productVariantCostProfile.create({
+    data: {
+      organizationId,
+      productVariantId: parcel.variantB,
+      profileId,
+      attachedAt: COST_FIXTURE_EPOCH,
+    },
+  });
+  return profileId;
+}
+
+/**
+ * The seller's edit of how a profile is charged: the profile row takes the new basis and a
+ * new version carries it, with every other field of the version before it. Without
+ * `effectiveFrom` the database stamps the version now, as it does for a real edit.
+ */
+export async function editChargeBasis(params: {
+  readonly organizationId: string;
+  readonly profileId: string;
+  readonly chargeBasis: CostChargeBasis;
+  readonly effectiveFrom?: Date;
+}): Promise<void> {
+  const { organizationId, profileId, chargeBasis } = params;
+  const latest = await prisma.costProfileVersion.findFirstOrThrow({
+    where: { organizationId, profileId },
+    orderBy: { version: 'desc' },
+  });
+  await prisma.costProfile.update({
+    where: { id: profileId, organizationId },
+    data: { chargeBasis },
+  });
+  await prisma.costProfileVersion.create({
+    data: {
+      profileId,
+      organizationId,
+      version: latest.version + 1,
+      name: latest.name,
+      type: latest.type,
+      chargeBasis,
+      amountGross: latest.amountGross,
+      vatRate: latest.vatRate,
+      changedFields: ['chargeBasis'],
+      ...(params.effectiveFrom === undefined ? {} : { effectiveFrom: params.effectiveFrom }),
+    },
+  });
 }
 
 /** The rows a quick amount consists of. */

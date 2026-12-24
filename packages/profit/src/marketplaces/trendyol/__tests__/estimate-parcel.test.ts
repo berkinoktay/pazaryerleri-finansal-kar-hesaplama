@@ -1,16 +1,21 @@
 import { Decimal } from 'decimal.js';
 import {
   BaremTier,
+  CostChargeBasis,
   CostProfileType,
   ProfitIssueCode,
   ProfitLineType,
   ProfitStatus,
   ShippingTariffSource,
 } from '@pazarsync/db/enums';
+import { getBusinessDayRangeOfDate } from '@pazarsync/utils';
 import { describe, expect, it } from 'vitest';
 
 import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builders';
-import { NO_PROFIT_RULE_CUTOVERS } from '../../../__tests__/fixtures/profit-rule-cutovers';
+import {
+  NO_PROFIT_RULE_CUTOVERS,
+  perOrderExpenseCutoversFrom,
+} from '../../../__tests__/fixtures/profit-rule-cutovers';
 import {
   makeOwnTariffVersion,
   makeTrendyolAttributes,
@@ -20,7 +25,10 @@ import {
 } from '../../../__tests__/fixtures/trendyol-reference';
 import { computeProfitStatement } from '../../../core/profit-statement';
 import { selectLines } from '../../../core/select-lines';
-import { type ItemCostInput } from '../../../core/seller-costs/build-seller-cost-lines';
+import {
+  type ItemCostInput,
+  type ItemCostProfileInput,
+} from '../../../core/seller-costs/build-seller-cost-lines';
 import { estimateTrendyolParcel } from '../estimate-parcel';
 
 /** A two-tier Barem version that prices the return of a table 1 order at table 1. */
@@ -49,6 +57,7 @@ function tryCogs(orderItemId: string, amountGross: string): ItemCostInput {
         versions: [
           {
             type: CostProfileType.COGS,
+            chargeBasis: CostChargeBasis.PER_UNIT,
             effectiveFrom: new Date('2026-01-01T00:00:00Z'),
             versionNumber: 1,
             amountGross: new Decimal(amountGross),
@@ -642,5 +651,132 @@ describe('estimateTrendyolParcel own tariff pinning', () => {
       expect(other.allocation).toEqual(alone.allocation);
       expect(other.issues).toEqual(alone.issues);
     }
+  });
+});
+
+describe('estimateTrendyolParcel with an extra expense charged once per order', () => {
+  // makeParcel's default order date is on the Istanbul business day 2026-10-28.
+  const RULE_IN_FORCE = perOrderExpenseCutoversFrom(getBusinessDayRangeOfDate('2026-10-28').start);
+
+  /** An extra expense of `amountGross` with the given basis, at 20 % VAT. */
+  function extraExpense(
+    profileId: string,
+    amountGross: string,
+    chargeBasis: CostChargeBasis,
+  ): ItemCostProfileInput {
+    return {
+      profileId,
+      linkQuantity: 1,
+      versions: [
+        {
+          type: CostProfileType.OTHER,
+          chargeBasis,
+          effectiveFrom: new Date('2026-01-01T00:00:00Z'),
+          versionNumber: 1,
+          amountGross: new Decimal(amountGross),
+          vatRatePct: new Decimal('20'),
+          archivedAt: null,
+        },
+      ],
+    };
+  }
+
+  /** A purchase cost, a gift card of 1.00 per unit and a bag of 4.00 per order. */
+  function costsOf(orderItemId: string, purchaseGross: string): ItemCostInput {
+    return {
+      orderItemId,
+      profiles: [
+        ...tryCogs(orderItemId, purchaseGross).profiles,
+        extraExpense('card', '1.00', CostChargeBasis.PER_UNIT),
+        extraExpense('bag', '4.00', CostChargeBasis.PER_ORDER),
+      ],
+    };
+  }
+
+  /** An order of item a (5 units, 45.00 each) and item b (1 unit, 30.00). */
+  function estimate(params: {
+    readonly isCancelled?: boolean;
+    readonly returned?: { readonly a: number; readonly b: number };
+  }): ReturnType<typeof estimateTrendyolParcel> {
+    const returned = params.returned ?? { a: 0, b: 0 };
+    return estimateTrendyolParcel({
+      snapshot: makeParcel({
+        isCancelled: params.isCancelled ?? false,
+        items: [
+          makeItem({ orderItemId: 'a', listGross: '500.00', quantity: 5 }),
+          makeItem({ orderItemId: 'b', listGross: '100.00' }),
+        ],
+      }),
+      attributes: makeTrendyolAttributes({
+        items: [
+          makeTrendyolItemAttributes({ orderItemId: 'a' }),
+          makeTrendyolItemAttributes({ orderItemId: 'b' }),
+        ],
+      }),
+      reference: trendyolReference(),
+      costs: [costsOf('a', '45.00'), costsOf('b', '30.00')],
+      acceptedReturns: [
+        { orderItemId: 'a', acceptedQuantity: returned.a },
+        { orderItemId: 'b', acceptedQuantity: returned.b },
+      ].filter((entry) => entry.acceptedQuantity > 0),
+      cutovers: RULE_IN_FORCE,
+    });
+  }
+
+  /** The lines of one type as [item, gross, VAT, the returned line type if any]. */
+  function linesOf(
+    result: ReturnType<typeof estimateTrendyolParcel>,
+    type: ProfitLineType,
+  ): unknown[][] {
+    return result.lines
+      .filter((line) => line.type === type)
+      .map((line) => [
+        line.orderItemId,
+        line.amount.gross.toFixed(2),
+        line.amount.vat.toFixed(2),
+        line.inputs.returnOf ?? null,
+      ]);
+  }
+
+  const BAG_LINE = [null, '4.00', '0.67', null];
+
+  it('a cancelled parcel with a per-order profile writes no line', () => {
+    expect(estimate({ isCancelled: true }).lines).toEqual([]);
+  });
+
+  it('a partial return writes no COST_RETURN for the per-order line', () => {
+    const result = estimate({ returned: { a: 2, b: 0 } });
+
+    expect(linesOf(result, ProfitLineType.SELLER_ORDER_EXPENSE)).toEqual([BAG_LINE]);
+    expect(linesOf(result, ProfitLineType.COST_RETURN)).toEqual([
+      ['a', '90.00', '15.00', ProfitLineType.COST_COGS],
+      ['a', '2.00', '0.33', ProfitLineType.COST_OTHER],
+    ]);
+  });
+
+  it('a full return writes no COST_RETURN for the per-order line', () => {
+    const result = estimate({ returned: { a: 5, b: 1 } });
+
+    expect(linesOf(result, ProfitLineType.SELLER_ORDER_EXPENSE)).toEqual([BAG_LINE]);
+    expect(linesOf(result, ProfitLineType.COST_RETURN)).toEqual([
+      ['a', '225.00', '37.50', ProfitLineType.COST_COGS],
+      ['a', '5.00', '0.83', ProfitLineType.COST_OTHER],
+      ['b', '30.00', '5.00', ProfitLineType.COST_COGS],
+      ['b', '1.00', '0.17', ProfitLineType.COST_OTHER],
+    ]);
+
+    // What is left of the cost is the bag alone, and it gives no return on cost.
+    const statement = computeProfitStatement({
+      lines: result.lines,
+      view: 'BEST_KNOWN',
+      settings: { includeStopaj: true, includeNegativeNetVat: true },
+      isExportSale: false,
+      isCancelled: false,
+      isExcluded: false,
+      issues: result.issues,
+    });
+    expect(statement.costGross.toFixed(2)).toBe('4.00');
+    expect(statement.netProfit).not.toBeNull();
+    expect(statement.costMarkupPct).toBeNull();
   });
 });

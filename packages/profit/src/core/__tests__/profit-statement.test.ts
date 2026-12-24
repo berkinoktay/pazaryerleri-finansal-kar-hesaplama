@@ -144,6 +144,57 @@ describe('computeProfitStatement', () => {
   });
 });
 
+describe('computeProfitStatement with a per-order expense', () => {
+  const sellerCost = (type: ProfitLineType, gross: string): ProfitLine =>
+    makeLine({
+      type,
+      gross,
+      certainty: ProfitLineCertainty.ACTUAL,
+      source: ProfitLineSource.SELLER_INPUT,
+    });
+  /** Sale 140.00, purchase cost 100.00, per-order expense 12.00, no VAT. */
+  const withOrderExpense = (): ProfitLine[] => [
+    makeLine({ type: ProfitLineType.SALE, gross: '140' }),
+    sellerCost(ProfitLineType.COST_COGS, '100'),
+    sellerCost(ProfitLineType.SELLER_ORDER_EXPENSE, '12'),
+  ];
+
+  it('the cost total includes the per-order expense', () => {
+    const s = statementOf(withOrderExpense());
+
+    expect(s.costGross.toFixed(2)).toBe('112.00');
+    expect(s.netProfit?.toFixed(2)).toBe('28.00');
+    expect(s.costMarkupPct?.toFixed(2)).toBe('25.00');
+  });
+
+  it('a fully returned order keeps its return on cost empty', () => {
+    // The expense is not taken back, so the cost total still reports it; a return on cost
+    // over the expense alone would be meaningless.
+    const s = statementOf([
+      ...withOrderExpense(),
+      makeLine({ type: ProfitLineType.SALE_RETURN, gross: '140' }),
+      sellerCost(ProfitLineType.COST_RETURN, '100'),
+    ]);
+
+    expect(s.costGross.toFixed(2)).toBe('12.00');
+    expect(s.netProfit?.toFixed(2)).toBe('-12.00');
+    expect(s.costMarkupPct).toBeNull();
+  });
+
+  it('a partly returned order keeps its return on cost, over what is left of both costs', () => {
+    const s = statementOf([
+      ...withOrderExpense(),
+      makeLine({ type: ProfitLineType.SALE_RETURN, gross: '70' }),
+      sellerCost(ProfitLineType.COST_RETURN, '50'),
+    ]);
+
+    // 70.00 of sale less 62.00 of cost leaves 8.00: 8 / 62 = 12.90 %.
+    expect(s.costGross.toFixed(2)).toBe('62.00');
+    expect(s.netProfit?.toFixed(2)).toBe('8.00');
+    expect(s.costMarkupPct?.toFixed(2)).toBe('12.90');
+  });
+});
+
 describe('computeProfitStatement per-view issues', () => {
   /** basic() without its shipping estimate: the leg the engine could not price. */
   const withoutShippingEstimate = (): ProfitLine[] =>

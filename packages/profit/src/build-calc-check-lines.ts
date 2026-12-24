@@ -19,7 +19,7 @@ interface InputLine {
  * Resolve order-line variants by barcode within a store and attach each
  * variant's cost presence, its effective desi and its digital flag. Three reads, never
  * per line: the barcode -> variant query below, one `loadSellerInputsAt` for the
- * resolved variants and one `loadProfitRuleCutovers` (a one-row reference table).
+ * resolved variants and one `loadProfitRuleCutovers` (a reference table, one row per rule).
  * Returns the shape the calculability gate (`resolveOrderCalculability`) consumes.
  *
  * Seller inputs at `at` (same-day edit window, plan PR-1; Berkin 2026-11-23): the

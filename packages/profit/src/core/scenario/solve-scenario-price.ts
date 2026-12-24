@@ -16,7 +16,8 @@ export type ScenarioPriceTarget =
 /**
  * Why the solver returned no price (ordered as the union below):
  * - NOT_COMPUTABLE: no segment produced a computable statement at all.
- * - NO_COST: a MARKUP target whose cost is zero (markup has no base).
+ * - NO_COST: a MARKUP target on a statement that reports no return on cost, because its
+ *   net product cost is zero (an expense charged once per order alone is no base).
  * - UNREACHABLE_TARGET: price-sensitive, but the target lies outside every band.
  * - NOT_PRICE_SENSITIVE: raising the price does not raise net profit.
  */
@@ -148,7 +149,9 @@ function evaluateAt(state: SolveState, unitPrice: Decimal): Sample {
   if (netProfit === null) {
     sample = { computable: false };
   } else {
-    if (state.target.kind === 'MARKUP' && statement.costGross.isZero()) {
+    // With a known net profit the statement leaves its return on cost empty only for want
+    // of a cost base. Reading that decision here keeps the two from ever disagreeing.
+    if (state.target.kind === 'MARKUP' && statement.costMarkupPct === null) {
       state.noCost = true;
     }
     sample = {

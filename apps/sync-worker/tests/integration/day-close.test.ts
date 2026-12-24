@@ -17,9 +17,11 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
 import {
+  CostChargeBasis,
   CostProfileType,
   OrderStatus,
   ProfitExclusionReason,
+  ProfitLineLevel,
   ProfitLineType,
   ProfitRecomputeReason,
   ProfitStatementView,
@@ -56,7 +58,10 @@ import {
   createOrganization,
   createStore,
 } from '../../../../apps/api/tests/helpers/factories';
-import { purchaseCostRuleFrom } from '../../../../apps/api/tests/helpers/profit-rule-cutovers';
+import {
+  perOrderExpenseRuleFrom,
+  purchaseCostRuleFrom,
+} from '../../../../apps/api/tests/helpers/profit-rule-cutovers';
 import { ensureFeeDefinitions } from '../../../../apps/api/tests/helpers/seed-fee-definitions';
 import {
   backdateSellerInputHistory,
@@ -120,14 +125,23 @@ async function seedVariant(tenant: Tenant): Promise<string> {
   return variant.id;
 }
 
-/** A cost profile with its version 1, both from the fixture epoch, linked to the variant. */
+/**
+ * A cost profile with its version 1, both from the fixture epoch, linked to the variant:
+ * a purchase cost of 40.00 per unit unless overridden.
+ */
 async function attachCost(
   tenant: Tenant,
   variantId: string,
+  over: {
+    readonly type?: CostProfileType;
+    readonly chargeBasis?: CostChargeBasis;
+    readonly amountGross?: string;
+  } = {},
 ): Promise<{ readonly profileId: string; readonly versionId: string }> {
   const profile = await createCostProfile(tenant.orgId, {
     storeId: tenant.storeId,
     amountGross: '40.00',
+    ...over,
     seedVersion: false,
   });
   const version = await prisma.costProfileVersion.create({
@@ -137,6 +151,7 @@ async function attachCost(
       version: 1,
       name: profile.name,
       type: profile.type,
+      chargeBasis: profile.chargeBasis,
       amountGross: profile.amountGross,
       vatRate: profile.vatRate,
       changedFields: [],
@@ -207,17 +222,22 @@ async function seedCalculableYesterdayOrder(
 
 /**
  * Turns the profile, and every version of it, into an extra expense in place, so the
- * variant's only cost link is an extra expense from the fixture epoch on. No link or
- * removal is written, so the seller-input history is untouched.
+ * variant's only cost link is an extra expense from the fixture epoch on, charged for
+ * every unit unless `chargeBasis` says otherwise. No link or removal is written, so the
+ * seller-input history is untouched.
  */
-async function retypeAsExtraExpense(tenant: Tenant, profileId: string): Promise<void> {
+async function retypeAsExtraExpense(
+  tenant: Tenant,
+  profileId: string,
+  chargeBasis: CostChargeBasis = CostChargeBasis.PER_UNIT,
+): Promise<void> {
   await prisma.costProfile.updateMany({
     where: { id: profileId, organizationId: tenant.orgId },
-    data: { type: CostProfileType.OTHER },
+    data: { type: CostProfileType.OTHER, chargeBasis },
   });
   await prisma.costProfileVersion.updateMany({
     where: { profileId, organizationId: tenant.orgId },
-    data: { type: CostProfileType.OTHER },
+    data: { type: CostProfileType.OTHER, chargeBasis },
   });
 }
 
@@ -721,6 +741,178 @@ describe('day-close tick', () => {
       expect((await bestKnown(orders.inTimeId)).netProfit).not.toBeNull();
       expect(await costLineCount(tenant, orders.inTimeId, ProfitLineType.COST_OTHER)).toBe(1);
       expect(await costLineCount(tenant, orders.inTimeId, ProfitLineType.COST_COGS)).toBe(0);
+    });
+  });
+
+  // The day close pins the version of an extra expense charged once per order like any
+  // other version and judges only its role; how it is charged is decided by the DAY_CLOSE
+  // recompute, from the pinned version and the rule of the order's day. As above, a
+  // cutover at yesterday's start governs yesterday's orders and one at T does not.
+  describe('an extra expense charged once per order', () => {
+    /** Two units on every order of these tests, so "once" and "for every unit" differ. */
+    const ORDERED_UNITS = 2;
+
+    async function seedTwoUnitOrder(tenant: Tenant): Promise<{
+      readonly orderId: string;
+      readonly variantId: string;
+      readonly profileId: string;
+    }> {
+      const seeded = await seedCalculableYesterdayOrder(tenant);
+      await prisma.orderItem.updateMany({
+        where: { orderId: seeded.orderId, organizationId: tenant.orgId },
+        data: { quantity: ORDERED_UNITS },
+      });
+      return seeded;
+    }
+
+    /** Puts both cost rules in force from the business day that contains `businessDate`. */
+    async function costRulesFrom(businessDate: Date): Promise<void> {
+      await purchaseCostRuleFrom(businessDate);
+      await perOrderExpenseRuleFrom(businessDate);
+    }
+
+    /** The version ids the order's one item is pinned to. */
+    async function pinnedVersionIds(tenant: Tenant, orderId: string): Promise<readonly string[]> {
+      const item = await prisma.orderItem.findFirstOrThrow({
+        where: { orderId, organizationId: tenant.orgId },
+        select: { snapshotCostPins: true },
+      });
+      return parseCostPins(item.snapshotCostPins).map((pin) => pin.versionId);
+    }
+
+    /** Every stored line of the order's cost profiles, the purchase cost first. */
+    async function costProfileLines(
+      tenant: Tenant,
+      orderId: string,
+    ): Promise<
+      readonly {
+        readonly type: ProfitLineType;
+        readonly level: ProfitLineLevel;
+        readonly amountGross: string;
+      }[]
+    > {
+      const lines = await prisma.profitLine.findMany({
+        where: {
+          orderId,
+          organizationId: tenant.orgId,
+          type: {
+            in: [
+              ProfitLineType.COST_COGS,
+              ProfitLineType.COST_OTHER,
+              ProfitLineType.SELLER_ORDER_EXPENSE,
+            ],
+          },
+        },
+        orderBy: { amountGross: 'desc' },
+        select: { type: true, level: true, amountGross: true },
+      });
+      return lines.map((line) => ({ ...line, amountGross: line.amountGross.toFixed(2) }));
+    }
+
+    it('an order closed with a per-order extra expense and a purchase cost is final, gets no exclusion and carries the expense once', async () => {
+      const tenant = await seedTenant();
+      const seeded = await seedTwoUnitOrder(tenant);
+      const expense = await attachCost(tenant, seeded.variantId, {
+        type: CostProfileType.OTHER,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+        amountGross: '4.00',
+      });
+      await costRulesFrom(previousDayStart(dayEnd()));
+      const dbNow = afterDayEnd(SELLER_INPUT_SETTLE_MS);
+
+      const result = await processDayClose({ dbNow });
+      await drainQueue();
+
+      expect(result).toMatchObject({ finalized: 1, excluded: 0, busy: 0, failed: 0 });
+      expect(await readOrder(seeded.orderId)).toEqual({
+        sellerInputsFinalAt: dbNow,
+        profitExcludedAt: null,
+        profitExclusionReason: null,
+      });
+      const pinned = await pinnedVersionIds(tenant, seeded.orderId);
+      expect(pinned).toHaveLength(2);
+      expect(pinned).toContain(expense.versionId);
+      expect(await costProfileLines(tenant, seeded.orderId)).toEqual([
+        { type: ProfitLineType.COST_COGS, level: ProfitLineLevel.ITEM, amountGross: '120.00' },
+        {
+          type: ProfitLineType.SELLER_ORDER_EXPENSE,
+          level: ProfitLineLevel.PARCEL,
+          amountGross: '4.00',
+        },
+      ]);
+      expect((await bestKnown(seeded.orderId)).netProfit).not.toBeNull();
+    });
+
+    it('the same order of the day before the cutover is closed with the expense charged for every unit', async () => {
+      const tenant = await seedTenant();
+      const seeded = await seedTwoUnitOrder(tenant);
+      await attachCost(tenant, seeded.variantId, {
+        type: CostProfileType.OTHER,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+        amountGross: '4.00',
+      });
+      await costRulesFrom(dayEnd());
+      const dbNow = afterDayEnd(SELLER_INPUT_SETTLE_MS);
+
+      const result = await processDayClose({ dbNow });
+      await drainQueue();
+
+      expect(result).toMatchObject({ finalized: 1, excluded: 0, busy: 0, failed: 0 });
+      expect(await readOrder(seeded.orderId)).toEqual({
+        sellerInputsFinalAt: dbNow,
+        profitExcludedAt: null,
+        profitExclusionReason: null,
+      });
+      expect(await costProfileLines(tenant, seeded.orderId)).toEqual([
+        { type: ProfitLineType.COST_COGS, level: ProfitLineLevel.ITEM, amountGross: '120.00' },
+        { type: ProfitLineType.COST_OTHER, level: ProfitLineLevel.ITEM, amountGross: '8.00' },
+      ]);
+    });
+
+    it('an order with only a per-order extra expense is excluded at the day close', async () => {
+      const tenant = await seedTenant();
+      const seeded = await seedTwoUnitOrder(tenant);
+      await retypeAsExtraExpense(tenant, seeded.profileId, CostChargeBasis.PER_ORDER);
+      await costRulesFrom(previousDayStart(dayEnd()));
+      const dbNow = afterDayEnd(SELLER_INPUT_SETTLE_MS);
+
+      const result = await processDayClose({ dbNow });
+      await drainQueue();
+
+      expect(result).toMatchObject({ finalized: 1, excluded: 1, busy: 0, failed: 0 });
+      expect(await readOrder(seeded.orderId)).toEqual({
+        sellerInputsFinalAt: dbNow,
+        profitExcludedAt: dbNow,
+        profitExclusionReason: ProfitExclusionReason.COST_DEADLINE_MISSED,
+      });
+      // The expense is pinned: the stamp comes from its role, not from an empty list.
+      expect(await pinnedVersionIds(tenant, seeded.orderId)).toHaveLength(1);
+      expect(await bestKnown(seeded.orderId)).toEqual({
+        status: ProfitStatus.EXCLUDED,
+        netProfit: null,
+      });
+    });
+
+    it('the same order of the day before the cutovers is closed without a stamp and charged for every unit', async () => {
+      const tenant = await seedTenant();
+      const seeded = await seedTwoUnitOrder(tenant);
+      await retypeAsExtraExpense(tenant, seeded.profileId, CostChargeBasis.PER_ORDER);
+      await costRulesFrom(dayEnd());
+      const dbNow = afterDayEnd(SELLER_INPUT_SETTLE_MS);
+
+      const result = await processDayClose({ dbNow });
+      await drainQueue();
+
+      expect(result).toMatchObject({ finalized: 1, excluded: 0, busy: 0, failed: 0 });
+      expect(await readOrder(seeded.orderId)).toEqual({
+        sellerInputsFinalAt: dbNow,
+        profitExcludedAt: null,
+        profitExclusionReason: null,
+      });
+      expect(await costProfileLines(tenant, seeded.orderId)).toEqual([
+        { type: ProfitLineType.COST_OTHER, level: ProfitLineLevel.ITEM, amountGross: '120.00' },
+      ]);
+      expect((await bestKnown(seeded.orderId)).netProfit).not.toBeNull();
     });
   });
 
