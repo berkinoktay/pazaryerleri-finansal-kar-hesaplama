@@ -9,6 +9,7 @@ import {
   encryptCredentials,
   EncryptionKeyError,
   loadEncryptionKey,
+  parseEncryptionKey,
 } from '@pazarsync/sync-core';
 
 const VALID_HEX_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -139,6 +140,28 @@ describe('loadEncryptionKey', () => {
   it('throws EncryptionKeyError when ENCRYPTION_KEY is the wrong length', () => {
     process.env['ENCRYPTION_KEY'] = 'deadbeef';
     expect(() => loadEncryptionKey()).toThrow(/32 bytes/);
+  });
+});
+
+describe('parseEncryptionKey', () => {
+  it('decodes a valid key', () => {
+    expect(parseEncryptionKey('OTHER_KEY', VALID_HEX_KEY).toString('hex')).toBe(VALID_HEX_KEY);
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['not hex', 'not-hex!!'],
+    ['too short', 'deadbeef'],
+  ])('a %s value is refused, naming the variable and never the value', (_case, raw) => {
+    let caught: unknown;
+    try {
+      parseEncryptionKey('OTHER_KEY', raw);
+    } catch (err) {
+      caught = err;
+    }
+    if (!(caught instanceof EncryptionKeyError)) throw new Error('expected an EncryptionKeyError');
+    expect(caught.message).toContain('OTHER_KEY');
+    if (raw !== undefined) expect(caught.message).not.toContain(raw);
   });
 });
 

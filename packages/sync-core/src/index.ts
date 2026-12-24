@@ -8,6 +8,7 @@ export {
   encrypt,
   encryptCredentials,
   loadEncryptionKey,
+  parseEncryptionKey,
 } from './crypto';
 export {
   isPrismaKnownRequestError,
