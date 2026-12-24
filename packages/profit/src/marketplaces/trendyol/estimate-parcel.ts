@@ -1,3 +1,5 @@
+import { Decimal } from 'decimal.js';
+
 import { type AllocationItemSets } from '../../core/allocation/allocation-item-sets';
 import { type AllocationItem } from '../../core/allocation/allocation-weights';
 import {
@@ -30,7 +32,8 @@ export interface TrendyolEstimateInput {
   readonly reference: TrendyolReferenceData;
   readonly costs: readonly ItemCostInput[];
   readonly acceptedReturns: readonly AcceptedReturn[];
-  // The stored profit rule cutovers; the cost module judges them at the order's day end.
+  // The stored profit rule cutovers; the cost lines and the cost returns judge them at the
+  // order's business-day end, a return too, whatever day it was accepted on.
   readonly cutovers: ProfitRuleCutovers;
 }
 
@@ -45,6 +48,9 @@ export interface EstimateResult {
   // Per shipping leg: true when the seller's own tariff priced it (its line records the
   // version, decision D4). The outbound leg is SHIPPING, the return leg RETURN_SHIPPING.
   readonly pricedFromOwnTariff: OwnTariffLegs;
+  // The gross of the per-unit extra expenses that stay spent on returned units. The
+  // statement reads it to tell whether any cost is left on units the buyer kept.
+  readonly returnedCostKeptGross: Decimal;
 }
 
 /** Whether the seller's own tariff priced each shipping leg. */
@@ -53,6 +59,7 @@ export interface OwnTariffLegs {
   readonly returnShipping: boolean;
 }
 
+const ZERO = new Decimal(0);
 const NO_OWN_TARIFF_LEG: OwnTariffLegs = { shipping: false, returnShipping: false };
 
 /**
@@ -87,6 +94,7 @@ export function estimateTrendyolParcel(input: TrendyolEstimateInput): EstimateRe
       allocation: { activeItems: [], returnedItems: [], allItems },
       commissionByItem: new Map(),
       pricedFromOwnTariff: NO_OWN_TARIFF_LEG,
+      returnedCostKeptGross: ZERO,
     };
   }
 
@@ -142,6 +150,7 @@ export function estimateTrendyolParcel(input: TrendyolEstimateInput): EstimateRe
   let returnIssues: readonly ProfitIssue[] = [];
   let returnedItems: readonly AllocationItem[] = [];
   let returnShippingFromOwnTariff = false;
+  let returnedCostKeptGross = ZERO;
   if (acceptedReturns.length > 0) {
     const returns = estimateReturnLines({
       snapshot,
@@ -151,11 +160,13 @@ export function estimateTrendyolParcel(input: TrendyolEstimateInput): EstimateRe
       reference,
       // The forward leg's Barem table decides whether the return may be priced at table 1.
       outboundBaremTier: shipping.outboundBaremTier,
+      cutovers,
     });
     lines.push(...returns.lines);
     returnIssues = returns.issues;
     returnedItems = returns.returnedItems;
     returnShippingFromOwnTariff = returns.pricedFromOwnTariff;
+    returnedCostKeptGross = returns.returnedCostKeptGross;
   }
 
   const issues: ProfitIssue[] = [...commission.issues, ...sellerCost.issues];
@@ -177,5 +188,6 @@ export function estimateTrendyolParcel(input: TrendyolEstimateInput): EstimateRe
       shipping: shipping.pricedFromOwnTariff,
       returnShipping: returnShippingFromOwnTariff,
     },
+    returnedCostKeptGross,
   };
 }

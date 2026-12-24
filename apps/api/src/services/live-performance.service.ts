@@ -210,7 +210,7 @@ export interface KpisResult {
   // Null when yesterday has no costed order: a zero sum would read as "earned nothing".
   netProfitYesterday: string | null;
   // The ratios are null when their denominator is zero (no costed order); profit/cost also
-  // when no costed order carries a product cost.
+  // when no costed order has cost left on units that were not returned (`profitCostRatio`).
   marginToday: string | null;
   marginYesterday: string | null;
   profitCostRatioToday: string | null;
@@ -226,7 +226,7 @@ interface OrdersAggregate {
   netProfit: Decimal; // costed subset
   costedRevenue: Decimal; // costed subset, the statement's sale (margin denominator)
   costedCost: Decimal; // costed subset (Kâr/Maliyet denominator)
-  hasCostBase: boolean; // at least one costed order still carries a product cost
+  hasCostBase: boolean; // at least one costed order reports a return on cost
   costedCount: number; // costed subset
   pendingRevenue: Decimal; // outside the costed subset, the order's own sale
 }
@@ -319,10 +319,13 @@ async function aggregateOrders(
 }
 
 /**
- * The day's profit over its cost. Null when no costed order carries a product cost: on a
- * day whose every costed order was fully returned only the expenses charged once per order
- * are left, and a ratio over those alone would say nothing. Such a return next to a sold
- * order stays in both sides, because its loss belongs to the day.
+ * The day's profit over its cost. Null when no costed order has cost left on units that
+ * were not returned: on a day whose every costed order was fully returned only the expenses
+ * a return does not take back are left (those charged once per order and, under the return
+ * cost rule, the per-unit extra expenses), and a ratio over those alone would say nothing.
+ * Such a return next to a sold order stays in both sides, because its loss belongs to the
+ * day. A micro export return takes back no cost, so that order still counts as having cost
+ * left.
  */
 function profitCostRatio(orders: OrdersAggregate): string | null {
   return orders.hasCostBase ? aggregateRatio(orders.netProfit, orders.costedCost) : null;

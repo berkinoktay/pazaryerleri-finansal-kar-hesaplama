@@ -189,6 +189,7 @@ enum ProfitExclusionReason {
 enum ProfitRule {
   PURCHASE_COST_REQUIRED // a line is costed only by a product cost (quick amount or COGS profile)
   PER_ORDER_EXPENSE // an extra expense charged once per order is written once per package
+  RETURN_PURCHASE_COST_ONLY // an accepted return takes back only the purchase cost; extra expenses stay spent
 }
 
 // Fee type catalog of fee_definitions (reference data): the system fee definitions

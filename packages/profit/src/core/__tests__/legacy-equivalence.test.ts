@@ -20,6 +20,7 @@ describe.each(LEGACY_PROFIT_SCENARIOS)('legacy scenario: $name', ({ input, expec
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: [],
     });
     expect(s.netProfit?.equals(new Decimal(expected.netProfit))).toBe(true);

@@ -19,6 +19,9 @@ import {
 import { type ProfitIssue, RETURN_SHIPPING_ISSUE_DETAIL_PREFIX } from '../../core/profit-issue';
 import { createProfitLine, type LineMoney, type ProfitLine } from '../../core/profit-line';
 import { buildCostReturnLines } from '../../core/seller-costs/build-cost-return-lines';
+import { costDecisionTime } from '../../core/seller-costs/cost-profile-in-force';
+import { type ProfitRuleCutovers } from '../../core/seller-costs/purchase-cost-rule';
+import { returnTakesBackOnlyPurchaseCost } from '../../core/seller-costs/return-cost-rule';
 import { type OwnTariffVersionInput } from '../../core/shipping/own-tariff-version';
 import { roundMoney } from '../../money';
 import { saleVatRatePct } from '../../tax/tr/sale-vat';
@@ -49,14 +52,16 @@ const PERCENT = new Decimal(100);
 export const MISSING_EXPORT_RETURN_TIER_DETAIL = 'EXPORT_RETURN_TIER';
 
 /**
- * The shape every return estimator returns: lines, issues, the returned-item set, and
- * whether the seller's own tariff priced the return shipping leg.
+ * The shape every return estimator returns: lines, issues, the returned-item set, whether
+ * the seller's own tariff priced the return shipping leg, and the gross of the extra
+ * expenses that stay spent on returned units (`buildCostReturnLines`).
  */
 interface ReturnEstimate {
   readonly lines: ProfitLine[];
   readonly issues: ProfitIssue[];
   readonly returnedItems: AllocationItem[];
   readonly pricedFromOwnTariff: boolean;
+  readonly returnedCostKeptGross: Decimal;
 }
 
 /** One accepted return paired with its snapshot item, in snapshot item order. */
@@ -66,12 +71,14 @@ interface AcceptedEntry {
 }
 
 /**
- * Return estimates for one Trendyol parcel. A domestic parcel reverses the sale,
- * commission, seller cost, stoppage and return shipping for the accepted share of
- * each returned item; an export parcel reverses none of these and charges the
- * overseas return operation fee instead (the sale stays with the seller and the
- * commission is not refunded). The returned-item set drives the allocation of the
- * return legs. All amounts are in Turkish lira; the module never writes a
+ * Return estimates for one Trendyol parcel. A domestic parcel reverses the sale, the
+ * commission, the stoppage and the seller cost for the accepted share of each returned
+ * item, and is charged the return shipping. How much of the seller cost comes back is the
+ * return cost rule, judged in `cutovers` at the order's business-day end, never at the day
+ * of the return: only the purchase cost under the rule, every per-unit cost line before it.
+ * An export parcel reverses none of these and charges the overseas return operation fee
+ * instead (the sale stays with the seller and the commission is not refunded). The
+ * returned-item set drives the allocation of the return legs. All amounts are in Turkish lira; the module never writes a
  * zero-amount line. `outboundBaremTier` is the Barem table the forward leg was priced
  * at (`estimateShippingLine`); it decides whether the domestic return shipping may be
  * priced at Barem table 1. `pricedFromOwnTariff` is true when the seller's own tariff
@@ -84,12 +91,20 @@ export function estimateReturnLines(params: {
   readonly costLines: readonly ProfitLine[];
   readonly reference: TrendyolReferenceData;
   readonly outboundBaremTier: TrendyolBaremTier | null;
+  readonly cutovers: ProfitRuleCutovers;
 }): ReturnEstimate {
-  const { snapshot, accepted, commissionLines, costLines, reference, outboundBaremTier } = params;
+  const { snapshot, accepted, commissionLines, costLines, reference, outboundBaremTier, cutovers } =
+    params;
   assertAcceptedReturns(snapshot, accepted);
 
   if (accepted.length === 0) {
-    return { lines: [], issues: [], returnedItems: [], pricedFromOwnTariff: false };
+    return {
+      lines: [],
+      issues: [],
+      returnedItems: [],
+      pricedFromOwnTariff: false,
+      returnedCostKeptGross: ZERO,
+    };
   }
 
   const acceptedByItem = new Map<string, number>();
@@ -126,6 +141,10 @@ export function estimateReturnLines(params: {
       appliesToReturns: carrier !== null && carrier.baremAppliesToReturns,
       outboundBaremTier,
     }),
+    purchaseCostOnly: returnTakesBackOnlyPurchaseCost(
+      cutovers,
+      costDecisionTime(snapshot.orderDate),
+    ),
   });
 }
 
@@ -167,7 +186,8 @@ function standaloneReturnShippingGross(params: {
  * shipping. Digital items do not ship (plan decision 11b): they never add to the
  * return desi and an all-digital return writes no return shipping line. The return
  * shipping and its standalone amounts share `returnBaremTier`
- * (`selectTrendyolReturnBaremTier`; null = the desi tariff).
+ * (`selectTrendyolReturnBaremTier`; null = the desi tariff). `purchaseCostOnly` is the
+ * return cost rule for this order.
  */
 function estimateDomesticReturns(params: {
   readonly acceptedEntries: readonly AcceptedEntry[];
@@ -175,8 +195,16 @@ function estimateDomesticReturns(params: {
   readonly costLines: readonly ProfitLine[];
   readonly reference: TrendyolReferenceData;
   readonly returnBaremTier: TrendyolBaremTier | null;
+  readonly purchaseCostOnly: boolean;
 }): ReturnEstimate {
-  const { acceptedEntries, commissionByItem, costLines, reference, returnBaremTier } = params;
+  const {
+    acceptedEntries,
+    commissionByItem,
+    costLines,
+    reference,
+    returnBaremTier,
+    purchaseCostOnly,
+  } = params;
 
   const saleReturnLines: ProfitLine[] = [];
   const commissionRefundLines: ProfitLine[] = [];
@@ -259,7 +287,7 @@ function estimateDomesticReturns(params: {
     returnedEntries.push({ item, acceptedQuantity, saleReturnGross });
   }
 
-  const costReturnLines = buildCostReturnLines({ costLines, ratioByItem });
+  const costReturn = buildCostReturnLines({ costLines, ratioByItem, purchaseCostOnly });
   // A missing STOPPAGE definition wrote no stoppage, so there is none to refund.
   const stoppageRatePct = reference.fees.stoppageRatePct;
   const stoppageRefundLines =
@@ -274,7 +302,7 @@ function estimateDomesticReturns(params: {
   const lines: ProfitLine[] = [
     ...saleReturnLines,
     ...commissionRefundLines,
-    ...costReturnLines,
+    ...costReturn.lines,
     ...stoppageRefundLines,
   ];
   const issues: ProfitIssue[] = [];
@@ -320,7 +348,13 @@ function estimateDomesticReturns(params: {
     }),
   );
 
-  return { lines, issues, returnedItems, pricedFromOwnTariff: returnOwnTariff !== null };
+  return {
+    lines,
+    issues,
+    returnedItems,
+    pricedFromOwnTariff: returnOwnTariff !== null,
+    returnedCostKeptGross: costReturn.keptGross,
+  };
 }
 
 /**
@@ -532,6 +566,13 @@ function estimateExportReturns(params: {
     }
   }
 
-  // An export return has no return shipping leg.
-  return { lines, issues, returnedItems, pricedFromOwnTariff: false };
+  // An export return has no return shipping leg and takes back no cost, so no extra expense
+  // is left behind on returned units either.
+  return {
+    lines,
+    issues,
+    returnedItems,
+    pricedFromOwnTariff: false,
+    returnedCostKeptGross: ZERO,
+  };
 }

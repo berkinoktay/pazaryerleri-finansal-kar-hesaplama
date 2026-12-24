@@ -268,6 +268,7 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: result.issues,
     });
     expect(withNegative.netProfit?.toFixed(2)).toBe('191.79');
@@ -280,6 +281,7 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: result.issues,
     });
     expect(clamped.netProfit?.toFixed(2)).toBe('188.66');
@@ -341,6 +343,7 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: [...result.issues, ...partialMapping.issues],
     });
     expect(partial.netProfit?.toFixed(2)).toBe('191.79');
@@ -363,6 +366,7 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: [...result.issues, ...settledMapping.issues],
     });
     expect(settled.status).toBe(ProfitStatus.SETTLED);
@@ -376,6 +380,7 @@ describe('golden: melontik parcel 11761487239 through the trendyol module', () =
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: result.issues,
     });
     expect(estimateView.netProfit?.toFixed(2)).toBe('191.79');

@@ -15,6 +15,7 @@ import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builder
 import {
   NO_PROFIT_RULE_CUTOVERS,
   perOrderExpenseCutoversFrom,
+  returnRuleCutoversFrom,
 } from '../../../__tests__/fixtures/profit-rule-cutovers';
 import {
   makeOwnTariffVersion,
@@ -23,12 +24,13 @@ import {
   trendyolReference,
   twoTierBaremBands,
 } from '../../../__tests__/fixtures/trendyol-reference';
-import { computeProfitStatement } from '../../../core/profit-statement';
+import { computeProfitStatement, type ProfitStatement } from '../../../core/profit-statement';
 import { selectLines } from '../../../core/select-lines';
 import {
   type ItemCostInput,
   type ItemCostProfileInput,
 } from '../../../core/seller-costs/build-seller-cost-lines';
+import { type ProfitRuleCutovers } from '../../../core/seller-costs/purchase-cost-rule';
 import { estimateTrendyolParcel } from '../estimate-parcel';
 
 /** A two-tier Barem version that prices the return of a table 1 order at table 1. */
@@ -327,6 +329,7 @@ describe('estimateTrendyolParcel', () => {
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: result.issues,
     });
     expect(statement.netProfit).not.toBeNull();
@@ -473,6 +476,7 @@ describe('estimateTrendyolParcel', () => {
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: result.issues,
     });
     expect(statement.status).toBe(ProfitStatus.NOT_COMPUTABLE);
@@ -517,6 +521,7 @@ describe('estimateTrendyolParcel', () => {
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: result.issues,
     });
     expect(statement.status).toBe(ProfitStatus.ESTIMATED);
@@ -657,6 +662,11 @@ describe('estimateTrendyolParcel own tariff pinning', () => {
 describe('estimateTrendyolParcel with an extra expense charged once per order', () => {
   // makeParcel's default order date is on the Istanbul business day 2026-10-28.
   const RULE_IN_FORCE = perOrderExpenseCutoversFrom(getBusinessDayRangeOfDate('2026-10-28').start);
+  /** The return cost rule from the same day, on top of the per-order expense rule. */
+  const RETURN_RULE_IN_FORCE = returnRuleCutoversFrom(
+    getBusinessDayRangeOfDate('2026-10-28').start,
+    RULE_IN_FORCE,
+  );
 
   /** An extra expense of `amountGross` with the given basis, at 20 % VAT. */
   function extraExpense(
@@ -696,12 +706,17 @@ describe('estimateTrendyolParcel with an extra expense charged once per order', 
   /** An order of item a (5 units, 45.00 each) and item b (1 unit, 30.00). */
   function estimate(params: {
     readonly isCancelled?: boolean;
+    readonly isExportSale?: boolean;
+    readonly orderDate?: Date;
     readonly returned?: { readonly a: number; readonly b: number };
+    readonly cutovers?: ProfitRuleCutovers;
   }): ReturnType<typeof estimateTrendyolParcel> {
     const returned = params.returned ?? { a: 0, b: 0 };
     return estimateTrendyolParcel({
       snapshot: makeParcel({
         isCancelled: params.isCancelled ?? false,
+        isExportSale: params.isExportSale ?? false,
+        orderDate: params.orderDate,
         items: [
           makeItem({ orderItemId: 'a', listGross: '500.00', quantity: 5 }),
           makeItem({ orderItemId: 'b', listGross: '100.00' }),
@@ -719,7 +734,24 @@ describe('estimateTrendyolParcel with an extra expense charged once per order', 
         { orderItemId: 'a', acceptedQuantity: returned.a },
         { orderItemId: 'b', acceptedQuantity: returned.b },
       ].filter((entry) => entry.acceptedQuantity > 0),
-      cutovers: RULE_IN_FORCE,
+      cutovers: params.cutovers ?? RULE_IN_FORCE,
+    });
+  }
+
+  /** The best-known statement of an estimate, a negative net VAT included. */
+  function statementOf(
+    result: ReturnType<typeof estimateTrendyolParcel>,
+    isExportSale = false,
+  ): ProfitStatement {
+    return computeProfitStatement({
+      lines: result.lines,
+      view: 'BEST_KNOWN',
+      settings: { includeStopaj: true, includeNegativeNetVat: true },
+      isExportSale,
+      isCancelled: false,
+      isExcluded: false,
+      returnedCostKeptGross: result.returnedCostKeptGross,
+      issues: result.issues,
     });
   }
 
@@ -766,17 +798,136 @@ describe('estimateTrendyolParcel with an extra expense charged once per order', 
     ]);
 
     // What is left of the cost is the bag alone, and it gives no return on cost.
-    const statement = computeProfitStatement({
-      lines: result.lines,
-      view: 'BEST_KNOWN',
-      settings: { includeStopaj: true, includeNegativeNetVat: true },
-      isExportSale: false,
-      isCancelled: false,
-      isExcluded: false,
-      issues: result.issues,
-    });
+    const statement = statementOf(result);
     expect(statement.costGross.toFixed(2)).toBe('4.00');
     expect(statement.netProfit).not.toBeNull();
     expect(statement.costMarkupPct).toBeNull();
+  });
+
+  describe('under the return cost rule', () => {
+    const CARD_LINES = [
+      ['a', '5.00', '0.83', null],
+      ['b', '1.00', '0.17', null],
+    ];
+
+    it('a partial return takes back only the purchase cost', () => {
+      const result = estimate({ returned: { a: 2, b: 0 }, cutovers: RETURN_RULE_IN_FORCE });
+
+      expect(linesOf(result, ProfitLineType.COST_RETURN)).toEqual([
+        ['a', '90.00', '15.00', ProfitLineType.COST_COGS],
+      ]);
+      expect(linesOf(result, ProfitLineType.COST_OTHER)).toEqual(CARD_LINES);
+      expect(linesOf(result, ProfitLineType.SELLER_ORDER_EXPENSE)).toEqual([BAG_LINE]);
+      expect(result.returnedCostKeptGross.toFixed(2)).toBe('2.00');
+    });
+
+    it('a full return leaves the per-unit extras and the bag, and no return on cost', () => {
+      const result = estimate({ returned: { a: 5, b: 1 }, cutovers: RETURN_RULE_IN_FORCE });
+
+      expect(linesOf(result, ProfitLineType.COST_RETURN)).toEqual([
+        ['a', '225.00', '37.50', ProfitLineType.COST_COGS],
+        ['b', '30.00', '5.00', ProfitLineType.COST_COGS],
+      ]);
+      expect(linesOf(result, ProfitLineType.COST_OTHER)).toEqual(CARD_LINES);
+      expect(linesOf(result, ProfitLineType.SELLER_ORDER_EXPENSE)).toEqual([BAG_LINE]);
+      expect(result.returnedCostKeptGross.toFixed(2)).toBe('6.00');
+
+      const statement = statementOf(result);
+      expect(statement.costGross.toFixed(2)).toBe('10.00');
+      expect(statement.netProfit).not.toBeNull();
+      expect(statement.costMarkupPct).toBeNull();
+    });
+
+    it('one item fully returned and the other kept keeps the return on cost', () => {
+      const result = estimate({ returned: { a: 5, b: 0 }, cutovers: RETURN_RULE_IN_FORCE });
+
+      expect(linesOf(result, ProfitLineType.COST_RETURN)).toEqual([
+        ['a', '225.00', '37.50', ProfitLineType.COST_COGS],
+      ]);
+      const statement = statementOf(result);
+      expect(statement.costGross.toFixed(2)).toBe('40.00');
+      expect(statement.costMarkupPct).not.toBeNull();
+    });
+
+    it('a link quantity of 3 is returned by the unit', () => {
+      const result = estimateTrendyolParcel({
+        snapshot: makeParcel({
+          items: [makeItem({ orderItemId: 'c', listGross: '200.00', quantity: 2 })],
+        }),
+        attributes: makeTrendyolAttributes({
+          items: [makeTrendyolItemAttributes({ orderItemId: 'c' })],
+        }),
+        reference: trendyolReference(),
+        costs: [
+          {
+            orderItemId: 'c',
+            profiles: [
+              ...tryCogs('c', '15.00').profiles.map((profile) => ({ ...profile, linkQuantity: 3 })),
+              extraExpense('card', '1.00', CostChargeBasis.PER_UNIT),
+            ],
+          },
+        ],
+        acceptedReturns: [{ orderItemId: 'c', acceptedQuantity: 1 }],
+        cutovers: RETURN_RULE_IN_FORCE,
+      });
+
+      // 15.00 x 3 pieces x 2 units; one of the two units came back.
+      expect(linesOf(result, ProfitLineType.COST_COGS)).toEqual([['c', '90.00', '15.00', null]]);
+      expect(linesOf(result, ProfitLineType.COST_RETURN)).toEqual([
+        ['c', '45.00', '7.50', ProfitLineType.COST_COGS],
+      ]);
+      expect(linesOf(result, ProfitLineType.COST_OTHER)).toEqual([['c', '2.00', '0.33', null]]);
+      expect(result.returnedCostKeptGross.toFixed(2)).toBe('1.00');
+    });
+
+    describe('from the day after the default order day', () => {
+      const RETURN_RULE_NEXT_DAY = returnRuleCutoversFrom(
+        getBusinessDayRangeOfDate('2026-10-29').start,
+        RULE_IN_FORCE,
+      );
+
+      it('an order of 23:59:59 the day before keeps the old rule', () => {
+        const result = estimate({
+          orderDate: new Date('2026-10-28T20:59:59Z'),
+          returned: { a: 2, b: 0 },
+          cutovers: RETURN_RULE_NEXT_DAY,
+        });
+
+        expect(linesOf(result, ProfitLineType.COST_RETURN)).toEqual([
+          ['a', '90.00', '15.00', ProfitLineType.COST_COGS],
+          ['a', '2.00', '0.33', ProfitLineType.COST_OTHER],
+        ]);
+        expect(result.returnedCostKeptGross.toFixed(2)).toBe('0.00');
+      });
+
+      it('an order of 00:00:00 on the cutover day follows the rule', () => {
+        const result = estimate({
+          orderDate: new Date('2026-10-28T21:00:00Z'),
+          returned: { a: 2, b: 0 },
+          cutovers: RETURN_RULE_NEXT_DAY,
+        });
+
+        expect(linesOf(result, ProfitLineType.COST_RETURN)).toEqual([
+          ['a', '90.00', '15.00', ProfitLineType.COST_COGS],
+        ]);
+        expect(result.returnedCostKeptGross.toFixed(2)).toBe('2.00');
+      });
+    });
+
+    it.each([
+      ['with the rule in force', RETURN_RULE_IN_FORCE],
+      ['without it', RULE_IN_FORCE],
+    ])('an export return writes no cost return and keeps nothing, %s', (_label, cutovers) => {
+      const result = estimate({ isExportSale: true, returned: { a: 5, b: 1 }, cutovers });
+
+      expect(linesOf(result, ProfitLineType.COST_RETURN)).toEqual([]);
+      expect(linesOf(result, ProfitLineType.COST_OTHER)).toEqual(CARD_LINES);
+      expect(result.returnedCostKeptGross.toFixed(2)).toBe('0.00');
+
+      // The whole cost is still there, so a full return leaves the return on cost in place.
+      const statement = statementOf(result, true);
+      expect(statement.costGross.toFixed(2)).toBe('265.00');
+      expect(statement.costMarkupPct).not.toBeNull();
+    });
   });
 });

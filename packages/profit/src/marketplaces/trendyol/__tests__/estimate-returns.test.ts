@@ -14,6 +14,7 @@ import { InvalidParcelSnapshotError } from '../../../core/parcel-snapshot';
 import { type ProfitLine } from '../../../core/profit-line';
 import { type OwnTariffVersionInput } from '../../../core/shipping/own-tariff-version';
 import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builders';
+import { NO_PROFIT_RULE_CUTOVERS } from '../../../__tests__/fixtures/profit-rule-cutovers';
 import {
   makeOwnTariffVersion,
   trendyolReference,
@@ -35,6 +36,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, issues, returnedItems } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -112,6 +114,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -136,6 +139,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, issues } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -167,6 +171,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, issues } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -199,6 +204,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, issues } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -226,6 +232,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, issues } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -263,6 +270,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -281,6 +289,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -310,6 +319,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, returnedItems } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -338,6 +348,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, returnedItems } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [
@@ -392,6 +403,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, issues, returnedItems } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [
@@ -437,6 +449,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, issues, returnedItems } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [
@@ -462,6 +475,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 2 }],
@@ -488,6 +502,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [
@@ -513,6 +528,7 @@ describe('estimateReturnLines', () => {
     // A fractional base rounds each item to the kurus on its own:
     // roundMoney((100.01 - 10.00) * 35%) = roundMoney(90.01 * 0.35) = roundMoney(31.5035) = 31.50.
     const fractional = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot: makeParcel({
         isExportSale: true,
@@ -536,6 +552,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, issues, returnedItems } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -567,6 +584,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, issues, returnedItems } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [
@@ -595,6 +613,7 @@ describe('estimateReturnLines', () => {
     });
 
     const { lines, issues, returnedItems } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [
@@ -624,6 +643,7 @@ describe('estimateReturnLines', () => {
     });
 
     const result = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [],
@@ -637,6 +657,7 @@ describe('estimateReturnLines', () => {
       issues: [],
       returnedItems: [],
       pricedFromOwnTariff: false,
+      returnedCostKeptGross: new Decimal(0),
     });
   });
 
@@ -647,6 +668,7 @@ describe('estimateReturnLines', () => {
 
     expect(() =>
       estimateReturnLines({
+        cutovers: NO_PROFIT_RULE_CUTOVERS,
         outboundBaremTier: null,
         snapshot,
         accepted: [{ orderItemId: 'a', acceptedQuantity: 2 }],
@@ -696,6 +718,7 @@ describe('estimateReturnLines Barem returns', () => {
       ],
     });
     const { lines, returnedItems } = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: params.acceptedQuantity ?? 1 }],
       commissionLines: [],
@@ -825,6 +848,7 @@ describe('estimateReturnLines own tariff versions', () => {
     });
 
     const result = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -861,6 +885,7 @@ describe('estimateReturnLines own tariff versions', () => {
     });
 
     const result = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],
@@ -891,6 +916,7 @@ describe('estimateReturnLines own tariff versions', () => {
     });
 
     const result = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [
@@ -920,6 +946,7 @@ describe('estimateReturnLines own tariff versions', () => {
     });
 
     const result = estimateReturnLines({
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
       outboundBaremTier: null,
       snapshot,
       accepted: [{ orderItemId: 'a', acceptedQuantity: 1 }],

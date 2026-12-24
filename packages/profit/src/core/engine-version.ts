@@ -48,5 +48,11 @@
  *     starts at or after the stored cutover; earlier days charge it for every unit. The
  *     cost total and the return on cost include it, and the return on cost is empty when
  *     the net product cost is zero. A cost line records in its inputs the basis it was charged by.
+ * 17: an accepted return takes back only the purchase cost, in proportion to the returned
+ *     units, for orders whose business day starts at or after the stored cutover; extra
+ *     expenses charged per unit stay spent with their input VAT, and the cost return records
+ *     the profile and version of the line it takes back. Earlier days take back every cost
+ *     line. The return on cost is empty when no cost is left on units that were not returned;
+ *     an export return takes back no cost, so such an order keeps it.
  */
-export const PROFIT_ENGINE_VERSION = 16;
+export const PROFIT_ENGINE_VERSION = 17;

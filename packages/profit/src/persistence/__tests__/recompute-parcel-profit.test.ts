@@ -41,6 +41,7 @@ import {
 } from '../recompute-parcel-profit';
 import { deferred, delay } from './helpers/concurrency';
 import {
+  acceptReturn,
   attachCostProfile,
   attachSharedExtraExpense,
   clearSellerInputHistory,
@@ -56,7 +57,7 @@ import {
   sellFiveUnitsOfItemA,
   truncateAll,
 } from './helpers/melontik-parcel';
-import { perOrderExpenseRuleFrom } from './helpers/profit-rule-cutovers';
+import { perOrderExpenseRuleFrom, returnRuleFrom } from './helpers/profit-rule-cutovers';
 
 /** Runs one recompute in its own transaction, with a generous lock-wait budget. */
 function recompute(organizationId: string, orderId: string): Promise<RecomputeParcelResult> {
@@ -1647,9 +1648,9 @@ describe('recomputeParcelProfit', () => {
   });
 });
 
-describe('recomputeParcelProfit with an extra expense charged once per order', () => {
+describe('recomputeParcelProfit with an extra expense', () => {
   // The melontik order's business day starts at the cutover set from its own date and ends
-  // exactly at the cutover set from the next day (charged for every unit).
+  // exactly at the cutover set from the next day (the old rule).
   const NEXT_DAY = new Date(MELONTIK.orderDate.getTime() + 24 * 60 * 60 * 1000);
   /** Item A 233.00 x 5 and item B 165.00: the order's cost without the extra expense. */
   const PURCHASE_COST = '1330.00';
@@ -1694,39 +1695,17 @@ describe('recomputeParcelProfit with an extra expense charged once per order', (
     );
   }
 
+  /** The stored cost return lines, the largest first. */
+  async function readCostReturns(orderId: string): Promise<readonly PersistedLine[]> {
+    const { lines } = await readPersistedProfit(orderId);
+    return lines
+      .filter((line) => line.type === ProfitLineType.COST_RETURN)
+      .sort((a, b) => new Decimal(b.amountGross).cmp(a.amountGross));
+  }
+
   /** A line's shares as [gross, VAT], in item id order. */
   function sharesOf(line: PersistedLine | undefined): string[][] {
     return (line?.allocations ?? []).map((share) => [share.amountGross, share.amountVat]);
-  }
-
-  /** Records `units` accepted return units of an item. */
-  async function acceptReturn(
-    parcel: MelontikParcel,
-    orderItemId: string,
-    units: number,
-  ): Promise<void> {
-    const claim = await prisma.orderClaim.create({
-      data: {
-        organizationId: parcel.organizationId,
-        storeId: parcel.storeId,
-        orderId: parcel.orderId,
-        marketplaceClaimId: `claim-${randomUUID().slice(0, 8)}`,
-        claimDate: new Date(),
-        resolved: true,
-      },
-    });
-    await prisma.orderClaimItem.createMany({
-      data: Array.from({ length: units }, () => ({
-        claimId: claim.id,
-        orderItemId,
-        marketplaceClaimItemId: `acc-${randomUUID()}`,
-        reasonCode: 'DAMAGEDITEM',
-        reasonName: 'reason',
-        status: 'Accepted',
-        acceptedBySeller: true,
-        resolved: true,
-      })),
-    });
   }
 
   it('writes one parcel line with two equal shares', async () => {
@@ -1894,6 +1873,82 @@ describe('recomputeParcelProfit with an extra expense charged once per order', (
     expect(await readExpenseLines(parcel.orderId)).toEqual(before);
     const left = await readCosts(parcel.orderId);
     expect(left.map((row) => row.costGross)).toEqual(['4.00', '4.00']);
+    for (const row of left) {
+      expect(row.netProfit).not.toBeNull();
+      expect(row.costMarkupPct).toBeNull();
+    }
+  });
+
+  // The expense is charged per unit from here on: 20.00 on item A's five units and 4.00 on
+  // item B, 1354.00 of cost in all. Two of item A's five units come back first (466.00 of
+  // purchase cost, 8.00 of the expense), then everything else.
+  it('a return on an order of the cutover day takes back only the purchase cost, and no return on cost when everything came back', async () => {
+    await returnRuleFrom(MELONTIK.orderDate);
+    const parcel = await seedMelontikParcel();
+    await sellFiveUnitsOfItemA(parcel);
+    await attachSharedExtraExpense(parcel, CostChargeBasis.PER_UNIT);
+    await recompute(parcel.organizationId, parcel.orderId);
+    const expenseBefore = await readExpenseLines(parcel.orderId);
+    expect(expenseBefore).toHaveLength(2);
+
+    await acceptReturn(parcel, parcel.itemA, 2);
+    await recompute(parcel.organizationId, parcel.orderId);
+
+    const returned = await readCostReturns(parcel.orderId);
+    expect(returned).toHaveLength(1);
+    expect(returned[0]).toMatchObject({
+      orderItemId: parcel.itemA,
+      amountGross: '466.00',
+      amountVat: '42.36',
+      inputs: { returnOf: ProfitLineType.COST_COGS },
+    });
+    expect(await readExpenseLines(parcel.orderId)).toEqual(expenseBefore);
+    const partly = await readCosts(parcel.orderId);
+    expect(partly.map((row) => row.costGross)).toEqual(['888.00', '888.00']);
+    for (const row of partly) {
+      expect(row.costMarkupPct).not.toBeNull();
+    }
+
+    // Only the expense is left of the cost, all of it on units that came back.
+    await acceptReturn(parcel, parcel.itemA, 3);
+    await acceptReturn(parcel, parcel.itemB, 1);
+    await recompute(parcel.organizationId, parcel.orderId);
+    expect(await readExpenseLines(parcel.orderId)).toEqual(expenseBefore);
+    const left = await readCosts(parcel.orderId);
+    expect(left.map((row) => row.costGross)).toEqual(['24.00', '24.00']);
+    for (const row of left) {
+      expect(row.netProfit).not.toBeNull();
+      expect(row.costMarkupPct).toBeNull();
+    }
+  });
+
+  it('an order of the day before the cutover takes back every cost line, also when its return is accepted after the cutover', async () => {
+    await returnRuleFrom(NEXT_DAY);
+    const parcel = await seedMelontikParcel();
+    await sellFiveUnitsOfItemA(parcel);
+    await attachSharedExtraExpense(parcel, CostChargeBasis.PER_UNIT);
+
+    // `acceptReturn` claims the units now, long after the cutover day.
+    await acceptReturn(parcel, parcel.itemA, 2);
+    await recompute(parcel.organizationId, parcel.orderId);
+
+    const returned = await readCostReturns(parcel.orderId);
+    expect(
+      returned.map((line) => [line.orderItemId, line.amountGross, line.amountVat, line.inputs]),
+    ).toEqual([
+      [parcel.itemA, '466.00', '42.36', { returnOf: ProfitLineType.COST_COGS }],
+      [parcel.itemA, '8.00', '1.33', { returnOf: ProfitLineType.COST_OTHER }],
+    ]);
+    expect((await readCosts(parcel.orderId)).map((row) => row.costGross)).toEqual([
+      '880.00',
+      '880.00',
+    ]);
+
+    await acceptReturn(parcel, parcel.itemA, 3);
+    await acceptReturn(parcel, parcel.itemB, 1);
+    await recompute(parcel.organizationId, parcel.orderId);
+    const left = await readCosts(parcel.orderId);
+    expect(left.map((row) => row.costGross)).toEqual(['0.00', '0.00']);
     for (const row of left) {
       expect(row.netProfit).not.toBeNull();
       expect(row.costMarkupPct).toBeNull();

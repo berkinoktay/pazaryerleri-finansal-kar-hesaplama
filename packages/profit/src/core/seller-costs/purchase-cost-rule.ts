@@ -21,6 +21,7 @@ export type ProfitRuleCutovers = Readonly<Record<ProfitRule, Date | null>>;
 export const NO_PROFIT_RULE_CUTOVERS: ProfitRuleCutovers = {
   [ProfitRule.PURCHASE_COST_REQUIRED]: null,
   [ProfitRule.PER_ORDER_EXPENSE]: null,
+  [ProfitRule.RETURN_PURCHASE_COST_ONLY]: null,
 };
 
 /**

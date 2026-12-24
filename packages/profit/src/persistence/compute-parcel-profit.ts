@@ -113,6 +113,7 @@ async function computeTrendyolParcelProfit(
     isExportSale: snapshot.isExportSale,
     isCancelled: snapshot.isCancelled,
     isExcluded: loaded.isExcluded,
+    returnedCostKeptGross: estimateResult.returnedCostKeptGross,
     issues,
   } as const;
   const estimate = computeProfitStatement({

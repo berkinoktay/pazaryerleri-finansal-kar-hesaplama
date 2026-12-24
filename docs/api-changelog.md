@@ -258,10 +258,27 @@ section "Versioning" for details.
   variant has no active per-unit profile, so also when it has only per-order expenses. No value
   changes until a profile with `PER_ORDER` exists.
 - **`costMarkupPct`, `costGross` and the profit/cost ratios** on orders, product pricing and
-  live-performance KPIs. The cost total includes the expenses charged once per order. The ratio is null
-  when the product cost and the per-unit extra expenses, less what a return took back, add up to 0,
-  for example after a full return, even if `costGross` is not 0. A price quote for a markup target then
-  answers `NO_COST`.
+  live-performance KPIs. The cost total includes the expenses charged once per order, but these alone
+  are no base for a ratio: it is null when no other cost is left, even if `costGross` is not 0. The next
+  entry says when that is so after a return. A price quote for a markup target answers `NO_COST` when
+  the product cost and the per-unit extra expenses add up to 0.
+- **An accepted return takes back only the purchase cost.** No request or response shape changes; the
+  figures of a returned order do, on orders whose Istanbul business day starts at or after the rule's
+  first day, whatever day the return is accepted on. Earlier orders keep their figures.
+  - The extra expenses charged per unit are no longer given back: they stay in the cost of the returned
+    order with their input VAT. A micro export return takes back no cost, as before. The changed fields:
+    - the list (`GET /v1/organizations/{orgId}/stores/{storeId}/orders`): `estimatedNetProfit`,
+      `settledNetProfit`, `saleMarginPct` and `costMarkupPct`;
+    - the detail (`…/orders/{orderId}`): `estimatedNetProfit`, `settledNetProfit` and the
+      `profitBreakdown`, its `costGross`, `netProfit` and `costMarkupPct` among them;
+    - the summary (`…/orders/summary`): `netProfitGross`, `avgMarginPct` and `lossOrderRate`;
+    - live performance: the net profit, the margin and the profit/cost ratio.
+  - `costMarkupPct` and the live-performance profit/cost ratios are null when no cost is left on units
+    that were not returned, for example after a full return, even if `costGross` is not 0. A micro
+    export order keeps its ratio after a return.
+  - `costReturnGross` and `netImpactGross` of the claims summary
+    (`GET /v1/organizations/{orgId}/stores/{storeId}/claims/summary`) follow: the cost given back is the
+    purchase cost of the returned units.
 
 - **Sale price ceiling on the price write and the quote**
   (`POST /v1/organizations/{orgId}/stores/{storeId}/product-pricing/price` and `…/quote`).

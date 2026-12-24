@@ -106,6 +106,7 @@ describe('golden: melontik order 11761487239', () => {
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: [],
     });
     expect(s.saleGross.toFixed(2)).toBe('871.75');
@@ -128,6 +129,7 @@ describe('golden: melontik order 11761487239', () => {
       isExportSale: false,
       isCancelled: false,
       isExcluded: false,
+      returnedCostKeptGross: new Decimal(0),
       issues: [],
     });
     expect(s.vat.effective.toFixed(2)).toBe('0.00');

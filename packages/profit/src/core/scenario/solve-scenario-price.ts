@@ -16,8 +16,9 @@ export type ScenarioPriceTarget =
 /**
  * Why the solver returned no price (ordered as the union below):
  * - NOT_COMPUTABLE: no segment produced a computable statement at all.
- * - NO_COST: a MARKUP target on a statement that reports no return on cost, because its
- *   net product cost is zero (an expense charged once per order alone is no base).
+ * - NO_COST: a MARKUP target on a statement that reports no return on cost, because it has
+ *   no cost charged per unit. The ratio is over the whole seller cost, expenses charged once
+ *   per order included, but those alone are no base.
  * - UNREACHABLE_TARGET: price-sensitive, but the target lies outside every band.
  * - NOT_PRICE_SENSITIVE: raising the price does not raise net profit.
  */

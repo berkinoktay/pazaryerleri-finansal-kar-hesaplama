@@ -232,7 +232,8 @@ export const OrderListItemSchema = z
       }),
     // ROI = net profit / total cost gross * 100, read from the best-known profit statement.
     // The frontend only renders it (the % glyph is display-only) -- it never derives it.
-    // null: no per-unit cost is left on the order (or no statement yet).
+    // null: no cost is left on units that were not returned (or no statement yet). A micro
+    // export return takes back no cost, so it never empties the ratio.
     costMarkupPct: z
       .string()
       .nullable()
@@ -240,10 +241,12 @@ export const OrderListItemSchema = z
         description:
           'Cost markup % (ROI, decimal string) from the best-known profit statement: net profit / ' +
           'total cost gross * 100, the total including the extra expenses charged once per order. ' +
-          'Null until a statement exists, and when the product cost and the per-unit extra ' +
-          'expenses, less what a return took back, add up to 0, for example after a full return: ' +
-          'the expenses charged once per order are not taken back and are no base for the ratio ' +
-          'alone.',
+          'Null until a statement exists, and when no cost is left on units that were not ' +
+          'returned, for example after a full return. A return does not take back the expenses ' +
+          'charged once per order nor, on orders from the first day of the rule that a return ' +
+          'takes back only the purchase cost, the per-unit extra expenses of the returned units; ' +
+          'these alone are no base for the ratio. A micro export return takes back no cost, so ' +
+          'such an order keeps its ratio.',
         example: '38.40',
       }),
     profitBlockers: ProfitBlockersSchema,
@@ -637,8 +640,12 @@ const ProfitBreakdownSchema = z
     saleVat: z.string(),
     costGross: z.string().openapi({
       description:
-        'Total seller cost incl. VAT (decimal string), less the cost a return took back. It ' +
-        'includes the extra expenses charged once per order, which a return does not take back.',
+        'Total seller cost incl. VAT (decimal string), less the cost a return took back. On ' +
+        'orders from the first day of the rule that a return takes back only the purchase cost, ' +
+        'that is the purchase cost of the returned units; on earlier orders it is every per-unit ' +
+        'cost of them, extra expenses included. A micro export return takes back no cost. The ' +
+        'total includes the extra expenses charged once per order, which a return never takes ' +
+        'back.',
     }),
     costVat: z.string(),
     commissionGross: z.string(),
@@ -679,8 +686,9 @@ const ProfitBreakdownSchema = z
     netProfit: z.string(),
     // Margins come from the best-known profit statement (its sale margin / cost markup);
     // null when the denominator is 0 (sale gross 0, or total cost gross 0); the cost markup
-    // also when no per-unit cost is left on the order. The frontend only renders them -- it
-    // never derives them.
+    // also when no cost is left on units that were not returned (a micro export return takes
+    // back no cost and keeps the ratio). The frontend only renders them -- it never derives
+    // them.
     saleMarginPct: z
       .string()
       .nullable()
@@ -690,10 +698,10 @@ const ProfitBreakdownSchema = z
       .nullable()
       .openapi({
         description:
-          'Net profit / costGross * 100 (decimal string). Null when the product cost and the ' +
-          'per-unit extra expenses, less what a return took back, add up to 0, for example after ' +
-          'a full return: the extra expenses charged once per order are no base for the ratio ' +
-          'alone.',
+          'Net profit / costGross * 100 (decimal string). Null when no cost is left on units that ' +
+          'were not returned, for example after a full return: the expenses a return does not ' +
+          'take back (see costGross) are no base for the ratio alone. A micro export return ' +
+          'takes back no cost, so such an order keeps its ratio.',
       }),
     // Grup toplamları — "satış nereye gitti" gruplu sunumu için kâr motorunda toplanır
     // (frontend finansal toplama yapmaz). costGross + marketplaceFeesGross + taxesGross
