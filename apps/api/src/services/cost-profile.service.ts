@@ -142,6 +142,7 @@ function toWireProfile(row: CostProfile): CostProfile {
     name: row.name,
     type: row.type,
     scope: row.scope,
+    chargeBasis: row.chargeBasis,
     ownerVariantId: row.ownerVariantId,
     amountGross: row.amountGross,
     vatRate: row.vatRate,

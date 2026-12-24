@@ -21,9 +21,10 @@
 // Any refusal writes nothing and exits 1. Only the rule and instants are printed,
 // never a credential.
 //
-// Run from inside the package (connects with DATABASE_URL from the workspace-root .env):
-//   cd packages/profit && pnpm exec tsx --env-file=../../.env scripts/set-profit-rule-cutover.ts --rule PURCHASE_COST_REQUIRED --business-date YYYY-MM-DD
-//   cd packages/profit && pnpm exec tsx --env-file=../../.env scripts/set-profit-rule-cutover.ts --rule PURCHASE_COST_REQUIRED --business-date YYYY-MM-DD --apply
+// Run from inside the package (connects with DATABASE_URL from the workspace-root .env),
+// once per rule: `<ProfitRule>` is one member of the enum and every rule has its own row.
+//   cd packages/profit && pnpm exec tsx --env-file=../../.env scripts/set-profit-rule-cutover.ts --rule <ProfitRule> --business-date YYYY-MM-DD
+//   cd packages/profit && pnpm exec tsx --env-file=../../.env scripts/set-profit-rule-cutover.ts --rule <ProfitRule> --business-date YYYY-MM-DD --apply
 // The `pnpm --filter @pazarsync/profit exec` form does not find the .env file.
 
 import { prisma } from '@pazarsync/db';
@@ -53,7 +54,7 @@ const PROFIT_RULES: readonly string[] = Object.values(ProfitRule);
 /** One sentence per refusal of `cutoverWriteRefusal`. */
 const REFUSAL_REASONS: Readonly<Record<CutoverWriteRefusal, string>> = {
   TARGET_NOT_TODAY:
-    'the business date must be the current Istanbul business day: a closed day keeps its rule, and a later day would leave today under the old rule while the product screens already apply the new one',
+    'the business date must be the current Istanbul business day: a closed day keeps its rule, and a later day would leave today under the old rule while the screens already follow the new one',
   CURRENT_GOVERNS_CLOSED_DAYS:
     'the stored cutover already governs closed days, and moving it would return them to the old rule; pass --after-rollback only when the code was rolled back and those days were recomputed',
 };

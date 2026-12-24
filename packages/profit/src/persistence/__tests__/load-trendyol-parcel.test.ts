@@ -13,6 +13,7 @@ import { Decimal } from 'decimal.js';
 import { prisma } from '@pazarsync/db';
 import {
   BaremTier,
+  CostChargeBasis,
   CostProfileType,
   Platform,
   ProfitIssueCode,
@@ -43,11 +44,13 @@ import { ParcelNotFoundError, UnsupportedPlatformError } from '../errors';
 import { loadTrendyolParcel } from '../load-trendyol-parcel';
 import {
   attachCostProfile,
+  attachSharedExtraExpense,
   backdateSellerInputHistory,
   clearSellerInputHistory,
   COST_FIXTURE_EPOCH,
   createAdditionalStore,
   createOwnTariffVersion,
+  editChargeBasis,
   ensureDbReachable,
   MELONTIK,
   melontikCargoInvoiceInput,
@@ -58,7 +61,7 @@ import {
   upsertCarrierWithTariffs,
   upsertCarrierWithTariffVersions,
 } from './helpers/melontik-parcel';
-import { purchaseCostRuleFrom } from './helpers/profit-rule-cutovers';
+import { perOrderExpenseRuleFrom, purchaseCostRuleFrom } from './helpers/profit-rule-cutovers';
 
 /** The melontik order's business-day end: the own tariff decision time (like the cost rule). */
 const MELONTIK_DAY_END = costDecisionTime(MELONTIK.orderDate);
@@ -1836,6 +1839,84 @@ describe('loadTrendyolParcel', () => {
     });
   });
 
+  describe('the charge basis of an extra expense', () => {
+    /** What item A's extra expense is loaded as, and the lines the order gets for it. */
+    async function loadedExpense(
+      parcel: MelontikParcel,
+      profileId: string,
+    ): Promise<{ readonly basis: CostChargeBasis[]; readonly lineTypes: ProfitLineType[] }> {
+      const loaded = await loadTrendyolParcel(prisma, {
+        organizationId: parcel.organizationId,
+        orderId: parcel.orderId,
+      });
+      const costA = loaded.estimateInput.costs.find((entry) => entry.orderItemId === parcel.itemA);
+      return {
+        basis: (costA?.profiles ?? [])
+          .filter((profile) => profile.profileId === profileId)
+          .flatMap((profile) => profile.versions.map((version) => version.chargeBasis)),
+        lineTypes: estimateTrendyolParcel(loaded.estimateInput)
+          .lines.filter((line) => line.inputs.profileId === profileId)
+          .map((line) => line.type),
+      };
+    }
+
+    const ONCE_PER_ORDER = {
+      basis: [CostChargeBasis.PER_ORDER],
+      lineTypes: [ProfitLineType.SELLER_ORDER_EXPENSE],
+    };
+    const FOR_EVERY_UNIT = {
+      basis: [CostChargeBasis.PER_UNIT],
+      lineTypes: [ProfitLineType.COST_OTHER, ProfitLineType.COST_OTHER],
+    };
+
+    beforeEach(async () => {
+      await perOrderExpenseRuleFrom(MELONTIK.orderDate);
+    });
+
+    it('the basis comes from the pinned version, not from the profile row', async () => {
+      const parcel = await seedMelontikParcel();
+      const profileId = await attachSharedExtraExpense(parcel, CostChargeBasis.PER_ORDER);
+      const pinned = await prisma.costProfileVersion.findFirstOrThrow({
+        where: { organizationId: parcel.organizationId, profileId },
+        select: { id: true },
+      });
+      await prisma.orderItem.updateMany({
+        where: { organizationId: parcel.organizationId, orderId: parcel.orderId },
+        data: {
+          profitSnapshotAt: MELONTIK_DAY_END,
+          snapshotCostPins: [{ versionId: pinned.id, quantity: 1 }],
+        },
+      });
+      // Edited now, after the order's day end: the row says per unit, the pin does not.
+      await editChargeBasis({
+        organizationId: parcel.organizationId,
+        profileId,
+        chargeBasis: CostChargeBasis.PER_UNIT,
+      });
+
+      expect(await loadedExpense(parcel, profileId)).toEqual(ONCE_PER_ORDER);
+    });
+
+    it('an uncaptured item reads the basis of the version in force at the day end', async () => {
+      const parcel = await seedMelontikParcel();
+      const profileId = await attachSharedExtraExpense(parcel, CostChargeBasis.PER_UNIT);
+      await editChargeBasis({
+        organizationId: parcel.organizationId,
+        profileId,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+      });
+      // The edit is stamped now, after the order's day end.
+      expect(await loadedExpense(parcel, profileId)).toEqual(FOR_EVERY_UNIT);
+
+      // An edit stamped exactly at the day end still belongs to the closing day.
+      await prisma.costProfileVersion.updateMany({
+        where: { organizationId: parcel.organizationId, profileId, version: 2 },
+        data: { effectiveFrom: MELONTIK_DAY_END },
+      });
+      expect(await loadedExpense(parcel, profileId)).toEqual(ONCE_PER_ORDER);
+    });
+  });
+
   it('an uncaptured item ignores an archived-only link', async () => {
     const parcel = await seedMelontikParcel();
     // Item A's only profile was live at the order instant and archived later the same
@@ -2085,6 +2166,7 @@ describe('loadTrendyolParcel', () => {
       const costA = loaded.estimateInput.costs.find((entry) => entry.orderItemId === parcel.itemA);
       const cogsVersion = (amountGross: string): CostProfileVersionInput => ({
         type: CostProfileType.COGS,
+        chargeBasis: CostChargeBasis.PER_UNIT,
         effectiveFrom: COST_FIXTURE_EPOCH,
         versionNumber: 1,
         amountGross: new Decimal(amountGross),

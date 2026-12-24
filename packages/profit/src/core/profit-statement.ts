@@ -7,7 +7,11 @@ import {
 } from '@pazarsync/db/enums';
 import { type ResolvedProfitSettings } from '@pazarsync/utils';
 
-import { getLineSpec, type ProfitLineGroup } from './catalog/profit-line-catalog';
+import {
+  getLineSpec,
+  SELLER_COST_GROUPS,
+  type ProfitLineGroup,
+} from './catalog/profit-line-catalog';
 import { PROFIT_ENGINE_VERSION } from './engine-version';
 import { issuesForView } from './issues-for-view';
 import { type ProfitIssue } from './profit-issue';
@@ -46,18 +50,19 @@ export interface ProfitStatement {
   readonly selectedLines: readonly ProfitLine[];
   readonly rows: readonly ProfitStatementRow[];
   readonly saleGross: Decimal; // sum SALE - sum SALE_RETURN
-  readonly costGross: Decimal; // sum PRODUCT_COST expenses - sum COST_RETURN
+  readonly costGross: Decimal; // sum product cost and per-order expenses - sum COST_RETURN
   readonly vat: VatTotals & { readonly effective: Decimal };
   readonly stoppageGross: Decimal; // sum STOPPAGE - sum STOPPAGE_REFUND (ignores settings)
   readonly stoppageIncluded: boolean;
   readonly netProfit: Decimal | null; // null when NOT_COMPUTABLE or EXCLUDED
   readonly saleMarginPct: Decimal | null;
-  readonly costMarkupPct: Decimal | null;
+  readonly costMarkupPct: Decimal | null; // over costGross; null when the net product cost is zero
   readonly issues: readonly ProfitIssue[]; // this view's issues (see `issuesForView`)
 }
 
 const ZERO = new Decimal(0);
 const HUNDRED = new Decimal(100);
+const PRODUCT_COST_GROUP: ReadonlySet<ProfitLineGroup> = new Set<ProfitLineGroup>(['PRODUCT_COST']);
 
 /** Sum of the gross amounts of every selected line of one type (unsigned). */
 function sumGrossByType(lines: readonly ProfitLine[], type: ProfitLineType): Decimal {
@@ -101,12 +106,12 @@ function buildRows(
   return rows;
 }
 
-/** Signed gross summed over the PRODUCT_COST group: expenses add, COST_RETURN subtracts. */
-function costGrossOf(lines: readonly ProfitLine[]): Decimal {
+/** Signed gross summed over the given cost groups: expenses add, COST_RETURN subtracts. */
+function costGrossOf(lines: readonly ProfitLine[], groups: ReadonlySet<ProfitLineGroup>): Decimal {
   let cost = ZERO;
   for (const line of lines) {
     const spec = getLineSpec(line.type);
-    if (spec.group !== 'PRODUCT_COST') {
+    if (!groups.has(spec.group)) {
       continue;
     }
     cost = spec.direction === 'EXPENSE' ? cost.add(line.amount.gross) : cost.sub(line.amount.gross);
@@ -120,6 +125,19 @@ function ratioPct(numerator: Decimal | null, base: Decimal): Decimal | null {
     return null;
   }
   return numerator.div(base).mul(HUNDRED);
+}
+
+/**
+ * The return on cost: the net profit over the whole seller cost. Also null when the net
+ * product cost is zero, as after a full return: an expense charged once per order is not
+ * taken back, and a ratio over that expense alone would say nothing about the order.
+ */
+function costMarkupPctOf(
+  netProfit: Decimal | null,
+  costGross: Decimal,
+  lines: readonly ProfitLine[],
+): Decimal | null {
+  return costGrossOf(lines, PRODUCT_COST_GROUP).isZero() ? null : ratioPct(netProfit, costGross);
 }
 
 /**
@@ -151,7 +169,7 @@ export function computeProfitStatement(input: ProfitStatementInput): ProfitState
   const saleGross = sumGrossByType(selectedLines, ProfitLineType.SALE).sub(
     sumGrossByType(selectedLines, ProfitLineType.SALE_RETURN),
   );
-  const costGross = costGrossOf(selectedLines);
+  const costGross = costGrossOf(selectedLines, SELLER_COST_GROUPS);
   const stoppageGross = sumGrossByType(selectedLines, ProfitLineType.STOPPAGE).sub(
     sumGrossByType(selectedLines, ProfitLineType.STOPPAGE_REFUND),
   );
@@ -189,7 +207,7 @@ export function computeProfitStatement(input: ProfitStatementInput): ProfitState
     stoppageIncluded: input.settings.includeStopaj,
     netProfit,
     saleMarginPct: ratioPct(netProfit, saleGross),
-    costMarkupPct: ratioPct(netProfit, costGross),
+    costMarkupPct: costMarkupPctOf(netProfit, costGross, selectedLines),
     issues,
   };
 }

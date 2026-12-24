@@ -13,6 +13,8 @@
 // Uses `pg` directly (psql is an optional system dep; pg is a workspace dep).
 import { Client } from 'pg';
 
+import { ProfitRule } from '../src/enums';
+
 const connectionString = process.env['DATABASE_URL'];
 if (connectionString === undefined || connectionString.length === 0) {
   console.error('DATABASE_URL is required. Run with `pnpm db:reset:clean` (loads .env).');
@@ -59,11 +61,16 @@ try {
     '✓ Blank baseline ready. Next: `pnpm db:seed` (minimal login), then re-sync products before testing orders.',
   );
   console.log(
-    '! Profit rule cutovers were wiped too. Restore the purchase cost rule with ' +
-      '`cd packages/profit && pnpm exec tsx --env-file=../../.env scripts/set-profit-rule-cutover.ts ' +
-      '--rule PURCHASE_COST_REQUIRED --business-date <today> --apply`. Without that row the engine ' +
-      'and the cost gate apply the old cost rule, while the products list already applies the new one.',
+    '! Profit rule cutovers were wiped too. Without these rows the old rules apply to every ' +
+      'order, while the screens already follow the new ones. Restore each rule from inside ' +
+      'packages/profit, with the current Istanbul business date as <today>:',
   );
+  for (const rule of Object.values(ProfitRule)) {
+    console.log(
+      '  pnpm exec tsx --env-file=../../.env scripts/set-profit-rule-cutover.ts ' +
+        `--rule ${rule} --business-date <today> --apply`,
+    );
+  }
 } finally {
   await client.end();
 }

@@ -253,6 +253,68 @@ describe('solveScenarioPrice', () => {
     expect(expectFailure(result)).toBe('NO_COST');
   });
 
+  it('a 25 % markup on 112.00 of cost asks for 28.00 of profit', () => {
+    // Purchase cost 100.00 and a per-order expense of 12.00: the markup base is both.
+    const result = solveScenarioPrice({
+      evaluate: (unitPrice) =>
+        computeProfitStatement({
+          lines: [
+            makeLine({ type: ProfitLineType.SALE, gross: unitPrice.toFixed(2) }),
+            makeLine({ type: ProfitLineType.COST_COGS, gross: '100.00' }),
+            makeLine({ type: ProfitLineType.SELLER_ORDER_EXPENSE, gross: '12.00' }),
+          ],
+          view: 'ESTIMATE',
+          settings: { includeStopaj: true, includeNegativeNetVat: true },
+          isExportSale: false,
+          isCancelled: false,
+          isExcluded: false,
+          issues: [],
+        }),
+      breakpoints: [],
+      target: MARKUP('25'),
+      minUnitPrice: MIN,
+      maxUnitPrice: null,
+    });
+    const ok = expectOk(result);
+    expect(ok.unitPrice.toFixed(2)).toBe('140.00');
+    expect(ok.statement.netProfit?.toFixed(2)).toBe('28.00');
+    expect(ok.statement.costMarkupPct?.toFixed(2)).toBe('25.00');
+  });
+
+  it('reports NO_COST for a markup target over a per-order expense alone', () => {
+    // A purchase cost of 0.00 writes no line, so the per-order expense is the whole cost.
+    const evaluate = (unitPrice: Decimal): ProfitStatement =>
+      computeProfitStatement({
+        lines: [
+          makeLine({ type: ProfitLineType.SALE, gross: unitPrice.toFixed(2) }),
+          makeLine({ type: ProfitLineType.SELLER_ORDER_EXPENSE, gross: '4.00' }),
+        ],
+        view: 'ESTIMATE',
+        settings: { includeStopaj: true, includeNegativeNetVat: true },
+        isExportSale: false,
+        isCancelled: false,
+        isExcluded: false,
+        issues: [],
+      });
+    const solve = (target: ScenarioPriceTarget): ScenarioSolveResult =>
+      solveScenarioPrice({
+        evaluate,
+        breakpoints: [],
+        target,
+        minUnitPrice: MIN,
+        maxUnitPrice: null,
+      });
+
+    // The statement reports no return on cost here, so no price can be said to reach one.
+    const statement = evaluate(D('5.00'));
+    expect(statement.costGross.toFixed(2)).toBe('4.00');
+    expect(statement.costMarkupPct).toBeNull();
+    expect(expectFailure(solve(MARKUP('25')))).toBe('NO_COST');
+
+    // A profit target needs no cost base and still counts the expense.
+    expect(expectOk(solve(PROFIT('1'))).unitPrice.toFixed(2)).toBe('5.00');
+  });
+
   it('skips segments that are not computable', () => {
     const result = solveScenarioPrice({
       evaluate: toyEvaluate({ missingCost: 'below-200' }),

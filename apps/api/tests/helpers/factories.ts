@@ -4,6 +4,7 @@ import type {
   AdminAuditAction,
   BaremTier,
   BufferEntryStatus,
+  CostChargeBasis,
   CostProfile,
   CostProfileType,
   FeeCalculationKind,
@@ -336,6 +337,8 @@ export async function createCostProfile(
     storeId?: string;
     name?: string;
     type?: CostProfileType;
+    /** PER_ORDER only with type OTHER; the profile and its seeded version both get it. */
+    chargeBasis?: CostChargeBasis;
     amountGross?: string;
     /** false = create the profile row only; the test writes its own versions. */
     seedVersion?: false;
@@ -360,6 +363,7 @@ export async function createCostProfile(
       storeId,
       name: overrides.name ?? `COGS-${randomUUID().slice(0, 8)}`,
       type: overrides.type ?? 'COGS',
+      chargeBasis: overrides.chargeBasis ?? 'PER_UNIT',
       amountGross: overrides.amountGross ?? '60.00',
       vatRate: 20,
     },
@@ -372,6 +376,7 @@ export async function createCostProfile(
         version: 1,
         name: profile.name,
         type: profile.type,
+        chargeBasis: profile.chargeBasis,
         amountGross: profile.amountGross,
         vatRate: profile.vatRate,
         changedFields: [],

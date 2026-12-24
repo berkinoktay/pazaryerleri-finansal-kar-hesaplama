@@ -122,6 +122,14 @@ enum CostProfileScope {
   LISTING_OWN
 }
 
+// How a cost profile's amount is charged to an order. PER_UNIT = for every unit sold.
+// PER_ORDER = once per order, whatever the number of products and units; only an extra
+// expense (OTHER) can be PER_ORDER.
+enum CostChargeBasis {
+  PER_UNIT
+  PER_ORDER
+}
+
 enum ShippingTariffSource {
   TRENDYOL_CONTRACT
   OWN_CONTRACT
@@ -180,6 +188,7 @@ enum ProfitExclusionReason {
 // computed with.
 enum ProfitRule {
   PURCHASE_COST_REQUIRED // a line is costed only by a product cost (quick amount or COGS profile)
+  PER_ORDER_EXPENSE // an extra expense charged once per order is written once per package
 }
 
 // Fee type catalog of fee_definitions (reference data): the system fee definitions
@@ -1033,6 +1042,9 @@ model CostProfile {
   name           String?
   type           CostProfileType
   scope          CostProfileScope @default(SHARED)
+  // How the amount is charged. A COGS profile is always PER_UNIT
+  // (cost_profiles_charge_basis_check).
+  chargeBasis    CostChargeBasis @default(PER_UNIT) @map("charge_basis")
   // The variant a LISTING_OWN profile belongs to; always null on a SHARED profile.
   // SetNull, not Cascade: a deleted variant's frozen orders still pin this
   // profile's versions, so the profile and its versions outlive the variant.
@@ -1073,6 +1085,10 @@ model CostProfileVersion {
   // Null = this version was a quick amount (a LISTING_OWN profile's version).
   name           String?
   type           CostProfileType
+  // How this version is charged. The profit engine reads it from the version chosen
+  // for the order, never from the profile row. A COGS version is always PER_UNIT
+  // (cost_profile_versions_charge_basis_check).
+  chargeBasis    CostChargeBasis @default(PER_UNIT) @map("charge_basis")
   // GROSS konvansiyon (2026-06-16): CostProfile mirror — versiyonlar da GROSS saklar.
   // @default(0): dev truncate+re-sync için (pre-launch).
   amountGross    Decimal         @default(0) @map("amount_gross") @db.Decimal(12, 2)

@@ -11,6 +11,17 @@ export type ProfitLineGroup =
   | 'MARKETPLACE_FEE'
   | 'TAX'
   | 'SELLER_EXPENSE';
+
+/**
+ * The groups that make up the seller's own cost of an order: the cost of the products and
+ * the expenses charged once per order. The cost total and the return on cost are taken
+ * over both.
+ */
+export const SELLER_COST_GROUPS: ReadonlySet<ProfitLineGroup> = new Set<ProfitLineGroup>([
+  'PRODUCT_COST',
+  'SELLER_EXPENSE',
+]);
+
 /** Whether the line adds to or subtracts from profit. */
 export type ProfitLineDirection = 'INCOME' | 'EXPENSE';
 /** How the line participates in the Turkish net VAT calculation. */

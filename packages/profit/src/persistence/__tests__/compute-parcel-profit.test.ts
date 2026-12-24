@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { Decimal } from 'decimal.js';
 import { prisma, type Prisma } from '@pazarsync/db';
 import {
+  CostChargeBasis,
   ProfitLineCertainty,
   ProfitLineLevel,
   ProfitLineSource,
@@ -30,12 +31,15 @@ import { computeParcelProfit, type ComputedParcelProfit } from '../compute-parce
 import { ParcelNotFoundError, UnsupportedPlatformError } from '../errors';
 import { recomputeParcelProfit } from '../recompute-parcel-profit';
 import {
+  attachSharedExtraExpense,
   createAdditionalStore,
   ensureDbReachable,
+  MELONTIK,
   seedBareOrder,
   seedMelontikParcel,
   truncateAll,
 } from './helpers/melontik-parcel';
+import { perOrderExpenseRuleFrom } from './helpers/profit-rule-cutovers';
 
 /** The margin columns are numeric(30,4); round the computed margins the same way the writer does. */
 const PERCENT_SCALE = 4;
@@ -323,6 +327,30 @@ describe('computeParcelProfit', () => {
 
     // An order without lines maps to an empty array, not a missing key.
     expect(loaded.get(emptyOrderId)).toEqual([]);
+  });
+
+  it('computes an expense charged once per order as the writer stores and reads it back', async () => {
+    await perOrderExpenseRuleFrom(MELONTIK.orderDate);
+    const parcel = await seedMelontikParcel();
+    await attachSharedExtraExpense(parcel, CostChargeBasis.PER_ORDER);
+    await runWriter(parcel.organizationId, parcel.orderId);
+
+    const computed = await compute(parcel.organizationId, parcel.orderId);
+    const loaded = await loadLines(parcel.organizationId, parcel.storeId, [parcel.orderId]);
+    const storedLines = loaded.get(parcel.orderId) ?? [];
+    const expense = storedLines.filter((line) => line.type === ProfitLineType.SELLER_ORDER_EXPENSE);
+    expect(
+      expense.map((line) => [line.level, line.orderItemId, line.amount.gross.toFixed(2)]),
+    ).toEqual([[ProfitLineLevel.PARCEL, null, '4.00']]);
+    expect(sortedProjection(storedLines)).toEqual(sortedProjection(computed.lines));
+
+    // 233.00 + 165.00 + 4.00, the same in the computed and the stored statement.
+    expect(computed.bestKnown.costGross.toFixed(2)).toBe('402.00');
+    const storedBestKnown = await readStoredStatement(
+      parcel.orderId,
+      ProfitStatementView.BEST_KNOWN,
+    );
+    expect(projectComputed(computed.bestKnown)).toEqual(projectStored(storedBestKnown));
   });
 
   it('ignores lines of another organization or store', async () => {

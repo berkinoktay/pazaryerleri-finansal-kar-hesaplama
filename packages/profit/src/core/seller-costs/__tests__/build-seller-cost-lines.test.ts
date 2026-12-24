@@ -1,5 +1,6 @@
 import { Decimal } from 'decimal.js';
 import {
+  CostChargeBasis,
   CostProfileType,
   ProfitIssueCode,
   ProfitLineCertainty,
@@ -14,6 +15,7 @@ import { makeItem, makeParcel } from '../../../__tests__/fixtures/parcel-builder
 import {
   cutoversFrom,
   NO_PROFIT_RULE_CUTOVERS,
+  perOrderExpenseCutoversFrom,
 } from '../../../__tests__/fixtures/profit-rule-cutovers';
 import { type ParcelSnapshot } from '../../parcel-snapshot';
 import {
@@ -26,6 +28,7 @@ import { type ProfitRuleCutovers } from '../purchase-cost-rule';
 
 interface MakeVersionParams {
   readonly type?: CostProfileType;
+  readonly chargeBasis?: CostChargeBasis;
   readonly effectiveFrom: string;
   readonly versionNumber?: number;
   readonly amountGross: string;
@@ -36,6 +39,7 @@ interface MakeVersionParams {
 function makeVersion(params: MakeVersionParams): CostProfileVersionInput {
   return {
     type: params.type ?? CostProfileType.COGS,
+    chargeBasis: params.chargeBasis ?? CostChargeBasis.PER_UNIT,
     effectiveFrom: new Date(params.effectiveFrom),
     versionNumber: params.versionNumber ?? 1,
     amountGross: new Decimal(params.amountGross),
@@ -103,6 +107,7 @@ describe('buildSellerCostLines', () => {
     expect(line?.inputs).toEqual({
       profileId: 'p1',
       profileType: CostProfileType.COGS,
+      chargeBasis: CostChargeBasis.PER_UNIT,
       versionEffectiveFrom: new Date('2026-10-01T00:00:00Z').toISOString(),
       linkQuantity: '1',
     });
@@ -462,6 +467,7 @@ describe('buildSellerCostLines with a link quantity', () => {
     expect(lines[0]?.inputs).toEqual({
       profileId: 'p1',
       profileType: CostProfileType.COGS,
+      chargeBasis: CostChargeBasis.PER_UNIT,
       versionEffectiveFrom: new Date('2026-10-01T00:00:00Z').toISOString(),
       linkQuantity: '10',
     });
@@ -628,5 +634,302 @@ describe('buildSellerCostLines under the purchase cost rule', () => {
       ProfitLineType.COST_OTHER,
     ]);
     expect(lines[0]?.amount.gross.toFixed(2)).toBe('45.00');
+  });
+});
+
+describe('buildSellerCostLines under the per-order expense rule', () => {
+  // makeParcel's default order date (2026-10-28T09:00:00Z) is on the Istanbul business
+  // day 2026-10-28. A cutover at that day's start puts the order under the rule; a
+  // cutover at the next day's start (the order's own day end) leaves it on the old rule.
+  const DAY_START = getBusinessDayRangeOfDate('2026-10-28').start;
+  const NEXT_DAY_START = getBusinessDayRangeOfDate('2026-10-29').start;
+  const RULE_IN_FORCE = perOrderExpenseCutoversFrom(DAY_START);
+  const RULE_FROM_NEXT_DAY = perOrderExpenseCutoversFrom(NEXT_DAY_START);
+
+  const FIRST_VERSION_FROM = '2026-10-01T00:00:00Z';
+  const SECOND_VERSION_FROM = '2026-10-10T00:00:00Z';
+
+  /** An order of item a (`quantityA` units, 5 by default) and item b (one unit). */
+  function twoItems(quantityA = 5): ParcelSnapshot {
+    return makeParcel({
+      items: [
+        makeItem({ orderItemId: 'a', listGross: '500', quantity: quantityA }),
+        makeItem({ orderItemId: 'b', listGross: '100', quantity: 1 }),
+      ],
+    });
+  }
+
+  /** An extra expense charged once per order, at 20 % VAT. */
+  function perOrder(
+    profileId: string,
+    amountGross: string,
+    version: Partial<MakeVersionParams> = {},
+  ): ItemCostProfileInput {
+    return makeProfile(profileId, [
+      makeVersion({
+        type: CostProfileType.OTHER,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+        effectiveFrom: FIRST_VERSION_FROM,
+        amountGross,
+        ...version,
+      }),
+    ]);
+  }
+
+  /** An extra expense charged for every unit, at 20 % VAT. */
+  function perUnit(profileId: string, amountGross: string): ItemCostProfileInput {
+    return perOrder(profileId, amountGross, { chargeBasis: CostChargeBasis.PER_UNIT });
+  }
+
+  /** Every field a test of the rule compares: type, level, item, amounts, applied basis. */
+  function summaryOf(
+    result: ReturnType<typeof buildSellerCostLines>,
+  ): (string | boolean | null | undefined)[][] {
+    return result.lines.map((line) => [
+      line.type,
+      line.level,
+      line.orderItemId,
+      line.amount.gross.toFixed(2),
+      line.amount.vat.toFixed(2),
+      line.inputs.chargeBasis,
+    ]);
+  }
+
+  const itemLine = (orderItemId: string, gross: string, vat: string): string[] => [
+    ProfitLineType.COST_OTHER,
+    ProfitLineLevel.ITEM,
+    orderItemId,
+    gross,
+    vat,
+    CostChargeBasis.PER_UNIT,
+  ];
+  const parcelLine = (gross: string, vat: string): (string | null)[] => [
+    ProfitLineType.SELLER_ORDER_EXPENSE,
+    ProfitLineLevel.PARCEL,
+    null,
+    gross,
+    vat,
+    CostChargeBasis.PER_ORDER,
+  ];
+
+  const bagOnBoth: readonly ItemCostInput[] = [
+    makeCost('a', [perOrder('bag', '4.00')]),
+    makeCost('b', [perOrder('bag', '4.00')]),
+  ];
+
+  it('two items that share one profile write one parcel line', () => {
+    const { lines, issues } = build({
+      snapshot: twoItems(),
+      costs: bagOnBoth,
+      cutovers: RULE_IN_FORCE,
+    });
+
+    expect(issues).toEqual([]);
+    expect(lines).toHaveLength(1);
+    const line = lines[0];
+    expect(line?.type).toBe(ProfitLineType.SELLER_ORDER_EXPENSE);
+    expect(line?.level).toBe(ProfitLineLevel.PARCEL);
+    expect(line?.orderItemId).toBeNull();
+    expect(line?.certainty).toBe(ProfitLineCertainty.ACTUAL);
+    expect(line?.source).toBe(ProfitLineSource.SELLER_INPUT);
+    expect(line?.amount.gross.toFixed(2)).toBe('4.00');
+    expect(line?.amount.vat.toFixed(2)).toBe('0.67');
+    expect(line?.vatRatePct?.toFixed()).toBe('20');
+    expect(line?.externalRecord).toBeNull();
+    expect(line?.inputs).toEqual({
+      profileId: 'bag',
+      profileType: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      versionEffectiveFrom: new Date(FIRST_VERSION_FROM).toISOString(),
+      linkQuantity: '1',
+    });
+  });
+
+  it('a profile linked to only one of the two items writes the same line', () => {
+    const result = build({
+      snapshot: twoItems(),
+      costs: [makeCost('a', [perOrder('bag', '4.00')]), makeCost('b', [perUnit('card', '1.00')])],
+      cutovers: RULE_IN_FORCE,
+    });
+
+    expect(summaryOf(result)).toEqual([itemLine('b', '1.00', '0.17'), parcelLine('4.00', '0.67')]);
+  });
+
+  it('the ordered quantity does not multiply it', () => {
+    const result = build({
+      snapshot: twoItems(50),
+      costs: bagOnBoth,
+      cutovers: RULE_IN_FORCE,
+    });
+
+    expect(summaryOf(result)).toEqual([parcelLine('4.00', '0.67')]);
+  });
+
+  it('a per-unit extra expense next to it is unchanged', () => {
+    const result = build({
+      snapshot: twoItems(),
+      costs: [
+        makeCost('a', [perOrder('bag', '4.00'), perUnit('card', '1.00')]),
+        makeCost('b', [perOrder('bag', '4.00'), perUnit('card', '1.00')]),
+      ],
+      cutovers: RULE_IN_FORCE,
+    });
+
+    expect(result.issues).toEqual([]);
+    expect(summaryOf(result)).toEqual([
+      itemLine('a', '5.00', '0.83'),
+      itemLine('b', '1.00', '0.17'),
+      parcelLine('4.00', '0.67'),
+    ]);
+  });
+
+  it('two profiles write two lines in first-seen order', () => {
+    const result = build({
+      snapshot: twoItems(),
+      costs: [
+        makeCost('a', [perOrder('bag', '4.00'), perOrder('tape', '2.50')]),
+        makeCost('b', [perOrder('tape', '2.50'), perOrder('bag', '4.00')]),
+      ],
+      cutovers: RULE_IN_FORCE,
+    });
+
+    expect(summaryOf(result)).toEqual([parcelLine('4.00', '0.67'), parcelLine('2.50', '0.42')]);
+    expect(result.lines.map((line) => line.inputs.profileId)).toEqual(['bag', 'tape']);
+  });
+
+  it('a profile linked only to a cancelled item is not charged; one linked to the remaining item is charged in full', () => {
+    const result = build({
+      snapshot: makeParcel({
+        items: [
+          makeItem({ orderItemId: 'a', listGross: '500', quantity: 5 }),
+          makeItem({ orderItemId: 'b', listGross: '100', isCancelled: true }),
+        ],
+      }),
+      costs: [
+        makeCost('a', [perOrder('bag', '4.00')]),
+        makeCost('b', [perOrder('bag', '4.00'), perOrder('tape', '2.50')]),
+      ],
+      cutovers: RULE_IN_FORCE,
+    });
+
+    expect(summaryOf(result)).toEqual([parcelLine('4.00', '0.67')]);
+    expect(result.lines[0]?.inputs.profileId).toBe('bag');
+  });
+
+  it('before the cutover the same profile is charged per unit', () => {
+    const result = build({
+      snapshot: twoItems(),
+      costs: bagOnBoth,
+      cutovers: RULE_FROM_NEXT_DAY,
+    });
+
+    expect(result.issues).toEqual([]);
+    expect(summaryOf(result)).toEqual([
+      itemLine('a', '20.00', '3.33'),
+      itemLine('b', '4.00', '0.67'),
+    ]);
+  });
+
+  it('without a cutover row the same profile is charged per unit', () => {
+    const result = build({
+      snapshot: twoItems(),
+      costs: bagOnBoth,
+      cutovers: NO_PROFIT_RULE_CUTOVERS,
+    });
+
+    expect(result.issues).toEqual([]);
+    expect(summaryOf(result)).toEqual([
+      itemLine('a', '20.00', '3.33'),
+      itemLine('b', '4.00', '0.67'),
+    ]);
+  });
+
+  it.each([
+    { name: 'on the first item', newerOn: 'a' },
+    { name: 'on the second item', newerOn: 'b' },
+  ])(
+    'two per-order versions of one profile write one line at the newer amount: the newer version $name',
+    ({ newerOn }) => {
+      const older = perOrder('bag', '4.00', { versionNumber: 1 });
+      const newer = perOrder('bag', '6.00', {
+        versionNumber: 2,
+        effectiveFrom: SECOND_VERSION_FROM,
+      });
+      const result = build({
+        snapshot: twoItems(),
+        costs: [
+          makeCost('a', [newerOn === 'a' ? newer : older]),
+          makeCost('b', [newerOn === 'b' ? newer : older]),
+        ],
+        cutovers: RULE_IN_FORCE,
+      });
+
+      expect(summaryOf(result)).toEqual([parcelLine('6.00', '1.00')]);
+      expect(result.lines[0]?.inputs.versionEffectiveFrom).toBe(
+        new Date(SECOND_VERSION_FROM).toISOString(),
+      );
+    },
+  );
+
+  it('a per-unit version next to a per-order version of the same profile writes one item line and one parcel line', () => {
+    const result = build({
+      snapshot: twoItems(),
+      costs: [
+        makeCost('a', [perUnit('bag', '4.00')]),
+        makeCost('b', [
+          perOrder('bag', '4.00', { versionNumber: 2, effectiveFrom: SECOND_VERSION_FROM }),
+        ]),
+      ],
+      cutovers: RULE_IN_FORCE,
+    });
+
+    expect(summaryOf(result)).toEqual([itemLine('a', '20.00', '3.33'), parcelLine('4.00', '0.67')]);
+  });
+
+  it('an archived version and a zero amount write no line', () => {
+    const result = build({
+      snapshot: twoItems(),
+      costs: [
+        makeCost('a', [
+          perOrder('archived-bag', '4.00', { archivedAt: FIRST_VERSION_FROM }),
+          perOrder('free-bag', '0'),
+        ]),
+        makeCost('b', [perOrder('free-bag', '0')]),
+      ],
+      cutovers: RULE_IN_FORCE,
+    });
+
+    expect(result.lines).toEqual([]);
+    // The zero amount still makes both items costed under the role-blind rule.
+    expect(result.issues).toEqual([]);
+  });
+
+  it('an item with only a per-order expense raises MISSING_COST and the parcel line is still written', () => {
+    const purchase = makeProfile('purchase', [
+      makeVersion({ effectiveFrom: FIRST_VERSION_FROM, amountGross: '45.00' }),
+    ]);
+    const result = build({
+      snapshot: twoItems(),
+      costs: [
+        makeCost('a', [purchase, perOrder('bag', '4.00')]),
+        makeCost('b', [perOrder('bag', '4.00')]),
+      ],
+      cutovers: perOrderExpenseCutoversFrom(DAY_START, cutoversFrom(DAY_START)),
+    });
+
+    expect(result.issues).toEqual([
+      { code: ProfitIssueCode.MISSING_COST, orderItemId: 'b', detail: null },
+    ]);
+    expect(summaryOf(result)).toEqual([
+      [
+        ProfitLineType.COST_COGS,
+        ProfitLineLevel.ITEM,
+        'a',
+        '225.00',
+        '37.50',
+        CostChargeBasis.PER_UNIT,
+      ],
+      parcelLine('4.00', '0.67'),
+    ]);
   });
 });

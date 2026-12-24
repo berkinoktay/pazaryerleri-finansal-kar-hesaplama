@@ -2,7 +2,7 @@ import { CostProfileType, ProfitLineLevel, ProfitLineType } from '@pazarsync/db/
 import { describe, expect, it } from 'vitest';
 
 import { COST_PROFILE_LINE_TYPE } from '../cost-profile-line-type';
-import { getLineSpec, PROFIT_LINE_CATALOG } from '../profit-line-catalog';
+import { getLineSpec, PROFIT_LINE_CATALOG, SELLER_COST_GROUPS } from '../profit-line-catalog';
 
 describe('PROFIT_LINE_CATALOG', () => {
   it('has a spec for every ProfitLineType', () => {
@@ -37,6 +37,19 @@ describe('PROFIT_LINE_CATALOG', () => {
         ProfitLineType.RETURN_SHIPPING,
         ProfitLineType.STOPPAGE_REFUND,
         ProfitLineType.INTERNATIONAL_OPERATION_FEE,
+      ].sort(),
+    );
+  });
+  it('places every seller cost line type, and no marketplace or tax type, in the seller cost groups', () => {
+    const sellerCostTypes = Object.values(ProfitLineType).filter((type) =>
+      SELLER_COST_GROUPS.has(getLineSpec(type).group),
+    );
+    expect([...sellerCostTypes].sort()).toEqual(
+      [
+        ProfitLineType.COST_COGS,
+        ProfitLineType.COST_OTHER,
+        ProfitLineType.COST_RETURN,
+        ProfitLineType.SELLER_ORDER_EXPENSE,
       ].sort(),
     );
   });

@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { Decimal } from 'decimal.js';
 import { prisma, type Prisma } from '@pazarsync/db';
 import {
+  CostChargeBasis,
   ProfitAllocationBasis,
   ProfitIssueCode,
   ProfitLineCertainty,
@@ -41,6 +42,7 @@ import {
 import { deferred, delay } from './helpers/concurrency';
 import {
   attachCostProfile,
+  attachSharedExtraExpense,
   clearSellerInputHistory,
   createOwnTariffVersion,
   ensureDbReachable,
@@ -50,8 +52,11 @@ import {
   melontikSaleCycleRecordInputs,
   type MelontikParcel,
   seedMelontikParcel,
+  seedUncapturedTwin,
+  sellFiveUnitsOfItemA,
   truncateAll,
 } from './helpers/melontik-parcel';
+import { perOrderExpenseRuleFrom } from './helpers/profit-rule-cutovers';
 
 /** Runs one recompute in its own transaction, with a generous lock-wait budget. */
 function recompute(organizationId: string, orderId: string): Promise<RecomputeParcelResult> {
@@ -1639,5 +1644,259 @@ describe('recomputeParcelProfit', () => {
       expectedLineCount,
     );
     expect(await prisma.orderProfitStatement.count({ where: { orderId: parcel.orderId } })).toBe(2);
+  });
+});
+
+describe('recomputeParcelProfit with an extra expense charged once per order', () => {
+  // The melontik order's business day starts at the cutover set from its own date and ends
+  // exactly at the cutover set from the next day (charged for every unit).
+  const NEXT_DAY = new Date(MELONTIK.orderDate.getTime() + 24 * 60 * 60 * 1000);
+  /** Item A 233.00 x 5 and item B 165.00: the order's cost without the extra expense. */
+  const PURCHASE_COST = '1330.00';
+  /** The same with 4.00 charged once. */
+  const COST_WITH_ONE_EXPENSE = '1334.00';
+
+  beforeAll(async () => {
+    await ensureDbReachable();
+  });
+
+  beforeEach(async () => {
+    await truncateAll();
+  });
+
+  /** The cost figures of both stored statement views, in view order. */
+  async function readCosts(orderId: string): Promise<
+    {
+      readonly costGross: string;
+      readonly netProfit: string | null;
+      readonly costMarkupPct: string | null;
+    }[]
+  > {
+    const rows = await prisma.orderProfitStatement.findMany({
+      where: { orderId },
+      orderBy: { view: 'asc' },
+      select: { costGross: true, netProfit: true, costMarkupPct: true },
+    });
+    return rows.map((row) => ({
+      costGross: row.costGross.toFixed(2),
+      netProfit: row.netProfit?.toFixed(2) ?? null,
+      costMarkupPct: row.costMarkupPct?.toFixed(2) ?? null,
+    }));
+  }
+
+  /** The stored lines the extra expense wrote, whichever way it was charged. */
+  async function readExpenseLines(orderId: string): Promise<readonly PersistedLine[]> {
+    const { lines } = await readPersistedProfit(orderId);
+    return lines.filter(
+      (line) =>
+        line.type === ProfitLineType.SELLER_ORDER_EXPENSE ||
+        line.type === ProfitLineType.COST_OTHER,
+    );
+  }
+
+  /** A line's shares as [gross, VAT], in item id order. */
+  function sharesOf(line: PersistedLine | undefined): string[][] {
+    return (line?.allocations ?? []).map((share) => [share.amountGross, share.amountVat]);
+  }
+
+  /** Records `units` accepted return units of an item. */
+  async function acceptReturn(
+    parcel: MelontikParcel,
+    orderItemId: string,
+    units: number,
+  ): Promise<void> {
+    const claim = await prisma.orderClaim.create({
+      data: {
+        organizationId: parcel.organizationId,
+        storeId: parcel.storeId,
+        orderId: parcel.orderId,
+        marketplaceClaimId: `claim-${randomUUID().slice(0, 8)}`,
+        claimDate: new Date(),
+        resolved: true,
+      },
+    });
+    await prisma.orderClaimItem.createMany({
+      data: Array.from({ length: units }, () => ({
+        claimId: claim.id,
+        orderItemId,
+        marketplaceClaimItemId: `acc-${randomUUID()}`,
+        reasonCode: 'DAMAGEDITEM',
+        reasonName: 'reason',
+        status: 'Accepted',
+        acceptedBySeller: true,
+        resolved: true,
+      })),
+    });
+  }
+
+  it('writes one parcel line with two equal shares', async () => {
+    await perOrderExpenseRuleFrom(MELONTIK.orderDate);
+    const parcel = await seedMelontikParcel();
+    await sellFiveUnitsOfItemA(parcel);
+    await recompute(parcel.organizationId, parcel.orderId);
+    const costsBefore = await readCosts(parcel.orderId);
+    expect(costsBefore.map((row) => row.costGross)).toEqual([PURCHASE_COST, PURCHASE_COST]);
+
+    const profileId = await attachSharedExtraExpense(parcel, CostChargeBasis.PER_ORDER);
+    const result = await recompute(parcel.organizationId, parcel.orderId);
+    expect(result.bestKnown.status).toBe(ProfitStatus.ESTIMATED);
+
+    const lines = await readExpenseLines(parcel.orderId);
+    expect(lines).toHaveLength(1);
+    const line = lines[0];
+    expect(line).toMatchObject({
+      type: ProfitLineType.SELLER_ORDER_EXPENSE,
+      orderItemId: null,
+      amountGross: '4.00',
+      amountVat: '0.67',
+      inputs: { profileId, chargeBasis: CostChargeBasis.PER_ORDER },
+    });
+    expect(sharesOf(line)).toEqual([
+      ['2.00', '0.34'],
+      ['2.00', '0.33'],
+    ]);
+    expect(line?.allocations.map((share) => share.basis)).toEqual([
+      ProfitAllocationBasis.EQUAL,
+      ProfitAllocationBasis.EQUAL,
+    ]);
+    expect(line?.allocations.map((share) => share.orderItemId)).toEqual(
+      [parcel.itemA, parcel.itemB].sort(),
+    );
+
+    const costsAfter = await readCosts(parcel.orderId);
+    expect(costsAfter.map((row) => row.costGross)).toEqual([
+      COST_WITH_ONE_EXPENSE,
+      COST_WITH_ONE_EXPENSE,
+    ]);
+    // The store lets a negative net VAT count, so the profit falls by 4.00 less its 0.67 VAT.
+    costsAfter.forEach(({ netProfit }, index) => {
+      const before = costsBefore[index]?.netProfit ?? 'NaN';
+      expect(new Decimal(before).sub(netProfit ?? 'NaN').toFixed(2)).toBe('3.33');
+    });
+  });
+
+  it('three items share 4.00 as 1.34, 1.33, 1.33, and the VAT as 0.23, 0.22, 0.22', async () => {
+    await perOrderExpenseRuleFrom(MELONTIK.orderDate);
+    const parcel = await seedMelontikParcel();
+    await sellFiveUnitsOfItemA(parcel);
+    // A second order line of product B: three order items, two products.
+    await prisma.orderItem.create({
+      data: {
+        orderId: parcel.orderId,
+        organizationId: parcel.organizationId,
+        productVariantId: parcel.variantB,
+        quantity: 1,
+        barcode: MELONTIK.items.b.barcode,
+        lineListGross: MELONTIK.items.b.saleGross,
+        lineSaleGross: MELONTIK.items.b.saleGross,
+        lineSellerDiscountGross: '0',
+        saleVatRate: MELONTIK.items.b.saleVatRate,
+        orderCommissionRatePct: MELONTIK.items.b.commissionRate,
+      },
+    });
+    await attachSharedExtraExpense(parcel, CostChargeBasis.PER_ORDER);
+
+    await recompute(parcel.organizationId, parcel.orderId);
+
+    const lines = await readExpenseLines(parcel.orderId);
+    expect(lines.map((line) => [line.type, line.amountGross, line.amountVat])).toEqual([
+      [ProfitLineType.SELLER_ORDER_EXPENSE, '4.00', '0.67'],
+    ]);
+    expect(sharesOf(lines[0])).toEqual([
+      ['1.34', '0.23'],
+      ['1.33', '0.22'],
+      ['1.33', '0.22'],
+    ]);
+  });
+
+  it('two packages of one order number carry it each', async () => {
+    await perOrderExpenseRuleFrom(MELONTIK.orderDate);
+    const parcel = await seedMelontikParcel();
+    await sellFiveUnitsOfItemA(parcel);
+    await attachSharedExtraExpense(parcel, CostChargeBasis.PER_ORDER);
+    const secondPackageId = await seedUncapturedTwin(parcel);
+    await prisma.order.updateMany({
+      where: {
+        organizationId: parcel.organizationId,
+        id: { in: [parcel.orderId, secondPackageId] },
+      },
+      data: { platformOrderNumber: 'ORDER-IN-TWO-PACKAGES' },
+    });
+
+    for (const orderId of [parcel.orderId, secondPackageId]) {
+      await recompute(parcel.organizationId, orderId);
+
+      const lines = await readExpenseLines(orderId);
+      expect(lines.map((line) => [line.type, line.amountGross, line.amountVat])).toEqual([
+        [ProfitLineType.SELLER_ORDER_EXPENSE, '4.00', '0.67'],
+      ]);
+      expect((await readCosts(orderId)).map((row) => row.costGross)).toEqual([
+        COST_WITH_ONE_EXPENSE,
+        COST_WITH_ONE_EXPENSE,
+      ]);
+    }
+  });
+
+  it('an order of the day before the cutover is charged per unit', async () => {
+    await perOrderExpenseRuleFrom(NEXT_DAY);
+    const parcel = await seedMelontikParcel();
+    await sellFiveUnitsOfItemA(parcel);
+    await attachSharedExtraExpense(parcel, CostChargeBasis.PER_ORDER);
+
+    await recompute(parcel.organizationId, parcel.orderId);
+
+    const lines = await readExpenseLines(parcel.orderId);
+    expect(lines).toHaveLength(2);
+    expect(lines.every((line) => line.type === ProfitLineType.COST_OTHER)).toBe(true);
+    // 24.00 in two item lines, each recorded as charged per unit.
+    const byItem = new Map(lines.map((line) => [line.orderItemId, line]));
+    expect(byItem.get(parcel.itemA)).toMatchObject({
+      amountGross: '20.00',
+      amountVat: '3.33',
+      inputs: { chargeBasis: CostChargeBasis.PER_UNIT },
+      allocations: [],
+    });
+    expect(byItem.get(parcel.itemB)).toMatchObject({
+      amountGross: '4.00',
+      amountVat: '0.67',
+      inputs: { chargeBasis: CostChargeBasis.PER_UNIT },
+      allocations: [],
+    });
+    expect((await readCosts(parcel.orderId)).map((row) => row.costGross)).toEqual([
+      '1354.00',
+      '1354.00',
+    ]);
+  });
+
+  it('a return leaves the parcel line and its shares as they were', async () => {
+    await perOrderExpenseRuleFrom(MELONTIK.orderDate);
+    const parcel = await seedMelontikParcel();
+    await sellFiveUnitsOfItemA(parcel);
+    await attachSharedExtraExpense(parcel, CostChargeBasis.PER_ORDER);
+    await recompute(parcel.organizationId, parcel.orderId);
+    const before = await readExpenseLines(parcel.orderId);
+    expect(before).toHaveLength(1);
+    expect(sharesOf(before[0])).toHaveLength(2);
+
+    // Two of item A's five units come back: 2 x 233.00 of purchase cost, nothing of the bag.
+    await acceptReturn(parcel, parcel.itemA, 2);
+    await recompute(parcel.organizationId, parcel.orderId);
+    expect(await readExpenseLines(parcel.orderId)).toEqual(before);
+    expect((await readCosts(parcel.orderId)).map((row) => row.costGross)).toEqual([
+      '868.00',
+      '868.00',
+    ]);
+
+    // Then everything else: only the expense is left of the cost, and no return on cost.
+    await acceptReturn(parcel, parcel.itemA, 3);
+    await acceptReturn(parcel, parcel.itemB, 1);
+    await recompute(parcel.organizationId, parcel.orderId);
+    expect(await readExpenseLines(parcel.orderId)).toEqual(before);
+    const left = await readCosts(parcel.orderId);
+    expect(left.map((row) => row.costGross)).toEqual(['4.00', '4.00']);
+    for (const row of left) {
+      expect(row.netProfit).not.toBeNull();
+      expect(row.costMarkupPct).toBeNull();
+    }
   });
 });

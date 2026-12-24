@@ -1,5 +1,5 @@
 import { Decimal } from 'decimal.js';
-import { CostProfileType, ProfitLineType } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType, ProfitLineType } from '@pazarsync/db/enums';
 import { type ResolvedProfitSettings } from '@pazarsync/utils';
 import { describe, expect, it } from 'vitest';
 
@@ -66,6 +66,7 @@ function cogsProfiles(amountGross: string, vatRatePct = '20'): ItemCostProfileIn
       versions: [
         {
           type: CostProfileType.COGS,
+          chargeBasis: CostChargeBasis.PER_UNIT,
           effectiveFrom: new Date('2026-01-01T00:00:00Z'),
           versionNumber: 1,
           amountGross: new Decimal(amountGross),

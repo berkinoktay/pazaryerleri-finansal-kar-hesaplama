@@ -49,12 +49,15 @@ function aggregateRatio(profit: Decimal, denominator: Decimal): string | null {
 // subset (decision 10), net profit drives the KPI/chart/feed profit, sale_gross is the
 // margin denominator (the sale the profit was computed from, after any return),
 // cost_gross is the Kar/Maliyet ratio denominator (replacing the always-null item cost
-// snapshots), and sale_margin_pct is the per-order margin the feed surfaces.
+// snapshots), cost_markup_pct says whether the order has a cost base at all (null when a
+// full return took the product cost back), and sale_margin_pct is the per-order margin the
+// feed surfaces.
 const ESTIMATE_STATEMENT_SELECT = {
   status: true,
   netProfit: true,
   saleGross: true,
   costGross: true,
+  costMarkupPct: true,
   saleMarginPct: true,
 } as const satisfies Prisma.OrderProfitStatementSelect;
 
@@ -80,6 +83,7 @@ function estimateStatementWhere(
 interface LiveEstimate {
   readonly netProfit: Decimal;
   readonly costGross: Decimal;
+  readonly hasCostBase: boolean; // the statement reports a return on cost
   readonly saleGross: Decimal;
   readonly saleMarginPct: Decimal | null;
 }
@@ -102,6 +106,7 @@ interface EstimateStatementAmounts {
   readonly status: ProfitStatus;
   readonly netProfit: { toString(): string } | null;
   readonly costGross: { toString(): string };
+  readonly costMarkupPct: { toString(): string } | null;
   readonly saleGross: { toString(): string };
   readonly saleMarginPct: { toString(): string } | null;
 }
@@ -118,6 +123,7 @@ function toLiveEstimate(statement: EstimateStatementAmounts): LiveEstimate | nul
   return {
     netProfit: new Decimal(statement.netProfit.toString()),
     costGross: new Decimal(statement.costGross.toString()),
+    hasCostBase: statement.costMarkupPct !== null,
     saleGross: new Decimal(statement.saleGross.toString()),
     saleMarginPct:
       statement.saleMarginPct === null
@@ -203,7 +209,8 @@ export interface KpisResult {
   netProfitToday: string;
   // Null when yesterday has no costed order: a zero sum would read as "earned nothing".
   netProfitYesterday: string | null;
-  // The ratios are null when their denominator is zero (no costed order).
+  // The ratios are null when their denominator is zero (no costed order); profit/cost also
+  // when no costed order carries a product cost.
   marginToday: string | null;
   marginYesterday: string | null;
   profitCostRatioToday: string | null;
@@ -219,6 +226,7 @@ interface OrdersAggregate {
   netProfit: Decimal; // costed subset
   costedRevenue: Decimal; // costed subset, the statement's sale (margin denominator)
   costedCost: Decimal; // costed subset (Kâr/Maliyet denominator)
+  hasCostBase: boolean; // at least one costed order still carries a product cost
   costedCount: number; // costed subset
   pendingRevenue: Decimal; // outside the costed subset, the order's own sale
 }
@@ -275,6 +283,7 @@ async function aggregateOrders(
   let netProfit = new Decimal(0);
   let costedRevenue = new Decimal(0);
   let costedCost = new Decimal(0);
+  let hasCostBase = false;
   let costedCount = 0;
   let pendingRevenue = new Decimal(0);
 
@@ -293,6 +302,7 @@ async function aggregateOrders(
     costedCount += 1;
     costedRevenue = costedRevenue.add(estimate.saleGross);
     costedCost = costedCost.add(estimate.costGross);
+    hasCostBase ||= estimate.hasCostBase;
   }
 
   return {
@@ -302,9 +312,20 @@ async function aggregateOrders(
     netProfit,
     costedRevenue,
     costedCost,
+    hasCostBase,
     costedCount,
     pendingRevenue,
   };
+}
+
+/**
+ * The day's profit over its cost. Null when no costed order carries a product cost: on a
+ * day whose every costed order was fully returned only the expenses charged once per order
+ * are left, and a ratio over those alone would say nothing. Such a return next to a sold
+ * order stays in both sides, because its loss belongs to the day.
+ */
+function profitCostRatio(orders: OrdersAggregate): string | null {
+  return orders.hasCostBase ? aggregateRatio(orders.netProfit, orders.costedCost) : null;
 }
 
 /**
@@ -366,8 +387,8 @@ export async function getKpis(args: { orgId: string; storeId: string }): Promise
       yesterdayOrders.costedCount === 0 ? null : yesterdayOrders.netProfit.toFixed(2),
     marginToday: aggregateRatio(todayOrders.netProfit, todayOrders.costedRevenue),
     marginYesterday: aggregateRatio(yesterdayOrders.netProfit, yesterdayOrders.costedRevenue),
-    profitCostRatioToday: aggregateRatio(todayOrders.netProfit, todayOrders.costedCost),
-    profitCostRatioYesterday: aggregateRatio(yesterdayOrders.netProfit, yesterdayOrders.costedCost),
+    profitCostRatioToday: profitCostRatio(todayOrders),
+    profitCostRatioYesterday: profitCostRatio(yesterdayOrders),
     // The pending gap is the order's own sale of every uncosted order (orders + buffer),
     // not universe minus the costed statements' sale, which a return would skew.
     pendingRevenueToday: todayOrders.pendingRevenue.add(todayBuffer.revenue).toFixed(2),

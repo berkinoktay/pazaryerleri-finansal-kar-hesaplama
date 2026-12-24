@@ -301,6 +301,33 @@ describe('buildStatementBreakdown', () => {
     expect(exported.overseasReturnOperationGross).toBe('15.00');
   });
 
+  it('the statement and the breakdown report the same cost', () => {
+    // The statement and the breakdown add up their cost groups separately; a per-order
+    // expense counted by only one of them would show two costs for one order.
+    const lines = [
+      makeLine({ type: ProfitLineType.SALE, gross: '140.00' }),
+      makeLine({ type: ProfitLineType.COST_COGS, gross: '80.00' }),
+      makeLine({ type: ProfitLineType.COST_OTHER, gross: '20.00' }),
+      makeLine({ type: ProfitLineType.SELLER_ORDER_EXPENSE, gross: '12.00' }),
+    ];
+    const statement = statementOf(lines);
+    const breakdown = breakdownOf(statement);
+    expect(statement.costGross.toFixed(2)).toBe('112.00');
+    expect(breakdown.costGross).toBe('112.00');
+    expect(breakdown.costMarkupPct).toBe('25.00');
+    expectClosesToSale(breakdown);
+
+    const returned = statementOf([
+      ...lines,
+      makeLine({ type: ProfitLineType.SALE_RETURN, gross: '140.00' }),
+      makeLine({ type: ProfitLineType.COST_RETURN, gross: '100.00' }),
+    ]);
+    const returnedBreakdown = breakdownOf(returned);
+    expect(returned.costGross.toFixed(2)).toBe('12.00');
+    expect(returnedBreakdown.costGross).toBe('12.00');
+    expect(returnedBreakdown.costMarkupPct).toBeNull();
+  });
+
   it('closes the four groups to the sale for every line type in the catalog', () => {
     // One line of each catalog type, placed at a level the spec allows (makeLine reads
     // the catalog), on top of a plain sale. Whatever group the catalog puts the type in,

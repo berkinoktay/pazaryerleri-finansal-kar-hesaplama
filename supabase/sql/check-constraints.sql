@@ -206,6 +206,23 @@ ALTER TABLE cost_profiles ADD CONSTRAINT cost_profiles_scope_shape_check
   CHECK ((scope = 'SHARED' AND name IS NOT NULL AND owner_variant_id IS NULL)
          OR (scope = 'LISTING_OWN' AND type::text = 'COGS'));
 
+-- --- Cost charge basis ------------------------------------------------------
+-- An extra expense (OTHER) is charged for every unit sold or once per order; a
+-- purchase cost (COGS) is always per unit. The same holds for every version, because
+-- an order is priced from a version. A quick amount (LISTING_OWN) is always COGS
+-- (cost_profiles_scope_shape_check), so these CHECKs cover it. The enums are compared
+-- as text, like in the scope shape check, to stay independent of their other labels.
+-- The API refuses the combination before the write; this is the backstop for any
+-- other writer.
+-- Mirror: prisma/migrations/20261224113232_cost_charge_basis.
+ALTER TABLE cost_profiles DROP CONSTRAINT IF EXISTS cost_profiles_charge_basis_check;
+ALTER TABLE cost_profiles ADD CONSTRAINT cost_profiles_charge_basis_check
+  CHECK (type::text <> 'COGS' OR charge_basis::text = 'PER_UNIT');
+
+ALTER TABLE cost_profile_versions DROP CONSTRAINT IF EXISTS cost_profile_versions_charge_basis_check;
+ALTER TABLE cost_profile_versions ADD CONSTRAINT cost_profile_versions_charge_basis_check
+  CHECK (type::text <> 'COGS' OR charge_basis::text = 'PER_UNIT');
+
 -- --- Cost link quantity -----------------------------------------------------
 -- A cost link holds a whole number of pieces of its profile, at least 1, and so
 -- does every closed period in the removal log. Which links may hold more than 1 is

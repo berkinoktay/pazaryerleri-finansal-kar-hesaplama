@@ -46,6 +46,7 @@ export {
 export {
   getLineSpec,
   PROFIT_LINE_CATALOG,
+  SELLER_COST_GROUPS,
   type AllocationBasis,
   type ProfitLineDirection,
   type ProfitLineGroup,
@@ -121,10 +122,13 @@ export {
   cutoverWriteRefusal,
   isCostingVersion,
   NO_PROFIT_RULE_CUTOVERS,
+  profitRuleInForceAt,
   purchaseCostRequiredAt,
   type CutoverWriteRefusal,
   type ProfitRuleCutovers,
 } from './core/seller-costs/purchase-cost-rule';
+// The per-order expense rule: an extra expense charged once for the whole parcel
+export { chargedOncePerOrder } from './core/seller-costs/per-order-expense-rule';
 export { loadProfitRuleCutovers } from './persistence/profit-rule-cutovers';
 export { buildCostReturnLines } from './core/seller-costs/build-cost-return-lines';
 export {

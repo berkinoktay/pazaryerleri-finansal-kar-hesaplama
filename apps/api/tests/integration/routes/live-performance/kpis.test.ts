@@ -171,6 +171,7 @@ describe('GET /v1/.../live-performance/kpis', () => {
       saleGross: '100.00',
       netProfit: '20.00',
       costGross: '60.00',
+      costMarkupPct: '33.3333',
       saleMarginPct: '20.00',
     });
 
@@ -221,6 +222,7 @@ describe('GET /v1/.../live-performance/kpis', () => {
       status: 'ESTIMATED',
       netProfit: '20.00',
       costGross: '30.00',
+      costMarkupPct: '66.6667',
       saleMarginPct: '20.00',
     });
 
@@ -270,6 +272,7 @@ describe('GET /v1/.../live-performance/kpis', () => {
       saleGross: '200.00',
       netProfit: '50.00',
       costGross: '80.00',
+      costMarkupPct: '62.5000',
       saleMarginPct: '25.00',
     });
 
@@ -321,6 +324,7 @@ describe('GET /v1/.../live-performance/kpis', () => {
       saleGross: '100.00',
       netProfit: '20.00',
       costGross: '60.00',
+      costMarkupPct: '33.3333',
       saleMarginPct: '20.00',
     });
 
@@ -413,6 +417,7 @@ describe('GET /v1/.../live-performance/kpis', () => {
       status: 'ESTIMATED',
       netProfit: '50.00',
       costGross: '80.00',
+      costMarkupPct: '62.5000',
       saleMarginPct: '25.00',
     });
 
@@ -628,6 +633,7 @@ describe('GET /v1/.../live-performance/kpis', () => {
       saleGross: '140.00',
       netProfit: '-188.56',
       costGross: '100.00',
+      costMarkupPct: '-188.5600',
     });
 
     const res = await app.request(
@@ -644,6 +650,52 @@ describe('GET /v1/.../live-performance/kpis', () => {
     // The costed order is not pending, whatever its statement sale.
     expect(body.pendingRevenueToday).toBe('0.00');
     expect(body.pendingOrderCountToday).toBe(0);
+  });
+
+  it('leaves the profit/cost ratio empty when a full return left no product cost', async () => {
+    const user = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const store = await createStore(org.id);
+
+    // A fully returned order: its purchase cost came back and only the 4.00 expense charged
+    // once per order is left, so its statement reports no return on cost.
+    const returned = {
+      view: 'ESTIMATE',
+      status: 'ESTIMATED',
+      saleGross: '0.00',
+      netProfit: '-104.00',
+      costGross: '4.00',
+      costMarkupPct: null,
+    } as const;
+    const yesterdayReturn = await createOrder(org.id, store.id, { orderDate: yesterdayAt(10) });
+    await createProfitStatement(yesterdayReturn.id, org.id, store.id, returned);
+
+    // Today a sold order stands next to such a return: the day keeps its ratio, and the
+    // loss and the expense of the return stay in it.
+    const todayReturn = await createOrder(org.id, store.id, { orderDate: todayAt(10) });
+    await createProfitStatement(todayReturn.id, org.id, store.id, returned);
+    const sold = await createOrder(org.id, store.id, { orderDate: todayAt(11) });
+    await createProfitStatement(sold.id, org.id, store.id, {
+      view: 'ESTIMATE',
+      status: 'ESTIMATED',
+      saleGross: '300.00',
+      netProfit: '120.00',
+      costGross: '96.00',
+      costMarkupPct: '125.00',
+    });
+
+    const res = await app.request(
+      `/v1/organizations/${org.id}/stores/${store.id}/live-performance/kpis`,
+      { headers: { Authorization: bearer(user.accessToken) } },
+    );
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as KpisBody;
+    expect(body.netProfitYesterday).toBe('-104.00');
+    expect(body.profitCostRatioYesterday).toBeNull();
+    expect(body.netProfitToday).toBe('16.00');
+    expect(body.profitCostRatioToday).toBe('16.00'); // (120 - 104) / (96 + 4)
   });
 
   it('returns null profit metrics for a day without a costed order', async () => {

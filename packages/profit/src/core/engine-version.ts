@@ -43,5 +43,10 @@
  * 15: a cost line is the version's amount times the quantity of the product's link to the
  *     profile times the ordered quantity, and records that link quantity in its inputs. An
  *     order whose links all have quantity 1 keeps its amounts.
+ * 16: an extra expense whose version is charged once per order is written once per parcel
+ *     and profile, split equally over the active items, for orders whose business day
+ *     starts at or after the stored cutover; earlier days charge it for every unit. The
+ *     cost total and the return on cost include it, and the return on cost is empty when
+ *     the net product cost is zero. A cost line records in its inputs the basis it was charged by.
  */
-export const PROFIT_ENGINE_VERSION = 15;
+export const PROFIT_ENGINE_VERSION = 16;

@@ -20,5 +20,6 @@ export async function loadProfitRuleCutovers(
     rows.find((row) => row.rule === rule)?.effectiveFrom ?? null;
   return {
     [ProfitRule.PURCHASE_COST_REQUIRED]: effectiveFromOf(ProfitRule.PURCHASE_COST_REQUIRED),
+    [ProfitRule.PER_ORDER_EXPENSE]: effectiveFromOf(ProfitRule.PER_ORDER_EXPENSE),
   };
 }
