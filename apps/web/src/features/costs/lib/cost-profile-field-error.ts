@@ -11,8 +11,11 @@ import {
 
 import { isCostWriteValidationRefusal } from './cost-write-refusal';
 
-/** A field of the cost profile form a server field issue can be shown under. */
-export type CostProfileFormField = keyof CostProfileFormValues;
+/**
+ * A field of the cost profile form a server field issue can be shown under. The charge basis
+ * is not one: the API refuses a basis only for a product cost, whose form does not show it.
+ */
+export type CostProfileFormField = Exclude<keyof CostProfileFormValues, 'chargeBasis'>;
 
 const COST_PROFILE_FORM_FIELDS = [
   'name',

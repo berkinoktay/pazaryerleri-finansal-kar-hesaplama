@@ -6,6 +6,8 @@ import { vi } from 'vitest';
 import { CostProfilesPanel } from '@/features/costs/components/cost-profiles-panel';
 import {
   CostProfileType,
+  isCostChargeBasis,
+  type CostProfile,
   type CostProfileListItem,
 } from '@/features/costs/types/cost-profile.types';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
@@ -100,6 +102,21 @@ export interface ServedProfiles {
   setArchivedAt: (profileId: string, archivedAt: string | null) => CostProfileListItem;
 }
 
+/** The amount and the charge basis a PATCH body carries. */
+function pricedChangesOf(body: unknown): Partial<Pick<CostProfile, 'amountGross' | 'chargeBasis'>> {
+  if (typeof body !== 'object' || body === null) return {};
+  return {
+    ...('amountGross' in body && typeof body.amountGross === 'string'
+      ? { amountGross: body.amountGross }
+      : {}),
+    ...('chargeBasis' in body &&
+    typeof body.chargeBasis === 'string' &&
+    isCostChargeBasis(body.chargeBasis)
+      ? { chargeBasis: body.chargeBasis }
+      : {}),
+  };
+}
+
 /**
  * Serves the profile list from `rows`, filtered by the search, the role and the archive state
  * as the API does, and keeps the writes: a PATCH changes its row, a POST adds one. Records
@@ -130,17 +147,9 @@ export function serveProfiles(rows: CostProfileListItem[]): ServedProfiles {
     http.patch(`${LIST_URL}/:profileId`, async ({ request, params }) => {
       const body: unknown = await request.json();
       patches.push(body);
-      const amountGross =
-        typeof body === 'object' &&
-        body !== null &&
-        'amountGross' in body &&
-        typeof body.amountGross === 'string'
-          ? body.amountGross
-          : null;
+      const changes = pricedChangesOf(body);
       current = current.map((profile) =>
-        profile.id === params['profileId'] && amountGross !== null
-          ? { ...profile, amountGross }
-          : profile,
+        profile.id === params['profileId'] ? { ...profile, ...changes } : profile,
       );
       const patched = current.find((profile) => profile.id === params['profileId']);
       return HttpResponse.json(patched ?? FLAG);

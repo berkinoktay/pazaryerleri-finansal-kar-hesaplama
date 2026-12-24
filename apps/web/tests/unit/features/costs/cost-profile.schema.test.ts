@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
-import { CostProfileType } from '@/features/costs/types/cost-profile.types';
+import { CostChargeBasis, CostProfileType } from '@/features/costs/types/cost-profile.types';
 import {
   costProfileFormSchema,
   type CostProfileFormInput,
@@ -11,6 +11,7 @@ import {
 const VALID_VALUES: CostProfileFormInput = {
   name: 'Packaging cost',
   type: CostProfileType.OTHER,
+  chargeBasis: CostChargeBasis.PER_UNIT,
   amountGross: '10',
   vatRate: 20,
   note: null,
@@ -64,6 +65,27 @@ describe('costProfileFormSchema type', () => {
     const retired = costProfileFormSchema.safeParse({ ...VALID_VALUES, type: 'PACKAGING' });
     expect(retired.success).toBe(false);
     expect(retired.error?.issues.map((issue) => issue.path)).toEqual([['type']]);
+  });
+});
+
+describe('costProfileFormSchema chargeBasis', () => {
+  it("accepts exactly the enum's values and refuses any other", () => {
+    const accepted = Object.values(CostChargeBasis).filter(
+      (chargeBasis) => costProfileFormSchema.safeParse({ ...VALID_VALUES, chargeBasis }).success,
+    );
+    expect(accepted).toEqual(Object.values(CostChargeBasis));
+
+    const unknown = costProfileFormSchema.safeParse({ ...VALID_VALUES, chargeBasis: 'PER_PARCEL' });
+    expect(unknown.error?.issues.map((issue) => issue.path)).toEqual([['chargeBasis']]);
+  });
+
+  it('a product cost with a basis left over from the other role is valid: the save leaves it out', () => {
+    const result = costProfileFormSchema.safeParse({
+      ...VALID_VALUES,
+      type: CostProfileType.COGS,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+    });
+    expect(result.success).toBe(true);
   });
 });
 

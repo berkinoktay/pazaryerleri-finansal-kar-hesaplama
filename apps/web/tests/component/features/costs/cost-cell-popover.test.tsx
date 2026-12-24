@@ -11,6 +11,7 @@ import {
 } from '@/features/costs/components/cost-cell-popover';
 import { costsKeys } from '@/features/costs/hooks/costs-keys';
 import {
+  CostChargeBasis,
   CostProfileType,
   type CostProfile,
   type ListVariantCostProfilesResponse,
@@ -65,6 +66,11 @@ const tClearConfirm = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'costs.quickClearConfirm',
+});
+const tChargeBasis = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.chargeBasis',
 });
 const tCostForm = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.form' });
 const tConvert = createTranslator({
@@ -3313,5 +3319,203 @@ describe('CostCellPopover quick purchase form', () => {
 
     await waitFor(() => expect(profileReads).toBe(2));
     expect(screen.getByPlaceholderText(tPopover('searchPlaceholder'))).toHaveFocus();
+  });
+});
+
+describe('CostCellPopover per-order expenses', () => {
+  // Charged once per order: listed with the extra expenses, never in the unit total.
+  const BAG = makeCostProfile({
+    id: 'profile-uuid-004',
+    organizationId: ORG_ID,
+    storeId: STORE_ID,
+    name: 'Shipping bag',
+    type: CostProfileType.OTHER,
+    chargeBasis: CostChargeBasis.PER_ORDER,
+    amountGross: '4.00',
+    vatRate: 20,
+  });
+  const oncePerOrder = tChargeBasis('PER_ORDER');
+
+  const extrasSection = (): HTMLElement =>
+    screen.getByRole('region', { name: tPopover('sections.extras') });
+  const unitTotalRow = (): HTMLElement =>
+    screen.getByRole('group', { name: tPopover('totalWithoutPerOrder') });
+  const perOrderTotalRow = (): HTMLElement =>
+    screen.getByRole('group', { name: tPopover('perOrderTotal') });
+
+  /** The list row a profile name sits in. */
+  function rowOf(name: string): HTMLElement {
+    const row = within(extrasSection()).getByText(name).closest('li');
+    if (row === null) throw new Error('The name is not inside a row');
+    return row;
+  }
+
+  const QUICK_AND_BAG = makeVariantCostProfilesResponse({
+    data: [BAG],
+    quickAmount: QUICK_150,
+    currentCostTry: '150.00',
+    perOrderCostTry: '4.00',
+    defaultQuickVatRate: 20,
+  });
+
+  it('a per-order row says once per order and shows its amount; a per-unit row does not', async () => {
+    serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [PACKAGING_PROFILE, BAG],
+            quickAmount: QUICK_150,
+            currentCostTry: '160.00',
+            perOrderCostTry: '4.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+
+    await openPopover(user);
+
+    const note = within(rowOf(BAG.name)).getByText(oncePerOrder);
+    // The note tells the two kinds of expense apart, so it wraps instead of being cut.
+    expect(note).not.toHaveClass('truncate');
+    expect(within(rowOf(BAG.name)).getByText(formatCurrency('4.00'))).toBeInTheDocument();
+    expect(within(rowOf(PACKAGING_PROFILE.name)).queryByText(oncePerOrder)).toBeNull();
+    // It keeps the actions of any other row.
+    expect(
+      within(rowOf(BAG.name)).getByRole('button', { name: removeLabel(BAG.name) }),
+    ).toBeEnabled();
+  });
+
+  it('shows the unit total and the per-order total on two lines, and never their sum', async () => {
+    serveQuick({ variant: [{ body: QUICK_AND_BAG }] });
+    const { user } = renderPopover();
+
+    await openPopover(user);
+
+    await waitFor(() =>
+      expect(within(unitTotalRow()).getByText(formatCurrency('150.00'))).toBeInTheDocument(),
+    );
+    expect(within(perOrderTotalRow()).getByText(formatCurrency('4.00'))).toBeInTheDocument();
+    expect(screen.queryByText(formatCurrency('154.00'))).toBeNull();
+    // The plain label would claim that the total holds every cost.
+    expect(screen.queryByRole('group', { name: tPopover('total') })).toBeNull();
+  });
+
+  it('without a per-order expense the window shows one total under its plain label', async () => {
+    serveQuick({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [PACKAGING_PROFILE],
+            quickAmount: QUICK_150,
+            currentCostTry: '160.00',
+          }),
+        },
+      ],
+    });
+    const { user } = renderPopover();
+
+    await openPopover(user);
+
+    await expectTotal('160.00');
+    expect(screen.queryByRole('group', { name: tPopover('totalWithoutPerOrder') })).toBeNull();
+    expect(screen.queryByRole('group', { name: tPopover('perOrderTotal') })).toBeNull();
+    expect(screen.queryByText(oncePerOrder)).toBeNull();
+    expect(rowOf(PACKAGING_PROFILE.name)).toHaveTextContent(
+      `${PACKAGING_PROFILE.name}${formatCurrency('10.00')}`,
+    );
+  });
+
+  it('with only a per-order expense the unit total is a dash', async () => {
+    serveQuick({
+      variant: [
+        { body: makeVariantCostProfilesResponse({ data: [BAG], perOrderCostTry: '4.00' }) },
+      ],
+    });
+    const { user } = renderPopover();
+
+    await openPopover(user);
+
+    await waitFor(() => expect(within(unitTotalRow()).getByText(EM_DASH)).toBeInTheDocument());
+    expect(within(perOrderTotalRow()).getByText(formatCurrency('4.00'))).toBeInTheDocument();
+  });
+
+  it('a pending write hides both amounts', async () => {
+    const attach = hold();
+    const traffic = serveQuick({
+      variant: [{ body: QUICK_AND_BAG }],
+      profiles: [BAG, PACKAGING_PROFILE],
+      attachGate: attach.promise,
+    });
+    const { user } = renderPopover();
+    await openPopover(user);
+    await waitFor(() =>
+      expect(within(perOrderTotalRow()).getByText(formatCurrency('4.00'))).toBeInTheDocument(),
+    );
+
+    try {
+      await user.click(await screen.findByRole('option', { name: /Paketleme/ }));
+      await waitFor(() => expect(traffic.attaches).toHaveLength(1));
+      expect(within(unitTotalRow()).getByRole('status')).toBeInTheDocument();
+      expect(within(unitTotalRow()).queryByText(formatCurrency('150.00'))).toBeNull();
+      expect(within(perOrderTotalRow()).getByRole('status')).toBeInTheDocument();
+      expect(within(perOrderTotalRow()).queryByText(formatCurrency('4.00'))).toBeNull();
+    } finally {
+      attach.release();
+    }
+    await waitFor(() =>
+      expect(within(perOrderTotalRow()).getByText(formatCurrency('4.00'))).toBeInTheDocument(),
+    );
+    expect(within(unitTotalRow()).getByText(formatCurrency('150.00'))).toBeInTheDocument();
+  });
+
+  it('a failed refetch after an amount edit shows neither total', async () => {
+    serveQuick({ variant: [{ body: QUICK_AND_BAG }] });
+    serveImpactKeepingBodies(ZERO_IMPACT);
+    const { user } = renderPopover();
+    await openPopover(user);
+    await waitFor(() =>
+      expect(within(perOrderTotalRow()).getByText(formatCurrency('4.00'))).toBeInTheDocument(),
+    );
+    server.use(
+      http.patch(`${API}/cost-profiles/${BAG.id}`, () =>
+        HttpResponse.json({ ...BAG, amountGross: '6.00' }),
+      ),
+      http.get(VARIANT_URL, () =>
+        HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 }),
+      ),
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: tPopover('editAmountLabel', { name: BAG.name }) }),
+    );
+    const input = screen.getByLabelText(tPopover('amountInputLabel'));
+    await user.clear(input);
+    await user.type(input, '6{Enter}');
+
+    // The row already reads the saved amount, so a cached total would contradict it.
+    await waitFor(() =>
+      expect(within(rowOf(BAG.name)).getByText(formatCurrency('6.00'))).toBeInTheDocument(),
+    );
+    await waitFor(() => expect(within(totalRow()).getByText(EM_DASH)).toBeInTheDocument());
+    expect(screen.queryByText(formatCurrency('150.00'))).toBeNull();
+    expect(screen.queryByText(formatCurrency('4.00'))).toBeNull();
+  });
+
+  it('a per-order option in the picker says so; a per-unit one shows its name and amount only', async () => {
+    serveQuick({
+      variant: [{ body: makeVariantCostProfilesResponse() }],
+      profiles: [PACKAGING_PROFILE, BAG],
+    });
+    const { user } = renderPopover();
+    await openPopover(user);
+
+    const bagOption = await screen.findByRole('option', { name: /Shipping bag/ });
+    const note = within(bagOption).getByText(oncePerOrder);
+    expect(note).not.toHaveClass('truncate');
+    expect(within(bagOption).getByText(formatCurrency('4.00'))).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Paketleme/ })).toHaveTextContent(
+      `${PACKAGING_PROFILE.name}${formatCurrency('10.00')}`,
+    );
   });
 });

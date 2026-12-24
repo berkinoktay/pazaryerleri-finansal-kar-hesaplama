@@ -31,6 +31,7 @@ import { useCan } from '@/providers/current-scope';
 import { useCostProfileRowFlows } from '../hooks/use-cost-profile-row-flows';
 import { useCostProfilesInfinite } from '../hooks/use-cost-profiles';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
+import { isPerOrderExpense } from '../lib/charge-basis';
 import { isCostWriteValidationRefusal, isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
 import {
   CostProfileType,
@@ -725,10 +726,12 @@ type ProfileRowProps = ProfileRowBaseProps &
 
 /**
  * One profile: role, name, amount, how many listed variants use it and, for a writer, the
- * row's menu. On a phone the first line holds the name and the menu, and the rest follows on a
- * second one: the same one menu button is moved there by `order`, since a second button hidden
- * by breakpoint could not take the focus. The break is `md`, not `sm`: the sheet takes three
- * quarters of the screen, too little for one line below that.
+ * row's menu. The role of an expense charged once per order says so and wraps in its column,
+ * which from `md` up is equally wide in every row, so the amounts stay aligned. On a phone the
+ * first line holds the name and the menu, and the rest follows on a second one: the same one
+ * menu button is moved there by `order`, since a second button hidden by breakpoint could not
+ * take the focus. The break is `md`, not `sm`: the sheet takes three quarters of the screen, too
+ * little for one line below that.
  */
 function ProfileRow({
   profile,
@@ -765,8 +768,8 @@ function ProfileRow({
       </div>
       {/* pl-9: the second line of a phone row starts under the name, past the role icon. */}
       <div className="gap-sm order-3 flex basis-full items-center pl-9 md:order-none md:shrink-0 md:basis-auto md:pl-0">
-        <span className="text-muted-foreground mr-auto text-xs md:w-20">
-          {t(`types.${profile.type}`)}
+        <span className="text-muted-foreground mr-auto text-xs md:w-24">
+          {isPerOrderExpense(profile) ? t('panel.typePerOrder') : t(`types.${profile.type}`)}
         </span>
         {editing !== null ? (
           <ProfileAmountButton

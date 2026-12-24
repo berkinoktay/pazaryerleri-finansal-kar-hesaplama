@@ -1,8 +1,11 @@
-import { CostChargeBasis } from '@pazarsync/db/enums';
 import { describe, expect, it } from 'vitest';
 
 import { pricedFieldsChanged } from '@/features/costs/lib/priced-fields-changed';
-import { CostProfileType, type CostProfile } from '@/features/costs/types/cost-profile.types';
+import {
+  CostChargeBasis,
+  CostProfileType,
+  type CostProfile,
+} from '@/features/costs/types/cost-profile.types';
 import type { CostProfileFormValues } from '@/features/costs/validation/cost-profile.schema';
 
 const PROFILE: CostProfile = {
@@ -25,6 +28,7 @@ const PROFILE: CostProfile = {
 const SAVED_VALUES: CostProfileFormValues = {
   name: PROFILE.name,
   type: CostProfileType.COGS,
+  chargeBasis: PROFILE.chargeBasis,
   amountGross: PROFILE.amountGross,
   vatRate: PROFILE.vatRate,
   note: PROFILE.note,
@@ -46,6 +50,35 @@ describe('pricedFieldsChanged', () => {
     expect(pricedFieldsChanged(PROFILE, { ...SAVED_VALUES, type: CostProfileType.OTHER })).toBe(
       false,
     );
+  });
+
+  it('a basis change is a priced change, in both directions', () => {
+    const perUnit: CostProfile = { ...PROFILE, type: CostProfileType.OTHER };
+    const perOrder: CostProfile = { ...perUnit, chargeBasis: CostChargeBasis.PER_ORDER };
+    const values = { ...SAVED_VALUES, type: CostProfileType.OTHER };
+
+    expect(
+      pricedFieldsChanged(perUnit, { ...values, chargeBasis: CostChargeBasis.PER_ORDER }),
+    ).toBe(true);
+    expect(
+      pricedFieldsChanged(perOrder, { ...values, chargeBasis: CostChargeBasis.PER_UNIT }),
+    ).toBe(true);
+  });
+
+  it('the same basis is not a change', () => {
+    const perOrder: CostProfile = {
+      ...PROFILE,
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+    };
+    expect(
+      pricedFieldsChanged(perOrder, {
+        ...SAVED_VALUES,
+        type: CostProfileType.OTHER,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+        name: 'Renamed',
+      }),
+    ).toBe(false);
   });
 
   it('reads the amount like the form field: the Turkish notation names the same amount', () => {

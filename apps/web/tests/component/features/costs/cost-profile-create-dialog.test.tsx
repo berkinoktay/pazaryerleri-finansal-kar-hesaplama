@@ -4,12 +4,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { COST_PROFILE_NAME_MAX_LENGTH, COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import { CostProfileCreateDialog } from '@/features/costs/components/cost-profile-create-dialog';
-import { CostProfileType } from '@/features/costs/types/cost-profile.types';
+import { CostChargeBasis, CostProfileType } from '@/features/costs/types/cost-profile.types';
 
 import trMessages from '../../../../messages/tr.json';
 import { validationApiError } from '../../../helpers/api-error';
 import { makeCostProfile } from '../../../helpers/cost-fixtures';
-import { pickFormVatRate } from '../../../helpers/cost-profile-form';
+import {
+  chargeBasisRadio,
+  pickFormVatRate,
+  queryChargeBasisChoice,
+} from '../../../helpers/cost-profile-form';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -126,7 +130,52 @@ describe('CostProfileCreateDialog', () => {
       await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
       await waitFor(() => expect(bodies).toHaveLength(1));
-      expect(bodies[0]).toMatchObject({ type: CostProfileType.OTHER });
+      expect(bodies[0]).toMatchObject({
+        type: CostProfileType.OTHER,
+        chargeBasis: CostChargeBasis.PER_UNIT,
+      });
+    });
+
+    it('an extra expense sends the picked PER_ORDER', async () => {
+      const { bodies } = serveCreate();
+      const { user } = renderPanelCreate();
+
+      await user.click(screen.getByRole('radio', { name: tTypes('OTHER') }));
+      await user.click(chargeBasisRadio(CostChargeBasis.PER_ORDER));
+      await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
+      await user.type(screen.getByLabelText(tForm('fields.amountGross')), '4,00');
+      await pickFormVatRate(user, '20');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({
+        type: CostProfileType.OTHER,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+        amountGross: '4.00',
+      });
+    });
+
+    it('switching to product cost drops the picked basis from the request and brings back the per-unit help of the amount', async () => {
+      const { bodies } = serveCreate();
+      const { user } = renderPanelCreate();
+
+      await user.click(screen.getByRole('radio', { name: tTypes('OTHER') }));
+      await user.click(chargeBasisRadio(CostChargeBasis.PER_ORDER));
+      expect(screen.getByText(tForm('fields.amountGrossPerOrderHelp'))).toBeInTheDocument();
+
+      await user.click(screen.getByRole('radio', { name: tTypes('COGS') }));
+      expect(queryChargeBasisChoice()).toBeNull();
+      expect(screen.getByText(tForm('fields.amountGrossHelp'))).toBeInTheDocument();
+      expect(screen.queryByText(tForm('fields.amountGrossPerOrderHelp'))).toBeNull();
+
+      await user.type(screen.getByLabelText(tForm('fields.name')), 'Kutu');
+      await user.type(screen.getByLabelText(tForm('fields.amountGross')), '30,00');
+      await pickFormVatRate(user, '20');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ type: CostProfileType.COGS });
+      expect(bodies[0]).not.toHaveProperty('chargeBasis');
     });
   });
 
@@ -426,12 +475,18 @@ describe('CostProfileCreateDialog', () => {
   });
 
   it.each([
-    ['a field the form never shows', 'storeId'],
-    ['the type, which a preset type hides', 'type'],
+    ['a field the form never shows', 'storeId', 'INVALID_STORE_ID', CostProfileType.OTHER],
+    ['the type, which a preset type hides', 'type', 'INVALID_STORE_ID', CostProfileType.OTHER],
+    [
+      'the charge basis, which a product cost has no field for',
+      'chargeBasis',
+      'CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE',
+      CostProfileType.COGS,
+    ],
   ])(
     'shows a form-level message when the API refuses only %s, and clears it on the next save',
-    async (_label, field) => {
-      const problem = validationApiError([{ field, code: 'INVALID_STORE_ID' }]).problem;
+    async (_label, field, code, presetType) => {
+      const problem = validationApiError([{ field, code }]).problem;
       let createCalls = 0;
       server.use(
         http.post(PROFILES_URL, () => {
@@ -442,9 +497,7 @@ describe('CostProfileCreateDialog', () => {
               headers: { 'content-type': 'application/problem+json' },
             });
           }
-          return HttpResponse.json(makeCostProfile({ type: CostProfileType.OTHER }), {
-            status: 201,
-          });
+          return HttpResponse.json(makeCostProfile({ type: presetType }), { status: 201 });
         }),
       );
       const onOpenChange = vi.fn();
@@ -454,7 +507,7 @@ describe('CostProfileCreateDialog', () => {
           storeId={STORE_ID}
           open={true}
           onOpenChange={onOpenChange}
-          presetType={CostProfileType.OTHER}
+          presetType={presetType}
         />,
       );
 

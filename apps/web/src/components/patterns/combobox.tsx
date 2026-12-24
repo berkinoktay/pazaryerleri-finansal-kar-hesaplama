@@ -44,7 +44,7 @@ export interface ComboboxOption {
   value: string;
   /** Visible label. Searched against the cmdk filter, unless the caller runs the search. */
   label: string;
-  /** Optional secondary line under the label (sub-text, code, slug). */
+  /** Optional secondary text under the label (sub-text, code, slug). Wraps when it is long. */
   description?: string;
   /** Optional leading visual — icon, marketplace logo, color swatch. */
   icon?: React.ReactNode;
@@ -225,7 +225,7 @@ export function Combobox({
                     <span className="gap-3xs flex min-w-0 flex-1 flex-col leading-tight">
                       <span className="text-foreground truncate text-sm">{option.label}</span>
                       {option.description !== undefined ? (
-                        <span className="text-muted-foreground text-2xs truncate">
+                        <span className="text-muted-foreground text-2xs break-words">
                           {option.description}
                         </span>
                       ) : null}

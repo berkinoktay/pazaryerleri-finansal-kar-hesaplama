@@ -38,6 +38,7 @@ import { useAttachCostProfiles } from '@/features/costs/hooks/use-attach-cost-pr
 import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-profiles';
 import { useReplaceCostProfiles } from '@/features/costs/hooks/use-replace-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
+import { isPerOrderExpense } from '@/features/costs/lib/charge-basis';
 import { isCostWriteValidationRefusal } from '@/features/costs/lib/cost-write-refusal';
 import { parseLinkQuantity } from '@/features/costs/lib/link-quantity';
 import {
@@ -258,17 +259,21 @@ export function ProductsBulkCostActionBar({
     detachGate.isChecking;
 
   // Build combobox options from the non-archived profiles list (the server's answer to the
-  // search), not selectable while the search settles.
+  // search), not selectable while the search settles. An expense charged once per order says so
+  // next to its amount.
   const profileOptions: ComboboxOption[] = React.useMemo(() => {
     const all = profilesQuery.data?.data ?? [];
-    return all.map((p) => ({
-      value: p.id,
-      label: p.name,
-      description: formatCurrency(p.amountGross),
-      icon: <CostProfileTypeBadge type={p.type} iconOnly />,
-      disabled: searchSettling,
-    }));
-  }, [profilesQuery.data, searchSettling]);
+    return all.map((p) => {
+      const amount = formatCurrency(p.amountGross);
+      return {
+        value: p.id,
+        label: p.name,
+        description: isPerOrderExpense(p) ? t('perOrderDescription', { amount }) : amount,
+        icon: <CostProfileTypeBadge type={p.type} iconOnly />,
+        disabled: searchSettling,
+      };
+    });
+  }, [profilesQuery.data, searchSettling, t]);
 
   // ─── Action handlers ────────────────────────────────────────────────────────
 

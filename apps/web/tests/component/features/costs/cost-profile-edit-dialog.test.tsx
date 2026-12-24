@@ -5,13 +5,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { COST_PROFILE_NOTE_MAX_LENGTH } from '@pazarsync/utils';
 
 import { CostProfileCreateDialog } from '@/features/costs/components/cost-profile-create-dialog';
-import type { CostProfile } from '@/features/costs/types/cost-profile.types';
+import {
+  CostChargeBasis,
+  CostProfileType,
+  type CostProfile,
+} from '@/features/costs/types/cost-profile.types';
 import type { TodayOrderImpact } from '@/lib/today-order-impact/today-order-impact.api';
 
 import enMessages from '../../../../messages/en.json';
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError, validationApiError } from '../../../helpers/api-error';
-import { pickFormVatRate } from '../../../helpers/cost-profile-form';
+import {
+  chargeBasisRadio,
+  pickFormVatRate,
+  queryChargeBasisChoice,
+} from '../../../helpers/cost-profile-form';
 import { HttpResponse, http, server } from '../../../helpers/msw';
 import { render, screen, waitFor, within } from '../../../helpers/render';
 
@@ -431,6 +439,85 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(previewCalls()).toBe(0);
   });
 
+  it("a basis-only change of a shared profile asks first and shows today's orders", async () => {
+    serveImpact(SHARED_IMPACT);
+    const { bodies } = servePatch();
+    const { user, onOpenChange } = renderEditDialog();
+    expect(screen.queryByText(tImpact('note', { count: 3 }))).toBeNull();
+
+    await user.click(chargeBasisRadio('PER_ORDER'));
+    expect(await screen.findByText(tImpact('note', { count: 3 }))).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('Blue shirt')).toBeInTheDocument();
+    expect(within(dialog).getByText(tImpact('changedOrders', { count: 3 }))).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole('button', { name: tEditConfirm('confirm') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ chargeBasis: 'PER_ORDER', amountGross: '10.00' });
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it('picking the saved basis again takes the note away', async () => {
+    serveImpact(SHARED_IMPACT);
+    const { user } = renderEditDialog();
+    const note = tImpact('note', { count: 3 });
+
+    await user.click(chargeBasisRadio('PER_ORDER'));
+    expect(await screen.findByText(note)).toBeInTheDocument();
+
+    await user.click(chargeBasisRadio('PER_UNIT'));
+    await waitFor(() => expect(screen.queryByText(note)).toBeNull());
+  });
+
+  // The loaded basis may be out of date: sent along with another edit, it would undo a basis
+  // change made elsewhere without asking.
+  it.each(Object.values(CostChargeBasis))(
+    'a name-only save of an expense loaded as %s does not ask, and leaves the basis out',
+    async (chargeBasis) => {
+      const previewCalls = serveImpact(SHARED_IMPACT);
+      const { bodies } = servePatch();
+      const { user } = renderEditDialog({ ...PROFILE, chargeBasis });
+
+      await user.type(screen.getByLabelText(tForm('fields.name')), ' 2');
+      await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ name: `${PROFILE.name} 2` });
+      expect(bodies[0]).not.toHaveProperty('chargeBasis');
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(previewCalls()).toBe(0);
+    },
+  );
+
+  it('an amount change leaves the basis out', async () => {
+    serveImpact(SIZES_ONLY_IMPACT);
+    const { bodies } = servePatch();
+    const { user } = renderEditDialog({ ...PROFILE, chargeBasis: 'PER_ORDER' });
+
+    await typeAmount(user, '30,00');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ amountGross: '30.00' });
+    expect(bodies[0]).not.toHaveProperty('chargeBasis');
+  });
+
+  it('the edit of a product cost offers no basis and sends none', async () => {
+    const { bodies } = servePatch();
+    const { user } = renderEditDialog({ ...PROFILE, type: 'COGS' });
+    expect(queryChargeBasisChoice()).toBeNull();
+
+    await user.type(screen.getByLabelText(tForm('fields.name')), ' 2');
+    await user.click(screen.getByRole('button', { name: tForm('submit') }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).not.toHaveProperty('chargeBasis');
+  });
+
   it('an unchanged save (the amount in another notation, the name padded) still sends one PATCH and closes', async () => {
     const previewCalls = serveImpact(SHARED_IMPACT);
     const { bodies } = servePatch();
@@ -448,7 +535,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
 
     // The cached profile may be stale, so the web never skips the save: the API judges it.
     await waitFor(() => expect(bodies).toHaveLength(1));
-    // The role is fixed at creation, so an edit never sends it.
+    // The role is fixed at creation, so an edit never sends it; the basis goes only when changed.
     expect(bodies[0]).toEqual({
       name: ` ${PROFILE.name} `,
       amountGross: '10.00',
@@ -784,7 +871,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
   });
 
   describe('the profile keeps its role', () => {
-    it('an extra expense shows its role read-only: the badge and the fixed-role note, no select and no radio', () => {
+    it('an extra expense shows its role read-only: the badge and the fixed-role note, no select and no role radio', () => {
       renderEditDialog();
 
       const form = screen.getByText(tForm('fields.typeLocked')).closest('form');
@@ -793,7 +880,9 @@ describe('CostProfileCreateDialog in edit mode', () => {
       expect(within(form).queryByText(tTypes('COGS'))).toBeNull();
       expect(screen.queryByRole('combobox', { name: tForm('fields.type') })).toBeNull();
       expect(screen.queryByRole('radiogroup', { name: tForm('fields.type') })).toBeNull();
-      expect(screen.queryByRole('radio')).toBeNull();
+      for (const type of Object.values(CostProfileType)) {
+        expect(screen.queryByRole('radio', { name: tTypes(type) })).toBeNull();
+      }
     });
   });
 

@@ -7,7 +7,7 @@ import { Currency } from '@/components/patterns/currency';
 import { DefinitionList, type DefinitionListItem } from '@/components/patterns/definition-list';
 import { EM_DASH } from '@/lib/format-percent';
 
-import type { CostProfile } from '../types/cost-profile.types';
+import { isPurchaseProfile, type CostProfile } from '../types/cost-profile.types';
 
 import { CostProfileTypeBadge } from './cost-profile-type-badge';
 
@@ -28,10 +28,21 @@ export function CostProfileReadOnlyFields({
   profile,
 }: CostProfileReadOnlyFieldsProps): React.ReactElement {
   const t = useTranslations('costs.form.fields');
+  const tChargeBasis = useTranslations('costs.chargeBasis');
 
   const items: DefinitionListItem[] = [
     { id: 'name', term: t('name'), description: profile.name },
     { id: 'type', term: t('type'), description: <CostProfileTypeBadge type={profile.type} /> },
+    // A product cost has no choice of how it is charged, so its form has no such field either.
+    ...(isPurchaseProfile(profile)
+      ? []
+      : [
+          {
+            id: 'chargeBasis',
+            term: t('chargeBasis'),
+            description: tChargeBasis(profile.chargeBasis),
+          },
+        ]),
     {
       id: 'amountGross',
       term: t('amountGross'),

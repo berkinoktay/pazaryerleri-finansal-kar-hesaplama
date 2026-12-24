@@ -564,8 +564,8 @@ export async function updateCostProfile(
         ...(patch.note !== undefined ? { note: patch.note } : {}),
       });
 
-      // A patch that changes nothing (the web sends every field) is not an edit: no row update, no
-      // version, no recompute; the profile answers as it is. Judged on the locked row.
+      // A patch that changes nothing (the web sends unchanged fields too) is not an edit: no row
+      // update, no version, no recompute; the profile answers as it is. Judged on the locked row.
       if (changedFields.length === 0) return locked;
 
       // Compute next version number atomically inside the tx

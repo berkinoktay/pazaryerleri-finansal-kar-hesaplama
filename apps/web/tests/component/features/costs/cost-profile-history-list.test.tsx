@@ -34,6 +34,11 @@ function renderWithIntl(ui: React.ReactElement) {
 
 // Turkish copy comes from the catalog so the new tests stay ASCII.
 const tTypes = createTranslator({ locale: 'tr', messages: trMessages, namespace: 'costs.types' });
+const tChargeBasis = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.chargeBasis',
+});
 const tHistory = createTranslator({
   locale: 'tr',
   messages: trMessages,
@@ -357,6 +362,49 @@ describe('CostProfileHistoryList', () => {
       expect(updatedRow.getByText(tHistory('fields.type'))).toBeInTheDocument();
       expect(updatedRow.getByText(tTypes('OTHER'))).toHaveClass('line-through');
       expect(updatedRow.getByText(tTypes('COGS'))).toBeInTheDocument();
+    });
+  });
+
+  describe('the charge basis field', () => {
+    const EXPENSE_CREATED: CostProfileVersion = { ...BASE_VERSION, type: 'OTHER' };
+
+    it('a basis change reads from the old label to the new one', () => {
+      const rebased: CostProfileVersion = {
+        ...EXPENSE_CREATED,
+        id: 'v2-rebased',
+        version: 2,
+        chargeBasis: 'PER_ORDER',
+        changedFields: ['chargeBasis'],
+        changedBy: 'user-abc-123',
+        changedAt: '2026-04-16T10:00:00Z',
+      };
+      renderWithIntl(
+        <CostProfileHistoryList versions={[rebased, EXPENSE_CREATED]} isLoading={false} />,
+      );
+
+      const updatedRow = within(eventRow(tHistory('event.updated')));
+      expect(updatedRow.getByText(tHistory('fields.chargeBasis'))).toBeInTheDocument();
+      expect(updatedRow.getByText(tChargeBasis('PER_UNIT'))).toHaveClass('line-through');
+      expect(updatedRow.getByText(tChargeBasis('PER_ORDER'))).not.toHaveClass('line-through');
+      expect(updatedRow.queryByText(tHistory('fields.amountGross'))).toBeNull();
+      expect(screen.queryByText('PER_ORDER')).toBeNull();
+    });
+
+    it('a created extra expense shows its basis', () => {
+      renderWithIntl(<CostProfileHistoryList versions={[EXPENSE_CREATED]} isLoading={false} />);
+
+      const createdRow = within(eventRow(tHistory('event.created')));
+      expect(createdRow.getByText(tHistory('fields.chargeBasis'))).toBeInTheDocument();
+      expect(createdRow.getByText(tChargeBasis('PER_UNIT'))).toBeInTheDocument();
+    });
+
+    it('a created product cost shows no basis row', () => {
+      renderWithIntl(<CostProfileHistoryList versions={[BASE_VERSION]} isLoading={false} />);
+
+      const createdRow = within(eventRow(tHistory('event.created')));
+      expect(createdRow.getByText(tTypes('COGS'))).toBeInTheDocument();
+      expect(createdRow.queryByText(tHistory('fields.chargeBasis'))).toBeNull();
+      expect(createdRow.queryByText(tChargeBasis('PER_UNIT'))).toBeNull();
     });
   });
 });

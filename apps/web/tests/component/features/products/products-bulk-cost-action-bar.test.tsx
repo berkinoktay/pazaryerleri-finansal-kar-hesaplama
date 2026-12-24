@@ -1,3 +1,4 @@
+import { formatCurrency } from '@pazarsync/utils';
 import { QueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +10,11 @@ import {
   ProductsBulkCostActionBar,
   resolveVariantIds,
 } from '@/features/products/components/products-bulk-cost-action-bar';
-import type { CostProfile } from '@/features/costs/types/cost-profile.types';
+import {
+  CostChargeBasis,
+  CostProfileType,
+  type CostProfile,
+} from '@/features/costs/types/cost-profile.types';
 import type { ProductRow } from '@/features/products/components/products-bulk-cost-action-bar.types';
 import type {
   ProductWithVariants,
@@ -87,10 +92,12 @@ const messages = {
         description: trMessages.products.bulkCost.replaceConfirm.description,
         confirm: 'Evet, değiştir',
       },
-      // The attach quantity, the quick cost action and its dialog read the catalog's copy.
+      // The attach quantity, the quick cost action and its dialog, and the picker line of a
+      // per-order expense read the catalog's copy.
       quantity: trMessages.products.bulkCost.quantity,
       quantityConfirm: trMessages.products.bulkCost.quantityConfirm,
       quick: trMessages.products.bulkCost.quick,
+      perOrderDescription: trMessages.products.bulkCost.perOrderDescription,
     },
     bulkDesi: trMessages.products.bulkDesi,
     costCell: trMessages.products.costCell,
@@ -1083,6 +1090,45 @@ describe('<ProductsBulkCostActionBar>', () => {
 
       expect(reopened.search).toHaveValue('');
       expect(traffic.searches.slice(requestsBeforeReopen)).toEqual([null]);
+    });
+  });
+
+  describe('the charge basis in the pickers', () => {
+    it('names a per-order expense; another profile shows its amount only', async () => {
+      const giftCard = makeCostProfile({
+        id: 'profile-uuid-004',
+        name: 'Gift card',
+        type: CostProfileType.OTHER,
+        amountGross: '6.00',
+      });
+      const bag = makeCostProfile({
+        id: 'profile-uuid-005',
+        name: 'Shipping bag',
+        type: CostProfileType.OTHER,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+        amountGross: '4.00',
+      });
+      serveProfiles([PACKAGING_PROFILE, giftCard, bag]);
+      const { user } = renderBar([makeParentRow('p1', ['v1']), makeParentRow('p2', ['v2'])]);
+
+      await user.click(screen.getByRole('button', { name: bulkCopy.attach }));
+      const dialog = await screen.findByRole('dialog', { name: bulkCopy.attachDialog.title });
+      await user.click(
+        within(dialog).getByRole('button', { name: bulkCopy.attachDialog.placeholder }),
+      );
+
+      const bagOption = await screen.findByRole('option', { name: /Shipping bag/ });
+      const description = within(bagOption).getByText(
+        tBulkCost('perOrderDescription', { amount: formatCurrency('4.00') }),
+      );
+      // The line carries the amount and the basis, so it wraps instead of being cut.
+      expect(description).not.toHaveClass('truncate');
+      expect(screen.getByRole('option', { name: /Gift card/ })).toHaveTextContent(
+        `Gift card${formatCurrency('6.00')}`,
+      );
+      expect(
+        screen.getByRole('option', { name: new RegExp(PACKAGING_PROFILE.name) }),
+      ).toHaveTextContent(`${PACKAGING_PROFILE.name}${formatCurrency('25.00')}`);
     });
   });
 

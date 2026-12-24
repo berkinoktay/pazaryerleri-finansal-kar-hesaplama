@@ -13,6 +13,7 @@ import {
   CostPopoverSection,
   CostPopoverTitleRow,
   CostTotalRow,
+  PerOrderNote,
 } from '@/features/costs/components/cost-cell-popover';
 import { useVariantCostProfiles } from '@/features/costs/hooks/use-variant-cost-profiles';
 import { CostProfileType, isPurchaseProfile } from '@/features/costs/types/cost-profile.types';
@@ -36,7 +37,8 @@ export interface CostBreakdownPopoverProps {
  *   Purchase cost: the quick amount (with its VAT rate) and the purchase cost profiles (with
  *     the quantity of a link other than 1), or a "no purchase cost" line
  *   Extra expenses: the attached profiles of every other type, or an empty line
- *   Total unit cost (the backend total, a skeleton while the read runs)
+ *   Total unit cost, and the sum of the expenses charged once per order when there are any (the
+ *     backend totals, a skeleton while the read runs)
  *
  * It reads the variant's costs only while open, and has no form, no picker, no footer and
  * no write: the rows are text only.
@@ -122,6 +124,7 @@ export function CostBreakdownPopover({
                       type={profile.type}
                       name={profile.name}
                       amountGross={profile.amountGross}
+                      secondLine={<PerOrderNote profile={profile} />}
                     />
                   ))}
                 </CostLineList>
@@ -130,6 +133,7 @@ export function CostBreakdownPopover({
 
             <CostTotalRow
               currentCostTry={breakdown?.currentCostTry ?? null}
+              perOrderCostTry={breakdown?.perOrderCostTry ?? null}
               pending={breakdownQuery.isFetching}
             />
           </>

@@ -50,6 +50,7 @@ import {
 import { useSetCostLinkQuantity } from '@/features/costs/hooks/use-set-cost-link-quantity';
 import { useUpdateCostProfile } from '@/features/costs/hooks/use-update-cost-profile';
 import { useVariantCostProfiles } from '@/features/costs/hooks/use-variant-cost-profiles';
+import { isPerOrderExpense } from '@/features/costs/lib/charge-basis';
 import { parseLinkQuantity } from '@/features/costs/lib/link-quantity';
 import type {
   CostProfile,
@@ -242,7 +243,8 @@ interface RowEdit {
  *   Title row (the product label, or the generic title)
  *   Purchase cost: the quick amount form, then the attached purchase cost profiles
  *   Extra expenses: the attached profiles of every other type, or an empty line
- *   Total unit cost (the backend total, a skeleton while anything may change it)
+ *   Total unit cost, and the sum of the expenses charged once per order when there are any
+ *     (the backend totals, a skeleton while anything may change them)
  *   Optional quantity of the next purchase cost profile, picked or created
  *   Flat search input with the store's profiles in two groups
  *   Footer: a new purchase cost profile, a new extra expense
@@ -403,6 +405,9 @@ export function CostCellPopoverView({
     entry.isBusy;
 
   const attached = attachedQuery.data;
+  // A failed refetch leaves both totals unknown: the rows may already carry an amount saved
+  // since (the update patches them), so a cached total is not shown.
+  const knownTotals = attachedQuery.isRefetchError ? undefined : attached;
   // A read that failed with nothing cached is not "no cost": the sections and the total give
   // way to one neutral line (the global toast has fired). A failed refetch keeps the cache.
   const attachedReadFailed = attachedQuery.isError && attached === undefined;
@@ -738,7 +743,7 @@ export function CostCellPopoverView({
       <AttachedProfileRow
         key={profile.id}
         profile={profile}
-        quantityLine={
+        secondLine={
           isPurchaseProfile(profile) ? (
             <LinkQuantityButton
               name={profile.name}
@@ -748,7 +753,9 @@ export function CostCellPopoverView({
               focus={focusedEditor === 'quantity'}
               onFocused={clearFocusEdit}
             />
-          ) : null
+          ) : (
+            <PerOrderNote profile={profile} />
+          )
         }
         onEdit={() => startEditing({ profileId: profile.id, field: 'amount' })}
         editLabel={t('editAmountLabel', { name: profile.name })}
@@ -839,11 +846,8 @@ export function CostCellPopoverView({
               </CostPopoverSection>
 
               <CostTotalRow
-                // A failed refetch leaves the total unknown: the rows may already carry an
-                // amount saved since (the update patches them), so the cached total is not shown.
-                currentCostTry={
-                  attachedQuery.isRefetchError ? null : (attached?.currentCostTry ?? null)
-                }
+                currentCostTry={knownTotals?.currentCostTry ?? null}
+                perOrderCostTry={knownTotals?.perOrderCostTry ?? null}
                 pending={totalPending}
               />
             </>
@@ -898,7 +902,7 @@ export function CostCellPopoverView({
               {availablePurchase.length > 0 ? (
                 <CommandGroup heading={t('pickerPurchaseGroup')} className="p-xs">
                   {availablePurchase.map((profile) => (
-                    <PickerItem
+                    <CostPickerItem
                       key={profile.id}
                       profile={profile}
                       onSelect={() => handleAttach(profile)}
@@ -910,7 +914,7 @@ export function CostCellPopoverView({
               {availableExtras.length > 0 ? (
                 <CommandGroup heading={t('pickerExtrasGroup')} className="p-xs">
                   {availableExtras.map((profile) => (
-                    <PickerItem
+                    <CostPickerItem
                       key={profile.id}
                       profile={profile}
                       onSelect={() => handleAttach(profile)}
@@ -1090,8 +1094,8 @@ interface CostLineRowProps {
   amountGross: string;
   /** A muted second line under the name (the quick amount's VAT rate, a link's quantity). */
   detail?: string;
-  /** A control on the second line, in the detail's place (the writer's quantity button). */
-  detailControl?: React.ReactNode;
+  /** The second line in the detail's place: the writer's quantity button or a `PerOrderNote`. */
+  secondLine?: React.ReactNode;
   className?: string;
   /** The row's actions; the read-only breakdown passes none. */
   children?: React.ReactNode;
@@ -1106,7 +1110,7 @@ export function CostLineRow({
   name,
   amountGross,
   detail,
-  detailControl,
+  secondLine,
   className,
   children,
 }: CostLineRowProps): React.ReactElement {
@@ -1118,7 +1122,7 @@ export function CostLineRow({
         {detail !== undefined ? (
           <span className="text-muted-foreground text-2xs block truncate">{detail}</span>
         ) : null}
-        {detailControl}
+        {secondLine}
       </span>
       <ProfileAmount amount={amountGross} className="text-foreground shrink-0 text-xs" />
       {children}
@@ -1126,56 +1130,113 @@ export function CostLineRow({
   );
 }
 
+interface PerOrderNoteProps {
+  profile: Pick<CostProfile, 'type' | 'chargeBasis'>;
+}
+
+/**
+ * The second line of an expense charged once per order; nothing for any other profile. It is
+ * the only text in a row that tells the two kinds of expense apart, so it wraps instead of
+ * being cut.
+ */
+export function PerOrderNote({ profile }: PerOrderNoteProps): React.ReactElement | null {
+  const t = useTranslations('costs.chargeBasis');
+  if (!isPerOrderExpense(profile)) return null;
+  return <span className="text-muted-foreground text-2xs block">{t(profile.chargeBasis)}</span>;
+}
+
 // ─── Total row ───────────────────────────────────────────────────────────────
 
+interface CostTotalLineProps {
+  label: string;
+  /** As the backend sends it; null shows a dash. */
+  amount: string | null;
+  busy: boolean;
+  className?: string;
+}
+
+/** One total: its label, which wraps, and the amount, which keeps its width. */
+function CostTotalLine({ label, amount, busy, className }: CostTotalLineProps): React.ReactElement {
+  const tCommon = useTranslations('common');
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className={cn('gap-sm flex items-center justify-between', className)}
+    >
+      <span className="text-muted-foreground text-xs font-medium">{label}</span>
+      {busy ? (
+        <Skeleton label={tCommon('loading')} className="h-4 w-16 shrink-0" />
+      ) : amount === null ? (
+        <span className="text-muted-foreground shrink-0 text-sm">{EM_DASH}</span>
+      ) : (
+        <Currency value={amount} className="text-foreground shrink-0 text-sm font-semibold" />
+      )}
+    </div>
+  );
+}
+
 interface CostTotalRowProps {
-  /** The backend total; null when the variant has no active cost. */
+  /** The backend total of one unit; null when the variant has no active per-unit cost. */
   currentCostTry: string | null;
-  /** True while the panel's own data or writes may already differ from the total. */
+  /** The backend sum of the expenses charged once per order; null when there is none. */
+  perOrderCostTry: string | null;
+  /** True while the panel's own data or writes may already differ from the totals. */
   pending: boolean;
 }
 
 /**
- * The variant's total unit cost, exactly as the backend sums it. A skeleton,
- * never a number, while anything in flight may change it: the list above can
- * already show the change while the cached total is still the old one. An
+ * The variant's total unit cost, exactly as the backend sums it. Expenses charged once per order
+ * are not in it: when there are any, the label says so and a second line shows their sum. The two
+ * are never added, since an order carries the second one once, whatever number of units it has.
+ *
+ * A skeleton, never a number, while anything in flight may change a total: the list above can
+ * already show the change while the cached totals are still the old ones. An
  * attach made by another instance (the create bridge) counts too. Mounted only
  * inside the open panel, so the mutation count is never read on the server.
  */
-export function CostTotalRow({ currentCostTry, pending }: CostTotalRowProps): React.ReactElement {
+export function CostTotalRow({
+  currentCostTry,
+  perOrderCostTry,
+  pending,
+}: CostTotalRowProps): React.ReactElement {
   const t = useTranslations('products.costCell.popover');
-  const tCommon = useTranslations('common');
   const isMounted = useIsMounted();
   const attachesInFlight = useIsMutating({ mutationKey: COST_ATTACH_MUTATION_KEY });
   const busy = pending || (isMounted && attachesInFlight > 0);
 
+  if (perOrderCostTry === null) {
+    return (
+      <CostTotalLine
+        label={t('total')}
+        amount={currentCostTry}
+        busy={busy}
+        className="border-border px-md py-sm border-t"
+      />
+    );
+  }
   return (
-    <div
-      role="group"
-      aria-label={t('total')}
-      className="border-border px-md py-sm gap-sm flex items-center justify-between border-t"
-    >
-      <span className="text-muted-foreground text-xs font-medium">{t('total')}</span>
-      {busy ? (
-        <Skeleton label={tCommon('loading')} className="h-4 w-16" />
-      ) : currentCostTry === null ? (
-        <span className="text-muted-foreground text-sm">{EM_DASH}</span>
-      ) : (
-        <Currency value={currentCostTry} className="text-foreground text-sm font-semibold" />
-      )}
+    <div className="border-border px-md py-sm gap-2xs flex flex-col border-t">
+      <CostTotalLine label={t('totalWithoutPerOrder')} amount={currentCostTry} busy={busy} />
+      <CostTotalLine label={t('perOrderTotal')} amount={perOrderCostTry} busy={busy} />
     </div>
   );
 }
 
 // ─── Picker item ─────────────────────────────────────────────────────────────
 
-interface PickerItemProps {
+interface CostPickerItemProps {
   profile: CostProfile;
   onSelect: () => void;
   disabled: boolean;
 }
 
-function PickerItem({ profile, onSelect, disabled }: PickerItemProps): React.ReactElement {
+/** One profile of an attach picker (this panel's and the parent row's). */
+export function CostPickerItem({
+  profile,
+  onSelect,
+  disabled,
+}: CostPickerItemProps): React.ReactElement {
   return (
     <CommandItem
       // cmdk does not filter here (the server searches), so the value only identifies the row.
@@ -1185,7 +1246,10 @@ function PickerItem({ profile, onSelect, disabled }: PickerItemProps): React.Rea
       disabled={disabled}
     >
       <CostProfileTypeIconSquare type={profile.type} />
-      <span className="text-foreground min-w-0 flex-1 truncate text-sm">{profile.name}</span>
+      <span className="min-w-0 flex-1">
+        <span className="text-foreground block truncate text-sm">{profile.name}</span>
+        <PerOrderNote profile={profile} />
+      </span>
       <ProfileAmount
         amount={profile.amountGross}
         className="text-muted-foreground shrink-0 text-xs"
@@ -1198,8 +1262,8 @@ function PickerItem({ profile, onSelect, disabled }: PickerItemProps): React.Rea
 
 interface AttachedProfileRowProps {
   profile: CostProfile;
-  /** The quantity button under the name; null for an extra expense, which has no quantity. */
-  quantityLine: React.ReactNode;
+  /** Under the name: the quantity button of a purchase cost, the note of an extra expense. */
+  secondLine: React.ReactNode;
   onEdit: () => void;
   editLabel: string;
   /**
@@ -1304,14 +1368,15 @@ function LinkQuantityButton({
 }
 
 /**
- * Dense attached-profile row: the shared display part, the quantity button of a purchase cost
- * row on its second line, and the edit and remove icon buttons. The icon buttons stay visible at
- * low opacity so the affordances are discoverable; full opacity on hover. The quantity button is
- * never faded; the panel builds it, with its own disabled rule and focus hand-over.
+ * Dense attached-profile row: the shared display part, on its second line the quantity button of
+ * a purchase cost or the note of a per-order expense, and the edit and remove icon buttons. The
+ * icon buttons stay visible at low opacity so the affordances are discoverable; full opacity on
+ * hover. The quantity button is never faded; the panel builds it, with its own disabled rule and
+ * focus hand-over.
  */
 function AttachedProfileRow({
   profile,
-  quantityLine,
+  secondLine,
   onEdit,
   editLabel,
   focusEdit = false,
@@ -1329,7 +1394,7 @@ function AttachedProfileRow({
       type={profile.type}
       name={profile.name}
       amountGross={profile.amountGross}
-      detailControl={quantityLine}
+      secondLine={secondLine}
       className="group hover:bg-muted/60 duration-fast transition-colors"
     >
       <button

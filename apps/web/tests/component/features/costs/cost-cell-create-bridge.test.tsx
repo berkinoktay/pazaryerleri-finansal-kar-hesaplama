@@ -4,13 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { CostCellCreateBridge } from '@/features/costs/components/cost-cell-create-bridge';
 import { costsKeys } from '@/features/costs/hooks/costs-keys';
 import {
+  CostChargeBasis,
   CostProfileType,
   type ListVariantCostProfilesResponse,
 } from '@/features/costs/types/cost-profile.types';
 
 import trMessages from '../../../../messages/tr.json';
 import { makeCostProfile, makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
-import { pickFormVatRate } from '../../../helpers/cost-profile-form';
+import { chargeBasisRadio, pickFormVatRate } from '../../../helpers/cost-profile-form';
 import { render, screen, waitFor } from '../../../helpers/render';
 import { server, http, HttpResponse } from '../../../helpers/msw';
 
@@ -187,6 +188,64 @@ describe('CostCellCreateBridge', () => {
 
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(attachCalls).toBe(1);
+  });
+
+  it("the popover's new extra expense creates and attaches a per-order profile", async () => {
+    const createdBodies: unknown[] = [];
+    const attachBodies: unknown[] = [];
+    server.use(
+      http.post(
+        `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profiles`,
+        async ({ request }) => {
+          createdBodies.push(await request.json());
+          return HttpResponse.json(
+            makeCostProfile({
+              id: NEW_PROFILE_ID,
+              name: 'Kutu',
+              type: CostProfileType.OTHER,
+              chargeBasis: CostChargeBasis.PER_ORDER,
+              amountGross: '4.00',
+            }),
+            { status: 201 },
+          );
+        },
+      ),
+      http.post(
+        `${TEST_API_BASE}/v1/organizations/${ORG_ID}/cost-profile-attachments/attach`,
+        async ({ request }) => {
+          attachBodies.push(await request.json());
+          return HttpResponse.json({ attached: 1, changedVariantCount: 1 });
+        },
+      ),
+    );
+    const { user } = render(
+      <CostCellCreateBridge
+        orgId={ORG_ID}
+        variantId={VARIANT_ID}
+        storeId={STORE_ID}
+        open={true}
+        onOpenChange={() => {}}
+        presetType={CostProfileType.OTHER}
+      />,
+    );
+
+    await user.click(chargeBasisRadio(CostChargeBasis.PER_ORDER));
+    await user.type(screen.getByLabelText(costForm.fields.name), 'Kutu');
+    await user.type(screen.getByLabelText(costForm.fields.amountGross), '4,00');
+    await pickFormVatRate(user, '20');
+    await user.click(screen.getByRole('button', { name: costForm.submit }));
+
+    await waitFor(() => expect(attachBodies).toHaveLength(1));
+    expect(createdBodies).toHaveLength(1);
+    expect(createdBodies[0]).toMatchObject({
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      amountGross: '4.00',
+    });
+    expect(attachBodies[0]).toMatchObject({
+      profileIds: [NEW_PROFILE_ID],
+      variantIds: [VARIANT_ID],
+    });
   });
 
   it('with a preset type, the created profile is in the cached attachments before the attach answers', async () => {
