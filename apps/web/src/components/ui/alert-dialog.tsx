@@ -51,7 +51,7 @@ export const AlertDialogContent = React.forwardRef<
     <AlertDialogPrimitive.Content
       ref={ref}
       className={cn(
-        'max-w-modal gap-md border-border bg-card p-lg fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 rounded-lg border shadow-lg',
+        'max-w-modal gap-md border-border bg-card p-lg w-modal-fluid fixed top-1/2 left-1/2 z-50 grid -translate-x-1/2 -translate-y-1/2 rounded-lg border shadow-lg',
         'duration-base ease-out-quart',
         'data-[state=open]:animate-in data-[state=closed]:animate-out',
         'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',

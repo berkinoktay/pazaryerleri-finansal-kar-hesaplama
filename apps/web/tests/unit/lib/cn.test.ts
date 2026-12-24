@@ -24,6 +24,13 @@ describe('cn', () => {
     );
   });
 
+  it('lets a consumer width replace the fluid dialog width and keeps the cap beside it', () => {
+    expect(cn('max-w-modal w-modal-fluid', 'w-full')).toBe('max-w-modal w-full');
+    expect(cn('max-w-modal w-modal-fluid', 'max-w-input-narrow')).toBe(
+      'w-modal-fluid max-w-input-narrow',
+    );
+  });
+
   it('keeps an animation timing class beside the animation it times', () => {
     expect(cn('animate-field-shake', 'animate-duration-fast')).toBe(
       'animate-field-shake animate-duration-fast',

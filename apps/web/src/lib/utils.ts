@@ -71,6 +71,7 @@ const twMerge = extendTailwindMerge({
         'sheet-wide',
         'sheet-detail',
         'modal',
+        'modal-fluid',
         'modal-tall',
         'dropdown-popover',
         'switcher-panel',

@@ -59,7 +59,7 @@ export const DialogContent = React.forwardRef<
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          'gap-md border-border bg-card p-lg max-w-modal fixed top-1/2 left-1/2 z-50 grid w-full -translate-x-1/2 -translate-y-1/2 rounded-lg border shadow-lg',
+          'gap-md border-border bg-card p-lg max-w-modal w-modal-fluid fixed top-1/2 left-1/2 z-50 grid -translate-x-1/2 -translate-y-1/2 rounded-lg border shadow-lg',
           'duration-base ease-out-quart',
           'data-[state=open]:animate-in data-[state=closed]:animate-out',
           'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
@@ -104,7 +104,8 @@ export const DialogTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Title
     ref={ref}
-    className={cn('text-foreground text-lg font-semibold tracking-tight', className)}
+    // The right padding keeps a long title clear of the close button in the dialog's corner.
+    className={cn('text-foreground pr-xl text-lg font-semibold tracking-tight', className)}
     {...props}
   />
 ));
