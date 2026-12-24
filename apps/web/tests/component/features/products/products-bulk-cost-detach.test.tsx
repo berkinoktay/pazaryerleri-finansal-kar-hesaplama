@@ -322,6 +322,7 @@ describe('ProductsBulkCostActionBar keeps the selection a dialog was opened with
     serveProfiles();
     const bodies = capturePosts(ATTACH_URL, {
       attached: VARIANT_IDS.length,
+      updated: 0,
       changedVariantCount: VARIANT_IDS.length,
       bufferEntriesPromoted: 0,
     });
@@ -442,6 +443,7 @@ describe('ProductsBulkCostActionBar toasts what the server changed', () => {
       unchanged: 'toast.attachUnchanged',
       answer: (count: number) => ({
         attached: count,
+        updated: 0,
         changedVariantCount: count,
         bufferEntriesPromoted: 0,
       }),
@@ -556,6 +558,7 @@ describe('ProductsBulkCostActionBar bulk desi', () => {
     serveProfiles();
     const attachBodies = capturePosts(ATTACH_URL, {
       attached: VARIANT_IDS.length,
+      updated: 0,
       changedVariantCount: VARIANT_IDS.length,
       bufferEntriesPromoted: 0,
     });
@@ -728,6 +731,7 @@ describe('ProductsBulkCostActionBar variant limit', () => {
     );
     const attaches = capturePosts(ATTACH_URL, {
       attached: 0,
+      updated: 0,
       changedVariantCount: 0,
       bufferEntriesPromoted: 0,
     });
@@ -979,6 +983,7 @@ describe('ProductsBulkCostActionBar focus after a picker, a confirm or a write',
     serveProfiles();
     const bodies = capturePosts(ATTACH_URL, {
       attached: VARIANT_IDS.length,
+      updated: 0,
       changedVariantCount: VARIANT_IDS.length,
       bufferEntriesPromoted: 0,
     });
@@ -1024,6 +1029,7 @@ describe('ProductsBulkCostActionBar focus after a picker, a confirm or a write',
         await write.promise;
         return HttpResponse.json({
           attached: VARIANT_IDS.length,
+          updated: 0,
           changedVariantCount: VARIANT_IDS.length,
           bufferEntriesPromoted: 0,
         });

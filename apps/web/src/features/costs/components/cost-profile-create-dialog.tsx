@@ -82,6 +82,11 @@ interface CostProfileCreateDialogProps {
    */
   presetType?: CostProfileType;
   /**
+   * How many units of the new purchase cost profile the caller links the product with. Only
+   * named in the description, since the amount entered here is the amount of one unit.
+   */
+  linkQuantity?: number;
+  /**
    * Rendered inside the form, above its Cancel and Save buttons (the price history of the
    * edited profile). It may grow: the form scrolls inside the dialog.
    */
@@ -126,6 +131,7 @@ export function CostProfileCreateDialog({
   editProfile,
   onSuccess,
   presetType,
+  linkQuantity,
   extraSection,
   onCloseAutoFocus,
 }: CostProfileCreateDialogProps): React.ReactElement {
@@ -266,6 +272,10 @@ export function CostProfileCreateDialog({
 
   // A new profile's title and description follow where the dialog was opened from.
   const createCopy = createDialogCopy(presetType);
+  const createDescription =
+    linkQuantity === undefined
+      ? t(createCopy.description)
+      : t('createDialog.purchaseQuantityDescription', { count: linkQuantity });
 
   return (
     <>
@@ -277,7 +287,7 @@ export function CostProfileCreateDialog({
           <DialogHeader className="shrink-0">
             <DialogTitle>{isEditing ? editProfile?.name : t(createCopy.title)}</DialogTitle>
             <DialogDescription>
-              {isEditing ? t('createDialog.editDescription') : t(createCopy.description)}
+              {isEditing ? t('createDialog.editDescription') : createDescription}
             </DialogDescription>
           </DialogHeader>
 

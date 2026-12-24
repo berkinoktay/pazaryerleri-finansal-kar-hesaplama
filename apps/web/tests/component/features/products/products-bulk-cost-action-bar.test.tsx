@@ -87,7 +87,9 @@ const messages = {
         description: trMessages.products.bulkCost.replaceConfirm.description,
         confirm: 'Evet, değiştir',
       },
-      // The quick cost action and its dialog read the catalog's copy.
+      // The attach quantity, the quick cost action and its dialog read the catalog's copy.
+      quantity: trMessages.products.bulkCost.quantity,
+      quantityConfirm: trMessages.products.bulkCost.quantityConfirm,
       quick: trMessages.products.bulkCost.quick,
     },
     bulkDesi: trMessages.products.bulkDesi,

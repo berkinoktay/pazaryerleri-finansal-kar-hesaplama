@@ -33,13 +33,13 @@ export interface CostBreakdownPopoverProps {
  *
  * Composition (top -> bottom):
  *   Title row (the product label and how many profiles are attached)
- *   Purchase cost: the quick amount (with its VAT rate) and the purchase cost profiles,
- *     or a "no purchase cost" line
+ *   Purchase cost: the quick amount (with its VAT rate) and the purchase cost profiles (with
+ *     the quantity of a link other than 1), or a "no purchase cost" line
  *   Extra expenses: the attached profiles of every other type, or an empty line
  *   Total unit cost (the backend total, a skeleton while the read runs)
  *
  * It reads the variant's costs only while open, and has no form, no picker, no footer and
- * no write: the rows show name and amount only.
+ * no write: the rows are text only.
  */
 export function CostBreakdownPopover({
   orgId,
@@ -98,6 +98,11 @@ export function CostBreakdownPopover({
                       type={profile.type}
                       name={profile.name}
                       amountGross={profile.amountGross}
+                      detail={
+                        profile.linkQuantity === 1
+                          ? undefined
+                          : t('linkQuantity', { count: profile.linkQuantity })
+                      }
                     />
                   ))}
                 </CostLineList>

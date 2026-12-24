@@ -16,21 +16,35 @@ describe('readQuickCostConflict', () => {
       profileIds: ['a', 'b'],
       conflictingVariantCount: null,
       targetVariantCount: null,
+      allLinksSingleQuantity: false,
     });
   });
 
-  it('reads both counts when the API sent them', () => {
+  it('reads both counts and the single quantity flag when the API sent them', () => {
     const error = problemApiError(409, CONFLICT, {
       profileIds: ['a'],
       conflictingVariantCount: 2,
       targetVariantCount: 3,
+      allLinksSingleQuantity: true,
     });
     expect(readQuickCostConflict(error)).toEqual({
       profileIds: ['a'],
       conflictingVariantCount: 2,
       targetVariantCount: 3,
+      allLinksSingleQuantity: true,
     });
   });
+
+  it.each([{ flag: false }, { flag: 'true' }, { flag: 1 }, { flag: null }])(
+    'reads the single quantity flag as false for $flag: only a literal true counts',
+    ({ flag }) => {
+      const error = problemApiError(409, CONFLICT, {
+        profileIds: ['a'],
+        allLinksSingleQuantity: flag,
+      });
+      expect(readQuickCostConflict(error)).toMatchObject({ allLinksSingleQuantity: false });
+    },
+  );
 
   it('is null when profileIds is missing, empty or not a string array', () => {
     expect(readQuickCostConflict(problemApiError(409, CONFLICT))).toBeNull();

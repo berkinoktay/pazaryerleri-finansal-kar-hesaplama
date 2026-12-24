@@ -992,7 +992,12 @@ describe('ParentRowCostCell direct entry', () => {
 describe('ParentRowCostCell conflict and VAT', () => {
   it('409 with one profile and equal counts offers the profile update; the preview names a listed variant', async () => {
     const traffic = serve([
-      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 2, targetVariantCount: 2 }),
+      conflict({
+        profileIds: [PROFILE_ID],
+        conflictingVariantCount: 2,
+        targetVariantCount: 2,
+        allLinksSingleQuantity: true,
+      }),
     ]);
     const { user } = renderCell(makeProduct(FROM_PROFILE, FROM_PROFILE));
 
@@ -1013,7 +1018,12 @@ describe('ParentRowCostCell conflict and VAT', () => {
 
   it('409 with unequal counts does not offer the profile update', async () => {
     serve([
-      conflict({ profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 }),
+      conflict({
+        profileIds: [PROFILE_ID],
+        conflictingVariantCount: 1,
+        targetVariantCount: 2,
+        allLinksSingleQuantity: true,
+      }),
     ]);
     const { user } = renderCell(makeProduct(FROM_PROFILE, MISSING));
 

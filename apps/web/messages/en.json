@@ -3156,7 +3156,18 @@
         "pickerPurchaseGroup": "Product cost profiles",
         "pickerExtrasGroup": "Extra expense profiles",
         "newPurchaseProfile": "New product cost profile",
-        "newExtraProfile": "New extra expense"
+        "newExtraProfile": "New extra expense",
+        "linkQuantity": "{count} in this product",
+        "linkQuantityButtonLabel": "{name}: {count} in this product, change",
+        "quantity": {
+          "label": "Quantity in this product",
+          "hint": "The profile's amount is for 1 piece; the product's cost is the amount times the quantity. Today's orders are recalculated with the new quantity.",
+          "invalid": "Enter a whole number from 1 to {max}."
+        },
+        "pickerQuantity": {
+          "label": "Quantity (optional)",
+          "hint": "If the product contains more than one piece, enter how many. If you leave it empty it is 1. Applies to product cost profiles only."
+        }
       }
     },
     "desiCell": {
@@ -3227,7 +3238,7 @@
       },
       "replaceConfirm": {
         "title": "Replace costs",
-        "description": "This removes every cost profile of {count} variants and attaches only \"{name}\". It cannot be undone.",
+        "description": "This removes every cost profile of {count} variants and attaches only \"{name}\". Where a product already has \"{name}\", its quantity is kept; where it is newly added it is 1. It cannot be undone.",
         "confirm": "Yes, replace"
       },
       "toast": {
@@ -3236,7 +3247,8 @@
         "replaced": "{count, plural, one {Cost profiles updated on # variant} other {Cost profiles updated on # variants}}",
         "attachUnchanged": "Nothing changed: the selected variants already had this cost.",
         "detachUnchanged": "Nothing changed: none of the selected variants had this cost.",
-        "replaceUnchanged": "Nothing changed: the selected variants already had exactly this cost."
+        "replaceUnchanged": "Nothing changed: the selected variants already had exactly this cost.",
+        "costUpdated": "{count, plural, one {Cost updated on # variant} other {Cost updated on # variants}}"
       },
       "tooMany": "The selection holds {count} variants; at most {max} can be changed at once. Narrow the selection.",
       "writeRefused": "This change was refused as invalid and nothing was saved. Refresh the page and try again.",
@@ -3249,6 +3261,16 @@
         "tooMany": "The selection holds {count} variants; at most {max} can be written at once. Narrow the selection.",
         "success": "{count, plural, one {The purchase cost was written to # variant.} other {The purchase cost was written to # variants.}}",
         "unchanged": "Nothing changed: the selected variants already had this purchase cost."
+      },
+      "quantity": {
+        "label": "Quantity (optional)",
+        "hint": "Applies to product cost profiles only. If you leave it empty a newly added profile gets 1, and a profile the product already has keeps its quantity. If you enter a number, a product that already has the profile gets this quantity too.",
+        "invalid": "Enter a whole number from 1 to {max}."
+      },
+      "quantityConfirm": {
+        "title": "Add with a quantity",
+        "description": "\"{name}\" will be added to the {count, plural, one {# selected variant} other {# selected variants}} with quantity {quantity}. Where a product already has the profile, its quantity becomes {quantity} too. Today's orders are recalculated with the new quantity.",
+        "confirm": "Yes, add"
       }
     },
     "bulkDesi": {
@@ -3364,6 +3386,7 @@
       "description": "Create a reusable cost profile you can attach to product variants.",
       "purchaseTitle": "New product cost profile",
       "purchaseDescription": "Create a product cost profile. When you save, it is attached to this product.",
+      "purchaseQuantityDescription": "Create a product cost profile. Enter the amount for 1 unit; when you save, it is attached to this product with a quantity of {count}.",
       "extraTitle": "New extra expense",
       "extraDescription": "Create an extra expense. When you save, it is attached to this product.",
       "editDescription": "Your changes also reach today's orders until the day closes at 00:00; closed days keep their cost."

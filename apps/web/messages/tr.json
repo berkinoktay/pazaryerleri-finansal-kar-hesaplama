@@ -3156,7 +3156,18 @@
         "pickerPurchaseGroup": "Ürün maliyeti profilleri",
         "pickerExtrasGroup": "Ek gider profilleri",
         "newPurchaseProfile": "Yeni ürün maliyeti profili",
-        "newExtraProfile": "Yeni ek gider"
+        "newExtraProfile": "Yeni ek gider",
+        "linkQuantity": "Bu üründe {count} adet",
+        "linkQuantityButtonLabel": "{name}: bu üründe {count} adet, değiştir",
+        "quantity": {
+          "label": "Bu üründeki adet",
+          "hint": "Profilin tutarı 1 adet içindir; ürünün maliyeti tutar çarpı adet olur. Bugünkü siparişler yeni adetle yeniden hesaplanır.",
+          "invalid": "1 ile {max} arasında bir tam sayı gir."
+        },
+        "pickerQuantity": {
+          "label": "Adet (isteğe bağlı)",
+          "hint": "Ürün birden çok adet içeriyorsa kaç adet olduğunu yaz. Boş bırakırsan 1 adet olur. Yalnız ürün maliyeti profillerinde geçerli."
+        }
       }
     },
     "desiCell": {
@@ -3227,7 +3238,7 @@
       },
       "replaceConfirm": {
         "title": "Maliyetleri değiştir",
-        "description": "Bu işlem {count} varyantın mevcut tüm maliyet profillerini silerek yalnız «{name}» profilini ekleyecek. Bu işlem geri alınamaz.",
+        "description": "Bu işlem {count} varyantın mevcut tüm maliyet profillerini silerek yalnız «{name}» profilini ekleyecek. «{name}» profili bir üründe zaten varsa oradaki adedi korunur; yeni eklendiği ürünlerde 1 adet olur. Bu işlem geri alınamaz.",
         "confirm": "Evet, değiştir"
       },
       "toast": {
@@ -3236,7 +3247,8 @@
         "replaced": "{count} varyantın maliyet profilleri güncellendi",
         "attachUnchanged": "Değişiklik olmadı: seçilen varyantlarda bu maliyet zaten vardı.",
         "detachUnchanged": "Değişiklik olmadı: seçilen varyantların hiçbirinde bu maliyet yoktu.",
-        "replaceUnchanged": "Değişiklik olmadı: seçilen varyantların maliyetleri zaten tam olarak böyleydi."
+        "replaceUnchanged": "Değişiklik olmadı: seçilen varyantların maliyetleri zaten tam olarak böyleydi.",
+        "costUpdated": "{count} varyantın maliyeti güncellendi"
       },
       "tooMany": "Seçim {count} varyant içeriyor; tek seferde en fazla {max} varyant değiştirilebilir. Seçimi daralt.",
       "writeRefused": "Bu değişiklik geçersiz bulunduğu için reddedildi ve hiçbir şey kaydedilmedi. Sayfayı yenileyip yeniden dene.",
@@ -3249,6 +3261,16 @@
         "tooMany": "Seçim {count} varyant içeriyor; tek seferde en fazla {max} varyanta yazılabilir. Seçimi daralt.",
         "success": "{count} varyantın alış maliyeti kaydedildi.",
         "unchanged": "Değişiklik olmadı: seçilen varyantların alış maliyeti zaten buydu."
+      },
+      "quantity": {
+        "label": "Adet (isteğe bağlı)",
+        "hint": "Yalnız ürün maliyeti profillerinde geçerli. Boş bırakırsan yeni eklenen profil 1 adet olur, üründe zaten varsa adedi değişmez. Bir sayı yazarsan, profil üründe zaten varsa oradaki adet de bu sayı olur.",
+        "invalid": "1 ile {max} arasında bir tam sayı gir."
+      },
+      "quantityConfirm": {
+        "title": "Adetle ekle",
+        "description": "«{name}» profili seçili {count} varyanta {quantity} adetle eklenecek. Profil bir üründe zaten varsa oradaki adet de {quantity} olur. Bugünkü siparişler yeni adetle yeniden hesaplanır.",
+        "confirm": "Evet, ekle"
       }
     },
     "bulkDesi": {
@@ -3364,6 +3386,7 @@
       "description": "Ürün varyantlarına atayabileceğin yeniden kullanılabilir bir maliyet profili oluştur.",
       "purchaseTitle": "Yeni ürün maliyeti profili",
       "purchaseDescription": "Bir ürün maliyeti profili oluştur. Kaydettiğinde bu ürüne bağlanır.",
+      "purchaseQuantityDescription": "Bir ürün maliyeti profili oluştur. Tutarı 1 adet için gir; kaydettiğinde bu ürüne {count} adetle bağlanır.",
       "extraTitle": "Yeni ek gider",
       "extraDescription": "Bir ek gider oluştur. Kaydettiğinde bu ürüne bağlanır.",
       "editDescription": "Yaptığın değişiklikler bugünkü siparişlere de gün sonuna (00:00) kadar yansır; kapanmış günlerin maliyeti değişmez."

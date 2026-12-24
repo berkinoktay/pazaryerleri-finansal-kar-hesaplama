@@ -87,6 +87,8 @@ export interface ComboboxProps {
   search?: { value: string; onChange: (next: string) => void; maxLength?: number };
   /** Rendered under the option list, inside the dropdown (a hint, a note). */
   footer?: React.ReactNode;
+  /** The trigger button, for a caller that hands the focus to it. */
+  ref?: React.Ref<HTMLButtonElement>;
 }
 
 export function Combobox({
@@ -105,6 +107,7 @@ export function Combobox({
   className,
   search,
   footer,
+  ref,
 }: ComboboxProps): React.ReactElement {
   const t = useTranslations('common.combobox');
   const [open, setOpen] = React.useState(false);
@@ -135,6 +138,7 @@ export function Combobox({
             supports it, and the user-facing error copy comes from FormMessage. */}
         {/* eslint-disable-next-line jsx-a11y/role-supports-aria-props */}
         <button
+          ref={ref}
           type="button"
           disabled={disabled}
           aria-expanded={open}

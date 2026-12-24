@@ -87,6 +87,7 @@ const CONFLICT: WriteReply = {
     profileIds: [PROFILE_ID],
     conflictingVariantCount: 1,
     targetVariantCount: 2,
+    allLinksSingleQuantity: true,
   }).problem,
 };
 

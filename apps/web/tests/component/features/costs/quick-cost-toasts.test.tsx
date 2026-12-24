@@ -120,6 +120,7 @@ describe('quick-cost entry under the global toast pipeline', () => {
   it('a 409 purchase profile conflict opens the dialog and raises no toast', async () => {
     answerPut(CONFLICT_STATUS, 'QUICK_COST_PURCHASE_PROFILE_CONFLICT', {
       profileIds: [PROFILE_ID],
+      allLinksSingleQuantity: true,
     });
     // The dialog loads the one profile it offers to update; a failing read would
     // toast for an unrelated reason.

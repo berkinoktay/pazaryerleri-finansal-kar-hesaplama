@@ -311,38 +311,82 @@ describe('useQuickCostEntry conflict', () => {
     {
       name: 'SINGLE with one profile id',
       mode: 'SINGLE',
-      meta: { profileIds: [PROFILE_ID] },
+      meta: { profileIds: [PROFILE_ID], allLinksSingleQuantity: true },
       canUpdateProfile: true,
+    },
+    {
+      name: 'SINGLE with a quantity above 1',
+      mode: 'SINGLE',
+      meta: { profileIds: [PROFILE_ID], allLinksSingleQuantity: false },
+      canUpdateProfile: false,
+    },
+    {
+      name: 'SINGLE without the quantity flag',
+      mode: 'SINGLE',
+      meta: { profileIds: [PROFILE_ID] },
+      canUpdateProfile: false,
     },
     {
       name: 'SINGLE with two profile ids',
       mode: 'SINGLE',
-      meta: { profileIds: [PROFILE_ID, SECOND_PROFILE_ID] },
+      meta: { profileIds: [PROFILE_ID, SECOND_PROFILE_ID], allLinksSingleQuantity: true },
       canUpdateProfile: false,
     },
     {
       name: 'BULK with one profile id',
       mode: 'BULK',
-      meta: { profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 1 },
+      meta: {
+        profileIds: [PROFILE_ID],
+        conflictingVariantCount: 1,
+        targetVariantCount: 1,
+        allLinksSingleQuantity: true,
+      },
       canUpdateProfile: false,
     },
     {
       name: 'PRODUCT without counts',
       mode: 'PRODUCT',
-      meta: { profileIds: [PROFILE_ID] },
+      meta: { profileIds: [PROFILE_ID], allLinksSingleQuantity: true },
       canUpdateProfile: false,
     },
     {
       name: 'PRODUCT with differing counts',
       mode: 'PRODUCT',
-      meta: { profileIds: [PROFILE_ID], conflictingVariantCount: 1, targetVariantCount: 2 },
+      meta: {
+        profileIds: [PROFILE_ID],
+        conflictingVariantCount: 1,
+        targetVariantCount: 2,
+        allLinksSingleQuantity: true,
+      },
       canUpdateProfile: false,
     },
     {
       name: 'PRODUCT with equal counts',
       mode: 'PRODUCT',
-      meta: { profileIds: [PROFILE_ID], conflictingVariantCount: 2, targetVariantCount: 2 },
+      meta: {
+        profileIds: [PROFILE_ID],
+        conflictingVariantCount: 2,
+        targetVariantCount: 2,
+        allLinksSingleQuantity: true,
+      },
       canUpdateProfile: true,
+    },
+    {
+      name: 'PRODUCT with a quantity above 1',
+      mode: 'PRODUCT',
+      meta: {
+        profileIds: [PROFILE_ID],
+        conflictingVariantCount: 2,
+        targetVariantCount: 2,
+        allLinksSingleQuantity: false,
+      },
+      canUpdateProfile: false,
+    },
+    {
+      name: 'PRODUCT without the quantity flag',
+      mode: 'PRODUCT',
+      meta: { profileIds: [PROFILE_ID], conflictingVariantCount: 2, targetVariantCount: 2 },
+      canUpdateProfile: false,
     },
   ];
 
@@ -462,7 +506,10 @@ describe('useQuickCostEntry conflict', () => {
   });
 
   it('resolveWithProfileUpdate PATCHes the profile with the amount only', async () => {
-    answerPut(CONFLICT_STATUS, conflictProblem({ profileIds: [PROFILE_ID] }));
+    answerPut(
+      CONFLICT_STATUS,
+      conflictProblem({ profileIds: [PROFILE_ID], allLinksSingleQuantity: true }),
+    );
     const patchBodies: unknown[] = [];
     server.use(
       http.patch(PROFILE_URL, async ({ request }) => {
@@ -484,12 +531,17 @@ describe('useQuickCostEntry conflict', () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
-  it('a failed profile update keeps the conflict', async () => {
-    answerPut(CONFLICT_STATUS, conflictProblem({ profileIds: [PROFILE_ID] }));
+  it('resolveWithProfileUpdate sends nothing when a link has a quantity above 1', async () => {
+    answerPut(
+      CONFLICT_STATUS,
+      conflictProblem({ profileIds: [PROFILE_ID], allLinksSingleQuantity: false }),
+    );
+    const patchBodies: unknown[] = [];
     server.use(
-      http.patch(PROFILE_URL, () =>
-        HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 }),
-      ),
+      http.patch(PROFILE_URL, async ({ request }) => {
+        patchBodies.push(await request.json());
+        return HttpResponse.json(makeCostProfile({ id: PROFILE_ID, organizationId: ORG_ID }));
+      }),
     );
     const { result, onChanged } = renderEntry();
     await submit(result);
@@ -499,6 +551,34 @@ describe('useQuickCostEntry conflict', () => {
       updated = await result.current.resolveWithProfileUpdate();
     });
 
+    expect(updated).toBe(false);
+    expect(patchBodies).toHaveLength(0);
+    expect(result.current.conflictState).not.toBeNull();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('a failed profile update keeps the conflict', async () => {
+    answerPut(
+      CONFLICT_STATUS,
+      conflictProblem({ profileIds: [PROFILE_ID], allLinksSingleQuantity: true }),
+    );
+    let patches = 0;
+    server.use(
+      http.patch(PROFILE_URL, () => {
+        patches += 1;
+        return HttpResponse.json(problemApiError(500, 'INTERNAL_ERROR').problem, { status: 500 });
+      }),
+    );
+    const { result, onChanged } = renderEntry();
+    await submit(result);
+
+    let updated: boolean | undefined;
+    await act(async () => {
+      updated = await result.current.resolveWithProfileUpdate();
+    });
+
+    // The request went out and failed: a false without a request would prove nothing here.
+    expect(patches).toBe(1);
     expect(updated).toBe(false);
     expect(result.current.conflictState).not.toBeNull();
     expect(onChanged).not.toHaveBeenCalled();

@@ -65,7 +65,10 @@ export interface QuickCostConflictState {
   /** The exact target and cache ids that raised the 409; the retry reuses them even if the list refetched. */
   target: QuickCostTarget;
   cacheVariantIds: string[];
-  /** SINGLE: one profile id. PRODUCT: one profile id and both counts present and equal. BULK: never. */
+  /**
+   * SINGLE: one profile id, linked with quantity 1. PRODUCT: the same, with both counts
+   * present and equal. BULK: never.
+   */
   canUpdateProfile: boolean;
 }
 
@@ -103,18 +106,19 @@ const VAT_RATE_REQUIRED: QuickCostFieldCode = 'QUICK_COST_VAT_RATE_REQUIRED';
 
 /**
  * Whether the conflict dialog may offer "update the profile": only when every
- * target is on the one profile, so a profile edit means the same thing as the
- * typed amount. Every link has quantity 1 until link quantities ship; that
- * later change must add the "linked with quantity 1" condition here.
+ * target is on the one profile with quantity 1, so a profile edit means the same
+ * thing as the typed amount. The typed amount is the cost of the whole product;
+ * on a link with quantity 10 it would become the price of one piece and be
+ * multiplied by 10.
  */
 function canUpdateProfileFor(mode: QuickCostEntryMode, conflict: QuickCostConflict): boolean {
-  const oneProfile = conflict.profileIds.length === 1;
+  const oneSingleProfile = conflict.profileIds.length === 1 && conflict.allLinksSingleQuantity;
   switch (mode) {
     case 'SINGLE':
-      return oneProfile;
+      return oneSingleProfile;
     case 'PRODUCT':
       return (
-        oneProfile &&
+        oneSingleProfile &&
         conflict.conflictingVariantCount !== null &&
         conflict.targetVariantCount !== null &&
         conflict.conflictingVariantCount === conflict.targetVariantCount

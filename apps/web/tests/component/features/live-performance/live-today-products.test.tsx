@@ -337,6 +337,7 @@ const QUICK_CONFLICT: QuickReply = {
   body: {
     ...problemApiError(409, 'QUICK_COST_PURCHASE_PROFILE_CONFLICT', {
       profileIds: [PURCHASE_PROFILE.id],
+      allLinksSingleQuantity: true,
     }).problem,
   },
 };

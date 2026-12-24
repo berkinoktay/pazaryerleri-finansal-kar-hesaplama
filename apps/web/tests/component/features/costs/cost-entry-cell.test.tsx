@@ -134,6 +134,7 @@ const CONFLICT: WriteReply = {
   status: 409,
   body: problemApiError(409, 'QUICK_COST_PURCHASE_PROFILE_CONFLICT', {
     profileIds: ['profile-uuid-001'],
+    allLinksSingleQuantity: true,
   }).problem,
 };
 const VAT_REQUIRED: WriteReply = {
@@ -1315,6 +1316,37 @@ describe('CostEntryCell read-only breakdown', () => {
     expect(within(purchase).queryByText(tPopover('quickAmountLabel'))).toBeNull();
     expect(within(extrasRegion()).getByText(EXTRA_PROFILE.name)).toBeInTheDocument();
     expect(within(extrasRegion()).queryByText(PURCHASE_PROFILE.name)).toBeNull();
+    expect(traffic.writes).toEqual([]);
+  });
+
+  it('shows the quantity of a purchase profile linked more than once, and none for 1', async () => {
+    const traffic = serveReadOnly(
+      makeVariantCostProfilesResponse({
+        data: [
+          { ...PURCHASE_PROFILE, linkQuantity: 10 },
+          { ...PURCHASE_PROFILE, id: 'single-uuid', name: 'Single Piece', linkQuantity: 1 },
+          EXTRA_PROFILE,
+        ],
+        currentCostTry: '287.00',
+        defaultQuickVatRate: 20,
+      }),
+    );
+    const { user } = renderCell({
+      ...FROM_PROFILE,
+      canWrite: false,
+      currentCostTry: '287.00',
+      profileCount: 3,
+    });
+
+    await user.click(detailsButton());
+
+    const panel = await screen.findByRole('dialog', { name: PRODUCT_LABEL });
+    const packRow = (await within(panel).findByText(PURCHASE_PROFILE.name)).closest('li');
+    expect(packRow).toHaveTextContent(tPopover('linkQuantity', { count: 10 }));
+    expect(within(panel).getByText('Single Piece')).toBeInTheDocument();
+    expect(within(panel).queryByText(tPopover('linkQuantity', { count: 1 }))).toBeNull();
+    // Text only: a member who cannot write gets no way to change it.
+    expect(within(panel).queryAllByRole('button')).toHaveLength(0);
     expect(traffic.writes).toEqual([]);
   });
 

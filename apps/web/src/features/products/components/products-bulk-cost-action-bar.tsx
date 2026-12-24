@@ -14,6 +14,7 @@ import {
   COST_PROFILE_NAME_MAX_LENGTH,
   COST_WRITE_MAX_VARIANT_IDS,
   formatCurrency,
+  MAX_COST_LINK_QUANTITY,
 } from '@pazarsync/utils';
 
 import {
@@ -27,6 +28,7 @@ import { OfflineSendNote } from '@/components/patterns/offline-send-note';
 import { TodayImpactConfirm } from '@/components/patterns/today-impact-confirm';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { CostLinkQuantityField } from '@/features/costs/components/cost-link-quantity-field';
 import {
   CostProfilePickerLoadError,
   pickerStateOf,
@@ -37,9 +39,14 @@ import { useDetachCostProfiles } from '@/features/costs/hooks/use-detach-cost-pr
 import { useReplaceCostProfiles } from '@/features/costs/hooks/use-replace-cost-profiles';
 import { useCostProfiles } from '@/features/costs/hooks/use-cost-profiles';
 import { isCostWriteValidationRefusal } from '@/features/costs/lib/cost-write-refusal';
-import type { CostProfile } from '@/features/costs/types/cost-profile.types';
+import { parseLinkQuantity } from '@/features/costs/lib/link-quantity';
+import {
+  isPurchaseProfile,
+  type AttachResponse,
+  type CostProfile,
+} from '@/features/costs/types/cost-profile.types';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { returnFocusOnClose } from '@/lib/is-focus-lost';
+import { focusFirst, returnFocusOnClose } from '@/lib/is-focus-lost';
 import {
   type TodayImpactRunResult,
   useTodayImpactGate,
@@ -96,7 +103,14 @@ export interface ProductsBulkCostActionBarProps {
 /** The dialogs that pick a profile from a combobox. */
 type PickerDialog = 'attach' | 'detach' | 'replace';
 type BulkDialog = 'quickCost' | PickerDialog | 'desi';
-type ActiveDialog = BulkDialog | null;
+/** `attachConfirm` takes the attach picker's place and goes back to it when it is cancelled. */
+type ActiveDialog = BulkDialog | 'attachConfirm' | null;
+
+/** A picked purchase cost profile and the quantity it is to be linked with. */
+interface QuantityAttach {
+  profile: CostProfile;
+  quantity: number;
+}
 
 /** The dialogs that pick from the store's cost profile list; only they read it. */
 const PROFILE_PICKER_DIALOGS: ReadonlySet<ActiveDialog> = new Set<ActiveDialog>([
@@ -121,7 +135,8 @@ const PHONE_INLINE_ACTIONS = 1;
  * table mounts the bar for DATA_WRITE users only. It first offers "write
  * purchase cost" (one amount for every selected product, BulkQuickCostDialog).
  * Then three profile operations:
- *   1. "Maliyet ekle"          → combobox → useAttachCostProfiles
+ *   1. "Maliyet ekle"          → combobox → useAttachCostProfiles; with a quantity
+ *      typed, a purchase cost pick asks in a ConfirmDialog first
  *   2. "Maliyet kaldır"        → combobox → useDetachCostProfiles
  *   3. "Maliyetleri değiştir"  → combobox + ConfirmDialog (destructive)
  *      → useReplaceCostProfiles
@@ -158,6 +173,16 @@ export function ProductsBulkCostActionBar({
   // sends it as the optimistic profile after the picker (and its search) is gone.
   const [replaceProfile, setReplaceProfile] = React.useState<CostProfile | null>(null);
   const [replaceConfirmOpen, setReplaceConfirmOpen] = React.useState(false);
+  // The attach picker's optional quantity, as typed. Every opening from the bar starts empty; a
+  // cancelled confirm goes back to the picker with it, since a second pick with an empty field
+  // would link the products with 1.
+  const [attachQuantityText, setAttachQuantityText] = React.useState('');
+  const attachQuantity = parseLinkQuantity(attachQuantityText);
+  // An empty field sends no quantity and is never refused.
+  const attachQuantityRefused = attachQuantityText.trim() !== '' && attachQuantity === null;
+  // What the quantity confirm names and sends. Kept while the confirm fades out; the next pick
+  // with a quantity replaces it.
+  const [quantityAttach, setQuantityAttach] = React.useState<QuantityAttach | null>(null);
   // The search box of the three pickers (one is open at a time), searched on the server once
   // typing pauses. Opening or closing a picker clears it.
   const [pickerSearch, setPickerSearch] = React.useState('');
@@ -207,6 +232,8 @@ export function ProductsBulkCostActionBar({
   const detachGate = useTodayImpactGate({ orgId, storeId });
   const detachGateBusy = detachGate.isChecking || detachGate.pending !== null;
   const barRef = React.useRef<BulkActionBarHandle>(null);
+  // The profile picker of the attach dialog: it takes the first focus (see below).
+  const attachPickerRef = React.useRef<HTMLButtonElement>(null);
   // Offline the pickers and the confirms' Confirm are disabled (the note says why); every
   // dialog still closes.
   const isOnline = useIsOnline();
@@ -254,6 +281,7 @@ export function ProductsBulkCostActionBar({
     replaceMutation.reset();
     setDialogVariantIds(variantIds);
     setPickerSearch('');
+    setAttachQuantityText('');
     setActiveDialog(dialog);
   }
 
@@ -282,14 +310,25 @@ export function ProductsBulkCostActionBar({
   // body. It goes back to the control that opened `dialog` (its inline button, or More when
   // the action sits in the overflow menu); after a write the selection is cleared in the same
   // batch as the close, the closing bar names no control, and select-all takes it. A busy bar
-  // names none either. A dialog that hands over to another (a picker to its confirm) finds
-  // the focus already on that one and leaves it.
+  // names none either. A dialog that hands over to another (a picker to its confirm, the
+  // quantity confirm back to its picker) finds the focus already on that one and leaves it.
   function handleDialogCloseAutoFocus(dialog: BulkDialog, event: Event): void {
     returnFocusOnClose(event, barRef.current?.actionControl(dialog), selectAllRef?.current);
   }
 
-  function handleAttach(profile: CostProfile): void {
-    if (costOverLimit || !isOnline) return;
+  // A pick writes at once, except a purchase cost profile with a quantity: that one can
+  // replace the quantity of every selected product, so it goes to a confirm first. The server
+  // refuses a quantity for an extra expense, so one typed for it is not sent.
+  function handleAttachPick(profile: CostProfile): void {
+    if (costOverLimit || !isOnline || attachMutation.isPending || attachQuantityRefused) return;
+    if (attachQuantity !== null && isPurchaseProfile(profile)) {
+      // The confirm shows the line of its own refused write, not of an earlier pick's.
+      attachMutation.reset();
+      setPickerSearch('');
+      setQuantityAttach({ profile, quantity: attachQuantity });
+      setActiveDialog('attachConfirm');
+      return;
+    }
     attachMutation.mutate(
       {
         orgId,
@@ -297,17 +336,56 @@ export function ProductsBulkCostActionBar({
         variantIds: dialogVariantIds,
         optimisticProfiles: [profile],
       },
-      {
-        onSuccess: (data) => {
-          announceBulkWrite(data.changedVariantCount, {
-            changed: t('toast.attached', { count: data.changedVariantCount }),
-            unchanged: t('toast.attachUnchanged'),
-          });
-          setActiveDialog(null);
-          onClearSelection();
-        },
-      },
+      { onSuccess: finishAttach },
     );
+  }
+
+  // Rejects on a failed write, which keeps the confirm open for another try.
+  async function handleQuantityAttachConfirm(): Promise<void> {
+    if (quantityAttach === null) return;
+    const { profile, quantity } = quantityAttach;
+    finishAttach(
+      await attachMutation.mutateAsync({
+        orgId,
+        profileIds: [profile.id],
+        variantIds: dialogVariantIds,
+        quantity,
+        optimisticProfiles: [profile],
+      }),
+    );
+  }
+
+  function finishAttach(data: AttachResponse): void {
+    announceBulkWrite(data.changedVariantCount, {
+      // `updated` counts the links whose quantity changed. The neutral text also covers a write
+      // that linked some products and changed others, where "added" would be wrong.
+      changed: t(data.updated > 0 ? 'toast.costUpdated' : 'toast.attached', {
+        count: data.changedVariantCount,
+      }),
+      unchanged: t('toast.attachUnchanged'),
+    });
+    setActiveDialog(null);
+    onClearSelection();
+  }
+
+  // Cancel and Escape go back to the attach picker, without the line of a refused write. A
+  // finished write has already closed the confirm when ConfirmDialog reports its close: the
+  // guard then leaves everything closed.
+  /**
+   * The first focus of the attach dialog. Radix gives it to the first field, which is the optional
+   * quantity: a profile name typed right after opening would land there, and a phone would open its
+   * keyboard over the dialog. The profile picker takes it instead, unless a cancelled confirm came
+   * back with a typed quantity: that is what the seller returned to correct.
+   */
+  function handleAttachOpenAutoFocus(event: Event): void {
+    if (attachQuantityText !== '') return;
+    if (focusFirst(attachPickerRef.current)) event.preventDefault();
+  }
+
+  function handleQuantityConfirmOpenChange(open: boolean): void {
+    if (open) return;
+    attachMutation.reset();
+    setActiveDialog((current) => (current === 'attachConfirm' ? 'attach' : current));
   }
 
   async function handleDetach(profileId: string | null): Promise<void> {
@@ -442,14 +520,14 @@ export function ProductsBulkCostActionBar({
 
   // A picked profile goes to its dialog's handler, dispatched by the dialog id, so
   // the dialog config mapped during render holds data only, no handler. The attach and the
-  // replace take the profile as it is listed now: the list changes with the search, and the
-  // replace confirm outlives the picker.
+  // replace take the profile as it is listed now: the list changes with the search, and a
+  // confirm outlives the picker.
   function handlePick(dialog: PickerDialog, profileId: string | null): void {
     const profile =
       profileId === null ? undefined : profilesQuery.data?.data.find((p) => p.id === profileId);
     switch (dialog) {
       case 'attach':
-        if (profile !== undefined) handleAttach(profile);
+        if (profile !== undefined) handleAttachPick(profile);
         return;
       case 'detach':
         void handleDetach(profileId);
@@ -483,7 +561,7 @@ export function ProductsBulkCostActionBar({
       searchKey: 'attachDialog.search',
       emptyKey: 'attachDialog.empty',
       loading: attachMutation.isPending || profilesLoading,
-      disabled: attachMutation.isPending || costOverLimit || !isOnline,
+      disabled: attachMutation.isPending || costOverLimit || !isOnline || attachQuantityRefused,
       refused: attachRefused,
     },
     {
@@ -539,6 +617,7 @@ export function ProductsBulkCostActionBar({
         >
           <DialogContent
             className="max-w-input-narrow"
+            onOpenAutoFocus={dialog.id === 'attach' ? handleAttachOpenAutoFocus : undefined}
             onCloseAutoFocus={(event) => handleDialogCloseAutoFocus(dialog.id, event)}
           >
             <DialogHeader>
@@ -554,7 +633,21 @@ export function ProductsBulkCostActionBar({
                 </AlertDescription>
               </Alert>
             ) : null}
+            {dialog.id === 'attach' ? (
+              <CostLinkQuantityField
+                label={t('quantity.label')}
+                hint={t('quantity.hint')}
+                error={
+                  attachQuantityRefused
+                    ? t('quantity.invalid', { max: MAX_COST_LINK_QUANTITY })
+                    : null
+                }
+                value={attachQuantityText}
+                onChange={setAttachQuantityText}
+              />
+            ) : null}
             <Combobox
+              ref={dialog.id === 'attach' ? attachPickerRef : undefined}
               value={null}
               onChange={(profileId) => handlePick(dialog.id, profileId)}
               options={profileOptions}
@@ -592,6 +685,26 @@ export function ProductsBulkCostActionBar({
           </DialogContent>
         </Dialog>
       ))}
+
+      <ConfirmDialog
+        open={activeDialog === 'attachConfirm'}
+        onOpenChange={handleQuantityConfirmOpenChange}
+        title={t('quantityConfirm.title')}
+        description={t('quantityConfirm.description', {
+          count: dialogVariantIds.length,
+          name: quantityAttach?.profile.name ?? '',
+          quantity: quantityAttach?.quantity ?? 1,
+        })}
+        confirmLabel={t('quantityConfirm.confirm')}
+        tone="default"
+        onConfirm={handleQuantityAttachConfirm}
+        loading={attachMutation.isPending}
+        confirmDisabled={!isOnline}
+        onCloseAutoFocus={(event) => handleDialogCloseAutoFocus('attach', event)}
+      >
+        <OfflineSendNote />
+        {attachRefused ? <BulkWriteRefusedLine /> : null}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={replaceConfirmOpen}

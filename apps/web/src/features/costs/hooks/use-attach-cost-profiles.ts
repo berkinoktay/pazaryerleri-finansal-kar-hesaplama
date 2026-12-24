@@ -14,6 +14,7 @@ import {
   isPurchaseProfile,
   type CostProfile,
   type ListVariantCostProfilesResponse,
+  type VariantCostProfile,
 } from '../types/cost-profile.types';
 
 import { costsKeys } from './costs-keys';
@@ -28,8 +29,8 @@ export const COST_ATTACH_MUTATION_KEY = ['costs', 'attach-profiles'] as const;
 /**
  * Variables include an OPTIONAL `optimisticProfiles` field carrying the full
  * profile objects to graft into the per-variant attachment cache before the
- * server round-trip. The API function destructures only `orgId / profileIds /
- * variantIds`, so the extra field is invisible to the wire.
+ * server round-trip. The API function builds its body from the request fields only, so the
+ * extra field is invisible to the wire.
  */
 export interface UseAttachCostProfilesVariables extends AttachCostProfilesArgs {
   optimisticProfiles?: CostProfile[];
@@ -42,6 +43,28 @@ type SnapshotEntry = readonly [
 
 interface MutationContext {
   snapshots: SnapshotEntry[];
+}
+
+/**
+ * The rows a variant shows after an attach of `profiles`. Mirrors the server: a quantity that
+ * was sent goes to every listed link, new or existing; without one a new link gets 1 and an
+ * existing link keeps its own.
+ */
+function rowsAfterAttach(
+  rows: readonly VariantCostProfile[],
+  profiles: readonly CostProfile[],
+  quantity: number | undefined,
+): VariantCostProfile[] {
+  const listedIds = new Set(profiles.map((profile) => profile.id));
+  const linkedIds = new Set(rows.map((row) => row.id));
+  return [
+    ...rows.map((row) =>
+      quantity !== undefined && listedIds.has(row.id) ? { ...row, linkQuantity: quantity } : row,
+    ),
+    ...profiles
+      .filter((profile) => !linkedIds.has(profile.id))
+      .map((profile) => ({ ...profile, linkQuantity: quantity ?? 1 })),
+  ];
 }
 
 /**
@@ -92,16 +115,11 @@ export function useAttachCostProfiles(options?: {
           // Only an existing entry is patched: the web never invents an entry whose
           // total (currentCostTry) it does not know.
           if (old === undefined) return old;
-          const merged = [...old.data];
-          // The request names no quantity, so the server gives a new link 1.
-          for (const p of newProfiles) {
-            if (!merged.some((m) => m.id === p.id)) merged.push({ ...p, linkQuantity: 1 });
-          }
           // currentCostTry and defaultQuickVatRate are server facts: kept as cached
           // until the settle-time refetch brings the new values.
           return {
             ...old,
-            data: merged,
+            data: rowsAfterAttach(old.data, newProfiles, variables.quantity),
             quickAmount: clearsQuickAmount ? null : old.quickAmount,
           };
         });

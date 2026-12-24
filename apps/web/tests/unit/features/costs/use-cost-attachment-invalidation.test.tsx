@@ -11,6 +11,7 @@ import {
   CostProfileType,
   type CostProfile,
   type ListVariantCostProfilesResponse,
+  type VariantCostProfile,
 } from '@/features/costs/types/cost-profile.types';
 
 import { makeVariantCostProfilesResponse } from '../../../helpers/cost-fixtures';
@@ -276,6 +277,89 @@ describe('attach mirrors the quick amount rule in its optimistic update', () => 
       currentCostTry: SEEDED_TOTAL,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
     });
+  });
+});
+
+// The quantity belongs to the link, not to the profile. An attach that names one gives it
+// to every listed pair, linked or not; an attach without one gives a new link 1 and leaves
+// an existing link at its own. A replace names none: a link that stays keeps its quantity.
+describe('the link quantity in the attach request and in the optimistic updates', () => {
+  // Records every attach body and answers with a success.
+  function captureAttach(): unknown[] {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(`${ATTACHMENTS_URL}/attach`, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({
+          attached: 1,
+          updated: 0,
+          changedVariantCount: 1,
+          bufferEntriesPromoted: 0,
+        });
+      }),
+    );
+    return bodies;
+  }
+
+  // Attaches `cogs` with the given quantity to a variant holding `linked`, and returns the
+  // request bodies and the variant's rows after the success.
+  async function attachWithQuantity(
+    quantity: number | undefined,
+    linked: readonly VariantCostProfile[] = [],
+  ): Promise<{ bodies: unknown[]; rows: VariantCostProfile[] | undefined }> {
+    const bodies = captureAttach();
+    const client = makeSeededClient(makeVariantCostProfilesResponse({ data: linked }));
+    const { result } = renderHook(() => useAttachCostProfiles(), {
+      wrapper: makeWrapper(client),
+    });
+
+    result.current.mutate({ ...ARGS, quantity, optimisticProfiles: [cogs] });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    return { bodies, rows: readCache(client)?.data };
+  }
+
+  const cogs = makeProfile(CostProfileType.COGS);
+  const packagingRow = {
+    ...makeProfile(CostProfileType.OTHER),
+    id: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
+    linkQuantity: 1,
+  };
+
+  it('a quantity in the variables is sent and lands on the optimistic row', async () => {
+    const { bodies, rows } = await attachWithQuantity(10, [packagingRow]);
+
+    expect(bodies).toEqual([{ profileIds: [PROFILE_ID], variantIds: [VARIANT_ID], quantity: 10 }]);
+    expect(rows).toEqual([packagingRow, { ...cogs, linkQuantity: 10 }]);
+  });
+
+  it('without a quantity the body has no quantity field and a new row gets 1', async () => {
+    const { bodies, rows } = await attachWithQuantity(undefined);
+
+    expect(bodies).toEqual([{ profileIds: [PROFILE_ID], variantIds: [VARIANT_ID] }]);
+    expect(bodies[0]).not.toHaveProperty('quantity');
+    expect(rows).toEqual([{ ...cogs, linkQuantity: 1 }]);
+  });
+
+  it('a row already linked takes a quantity that is sent and keeps its own without one', async () => {
+    const linked = [packagingRow, { ...cogs, linkQuantity: 4 }];
+
+    expect((await attachWithQuantity(10, linked)).rows).toEqual([
+      packagingRow,
+      { ...cogs, linkQuantity: 10 },
+    ]);
+    expect((await attachWithQuantity(undefined, linked)).rows).toEqual(linked);
+  });
+
+  it('a replace keeps the link quantity of a row that stays and gives a new one 1', async () => {
+    const linked = makeVariantCostProfilesResponse({ data: [{ ...cogs, linkQuantity: 10 }] });
+    const otherCogs = { ...cogs, id: 'ffffffff-ffff-ffff-ffff-ffffffffffff' };
+
+    expect((await replaceAndReadCache(cogs, linked))?.data).toEqual([
+      { ...cogs, linkQuantity: 10 },
+    ]);
+    expect((await replaceAndReadCache(otherCogs, linked))?.data).toEqual([
+      { ...otherCogs, linkQuantity: 1 },
+    ]);
   });
 });
 

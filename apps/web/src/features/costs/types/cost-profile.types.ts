@@ -32,6 +32,7 @@ export type ListCostProfileVersionsResponse =
 export type AttachResponse = components['schemas']['AttachResponse'];
 export type DetachResponse = components['schemas']['DetachResponse'];
 export type ReplaceResponse = components['schemas']['ReplaceResponse'];
+export type CostLinkQuantityResponse = components['schemas']['CostLinkQuantityResponse'];
 export type RestoreCostProfileInput = components['schemas']['RestoreCostProfileInput'];
 /**
  * What a restore does with the profile's links. The wire field is optional (the API
