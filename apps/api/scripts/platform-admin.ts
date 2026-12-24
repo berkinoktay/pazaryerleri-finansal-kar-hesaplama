@@ -16,7 +16,7 @@
 // audit-stored-workbooks.ts).
 //
 // Load order. @pazarsync/db builds its pool from DATABASE_URL when it loads, so this
-// file statically imports only the pure parser module; it assigns DATABASE_URL from
+// file statically imports only the pure parser and URL modules; it assigns DATABASE_URL from
 // the checked target and only then imports the service (and with it @pazarsync/db).
 //
 // Output. Every run starts with `target: <host>:<port>/<database>`, followed by
@@ -50,13 +50,15 @@
 //     owner question Q5).
 
 import {
+  redactTargetCredentials,
+  type OperatorDatabaseTarget,
+} from '../src/lib/operator-database-url';
+import {
   parsePlatformAdminArgs,
   PLATFORM_ADMIN_USAGE,
   PlatformAdminUsageError,
   readPlatformAdminTarget,
-  redactTargetCredentials,
   type PlatformAdminCommand,
-  type PlatformAdminTarget,
 } from '../src/lib/platform-admin-args';
 // Types only: a value import would load @pazarsync/db, and build its pool, before
 // main() assigns DATABASE_URL from the target.
@@ -156,13 +158,13 @@ async function run(command: PlatformAdminCommand, service: PlatformAdminService)
 }
 
 /** The error line, with the target's credentials replaced once a target is known. */
-function errorMessage(err: unknown, target: PlatformAdminTarget | null): string {
+function errorMessage(err: unknown, target: OperatorDatabaseTarget | null): string {
   const message = err instanceof Error ? err.message : String(err);
   return target === null ? message : redactTargetCredentials(message, target);
 }
 
 async function main(): Promise<void> {
-  let target: PlatformAdminTarget | null = null;
+  let target: OperatorDatabaseTarget | null = null;
   try {
     target = readPlatformAdminTarget(process.env);
     console.log(`target: ${target.display}`);

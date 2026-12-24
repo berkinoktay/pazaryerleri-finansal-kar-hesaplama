@@ -196,12 +196,12 @@ async function getOrders(orgId: string, storeId: string) {
 
 ### The Rule
 
-> Marketplace API credentials (Trendyol API keys, Hepsiburada secrets, seller IDs, etc.) are **NEVER stored in plaintext**, **NEVER logged**, and **NEVER returned in API responses**. They are decrypted ONLY at the moment of making a marketplace API call, and only in server-side memory.
+> Marketplace API credentials (Trendyol API keys, Hepsiburada secrets, seller IDs, etc.) are **NEVER stored in plaintext**, **NEVER logged**, and **NEVER returned in API responses**. They are decrypted ONLY at the moment of making a marketplace API call, and only in server-side memory. The one exception is the operator's key rotation (see Rotation below), which decrypts and re-encrypts them in memory and prints only counts.
 
 ### Encryption Standard
 
 - Algorithm: **AES-256-GCM** (authenticated encryption)
-- Key source: `ENCRYPTION_KEY` environment variable (32 bytes, base64-encoded)
+- Key source: `ENCRYPTION_KEY` environment variable (32 bytes, hex-encoded: 64 characters)
 - Key management: stored in secrets manager (Supabase Vault / Vercel env / AWS Secrets Manager), never in code or git
 - IV (initialization vector): randomly generated per record, stored alongside ciphertext
 - Auth tag: stored alongside ciphertext to detect tampering
@@ -268,7 +268,11 @@ function toStoreResponse(store: Store): StoreResponse {
 
 ### Rotation
 
-- `ENCRYPTION_KEY` must be rotatable without downtime (re-encrypt in batch migration)
+- `ENCRYPTION_KEY` is rotated with `pnpm rotate:encryption-key`, which re-encrypts `stores.credentials` and `stores.webhook_secret` of every store in one transaction, or nothing when one value does not open. It prints counts, never a value. A new column encrypted with this key must be added to `apps/api/src/services/encryption-key-rotation.service.ts`.
+  1. Stop the API and the sync worker: a process that still holds the old key would write values the new key cannot open. The runtime knows one key, so a rotation needs this short stop.
+  2. Add the new key to the environment as `ENCRYPTION_KEY_NEXT` (`pnpm gen:encryption-key`), without pasting it into a chat, a ticket or an agent session.
+  3. Run `pnpm rotate:encryption-key` (dry run), then again with `--apply`. A third run must report every value as already on the next key.
+  4. Give `ENCRYPTION_KEY` the new value, delete `ENCRYPTION_KEY_NEXT`, start both processes and test the connection of a store.
 - Marketplace API keys should be rotated when a team member with access leaves
 - Provide a UI flow for users to update their API credentials (never "reveal current")
 

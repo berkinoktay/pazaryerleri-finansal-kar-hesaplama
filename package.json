@@ -36,6 +36,7 @@
     "api:codegen": "pnpm --filter @pazarsync/api-client codegen",
     "api:sync": "pnpm api:openapi && pnpm api:codegen",
     "gen:encryption-key": "pnpm --filter @pazarsync/api gen:encryption-key",
+    "rotate:encryption-key": "pnpm --filter @pazarsync/api rotate:encryption-key",
     "audit:all": "pnpm audit:boundaries && pnpm audit:errors && pnpm audit:lint && pnpm audit:money && pnpm audit:no-barrel && pnpm audit:test-hygiene && pnpm audit:test-config",
     "audit:boundaries": "tsx scripts/audit-feature-boundaries.ts",
     "audit:errors": "tsx scripts/audit-error-codes.ts",

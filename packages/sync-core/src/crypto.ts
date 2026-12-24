@@ -31,29 +31,36 @@ export class EncryptionKeyError extends Error {
 export { decrypt, encrypt };
 
 /**
- * Read the AES-256 key from the `ENCRYPTION_KEY` env var (hex-encoded,
- * 64 hex chars / 32 bytes). Throws `EncryptionKeyError` if missing or the
- * wrong length — failing fast is preferable to silently encrypting with
- * a weakened key.
+ * Decode an AES-256 key (hex-encoded, 64 hex chars / 32 bytes) read from the env var
+ * `variable`. Throws `EncryptionKeyError` if it is missing or malformed; the message
+ * names the variable, never the value.
  */
-export function loadEncryptionKey(): Buffer {
-  const raw = process.env[ENCRYPTION_KEY_ENV];
+export function parseEncryptionKey(variable: string, raw: string | undefined): Buffer {
   if (raw === undefined || raw.length === 0) {
     throw new EncryptionKeyError(
-      `${ENCRYPTION_KEY_ENV} is required. Generate one with \`pnpm gen:encryption-key\`.`,
+      `${variable} is required. Generate one with \`pnpm gen:encryption-key\`.`,
     );
   }
   if (!/^[0-9a-fA-F]+$/.test(raw)) {
-    throw new EncryptionKeyError(`${ENCRYPTION_KEY_ENV} must be hex-encoded.`);
+    throw new EncryptionKeyError(`${variable} must be hex-encoded.`);
   }
   const key = Buffer.from(raw, 'hex');
   if (key.length !== KEY_LENGTH_BYTES) {
     throw new EncryptionKeyError(
-      `${ENCRYPTION_KEY_ENV} must decode to ${KEY_LENGTH_BYTES.toString()} bytes ` +
+      `${variable} must decode to ${KEY_LENGTH_BYTES.toString()} bytes ` +
         `(${(KEY_LENGTH_BYTES * 2).toString()} hex chars). Got ${key.length.toString()} bytes.`,
     );
   }
   return key;
+}
+
+/**
+ * Read the runtime key from `ENCRYPTION_KEY`. Throws `EncryptionKeyError` if it is
+ * missing or malformed: failing fast is preferable to silently encrypting with a
+ * weakened key.
+ */
+export function loadEncryptionKey(): Buffer {
+  return parseEncryptionKey(ENCRYPTION_KEY_ENV, process.env[ENCRYPTION_KEY_ENV]);
 }
 
 /**

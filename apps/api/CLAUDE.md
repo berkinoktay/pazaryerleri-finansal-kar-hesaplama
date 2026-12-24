@@ -4,7 +4,7 @@ The backend is where tenant isolation and credential security are enforced (root
 
 1. Every query filters by the `organizationId` that `orgContextMiddleware` put in the request context; a cross-tenant leak is a critical bug.
 2. A store-scoped query first verifies that the store belongs to the current org.
-3. Marketplace credentials are decrypted only inside the marketplace adapters, never logged, never returned.
+3. Marketplace credentials are decrypted only inside the marketplace adapters, never logged, never returned. The one exception is the operator script `rotate:encryption-key`, which re-encrypts them and which no code in `src/` may import.
 4. Destructive or sensitive actions are gated by `requireRole()` here, on the backend; a frontend check is only UX.
 
 Adding or changing a route, its schemas or an API error code: use the `add-api-route` skill, which holds the OpenAPI, codegen, changelog, error-code and test steps.

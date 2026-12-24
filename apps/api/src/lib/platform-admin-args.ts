@@ -15,12 +15,14 @@ import { z } from 'zod';
 
 import {
   assertAuthorityNamesTheServer,
+  describeOperatorTarget,
   isTransactionPoolerUrl,
   OperatorDatabaseUrlError,
   parseOperatorDatabaseUrl,
   PGBOUNCER_ON,
   PGBOUNCER_PARAM,
   TRANSACTION_POOLER_PORT,
+  type OperatorDatabaseTarget,
 } from './operator-database-url';
 
 /** The one variable the platform admin CLI takes its connection URL from; no other stands in. */
@@ -46,17 +48,6 @@ export type PlatformAdminCommand =
       readonly apply: boolean;
     }
   | { readonly kind: 'list' };
-
-/** The database the CLI writes to: the connection string, and a credential-free label. */
-export interface PlatformAdminTarget {
-  readonly url: string;
-  /**
-   * `<host>:<port>/<database>`, plus ` (project <ref>)` on a Supabase shared pooler
-   * host, where only the user name names the project; never the user (or its role),
-   * the password or the query string.
-   */
-  readonly display: string;
-}
 
 const COMMANDS = ['grant', 'revoke', 'list'] as const;
 type CommandName = (typeof COMMANDS)[number];
@@ -169,79 +160,6 @@ export function parsePlatformAdminArgs(argv: readonly string[]): PlatformAdminCo
   };
 }
 
-const REDACTED = '***';
-
-/** `value` percent-decoded, or null when it is not valid percent-encoding. */
-function decodedOrNull(value: string): string | null {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * `message` with the target URL's user name and password replaced, in their encoded
- * and decoded forms. For messages the CLI did not write itself (a driver error can
- * name the user, e.g. "password authentication failed for user ..."), so the output
- * never carries a credential.
- */
-export function redactTargetCredentials(message: string, target: PlatformAdminTarget): string {
-  const url = new URL(target.url);
-  const secrets = new Set<string>();
-  for (const raw of [url.username, url.password]) {
-    if (raw === '') continue;
-    secrets.add(raw);
-    const decoded = decodedOrNull(raw);
-    if (decoded !== null && decoded !== '') secrets.add(decoded);
-  }
-  // Longest first, so a secret that contains another is replaced whole.
-  let redacted = message;
-  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
-    redacted = redacted.replaceAll(secret, REDACTED);
-  }
-  return redacted;
-}
-
-/** The host suffix of Supabase's shared poolers, compared in lower case. */
-const SUPABASE_POOLER_HOST_SUFFIX = '.pooler.supabase.com';
-/** A Supabase project ref: 20 lower-case letters and digits. */
-const SUPABASE_PROJECT_REF = /^[a-z0-9]{20}$/;
-
-/** Whether `hostname` is a Supabase shared pooler host, in any case, with or without a trailing dot. */
-function isSupabasePoolerHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  const withoutTrailingDot = host.endsWith('.') ? host.slice(0, -1) : host;
-  return withoutTrailingDot.endsWith(SUPABASE_POOLER_HOST_SUFFIX);
-}
-
-/**
- * The project ref of a Supabase shared pooler URL: the part after the last dot of the
- * decoded user name (`<role>.<project-ref>`), the only place the project is named on
- * that host. Refuses a user name without one; the message never echoes the user name.
- */
-function poolerProjectRef(url: URL): string {
-  const user = decodedOrNull(url.username) ?? '';
-  const dot = user.lastIndexOf('.');
-  const ref = dot === -1 ? '' : user.slice(dot + 1);
-  if (!SUPABASE_PROJECT_REF.test(ref)) {
-    throw new OperatorDatabaseUrlError(
-      `${PLATFORM_ADMIN_URL_VARIABLE} points at a Supabase shared pooler, but its user name ` +
-        'does not name the project; use the postgres.<project-ref> user name',
-    );
-  }
-  return ref;
-}
-
-/** The decoded database name of `url`; empty when the URL names none. */
-function databaseName(url: URL): string {
-  try {
-    return decodeURI(url.pathname.slice(1));
-  } catch {
-    throw new OperatorDatabaseUrlError(`${PLATFORM_ADMIN_URL_VARIABLE} is not a valid URL`);
-  }
-}
-
 /**
  * Reads the target database from `env[PLATFORM_ADMIN_DATABASE_URL]` and nothing else:
  * DATABASE_URL and DIRECT_URL never stand in. Throws `OperatorDatabaseUrlError`
@@ -253,7 +171,7 @@ function databaseName(url: URL): string {
  */
 export function readPlatformAdminTarget(
   env: Readonly<Record<string, string | undefined>>,
-): PlatformAdminTarget {
+): OperatorDatabaseTarget {
   // Every check runs on this one parsed URL, and the connection string is built from it.
   const url = parseOperatorDatabaseUrl(
     PLATFORM_ADMIN_URL_VARIABLE,
@@ -268,15 +186,5 @@ export function readPlatformAdminTarget(
         'the session pooler',
     );
   }
-  // pg falls back to PGDATABASE (or the user name) without one, so the label would lie.
-  const database = databaseName(url);
-  if (database === '') {
-    throw new OperatorDatabaseUrlError(`${PLATFORM_ADMIN_URL_VARIABLE} must name its database`);
-  }
-  const hostLine = `${url.hostname}:${url.port}/${database}`;
-  // A shared pooler host is the same for every project; only the ref tells them apart.
-  const display = isSupabasePoolerHost(url.hostname)
-    ? `${hostLine} (project ${poolerProjectRef(url)})`
-    : hostLine;
-  return { url: url.toString(), display };
+  return describeOperatorTarget(PLATFORM_ADMIN_URL_VARIABLE, url);
 }

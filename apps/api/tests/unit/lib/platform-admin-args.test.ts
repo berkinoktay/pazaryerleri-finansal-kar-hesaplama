@@ -11,13 +11,12 @@ import { randomUUID } from 'node:crypto';
 
 import { describe, expect, it } from 'vitest';
 
-import { OperatorDatabaseUrlError } from '@/lib/operator-database-url';
+import { OperatorDatabaseUrlError, redactTargetCredentials } from '@/lib/operator-database-url';
 import {
   parsePlatformAdminArgs,
   PLATFORM_ADMIN_URL_VARIABLE,
   PlatformAdminUsageError,
   readPlatformAdminTarget,
-  redactTargetCredentials,
 } from '@/lib/platform-admin-args';
 
 const EMAIL = 'admin-candidate@test.local';
