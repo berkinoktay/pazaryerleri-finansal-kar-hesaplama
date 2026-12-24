@@ -13,6 +13,7 @@ import { Decimal } from 'decimal.js';
 import { prisma, type Prisma } from '@pazarsync/db';
 import {
   CostChargeBasis,
+  ProfitAllocationBasis,
   ProfitLineCertainty,
   ProfitLineLevel,
   ProfitLineSource,
@@ -35,6 +36,7 @@ import {
   createAdditionalStore,
   ensureDbReachable,
   MELONTIK,
+  type MelontikParcel,
   seedBareOrder,
   seedMelontikParcel,
   truncateAll,
@@ -216,6 +218,46 @@ function loadLines(
   );
 }
 
+/** One item's share of an expense charged once per order. */
+interface ExpenseShare {
+  readonly orderItemId: string;
+  readonly gross: string;
+  readonly vat: string;
+  readonly basis: ProfitAllocationBasis;
+}
+
+/** The stored shares of the parcel's per-order expense lines, in the engine's item order (by id). */
+async function readStoredExpenseShares(parcel: MelontikParcel): Promise<ExpenseShare[]> {
+  const rows = await prisma.profitLineAllocation.findMany({
+    where: {
+      organizationId: parcel.organizationId,
+      profitLine: { orderId: parcel.orderId, type: ProfitLineType.SELLER_ORDER_EXPENSE },
+    },
+    orderBy: { orderItemId: 'asc' },
+    select: { orderItemId: true, amountGross: true, amountVat: true, basis: true },
+  });
+  return rows.map((row) => ({
+    orderItemId: row.orderItemId,
+    gross: row.amountGross.toFixed(2),
+    vat: row.amountVat.toFixed(2),
+    basis: row.basis,
+  }));
+}
+
+/** The computed shares of the parcel's per-order expense lines. */
+function computedExpenseShares(computed: ComputedParcelProfit): ExpenseShare[] {
+  return computed.allocations
+    .filter(
+      ({ lineIndex }) => computed.lines[lineIndex]?.type === ProfitLineType.SELLER_ORDER_EXPENSE,
+    )
+    .map(({ allocation }) => ({
+      orderItemId: allocation.orderItemId,
+      gross: allocation.amount.gross.toFixed(2),
+      vat: allocation.amount.vat.toFixed(2),
+      basis: allocation.basisUsed,
+    }));
+}
+
 /** Seeds a Hepsiburada store with a bare order -- a platform the engine cannot compute. */
 async function seedHepsiburadaOrder(): Promise<{ organizationId: string; orderId: string }> {
   const org = await prisma.organization.create({
@@ -351,6 +393,60 @@ describe('computeParcelProfit', () => {
       ProfitStatementView.BEST_KNOWN,
     );
     expect(projectComputed(computed.bestKnown)).toEqual(projectStored(storedBestKnown));
+  });
+
+  describe('the shares of an expense charged once per order', () => {
+    /** Computes and stores a two-item parcel with a per-order expense; returns both share lists. */
+    async function sharesOf(amountGross: string): Promise<{
+      readonly itemIds: readonly string[];
+      readonly computed: ExpenseShare[];
+      readonly stored: ExpenseShare[];
+    }> {
+      await perOrderExpenseRuleFrom(MELONTIK.orderDate);
+      const parcel = await seedMelontikParcel();
+      await attachSharedExtraExpense(parcel, CostChargeBasis.PER_ORDER, amountGross);
+      const computed = await compute(parcel.organizationId, parcel.orderId);
+      await runWriter(parcel.organizationId, parcel.orderId);
+      return {
+        itemIds: [parcel.itemA, parcel.itemB].sort(),
+        computed: computedExpenseShares(computed),
+        stored: await readStoredExpenseShares(parcel),
+      };
+    }
+
+    it('a zero per-order expense is split into zero shares', async () => {
+      const { itemIds, computed, stored } = await sharesOf('0');
+
+      expect(computed).toEqual(
+        itemIds.map((orderItemId) => ({
+          orderItemId,
+          gross: '0.00',
+          vat: '0.00',
+          basis: ProfitAllocationBasis.EQUAL,
+        })),
+      );
+      expect(stored).toEqual(computed);
+    });
+
+    it('401 kurus over two items is stored as 2.01 and 2.00', async () => {
+      const { itemIds, computed, stored } = await sharesOf('4.01');
+
+      expect(stored).toEqual([
+        {
+          orderItemId: itemIds[0],
+          gross: '2.01',
+          vat: '0.34',
+          basis: ProfitAllocationBasis.EQUAL,
+        },
+        {
+          orderItemId: itemIds[1],
+          gross: '2.00',
+          vat: '0.33',
+          basis: ProfitAllocationBasis.EQUAL,
+        },
+      ]);
+      expect(stored).toEqual(computed);
+    });
   });
 
   it('ignores lines of another organization or store', async () => {

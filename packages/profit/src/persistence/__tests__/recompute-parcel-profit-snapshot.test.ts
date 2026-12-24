@@ -225,7 +225,7 @@ async function readCostGross(
 function readStoredItemLine(parcel: MelontikParcel, type: ProfitLineType, orderItemId: string) {
   return prisma.profitLine.findFirst({
     where: { orderId: parcel.orderId, organizationId: parcel.organizationId, type, orderItemId },
-    select: { amountGross: true },
+    select: { amountGross: true, inputs: true },
   });
 }
 
@@ -237,6 +237,31 @@ async function readCostPins(parcel: MelontikParcel): Promise<{ id: string; pins:
     select: { id: true, snapshotCostPins: true },
   });
   return rows.map((row) => ({ id: row.id, pins: row.snapshotCostPins }));
+}
+
+/**
+ * The order's stored lines and both statement views: every figure and the lines'
+ * inputs, without row ids, timestamps and the engine version, in a stable order.
+ */
+async function readStoredProfit(parcel: MelontikParcel) {
+  const where = { orderId: parcel.orderId, organizationId: parcel.organizationId };
+  const lines = await prisma.profitLine.findMany({
+    where,
+    orderBy: [{ type: 'asc' }, { certainty: 'asc' }, { amountGross: 'asc' }],
+    omit: { id: true, engineVersion: true, createdAt: true, updatedAt: true },
+  });
+  const statements = await prisma.orderProfitStatement.findMany({
+    where,
+    orderBy: { view: 'asc' },
+    omit: {
+      id: true,
+      engineVersion: true,
+      computedAt: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+  return { lines, statements };
 }
 
 /** A quantity change of the variant's one cost link (the trigger stamps it now). */
@@ -912,6 +937,11 @@ describe('recomputeParcelProfit with the order profit snapshot', () => {
     expect(result.bestKnown.status).toBe(ProfitStatus.ESTIMATED);
     const costA = await readStoredItemLine(parcel, ProfitLineType.COST_COGS, parcel.itemA);
     expect(costA?.amountGross.toString()).toBe('124.5');
+    expect(costA?.inputs).toMatchObject({
+      versionId: quick.versionId,
+      unitAmountGross: '41.50',
+      quickAmount: true,
+    });
     const itemA = await prisma.orderItem.findFirstOrThrow({
       where: { id: parcel.itemA, organizationId: parcel.organizationId },
       select: { snapshotCostPins: true },
@@ -998,6 +1028,54 @@ describe('recomputeParcelProfit with the order profit snapshot', () => {
       '165.00',
       '2330.00',
     ]);
+  });
+
+  it('a final order gains the new inputs through an engine recompute and keeps every figure', async () => {
+    const parcel = await seedSnapshotParcel(FINAL);
+    await sellFiveUnitsOfItemA(parcel);
+    await attachSharedExtraExpense(parcel, CostChargeBasis.PER_UNIT);
+    await recompute(parcel);
+    const before = await readStoredProfit(parcel);
+    // (233 + 4) x 5 and 165 + 4.
+    expect(before.statements.map((row) => row.costGross.toFixed(2))).toEqual([
+      '1354.00',
+      '1354.00',
+    ]);
+
+    /** Every stored item cost line as 'item id|version id', sorted. */
+    const recordedVersions = async (): Promise<string[]> => {
+      const rows = await prisma.$queryRaw<{ orderItemId: string; versionId: string | null }[]>`
+        SELECT order_item_id::text AS "orderItemId", inputs->>'versionId' AS "versionId"
+        FROM profit_lines
+        WHERE order_id = ${parcel.orderId}::uuid
+          AND organization_id = ${parcel.organizationId}::uuid
+          AND type IN ('COST_COGS', 'COST_OTHER')`;
+      return rows.map((row) => `${row.orderItemId}|${row.versionId ?? 'none'}`).sort();
+    };
+
+    // The order as an earlier engine left it: its cost lines name no version, amount or
+    // quick amount, and its statements carry that engine's version.
+    await prisma.$executeRaw`
+      UPDATE profit_lines
+      SET inputs = inputs - 'versionId' - 'unitAmountGross' - 'quickAmount'
+      WHERE order_id = ${parcel.orderId}::uuid
+        AND organization_id = ${parcel.organizationId}::uuid`;
+    await prisma.orderProfitStatement.updateMany({
+      where: { orderId: parcel.orderId, organizationId: parcel.organizationId },
+      data: { engineVersion: PROFIT_ENGINE_VERSION - 1, contentHash: 'earlier-engine' },
+    });
+    expect(await recordedVersions()).toEqual(
+      [parcel.itemA, parcel.itemA, parcel.itemB, parcel.itemB].map((id) => `${id}|none`).sort(),
+    );
+
+    expect((await recompute(parcel)).changed).toBe(true);
+
+    expect(await readStoredProfit(parcel)).toEqual(before);
+    const pinned = (await readCostPins(parcel)).flatMap((item) =>
+      parseCostPins(item.pins).map((pin) => `${item.id}|${pin.versionId}`),
+    );
+    expect(pinned).toHaveLength(4);
+    expect(await recordedVersions()).toEqual(pinned.sort());
   });
 
   // Owner decision 4: a final order's seller inputs never move again, while
@@ -1164,31 +1242,6 @@ describe('recomputeParcelProfit with the order profit snapshot', () => {
         where: { rule: ProfitRule.RETURN_PURCHASE_COST_ONLY },
       });
     });
-
-    /**
-     * The order's stored lines and both statement views: every figure and the lines'
-     * inputs, without row ids, timestamps and the engine version, in a stable order.
-     */
-    async function readStoredProfit(parcel: MelontikParcel) {
-      const where = { orderId: parcel.orderId, organizationId: parcel.organizationId };
-      const lines = await prisma.profitLine.findMany({
-        where,
-        orderBy: [{ type: 'asc' }, { certainty: 'asc' }, { amountGross: 'asc' }],
-        omit: { id: true, engineVersion: true, createdAt: true, updatedAt: true },
-      });
-      const statements = await prisma.orderProfitStatement.findMany({
-        where,
-        orderBy: { view: 'asc' },
-        omit: {
-          id: true,
-          engineVersion: true,
-          computedAt: true,
-          createdAt: true,
-          updatedAt: true,
-        },
-      });
-      return { lines, statements };
-    }
 
     /** The stored cost return lines with their gross and inputs, the largest first. */
     async function readCostReturns(parcel: MelontikParcel) {

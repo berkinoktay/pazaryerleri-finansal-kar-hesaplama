@@ -28,6 +28,7 @@ function makeItem(overrides: Partial<OrderItemDetail> = {}): OrderItemDetail {
     settledCommissionGross: null,
     unitCostSnapshotGross: null,
     unitCostSnapshotVatRate: null,
+    costComponents: null,
     barcode: null,
     vendorMissing: false,
     variant: {

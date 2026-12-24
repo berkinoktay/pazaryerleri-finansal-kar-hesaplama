@@ -58,6 +58,8 @@ function tryCogs(orderItemId: string, amountGross: string): ItemCostInput {
         linkQuantity: 1,
         versions: [
           {
+            id: `cogs-${orderItemId}-v1`,
+            quickAmount: false,
             type: CostProfileType.COGS,
             chargeBasis: CostChargeBasis.PER_UNIT,
             effectiveFrom: new Date('2026-01-01T00:00:00Z'),
@@ -679,6 +681,8 @@ describe('estimateTrendyolParcel with an extra expense charged once per order', 
       linkQuantity: 1,
       versions: [
         {
+          id: `${profileId}-v1`,
+          quickAmount: false,
           type: CostProfileType.OTHER,
           chargeBasis,
           effectiveFrom: new Date('2026-01-01T00:00:00Z'),
@@ -878,6 +882,40 @@ describe('estimateTrendyolParcel with an extra expense charged once per order', 
       ]);
       expect(linesOf(result, ProfitLineType.COST_OTHER)).toEqual([['c', '2.00', '0.33', null]]);
       expect(result.returnedCostKeptGross.toFixed(2)).toBe('1.00');
+    });
+
+    it('a cost return carries the version id of the line it takes back', () => {
+      const result = estimateTrendyolParcel({
+        snapshot: makeParcel({
+          items: [makeItem({ orderItemId: 'c', listGross: '200.00', quantity: 2 })],
+        }),
+        attributes: makeTrendyolAttributes({
+          items: [makeTrendyolItemAttributes({ orderItemId: 'c' })],
+        }),
+        reference: trendyolReference(),
+        costs: [
+          {
+            orderItemId: 'c',
+            profiles: [
+              ...tryCogs('c', '4.50').profiles.map((profile) => ({ ...profile, linkQuantity: 10 })),
+              extraExpense('card', '1.00', CostChargeBasis.PER_UNIT),
+            ],
+          },
+        ],
+        acceptedReturns: [{ orderItemId: 'c', acceptedQuantity: 1 }],
+        cutovers: RETURN_RULE_IN_FORCE,
+      });
+
+      expect(linesOf(result, ProfitLineType.COST_RETURN)).toEqual([
+        ['c', '45.00', '7.50', ProfitLineType.COST_COGS],
+      ]);
+      const costReturn = result.lines.find((line) => line.type === ProfitLineType.COST_RETURN);
+      expect(costReturn?.inputs).toEqual({
+        returnOf: ProfitLineType.COST_COGS,
+        profileId: 'cogs-c',
+        versionId: 'cogs-c-v1',
+        versionEffectiveFrom: new Date('2026-01-01T00:00:00Z').toISOString(),
+      });
     });
 
     describe('from the day after the default order day', () => {

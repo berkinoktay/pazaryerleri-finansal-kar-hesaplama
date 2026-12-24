@@ -24,22 +24,40 @@ import {
   getOrdersSummary,
   listOrders,
 } from '../../../src/services/order.service';
+import {
+  OrderDetailSchema,
+  type OrderDetailResponse,
+  type OrderItemCostComponents,
+} from '../../../src/validators/order.validator';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { businessDayEdges } from '../../helpers/business-day-edges';
 import { seedCalculableTrendyolOrder } from '../../helpers/calculable-order';
 import { completedBusinessDayInstant, openBusinessDayInstant } from '../../helpers/completed-day';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
+  COST_FIXTURE_EPOCH,
   createBufferEntry,
+  createCostProfile,
   createMembership,
+  createMemberStoreAccess,
   createOrder,
   createOrderClaim,
   createOrderClaimItem,
+  createOrderItem,
   createOrganization,
+  createProduct,
+  createProductVariant,
   createProfitLine,
   createProfitStatement,
+  createQuickCost,
   createStore,
 } from '../../helpers/factories';
+import {
+  perOrderExpenseRuleFrom,
+  purchaseCostRuleFrom,
+  returnRuleFrom,
+} from '../../helpers/profit-rule-cutovers';
+import { ensureFeeDefinitions } from '../../helpers/seed-fee-definitions';
 
 describe('Order routes', () => {
   const app = createApp();
@@ -2657,6 +2675,489 @@ describe('Order routes', () => {
       } finally {
         errorSpy.mockRestore();
       }
+    });
+
+    describe('cost components of the items', () => {
+      // A completed business day, so a later write (a rename, a conversion) leaves the
+      // order's cost as it was at the end of that day.
+      const orderDate = completedBusinessDayInstant();
+
+      interface SharedCostSpec {
+        readonly name: string;
+        readonly type: 'COGS' | 'OTHER';
+        readonly chargeBasis?: 'PER_UNIT' | 'PER_ORDER';
+        readonly amountGross: string;
+      }
+
+      const PURCHASE: SharedCostSpec = {
+        name: 'Sopalı bayrak 20x30 Alpaka',
+        type: 'COGS',
+        amountGross: '4.50',
+      };
+      const CARD: SharedCostSpec = { name: 'Hediye kartı', type: 'OTHER', amountGross: '1.00' };
+      const KEYCHAIN: SharedCostSpec = {
+        name: 'Hediye anahtarlık',
+        type: 'OTHER',
+        amountGross: '0.00',
+      };
+      const BAG: SharedCostSpec = {
+        name: 'Kargo poşeti ve zarf',
+        type: 'OTHER',
+        chargeBasis: 'PER_ORDER',
+        amountGross: '4.00',
+      };
+
+      interface SeededCost {
+        readonly profileId: string;
+        readonly versionId: string;
+      }
+
+      interface FlagOrder {
+        readonly orderId: string;
+        /** Two units of the ten-pack flag, one of them returned. */
+        readonly flagItemId: string;
+        /** One unit of the desk flag, priced by a quick amount. */
+        readonly deskFlagItemId: string;
+        readonly deskFlagVariantId: string;
+        readonly purchase: SeededCost;
+        readonly card: SeededCost;
+        readonly keychain: SeededCost;
+        readonly bag: SeededCost;
+        /** Null when the desk flag is seeded without a purchase cost. */
+        readonly quickAmount: SeededCost | null;
+      }
+
+      async function versionIdOf(orgId: string, profileId: string): Promise<string> {
+        const version = await prisma.costProfileVersion.findFirstOrThrow({
+          where: { organizationId: orgId, profileId, version: 1 },
+          select: { id: true },
+        });
+        return version.id;
+      }
+
+      async function seedSharedCost(
+        orgId: string,
+        storeId: string,
+        spec: SharedCostSpec,
+      ): Promise<SeededCost> {
+        const profile = await createCostProfile(orgId, { storeId, ...spec });
+        return { profileId: profile.id, versionId: await versionIdOf(orgId, profile.id) };
+      }
+
+      // A digital variant: nothing ships, so only the cost decides whether the order is
+      // computable.
+      async function seedDigitalVariant(orgId: string, storeId: string): Promise<string> {
+        const product = await createProduct(orgId, storeId);
+        const variant = await createProductVariant(orgId, storeId, product.id);
+        await prisma.productVariant.update({
+          where: { id: variant.id },
+          data: { isDigital: true },
+        });
+        return variant.id;
+      }
+
+      async function linkCost(
+        orgId: string,
+        productVariantId: string,
+        cost: SeededCost,
+        quantity = 1,
+      ): Promise<void> {
+        await prisma.productVariantCostProfile.create({
+          data: {
+            organizationId: orgId,
+            productVariantId,
+            profileId: cost.profileId,
+            quantity,
+            attachedAt: COST_FIXTURE_EPOCH,
+          },
+        });
+      }
+
+      async function seedLine(params: {
+        readonly orgId: string;
+        readonly orderId: string;
+        readonly variantId: string;
+        readonly quantity: number;
+        readonly saleGross: string;
+      }): Promise<string> {
+        const item = await prisma.orderItem.create({
+          data: {
+            orderId: params.orderId,
+            organizationId: params.orgId,
+            productVariantId: params.variantId,
+            quantity: params.quantity,
+            lineListGross: params.saleGross,
+            lineSaleGross: params.saleGross,
+            lineSellerDiscountGross: '0.00',
+            saleVatRate: '20.00',
+            orderCommissionRatePct: '19.00',
+          },
+        });
+        return item.id;
+      }
+
+      /**
+       * Two units of a flag whose purchase cost counts ten pieces, with a gift card and a
+       * free keychain per unit, and one desk flag with a quick amount and the same card. A
+       * bag is charged once for the order. One flag is returned, and the return takes back
+       * only its purchase cost.
+       */
+      async function seedFlagOrder(
+        orgId: string,
+        storeId: string,
+        options: { readonly deskFlagPurchaseCost: boolean } = { deskFlagPurchaseCost: true },
+      ): Promise<FlagOrder> {
+        await ensureFeeDefinitions();
+        await purchaseCostRuleFrom(orderDate);
+        await perOrderExpenseRuleFrom(orderDate);
+        await returnRuleFrom(orderDate);
+
+        const purchase = await seedSharedCost(orgId, storeId, PURCHASE);
+        const card = await seedSharedCost(orgId, storeId, CARD);
+        const keychain = await seedSharedCost(orgId, storeId, KEYCHAIN);
+        const bag = await seedSharedCost(orgId, storeId, BAG);
+
+        const flagVariantId = await seedDigitalVariant(orgId, storeId);
+        await linkCost(orgId, flagVariantId, purchase, 10);
+        await linkCost(orgId, flagVariantId, card);
+        await linkCost(orgId, flagVariantId, keychain);
+        await linkCost(orgId, flagVariantId, bag);
+
+        const deskFlagVariantId = await seedDigitalVariant(orgId, storeId);
+        await linkCost(orgId, deskFlagVariantId, card);
+        await linkCost(orgId, deskFlagVariantId, bag);
+        let quickAmount: SeededCost | null = null;
+        if (options.deskFlagPurchaseCost) {
+          const own = await createQuickCost(orgId, storeId, deskFlagVariantId, {
+            amountGross: '30.00',
+          });
+          quickAmount = { profileId: own.id, versionId: await versionIdOf(orgId, own.id) };
+        }
+
+        const order = await createOrder(orgId, storeId, {
+          orderDate,
+          status: 'DELIVERED',
+          saleGross: '360.00',
+          saleVat: '60.00',
+        });
+        const flagItemId = await seedLine({
+          orgId,
+          orderId: order.id,
+          variantId: flagVariantId,
+          quantity: 2,
+          saleGross: '240.00',
+        });
+        const deskFlagItemId = await seedLine({
+          orgId,
+          orderId: order.id,
+          variantId: deskFlagVariantId,
+          quantity: 1,
+          saleGross: '120.00',
+        });
+        const claim = await createOrderClaim(orgId, storeId, order.id, { resolved: true });
+        await createOrderClaimItem(claim.id, { orderItemId: flagItemId, status: 'Accepted' });
+
+        return {
+          orderId: order.id,
+          flagItemId,
+          deskFlagItemId,
+          deskFlagVariantId,
+          purchase,
+          card,
+          keychain,
+          bag,
+          quickAmount,
+        };
+      }
+
+      async function storeProfit(orgId: string, orderId: string): Promise<void> {
+        await prisma.$transaction(
+          (tx) => recomputeParcelProfit(tx, { organizationId: orgId, orderId }),
+          { maxWait: 15000, timeout: 30000 },
+        );
+      }
+
+      /** The detail read against its wire schema, next to the raw body it came from. */
+      async function readDetail(
+        accessToken: string,
+        orgId: string,
+        storeId: string,
+        orderId: string,
+      ): Promise<{ readonly detail: OrderDetailResponse; readonly text: string }> {
+        const res = await app.request(
+          `/v1/organizations/${orgId}/stores/${storeId}/orders/${orderId}`,
+          { headers: { Authorization: bearer(accessToken) } },
+        );
+        expect(res.status).toBe(200);
+        const text = await res.text();
+        return { detail: OrderDetailSchema.parse(JSON.parse(text)), text };
+      }
+
+      function componentsOf(detail: OrderDetailResponse, itemId: string): OrderItemCostComponents {
+        const components = detail.items.find((item) => item.id === itemId)?.costComponents;
+        if (components === undefined || components === null) {
+          throw new Error(`No cost components for item ${itemId}`);
+        }
+        return components;
+      }
+
+      async function seedOwnerWithStore(): Promise<{
+        readonly accessToken: string;
+        readonly orgId: string;
+        readonly storeId: string;
+      }> {
+        const user = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, user.id);
+        const store = await createStore(org.id);
+        return { accessToken: user.accessToken, orgId: org.id, storeId: store.id };
+      }
+
+      it('the order detail lists the cost components of each item', async () => {
+        const { accessToken, orgId, storeId } = await seedOwnerWithStore();
+        const order = await seedFlagOrder(orgId, storeId);
+        await storeProfit(orgId, order.orderId);
+
+        const { detail, text } = await readDetail(accessToken, orgId, storeId, order.orderId);
+
+        const flag = componentsOf(detail, order.flagItemId);
+        expect(flag.purchase).toEqual([
+          {
+            name: PURCHASE.name,
+            versionId: order.purchase.versionId,
+            quickAmount: false,
+            unitAmountGross: '4.50',
+            linkQuantity: 10,
+            vatRatePct: '20',
+            totalGross: '90.00',
+            returnedGross: '45.00',
+          },
+        ]);
+        // The order inside the group follows the random profile ids.
+        expect(flag.perUnitExtras).toHaveLength(2);
+        expect(flag.perUnitExtras).toEqual(
+          expect.arrayContaining([
+            {
+              name: CARD.name,
+              versionId: order.card.versionId,
+              quickAmount: false,
+              unitAmountGross: '1.00',
+              linkQuantity: 1,
+              vatRatePct: '20',
+              totalGross: '2.00',
+              returnedGross: '0.00',
+            },
+            {
+              name: KEYCHAIN.name,
+              versionId: order.keychain.versionId,
+              quickAmount: false,
+              unitAmountGross: '0.00',
+              linkQuantity: 1,
+              vatRatePct: '20',
+              totalGross: '0.00',
+              returnedGross: '0.00',
+            },
+          ]),
+        );
+        const bagShare = {
+          name: BAG.name,
+          versionId: order.bag.versionId,
+          orderAmountGross: '4.00',
+          vatRatePct: '20',
+          shareGross: '2.00',
+          sharedByItemCount: 2,
+        };
+        expect(flag.perOrderExpenses).toEqual([bagShare]);
+        expect(flag.returned).toEqual({ gross: '45.00', purchaseCostOnly: true, quantity: 1 });
+
+        const deskFlag = componentsOf(detail, order.deskFlagItemId);
+        expect(deskFlag.purchase).toEqual([
+          {
+            name: null,
+            versionId: order.quickAmount?.versionId,
+            quickAmount: true,
+            unitAmountGross: '30.00',
+            linkQuantity: 1,
+            vatRatePct: '20',
+            totalGross: '30.00',
+            returnedGross: '0.00',
+          },
+        ]);
+        expect(
+          deskFlag.perUnitExtras.map(({ name, totalGross }) => ({ name, totalGross })),
+        ).toEqual([{ name: CARD.name, totalGross: '1.00' }]);
+        expect(deskFlag.perOrderExpenses).toEqual([bagShare]);
+        expect(deskFlag.returned).toBeNull();
+
+        // The schema drops unknown keys, so the raw body proves that no profile id is sent.
+        for (const { profileId } of [order.purchase, order.card, order.keychain, order.bag]) {
+          expect(text).not.toContain(profileId);
+        }
+      });
+
+      it('the item totals add up to profitBreakdown.costGross', async () => {
+        const { accessToken, orgId, storeId } = await seedOwnerWithStore();
+        const order = await seedFlagOrder(orgId, storeId);
+        await storeProfit(orgId, order.orderId);
+
+        const { detail } = await readDetail(accessToken, orgId, storeId, order.orderId);
+
+        expect(componentsOf(detail, order.flagItemId).totalGross).toBe('49.00');
+        expect(componentsOf(detail, order.deskFlagItemId).totalGross).toBe('33.00');
+        expect(detail.profitBreakdown?.costGross).toBe('82.00');
+      });
+
+      it('an order without a stored statement returns the same components', async () => {
+        const { accessToken, orgId, storeId } = await seedOwnerWithStore();
+        const order = await seedFlagOrder(orgId, storeId);
+
+        const computed = await readDetail(accessToken, orgId, storeId, order.orderId);
+        expect(await prisma.profitLine.count({ where: { orderId: order.orderId } })).toBe(0);
+        await storeProfit(orgId, order.orderId);
+        const stored = await readDetail(accessToken, orgId, storeId, order.orderId);
+
+        for (const itemId of [order.flagItemId, order.deskFlagItemId]) {
+          expect(componentsOf(computed.detail, itemId)).toEqual(
+            componentsOf(stored.detail, itemId),
+          );
+        }
+        expect(componentsOf(computed.detail, order.flagItemId).totalGross).toBe('49.00');
+      });
+
+      it('a renamed profile keeps the name the order was priced with', async () => {
+        const { accessToken, orgId, storeId } = await seedOwnerWithStore();
+        const order = await seedFlagOrder(orgId, storeId);
+        await storeProfit(orgId, order.orderId);
+
+        const rename = await app.request(
+          `/v1/organizations/${orgId}/cost-profiles/${order.purchase.profileId}`,
+          {
+            method: 'PATCH',
+            headers: { Authorization: bearer(accessToken), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Renamed flag' }),
+          },
+        );
+        expect(rename.status).toBe(200);
+
+        const nameOnOrder = async (): Promise<string | null | undefined> => {
+          const { detail } = await readDetail(accessToken, orgId, storeId, order.orderId);
+          return componentsOf(detail, order.flagItemId).purchase[0]?.name;
+        };
+        expect(await nameOnOrder()).toBe(PURCHASE.name);
+        // A later recompute prices the order with the version of its own day again.
+        await storeProfit(orgId, order.orderId);
+        expect(await nameOnOrder()).toBe(PURCHASE.name);
+      });
+
+      it('a quick amount turned into a profile stays a quick amount on its earlier order', async () => {
+        const { accessToken, orgId, storeId } = await seedOwnerWithStore();
+        const order = await seedFlagOrder(orgId, storeId);
+        await storeProfit(orgId, order.orderId);
+
+        const convert = await app.request(`/v1/organizations/${orgId}/quick-costs/convert`, {
+          method: 'POST',
+          headers: { Authorization: bearer(accessToken), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ variantId: order.deskFlagVariantId, name: 'Desk flag' }),
+        });
+        expect(convert.status).toBe(200);
+        await storeProfit(orgId, order.orderId);
+
+        const { detail } = await readDetail(accessToken, orgId, storeId, order.orderId);
+        expect(componentsOf(detail, order.deskFlagItemId).purchase).toEqual([
+          expect.objectContaining({
+            versionId: order.quickAmount?.versionId,
+            quickAmount: true,
+            name: null,
+            totalGross: '30.00',
+          }),
+        ]);
+      });
+
+      it('a corrupt cost input leaves the profit figures and nulls only the field', async () => {
+        const { accessToken, orgId, storeId } = await seedOwnerWithStore();
+        const order = await seedFlagOrder(orgId, storeId);
+        await storeProfit(orgId, order.orderId);
+        const before = await readDetail(accessToken, orgId, storeId, order.orderId);
+
+        // A version id that is no id: the database refuses the names query.
+        await prisma.profitLine.updateMany({
+          where: {
+            organizationId: orgId,
+            storeId,
+            orderItemId: order.flagItemId,
+            type: 'COST_COGS',
+          },
+          data: { inputs: { versionId: 'not-a-version-id' } },
+        });
+
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          const after = await readDetail(accessToken, orgId, storeId, order.orderId);
+          expect(after.detail).toEqual({
+            ...before.detail,
+            items: before.detail.items.map((item) => ({ ...item, costComponents: null })),
+          });
+          expect(after.detail.profitBreakdown?.costGross).toBe('82.00');
+
+          expect(errorSpy).toHaveBeenCalledTimes(1);
+          expect(errorSpy).toHaveBeenCalledWith(
+            '[profit-read] in-request profit computation failed',
+            expect.objectContaining({
+              surface: 'order-detail-cost-components',
+              organizationId: orgId,
+              orderId: order.orderId,
+            }),
+          );
+        } finally {
+          errorSpy.mockRestore();
+        }
+      });
+
+      it('an item with a missing purchase cost lists its components and has no total', async () => {
+        const { accessToken, orgId, storeId } = await seedOwnerWithStore();
+        const order = await seedFlagOrder(orgId, storeId, { deskFlagPurchaseCost: false });
+        await storeProfit(orgId, order.orderId);
+
+        const { detail } = await readDetail(accessToken, orgId, storeId, order.orderId);
+
+        const deskFlag = componentsOf(detail, order.deskFlagItemId);
+        expect(deskFlag.purchase).toEqual([]);
+        expect(deskFlag.perUnitExtras).toEqual([
+          expect.objectContaining({ name: CARD.name, totalGross: '1.00' }),
+        ]);
+        expect(deskFlag.perOrderExpenses).toEqual([
+          expect.objectContaining({ name: BAG.name, shareGross: '2.00' }),
+        ]);
+        expect(deskFlag.totalGross).toBeNull();
+        expect(componentsOf(detail, order.flagItemId).totalGross).toBe('49.00');
+      });
+
+      it('an order whose profit part is empty has null costComponents', async () => {
+        const user = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        await createMembership(org.id, user.id);
+        // The engine cannot compute this platform yet, so there are no lines to list.
+        const store = await createStore(org.id, { platform: 'HEPSIBURADA' });
+        const order = await createOrder(org.id, store.id, { orderDate });
+        await createOrderItem(order.id, org.id);
+
+        const { detail } = await readDetail(user.accessToken, org.id, store.id, order.id);
+        expect(detail.items.map((item) => item.costComponents)).toEqual([null]);
+      });
+
+      it('a viewer with store access gets the components', async () => {
+        const viewer = await createAuthenticatedTestUser();
+        const org = await createOrganization();
+        const member = await createMembership(org.id, viewer.id, 'VIEWER');
+        const store = await createStore(org.id);
+        await createMemberStoreAccess(org.id, member.id, store.id);
+        const order = await seedFlagOrder(org.id, store.id);
+        await storeProfit(org.id, order.orderId);
+
+        const { detail } = await readDetail(viewer.accessToken, org.id, store.id, order.orderId);
+        expect(componentsOf(detail, order.flagItemId).purchase[0]?.name).toBe(PURCHASE.name);
+        expect(componentsOf(detail, order.flagItemId).totalGross).toBe('49.00');
+      });
     });
   });
 

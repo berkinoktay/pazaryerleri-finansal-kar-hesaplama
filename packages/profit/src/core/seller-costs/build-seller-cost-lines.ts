@@ -26,6 +26,8 @@ import {
 
 /** One version of a seller cost profile, as it stood at a point in time. All amounts are in Turkish lira. */
 export interface CostProfileVersionInput {
+  readonly id: string; // the version row; a cost line records it, an order's capture pins it
+  readonly quickAmount: boolean; // a purchase amount typed on the product: the version has no name
   readonly type: CostProfileType; // the role this version was written with
   readonly chargeBasis: CostChargeBasis; // how this version is charged
   readonly effectiveFrom: Date;
@@ -130,7 +132,11 @@ function indexCosts(
  * The inputs of a cost line that say which version of which profile its amount comes from.
  * A cost return line copies them from the line it takes back.
  */
-export const COST_SOURCE_IDENTITY_INPUTS = ['profileId', 'versionEffectiveFrom'] as const;
+export const COST_SOURCE_IDENTITY_INPUTS = [
+  'profileId',
+  'versionEffectiveFrom',
+  'versionId',
+] as const;
 
 /** What a cost line records about where its amount comes from. */
 function costLineInputs(params: {
@@ -145,8 +151,12 @@ function costLineInputs(params: {
     profileId,
     profileType: version.type,
     chargeBasis: appliedBasis,
+    versionId: version.id,
     versionEffectiveFrom: version.effectiveFrom.toISOString(),
-    // Text: a stored line input is a string, a boolean or null, never a number.
+    // The version's own amount: per piece, or per order on the parcel's line. An amount and
+    // a quantity are text: a stored line input is a string, a boolean or null, never a number.
+    unitAmountGross: version.amountGross.toFixed(2),
+    quickAmount: version.quickAmount,
     linkQuantity: String(linkQuantity),
   };
 }
@@ -198,11 +208,8 @@ function buildItemCostLines(params: {
       continue; // charged once for the parcel, never on top of an item line
     }
 
+    // A zero amount writes its line too: the seller entered it, so the order shows it.
     const gross = version.amountGross.mul(profile.linkQuantity).mul(item.quantity);
-    if (gross.isZero()) {
-      continue; // a zero amount writes no line; a zero purchase cost still counts as costed
-    }
-
     lines.push(
       createProfitLine({
         type: COST_PROFILE_LINE_TYPE[version.type],
@@ -230,13 +237,10 @@ function buildItemCostLines(params: {
  * The one line of an extra expense charged once per order: the version's amount as it is,
  * at parcel level, so the catalog's equal split shares it over the active items. The
  * ordered quantities and the items linked to the profile play no part. A zero amount
- * writes no line, as on an item.
+ * writes its line, as on an item.
  */
-function buildParcelExpenseLine({ profileId, version }: ParcelExpense): ProfitLine | null {
+function buildParcelExpenseLine({ profileId, version }: ParcelExpense): ProfitLine {
   const gross = version.amountGross;
-  if (gross.isZero()) {
-    return null;
-  }
   return createProfitLine({
     type: ProfitLineType.SELLER_ORDER_EXPENSE,
     level: ProfitLineLevel.PARCEL,
@@ -261,7 +265,7 @@ function buildParcelExpenseLine({ profileId, version }: ParcelExpense): ProfitLi
  * the single version its loader chose at the order's business-day end), its type
  * (the line type), its charge basis and its archived state are read from that version,
  * never from the profile row, and the amount is the version's per-piece lira amount times
- * the link quantity times the item quantity.
+ * the link quantity times the item quantity. An amount of zero writes a line of 0.00.
  *
  * Under the per-order expense rule (`chargedOncePerOrder`) a version charged once per
  * order writes no item line. The parcel gets one `SELLER_ORDER_EXPENSE` line per distinct
@@ -328,10 +332,7 @@ export function buildSellerCostLines(params: {
   }
 
   for (const [profileId, version] of parcelExpenseVersions) {
-    const line = buildParcelExpenseLine({ profileId, version });
-    if (line !== null) {
-      lines.push(line);
-    }
+    lines.push(buildParcelExpenseLine({ profileId, version }));
   }
 
   return { lines, issues };

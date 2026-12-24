@@ -51,6 +51,8 @@ function tryCogs(orderItemId: string, amountGross: string): ItemCostInput {
         linkQuantity: 1,
         versions: [
           {
+            id: 'version-1',
+            quickAmount: false,
             type: CostProfileType.COGS,
             chargeBasis: CostChargeBasis.PER_UNIT,
             effectiveFrom: new Date('2026-01-01T00:00:00Z'),

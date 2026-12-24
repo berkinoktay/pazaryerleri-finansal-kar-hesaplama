@@ -10,8 +10,9 @@ import type { RequestFailureLog } from './scenario-screen-commons';
 /**
  * A read surface that must keep its page up when a parcel's profit cannot be derived for
  * display. The order detail, the new-order notification and live performance (today's
- * KPIs, chart and order feed) compute in-request when no statement is stored; the orders
- * list reads its rows' stored best-known issues for the profit blockers; product
+ * KPIs, chart and order feed) compute in-request when no statement is stored; the order
+ * detail also lists the cost components of its items, whose failure costs only that list;
+ * the orders list reads its rows' stored best-known issues for the profit blockers; product
  * pricing, the commission tariff, the Plus commission tariff, the advantage tariff, the
  * flash product, the discount list and the marketplace campaign screens each evaluate a
  * scenario per variant. Each names
@@ -19,6 +20,7 @@ import type { RequestFailureLog } from './scenario-screen-commons';
  */
 export type ProfitReadSurface =
   | 'order-detail'
+  | 'order-detail-cost-components'
   | 'order-list'
   | 'order-notification'
   | 'live-performance'

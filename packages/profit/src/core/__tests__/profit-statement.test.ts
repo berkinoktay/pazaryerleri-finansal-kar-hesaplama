@@ -196,6 +196,52 @@ describe('computeProfitStatement with a per-order expense', () => {
   });
 });
 
+describe('computeProfitStatement with a cost of zero', () => {
+  /** An actual seller cost line with its VAT; a per-order expense belongs to no item. */
+  const itemCost = (
+    orderItemId: string | null,
+    type: ProfitLineType,
+    gross: string,
+    vat: string,
+  ): ProfitLine =>
+    makeLine({
+      type,
+      orderItemId,
+      gross,
+      vat,
+      certainty: ProfitLineCertainty.ACTUAL,
+      source: ProfitLineSource.SELLER_INPUT,
+    });
+  /** Two items with a purchase cost and a gift card each, and one bag for the order. */
+  const soldLines = (): ProfitLine[] => [
+    makeLine({ type: ProfitLineType.SALE, orderItemId: 'a', gross: '240', vat: '40' }),
+    makeLine({ type: ProfitLineType.SALE, orderItemId: 'b', gross: '60', vat: '10' }),
+    makeLine({ type: ProfitLineType.COMMISSION, orderItemId: 'a', gross: '24', vat: '4' }),
+    makeLine({ type: ProfitLineType.STOPPAGE, orderItemId: 'a', gross: '2.50' }),
+    itemCost('a', ProfitLineType.COST_COGS, '90.00', '15.00'),
+    itemCost('a', ProfitLineType.COST_OTHER, '2.00', '0.33'),
+    itemCost('b', ProfitLineType.COST_COGS, '30.00', '5.00'),
+    itemCost('b', ProfitLineType.COST_OTHER, '1.00', '0.17'),
+    itemCost(null, ProfitLineType.SELLER_ORDER_EXPENSE, '4.00', '0.67'),
+  ];
+  const freeKeychain = itemCost('a', ProfitLineType.COST_OTHER, '0.00', '0.00');
+
+  it.each(['BEST_KNOWN', 'ESTIMATE'] as const)(
+    'a zero line changes no statement figure in the %s view',
+    (view) => {
+      const { selectedLines: linesBefore, ...before } = statementOf(soldLines(), { view });
+      const { selectedLines: linesAfter, ...after } = statementOf([...soldLines(), freeKeychain], {
+        view,
+      });
+
+      expect(linesAfter).toHaveLength(linesBefore.length + 1);
+      expect(before.costGross.toFixed(2)).toBe('127.00');
+      expect(before.vat.input.toFixed(2)).toBe('25.17');
+      expect(after).toEqual(before);
+    },
+  );
+});
+
 describe('computeProfitStatement with extra expenses left on returned units', () => {
   const sale = (gross: string): ProfitLine => makeLine({ type: ProfitLineType.SALE, gross });
   const saleReturn = (gross: string): ProfitLine =>

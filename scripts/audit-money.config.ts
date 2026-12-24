@@ -61,4 +61,12 @@ export const ALLOWED: readonly AllowedCoercion[] = [
       'Int desi rows. Both hold a JS number, so the coercion is unavoidable and non-money. Exactly the ' +
       'desi-tier false positive this gate anticipates; the resolver moved into ROOTS with PR shipping.',
   },
+  {
+    file: 'packages/profit/src/read/item-cost-components.ts',
+    snippet: 'const quantity = Number(text);',
+    reason:
+      'A link quantity or a returned quantity, NOT money: a profit line records it as text, and the ' +
+      'read layer returns it as an integer. Only a text of decimal digits reaches the coercion, the ' +
+      'result must be a positive integer, and no amount is multiplied by it.',
+  },
 ] as const;

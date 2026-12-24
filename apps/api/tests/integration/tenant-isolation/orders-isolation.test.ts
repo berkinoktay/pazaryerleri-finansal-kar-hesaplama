@@ -4,14 +4,18 @@ import { getBusinessDateAnchor } from '@pazarsync/utils';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../../../src/app';
+import { OrderDetailSchema } from '../../../src/validators/order.validator';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { completedBusinessDayInstant, openBusinessDayInstant } from '../../helpers/completed-day';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
   createBufferEntry,
+  createCostProfile,
   createMembership,
   createOrder,
+  createOrderItem,
   createOrganization,
+  createProfitLine,
   createProfitStatement,
   createStore,
 } from '../../helpers/factories';
@@ -257,6 +261,118 @@ describe('Orders — tenant isolation', () => {
     expect(resB.status).toBe(200);
     const bodyB = (await resB.json()) as { items: { vendorMissing: boolean }[] };
     expect(bodyB.items[0]?.vendorMissing).toBe(false);
+  });
+
+  describe('GET: cost component names', () => {
+    /** A named cost profile of one store and the id of its only version. */
+    async function seedNamedVersion(orgId: string, storeId: string, name: string): Promise<string> {
+      const profile = await createCostProfile(orgId, { storeId, name });
+      const version = await prisma.costProfileVersion.findFirstOrThrow({
+        where: { organizationId: orgId, profileId: profile.id },
+        select: { id: true },
+      });
+      return version.id;
+    }
+
+    /** An order with one stored purchase cost line per given version id. */
+    async function seedOrderCosting(
+      orgId: string,
+      storeId: string,
+      versionIds: readonly string[],
+    ): Promise<string> {
+      const order = await createOrder(orgId, storeId, {
+        orderDate: completedBusinessDayInstant(),
+      });
+      const item = await createOrderItem(order.id, orgId);
+      await createProfitStatement(order.id, orgId, storeId, { view: 'BEST_KNOWN' });
+      for (const versionId of versionIds) {
+        await createProfitLine(order.id, orgId, storeId, {
+          orderItemId: item.id,
+          amountGross: '60.00',
+          amountVat: '10.00',
+          vatRatePct: '20',
+          inputs: {
+            versionId,
+            unitAmountGross: '60.00',
+            linkQuantity: '1',
+            quickAmount: false,
+          },
+        });
+      }
+      return order.id;
+    }
+
+    /** The name of every purchase component by version id, and the raw response body. */
+    async function readPurchaseNames(
+      accessToken: string,
+      orgId: string,
+      storeId: string,
+      orderId: string,
+    ): Promise<{ readonly names: Map<string | null, string | null>; readonly text: string }> {
+      const res = await app.request(
+        `/v1/organizations/${orgId}/stores/${storeId}/orders/${orderId}`,
+        { headers: { Authorization: bearer(accessToken) } },
+      );
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      const components = OrderDetailSchema.parse(JSON.parse(text)).items[0]?.costComponents;
+      return {
+        names: new Map(
+          (components?.purchase ?? []).map(({ versionId, name }) => [versionId, name]),
+        ),
+        text,
+      };
+    }
+
+    it('a version id of another organization yields no name', async () => {
+      const orgA = await createOrganization();
+      const storeA = await createStore(orgA.id);
+      const foreignVersionId = await seedNamedVersion(orgA.id, storeA.id, 'Org A secret cost');
+
+      const userB = await createAuthenticatedTestUser();
+      const orgB = await createOrganization();
+      await createMembership(orgB.id, userB.id);
+      const storeB = await createStore(orgB.id);
+      const ownVersionId = await seedNamedVersion(orgB.id, storeB.id, 'Org B own cost');
+      const orderId = await seedOrderCosting(orgB.id, storeB.id, [foreignVersionId, ownVersionId]);
+
+      const { names, text } = await readPurchaseNames(
+        userB.accessToken,
+        orgB.id,
+        storeB.id,
+        orderId,
+      );
+      // The own version is the control: the names are read, and only the foreign one is absent.
+      expect(names).toEqual(
+        new Map([
+          [foreignVersionId, null],
+          [ownVersionId, 'Org B own cost'],
+        ]),
+      );
+      expect(text).not.toContain('Org A secret cost');
+      expect(text).not.toContain(orgA.id);
+      expect(text).not.toContain(storeA.id);
+    });
+
+    it('a version of another store of the same organization yields no name', async () => {
+      const user = await createAuthenticatedTestUser();
+      const org = await createOrganization();
+      await createMembership(org.id, user.id);
+      const store = await createStore(org.id);
+      const otherStore = await createStore(org.id);
+      const otherVersionId = await seedNamedVersion(org.id, otherStore.id, 'Other store cost');
+      const ownVersionId = await seedNamedVersion(org.id, store.id, 'Own store cost');
+      const orderId = await seedOrderCosting(org.id, store.id, [otherVersionId, ownVersionId]);
+
+      const { names, text } = await readPurchaseNames(user.accessToken, org.id, store.id, orderId);
+      expect(names).toEqual(
+        new Map([
+          [otherVersionId, null],
+          [ownVersionId, 'Own store cost'],
+        ]),
+      );
+      expect(text).not.toContain('Other store cost');
+    });
   });
 
   it('LIST: counts reflect only the queried org, never a sibling org', async () => {

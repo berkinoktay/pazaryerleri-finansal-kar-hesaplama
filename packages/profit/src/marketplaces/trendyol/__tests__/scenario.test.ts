@@ -73,6 +73,8 @@ function cogsProfiles(amountGross: string, vatRatePct = '20'): ItemCostProfileIn
       linkQuantity: 1,
       versions: [
         {
+          id: 'version-1',
+          quickAmount: false,
           type: CostProfileType.COGS,
           chargeBasis: CostChargeBasis.PER_UNIT,
           effectiveFrom: new Date('2026-01-01T00:00:00Z'),
@@ -310,6 +312,8 @@ describe('evaluateTrendyolScenario with an extra expense charged once per order'
         linkQuantity: 1,
         versions: [
           {
+            id: 'version-1',
+            quickAmount: false,
             type: CostProfileType.OTHER,
             chargeBasis: CostChargeBasis.PER_ORDER,
             effectiveFrom: new Date('2026-01-01T00:00:00Z'),

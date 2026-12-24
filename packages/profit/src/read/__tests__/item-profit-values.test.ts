@@ -336,6 +336,58 @@ describe('itemProfitValues', () => {
     expect(mixed.unitCostVatRate).toBeNull();
   });
 
+  it("a zero-amount extra with another VAT rate keeps the unit cost's VAT rate", () => {
+    const values = itemProfitValues({
+      orderItemId: ITEM,
+      quantity: 2,
+      bestKnownLines: [
+        costLine({
+          type: ProfitLineType.COST_COGS,
+          orderItemId: ITEM,
+          gross: '90.00',
+          vatRatePct: '20',
+        }),
+        costLine({
+          type: ProfitLineType.COST_OTHER,
+          orderItemId: ITEM,
+          gross: '2.00',
+          vatRatePct: '20',
+        }),
+        costLine({
+          type: ProfitLineType.COST_OTHER,
+          orderItemId: ITEM,
+          gross: '0.00',
+          vatRatePct: '10',
+        }),
+      ],
+      estimateLines: [],
+      issues: [],
+    });
+
+    expect(values.unitCostGross).toBe('46.00');
+    expect(values.unitCostVatRate).toBe('20');
+  });
+
+  it('an item whose only cost is a zero quick amount still reports no VAT rate', () => {
+    const values = itemProfitValues({
+      orderItemId: ITEM,
+      quantity: 1,
+      bestKnownLines: [
+        costLine({
+          type: ProfitLineType.COST_COGS,
+          orderItemId: ITEM,
+          gross: '0.00',
+          vatRatePct: '20',
+        }),
+      ],
+      estimateLines: [],
+      issues: [],
+    });
+
+    expect(values.unitCostGross).toBe('0.00');
+    expect(values.unitCostVatRate).toBeNull();
+  });
+
   it('reports zero cost when the item has no cost line and no issue', () => {
     const values = itemProfitValues({
       orderItemId: ITEM,

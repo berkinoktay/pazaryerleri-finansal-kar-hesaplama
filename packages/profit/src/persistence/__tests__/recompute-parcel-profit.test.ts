@@ -1509,7 +1509,7 @@ describe('recomputeParcelProfit', () => {
       costAmountGross: '0.01',
       linkQuantity: 1,
     });
-    // Item B costs nothing: a zero purchase cost counts as entered and writes no line.
+    // Item B costs nothing: a zero purchase cost counts as entered and writes a line of 0.00.
     await prisma.productVariantCostProfile.deleteMany({
       where: { organizationId: parcel.organizationId, productVariantId: parcel.variantB },
     });
