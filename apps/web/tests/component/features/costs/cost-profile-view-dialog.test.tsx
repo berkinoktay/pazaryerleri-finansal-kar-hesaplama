@@ -39,6 +39,7 @@ const CREATED: CostProfileVersion = {
   version: 1,
   name: PROFILE.name,
   type: PROFILE.type,
+  chargeBasis: PROFILE.chargeBasis,
   amountGross: '19.90',
   vatRate: 18,
   note: null,

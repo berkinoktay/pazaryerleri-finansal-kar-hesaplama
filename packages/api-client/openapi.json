@@ -916,7 +916,7 @@
               "string",
               "null"
             ],
-            "description": "Cost markup % (ROI, decimal string) from the best-known profit statement: net profit / total cost gross * 100. Null until a statement exists or when total cost is 0.",
+            "description": "Cost markup % (ROI, decimal string) from the best-known profit statement: net profit / total cost gross * 100, the total including the extra expenses charged once per order. Null until a statement exists, and when the product cost and the per-unit extra expenses, less what a return took back, add up to 0, for example after a full return: the expenses charged once per order are not taken back and are no base for the ratio alone.",
             "example": "38.40"
           },
           "profitBlockers": {
@@ -1490,7 +1490,8 @@
             "type": "string"
           },
           "costGross": {
-            "type": "string"
+            "type": "string",
+            "description": "Total seller cost incl. VAT (decimal string), less the cost a return took back. It includes the extra expenses charged once per order, which a return does not take back."
           },
           "costVat": {
             "type": "string"
@@ -1564,7 +1565,7 @@
               "string",
               "null"
             ],
-            "description": "Kâr / Σ maliyet brüt × 100. null: maliyet brüt 0."
+            "description": "Net profit / costGross * 100 (decimal string). Null when the product cost and the per-unit extra expenses, less what a return took back, add up to 0, for example after a full return: the extra expenses charged once per order are no base for the ratio alone."
           },
           "marketplaceFeesGross": {
             "type": "string",
@@ -1576,7 +1577,7 @@
           },
           "totalDeductionsGross": {
             "type": "string",
-            "description": "Toplam gider = ürün maliyeti + pazaryeri kesintileri + vergiler ( = satış − net kâr )."
+            "description": "Total deductions = costGross + marketplaceFeesGross + taxesGross (= saleGross - netProfit)."
           }
         },
         "required": [
@@ -2183,7 +2184,7 @@
               "string",
               "null"
             ],
-            "description": "Net profit / costed cost * 100 (decimal string), over today's orders whose estimate is computed. Null when no costed order.",
+            "description": "Net profit / costed cost * 100 (decimal string), over today's orders whose estimate is computed; the cost includes the extra expenses charged once per order. Null when no costed order, and when on every costed order of the day the product cost and the per-unit extra expenses, less what a return took back, add up to 0, for example after a full return: the expenses charged once per order alone are no base for a ratio.",
             "example": "38.40"
           },
           "profitCostRatioYesterday": {
@@ -2191,7 +2192,7 @@
               "string",
               "null"
             ],
-            "description": "Yesterday's profit/cost ratio, as profitCostRatioToday; null when no costed order.",
+            "description": "Yesterday's profit/cost ratio, as profitCostRatioToday and null under the same conditions.",
             "example": "37.10"
           },
           "pendingRevenueToday": {
@@ -2364,13 +2365,13 @@
                     "string",
                     "null"
                   ],
-                  "description": "Live TL sum of all active cost profiles of any role, each amount multiplied by its link quantity (VAT included, per unit sold): the cost that today's orders of this variant carry until the day ends. Null when profileCount is 0; non-null on a missing row that has only extra expenses, so it does not say whether the variant is costed. Decimal string.",
+                  "description": "Live TL cost of one unit sold, VAT included: the sum of the active PER_UNIT cost profiles of any role, each amount multiplied by its link quantity, that today's orders of this variant carry until the day ends. The extra expenses charged once per order (PER_ORDER) are not in it, though profileCount counts them. Null when no active PER_UNIT profile is attached; non-null on a missing row that has only per-unit extra expenses, so it does not say whether the variant is costed. Decimal string.",
                   "example": "42.00"
                 },
                 "profileCount": {
                   "type": "integer",
                   "minimum": 0,
-                  "description": "Number of active (non-archived) cost profiles attached to this variant. 0 on an unresolved row.",
+                  "description": "Number of active (non-archived) cost profiles attached to this variant, PER_UNIT and PER_ORDER together. 0 on an unresolved row.",
                   "example": 1
                 },
                 "sharedProfileCount": {
@@ -3134,7 +3135,7 @@
             ]
           }
         ],
-        "description": "The change to preview: an amount or VAT edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), restoring an archived cost profile (COST_PROFILE_RESTORE; the counts describe a restore that keeps its links, so today's orders of the variants still linked to it are recalculated; a profile that is not archived answers 409 COST_PROFILE_NOT_ARCHIVED), detaching cost profiles from variants (COST_DETACH), clearing the seller desi of variants (DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of the store in the list is recalculated and none is left without a purchase cost, also when its purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants that have a quick amount are recalculated, and those left with no other active product cost (COGS) profile are left without a purchase cost; an extra expense left on the variant does not count).",
+        "description": "The change to preview: an amount, VAT or charge basis edit of a cost profile (COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), restoring an archived cost profile (COST_PROFILE_RESTORE; the counts describe a restore that keeps its links, so today's orders of the variants still linked to it are recalculated; a profile that is not archived answers 409 COST_PROFILE_NOT_ARCHIVED), detaching cost profiles from variants (COST_DETACH), clearing the seller desi of variants (DESI_CLEAR), setting the quick amount of variants (QUICK_COST_SET; every variant of the store in the list is recalculated and none is left without a purchase cost, also when its purchase profiles are detached) or clearing it (QUICK_COST_CLEAR; only the variants that have a quick amount are recalculated, and those left with no other active product cost (COGS) profile are left without a purchase cost; an extra expense left on the variant does not count).",
         "example": {
           "kind": "COST_PROFILE_EDIT",
           "profileId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
@@ -3681,13 +3682,21 @@
               "string",
               "null"
             ],
-            "description": "Live TL sum of all active cost profiles, each amount multiplied by its link quantity. Null when profileCount is 0. Decimal string.",
+            "description": "Live TL cost of one unit sold: the sum of the active PER_UNIT cost profiles, each amount multiplied by its link quantity. The expenses charged once per order are not in it (see perOrderCostTry). Null when no active PER_UNIT profile is attached. Decimal string.",
             "example": "45.75"
+          },
+          "perOrderCostTry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Live TL sum of the active extra expenses charged once per order (PER_ORDER). A package of an order carries each of them once, however many products and units it holds, so they are reported apart from currentCostTry, which is per unit sold. Null when no active PER_ORDER profile is attached. Decimal string.",
+            "example": "4.00"
           },
           "profileCount": {
             "type": "integer",
             "minimum": 0,
-            "description": "Number of active (non-archived) cost profiles attached to this variant.",
+            "description": "Number of active (non-archived) cost profiles attached to this variant, PER_UNIT and PER_ORDER together.",
             "example": 2
           },
           "purchaseProfileCount": {
@@ -3784,6 +3793,7 @@
           "statusReason",
           "delistedAt",
           "currentCostTry",
+          "perOrderCostTry",
           "profileCount",
           "purchaseProfileCount",
           "sharedProfileCount",
@@ -4154,7 +4164,7 @@
               "null"
             ],
             "pattern": "^-?\\d+(\\.\\d{1,4})?$",
-            "description": "Net profit over cost GROSS as a percent, rounded through the stored percent scale. Null when calculable=false or costGross=0.",
+            "description": "Net profit over cost GROSS as a percent, rounded through the stored percent scale. The cost includes the extra expenses charged once per order. Null when calculable=false and when the product cost and the per-unit extra expenses add up to 0 (the expenses charged once per order alone are no base for the ratio).",
             "example": "42.30"
           },
           "imageUrl": {
@@ -4172,7 +4182,7 @@
               "null"
             ],
             "pattern": "^-?\\d+(\\.\\d{1,2})?$",
-            "description": "Gross cost (TRY) of the cost version(s) effective now, as the engine reads them, decimal string. Null when costStatus is not OK.",
+            "description": "Gross cost (TRY) of the cost version(s) effective now, as the engine reads them, decimal string. The scenario is one unit in one package, so an extra expense charged once per order is included in full. Null when costStatus is not OK.",
             "example": "250.00"
           },
           "categoryId": {
@@ -4295,7 +4305,9 @@
           },
           "costGross": {
             "type": "string",
-            "pattern": "^-?\\d+(\\.\\d{1,2})?$"
+            "pattern": "^-?\\d+(\\.\\d{1,2})?$",
+            "description": "Seller cost incl. VAT, decimal string. The scenario is one unit in one package, so an extra expense charged once per order is included in full.",
+            "example": "112.00"
           },
           "costVat": {
             "type": "string",
@@ -4352,7 +4364,7 @@
               "null"
             ],
             "pattern": "^-?\\d+(\\.\\d{1,4})?$",
-            "description": "Null when costGross=0.",
+            "description": "Net profit / costGross * 100. Null when the product cost and the per-unit extra expenses add up to 0 (extra expenses charged once per order alone are no base for the ratio).",
             "example": "45.00"
           },
           "marketplaceFeesGross": {
@@ -4425,7 +4437,7 @@
               "type",
               "value"
             ],
-            "description": "Pricing target to solve for. type=margin: solve for the sale price that yields the given net-profit / sale-GROSS percentage. type=markup: solve for the sale price yielding the given net-profit / cost-GROSS percentage. type=profit: solve for the sale price yielding the given absolute net profit (TRY).",
+            "description": "Pricing target to solve for. type=margin: solve for the sale price that yields the given net-profit / sale-GROSS percentage. type=markup: solve for the sale price yielding the given net-profit / cost-GROSS percentage, the cost including the extra expenses charged once per order. type=profit: solve for the sale price yielding the given absolute net profit (TRY).",
             "example": {
               "type": "margin",
               "value": "20"
@@ -4560,6 +4572,15 @@
             "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
             "example": "COGS"
           },
+          "chargeBasis": {
+            "type": "string",
+            "enum": [
+              "PER_UNIT",
+              "PER_ORDER"
+            ],
+            "description": "How the amount is charged. PER_UNIT: for every unit sold. PER_ORDER: once per package of an order, however many products and units it holds, split equally over its products. A product cost (COGS) is always PER_UNIT.",
+            "example": "PER_UNIT"
+          },
           "amountGross": {
             "type": "string",
             "description": "KDV-dahil tutar (decimal string)",
@@ -4623,6 +4644,7 @@
           "storeId",
           "name",
           "type",
+          "chargeBasis",
           "amountGross",
           "vatRate",
           "note",
@@ -4689,6 +4711,15 @@
             "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
             "example": "COGS"
           },
+          "chargeBasis": {
+            "type": "string",
+            "enum": [
+              "PER_UNIT",
+              "PER_ORDER"
+            ],
+            "description": "How the amount is charged. PER_UNIT: for every unit sold. PER_ORDER: once per package of an order, however many products and units it holds, split equally over its products. A product cost (COGS) is always PER_UNIT.",
+            "example": "PER_UNIT"
+          },
           "amountGross": {
             "type": "string",
             "description": "KDV-dahil tutar (decimal string)",
@@ -4746,6 +4777,7 @@
           "storeId",
           "name",
           "type",
+          "chargeBasis",
           "amountGross",
           "vatRate",
           "note",
@@ -4789,6 +4821,15 @@
             "description": "VAT rate as a whole-number percentage (0–100).",
             "example": 18
           },
+          "chargeBasis": {
+            "type": "string",
+            "enum": [
+              "PER_UNIT",
+              "PER_ORDER"
+            ],
+            "description": "How the amount is charged. PER_UNIT: for every unit sold. PER_ORDER: once per package of an order, however many products and units it holds, split equally over its products. Only an extra expense (OTHER) can be PER_ORDER; on a product cost (COGS) it answers 422 CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE. Omitted when creating: PER_UNIT. Omitted when updating: the saved basis stays.",
+            "example": "PER_ORDER"
+          },
           "note": {
             "type": "string",
             "maxLength": 500,
@@ -4831,6 +4872,15 @@
             "description": "VAT rate as a whole-number percentage (0–100).",
             "example": 18
           },
+          "chargeBasis": {
+            "type": "string",
+            "enum": [
+              "PER_UNIT",
+              "PER_ORDER"
+            ],
+            "description": "How the amount is charged. PER_UNIT: for every unit sold. PER_ORDER: once per package of an order, however many products and units it holds, split equally over its products. Only an extra expense (OTHER) can be PER_ORDER; on a product cost (COGS) it answers 422 CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE. Omitted when creating: PER_UNIT. Omitted when updating: the saved basis stays.",
+            "example": "PER_ORDER"
+          },
           "note": {
             "type": [
               "string",
@@ -4872,6 +4922,15 @@
             ],
             "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
             "example": "COGS"
+          },
+          "chargeBasis": {
+            "type": "string",
+            "enum": [
+              "PER_UNIT",
+              "PER_ORDER"
+            ],
+            "description": "How the amount is charged. PER_UNIT: for every unit sold. PER_ORDER: once per package of an order, however many products and units it holds, split equally over its products. A product cost (COGS) is always PER_UNIT.",
+            "example": "PER_UNIT"
           },
           "amountGross": {
             "type": "string",
@@ -4936,6 +4995,7 @@
           "storeId",
           "name",
           "type",
+          "chargeBasis",
           "amountGross",
           "vatRate",
           "note",
@@ -5013,6 +5073,15 @@
             "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
             "example": "COGS"
           },
+          "chargeBasis": {
+            "type": "string",
+            "enum": [
+              "PER_UNIT",
+              "PER_ORDER"
+            ],
+            "description": "How the amount is charged. PER_UNIT: for every unit sold. PER_ORDER: once per package of an order, however many products and units it holds, split equally over its products. A product cost (COGS) is always PER_UNIT.",
+            "example": "PER_UNIT"
+          },
           "amountGross": {
             "type": "string",
             "description": "KDV-dahil tutar (decimal string)"
@@ -5084,6 +5153,7 @@
           "version",
           "name",
           "type",
+          "chargeBasis",
           "amountGross",
           "vatRate",
           "note",
@@ -5459,8 +5529,16 @@
               "string",
               "null"
             ],
-            "description": "Live TL sum of every active cost profile of the variant, each amount times its link quantity, the quick amount and extra expenses included: the same value and format as the products list field of the same name. It does not say whether the variant is costed (only a purchase cost does). Null when the variant has no active cost link. Decimal string.",
+            "description": "Live TL cost of one unit sold: the sum of every active PER_UNIT cost profile of the variant, each amount times its link quantity, the quick amount and the per-unit extra expenses included: the same value and format as the products list field of the same name. The expenses charged once per order are not in it (see perOrderCostTry). It does not say whether the variant is costed (only a purchase cost does). Null when the variant has no active PER_UNIT cost link. Decimal string.",
             "example": "45.75"
+          },
+          "perOrderCostTry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Live TL sum of the active extra expenses charged once per order (PER_ORDER). A package of an order carries each of them once, however many products and units it holds, so they are reported apart from currentCostTry, which is per unit sold. Null when no active PER_ORDER profile is attached. Decimal string.",
+            "example": "4.00"
           },
           "defaultQuickVatRate": {
             "type": [
@@ -5475,6 +5553,7 @@
           "data",
           "quickAmount",
           "currentCostTry",
+          "perOrderCostTry",
           "defaultQuickVatRate"
         ]
       },
@@ -5508,6 +5587,15 @@
             ],
             "description": "The profile's role. COGS: the product cost, the purchase cost of the product. OTHER: an extra expense added on top of it. Fixed when the profile is created.",
             "example": "COGS"
+          },
+          "chargeBasis": {
+            "type": "string",
+            "enum": [
+              "PER_UNIT",
+              "PER_ORDER"
+            ],
+            "description": "How the amount is charged. PER_UNIT: for every unit sold. PER_ORDER: once per package of an order, however many products and units it holds, split equally over its products. A product cost (COGS) is always PER_UNIT.",
+            "example": "PER_UNIT"
           },
           "amountGross": {
             "type": "string",
@@ -5562,7 +5650,7 @@
           "linkQuantity": {
             "type": "integer",
             "exclusiveMinimum": 0,
-            "description": "How many of the profile's unit the variant contains: the profile costs the variant `amountGross` times this quantity. Always 1 on an extra expense (OTHER) profile.",
+            "description": "How many of the profile's unit the variant contains: a PER_UNIT profile costs the variant `amountGross` times this quantity. Always 1 on an extra expense (OTHER) profile.",
             "example": 10
           }
         },
@@ -5572,6 +5660,7 @@
           "storeId",
           "name",
           "type",
+          "chargeBasis",
           "amountGross",
           "vatRate",
           "note",
@@ -8559,7 +8648,7 @@
               "string",
               "null"
             ],
-            "description": "Order net profit for the assumed n-unit basket, from the scenario engine over the order with the store profit settings applied: one parcel of n units -- n x product cost, one shipping and one platform-service fee (per-parcel, so a basket of n identical units ships once), desi x n. 2-decimal string, null when the discounted scenario is not calculable (for example when the n-unit desi exceeds the carrier tariff)."
+            "description": "Order net profit for the assumed n-unit basket, from the scenario engine over the order with the store profit settings applied: one parcel of n units -- n x product cost and per-unit extra expenses, and once each the shipping, the platform-service fee and every extra expense charged once per order (per-parcel, so a basket of n identical units ships once), desi x n. 2-decimal string, null when the discounted scenario is not calculable (for example when the n-unit desi exceeds the carrier tariff)."
           },
           "orderMarginPct": {
             "type": [
@@ -9056,7 +9145,7 @@
               "string",
               "null"
             ],
-            "description": "Order net profit for the assumed n-unit basket, from the scenario engine over the order with the store profit settings applied: one parcel of n units -- n x product cost, one shipping and one platform-service fee (per-parcel, so a basket of n identical units ships once), desi x n. 2-decimal string, null when the priced scenario is not calculable (for example when the n-unit desi exceeds the carrier tariff)."
+            "description": "Order net profit for the assumed n-unit basket, from the scenario engine over the order with the store profit settings applied: one parcel of n units -- n x product cost and per-unit extra expenses, and once each the shipping, the platform-service fee and every extra expense charged once per order (per-parcel, so a basket of n identical units ships once), desi x n. 2-decimal string, null when the priced scenario is not calculable (for example when the n-unit desi exceeds the carrier tariff)."
           },
           "orderMarginPct": {
             "type": [
@@ -12913,7 +13002,7 @@
           "Live Performance"
         ],
         "summary": "Products that sold today (orders ∪ buffer, per barcode)",
-        "description": "Every product variant that sold today, one row per barcode, merged over the business-day universe (the calculated orders table ∪ today's cost-missing buffer). Each row reports distinct order count, units sold and net revenue (all known without cost) plus a cost-status flag (costed only by a purchase cost: the quick amount or an active product cost profile; an extra expense alone leaves it missing) and the current cost (sum of the active cost profiles of any role, each amount multiplied by its link quantity, VAT included). No per-product profit. Money values are Decimal strings; counts are ints.",
+        "description": "Every product variant that sold today, one row per barcode, merged over the business-day universe (the calculated orders table ∪ today's cost-missing buffer). Each row reports distinct order count, units sold and net revenue (all known without cost) plus a cost-status flag (costed only by a purchase cost: the quick amount or an active product cost profile; an extra expense alone leaves it missing) and the current cost of one unit (sum of the active per-unit cost profiles of any role, each amount multiplied by its link quantity, VAT included; the extra expenses charged once per order are not in it). No per-product profit. Money values are Decimal strings; counts are ints.",
         "security": [
           {
             "bearerAuth": []
@@ -16007,7 +16096,7 @@
             }
           },
           "422": {
-            "description": "Validation failed (e.g. AMOUNT_INVALID_FORMAT, AMOUNT_TOO_LARGE, NOTE_TOO_LONG on their fields)",
+            "description": "Validation failed (e.g. AMOUNT_INVALID_FORMAT, AMOUNT_TOO_LARGE, NOTE_TOO_LONG on their fields; CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE on `chargeBasis` when a product cost is sent PER_ORDER)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16278,7 +16367,7 @@
             }
           },
           "422": {
-            "description": "Validation failed (e.g. AMOUNT_INVALID_FORMAT, AMOUNT_TOO_LARGE, NOTE_TOO_LONG on their fields)",
+            "description": "Validation failed (e.g. AMOUNT_INVALID_FORMAT, AMOUNT_TOO_LARGE, NOTE_TOO_LONG on their fields; CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE on `chargeBasis` when a product cost is sent PER_ORDER)",
             "content": {
               "application/json": {
                 "schema": {

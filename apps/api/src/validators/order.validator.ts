@@ -232,14 +232,18 @@ export const OrderListItemSchema = z
       }),
     // ROI = net profit / total cost gross * 100, read from the best-known profit statement.
     // The frontend only renders it (the % glyph is display-only) -- it never derives it.
-    // null: the total cost gross denominator is 0 (or no statement yet).
+    // null: no per-unit cost is left on the order (or no statement yet).
     costMarkupPct: z
       .string()
       .nullable()
       .openapi({
         description:
           'Cost markup % (ROI, decimal string) from the best-known profit statement: net profit / ' +
-          'total cost gross * 100. Null until a statement exists or when total cost is 0.',
+          'total cost gross * 100, the total including the extra expenses charged once per order. ' +
+          'Null until a statement exists, and when the product cost and the per-unit extra ' +
+          'expenses, less what a return took back, add up to 0, for example after a full return: ' +
+          'the expenses charged once per order are not taken back and are no base for the ratio ' +
+          'alone.',
         example: '38.40',
       }),
     profitBlockers: ProfitBlockersSchema,
@@ -631,7 +635,11 @@ const ProfitBreakdownSchema = z
       .string()
       .openapi({ description: 'Satış brüt (effectiveSale = liste − indirim, KDV-dahil).' }),
     saleVat: z.string(),
-    costGross: z.string(),
+    costGross: z.string().openapi({
+      description:
+        'Total seller cost incl. VAT (decimal string), less the cost a return took back. It ' +
+        'includes the extra expenses charged once per order, which a return does not take back.',
+    }),
     costVat: z.string(),
     commissionGross: z.string(),
     commissionVat: z.string(),
@@ -670,8 +678,9 @@ const ProfitBreakdownSchema = z
     }),
     netProfit: z.string(),
     // Margins come from the best-known profit statement (its sale margin / cost markup);
-    // null when the denominator is 0 (sale gross 0, or total cost gross 0). The frontend
-    // only renders them -- it never derives them.
+    // null when the denominator is 0 (sale gross 0, or total cost gross 0); the cost markup
+    // also when no per-unit cost is left on the order. The frontend only renders them -- it
+    // never derives them.
     saleMarginPct: z
       .string()
       .nullable()
@@ -679,7 +688,13 @@ const ProfitBreakdownSchema = z
     costMarkupPct: z
       .string()
       .nullable()
-      .openapi({ description: 'Kâr / Σ maliyet brüt × 100. null: maliyet brüt 0.' }),
+      .openapi({
+        description:
+          'Net profit / costGross * 100 (decimal string). Null when the product cost and the ' +
+          'per-unit extra expenses, less what a return took back, add up to 0, for example after ' +
+          'a full return: the extra expenses charged once per order are no base for the ratio ' +
+          'alone.',
+      }),
     // Grup toplamları — "satış nereye gitti" gruplu sunumu için kâr motorunda toplanır
     // (frontend finansal toplama yapmaz). costGross + marketplaceFeesGross + taxesGross
     // + netProfit = saleGross.
@@ -691,7 +706,7 @@ const ProfitBreakdownSchema = z
     }),
     totalDeductionsGross: z.string().openapi({
       description:
-        'Toplam gider = ürün maliyeti + pazaryeri kesintileri + vergiler ( = satış − net kâr ).',
+        'Total deductions = costGross + marketplaceFeesGross + taxesGross (= saleGross - netProfit).',
     }),
   })
   .openapi('ProfitBreakdown', {

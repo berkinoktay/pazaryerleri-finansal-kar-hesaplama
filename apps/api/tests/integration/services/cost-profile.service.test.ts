@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
-import { ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { drainProfitRecomputeQueue, parseCostPins, recomputeParcelProfit } from '@pazarsync/profit';
 
 import {
@@ -473,6 +473,59 @@ describe('cost-profile service', () => {
         keepWon ? { links: 2, removals: 0 } : { links: 0, removals: 2 },
       );
     });
+  });
+
+  // ─── charge basis across versions ───────────────────────────────────────────
+
+  // The engine reads the basis from the version in force, so a version written without it
+  // would charge a once-per-order expense for every unit.
+  it('rename, archive and restore each keep PER_ORDER on the new version', async () => {
+    const user = await createUserProfile();
+    const org = await createOrganization();
+    await createMembership(org.id, user.id);
+    const profile = await createCostProfile(
+      org.id,
+      {
+        ...(await makeInput(org.id)),
+        type: CostProfileType.OTHER,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+        note: 'Large bag',
+      },
+      user.id,
+    );
+
+    await updateCostProfile(org.id, profile.id, { name: 'Renamed bag' }, user.id);
+    const archived = await archiveCostProfile(org.id, profile.id, user.id);
+    const restored = await restoreCostProfile(org.id, profile.id, user.id, 'KEEP');
+
+    expect(archived.chargeBasis).toBe(CostChargeBasis.PER_ORDER);
+    expect(restored.profile.chargeBasis).toBe(CostChargeBasis.PER_ORDER);
+    const versions = await prisma.costProfileVersion.findMany({
+      where: { profileId: profile.id },
+      orderBy: { version: 'asc' },
+    });
+    expect(versions.map((version) => version.changedFields)).toEqual([
+      [],
+      ['name'],
+      ['archivedAt'],
+      ['archivedAt'],
+    ]);
+    // Everything a version records of the profile, as it stood after each write.
+    const recorded = {
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      note: 'Large bag',
+    };
+    expect(versions).toMatchObject([
+      { ...recorded, name: BASE_INPUT.name, archivedAt: null },
+      { ...recorded, name: 'Renamed bag', archivedAt: null },
+      { ...recorded, name: 'Renamed bag', archivedAt: archived.archivedAt },
+      { ...recorded, name: 'Renamed bag', archivedAt: null },
+    ]);
+    for (const version of versions) {
+      expect(version.amountGross.toFixed(2)).toBe(BASE_INPUT.amountGross);
+      expect(Number(version.vatRate)).toBe(BASE_INPUT.vatRate);
+    }
   });
 
   // ─── getCostProfile — cross-org isolation ───────────────────────────────────

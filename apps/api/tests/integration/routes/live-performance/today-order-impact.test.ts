@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { CostChargeBasis, CostProfileType } from '@pazarsync/db/enums';
+
 import { createApp } from '@/app';
 import { completedDaysScope } from '@/lib/completed-days';
 
@@ -219,6 +221,59 @@ describe('POST /v1/organizations/:orgId/stores/:storeId/live-performance/today-o
     expect(body.otherProducts).toEqual([
       { productId: second.productId, title: 'Second product', imageUrl: null },
     ]);
+  });
+
+  it("the today impact of a basis change on a shared profile counts today's orders of every linked product", async () => {
+    const caller = await callerWithStore();
+    const bag = await createCostProfile(caller.orgId, {
+      storeId: caller.storeId,
+      type: CostProfileType.OTHER,
+    });
+    const origin = await linkedProductSoldToday(caller.orgId, caller.storeId, bag.id, 'Origin');
+    const second = await linkedProductSoldToday(caller.orgId, caller.storeId, bag.id, 'Second');
+    // Both products have a purchase cost next to the extra expense, so their orders are costed.
+    const purchase = await createCostProfile(caller.orgId, { storeId: caller.storeId });
+    await prisma.productVariantCostProfile.createMany({
+      data: [origin, second].map(({ variantId }) => ({
+        organizationId: caller.orgId,
+        profileId: purchase.id,
+        productVariantId: variantId,
+        attachedAt: COST_FIXTURE_EPOCH,
+      })),
+    });
+    // A product without the extra expense, sold today too: the change does not reach it.
+    await linkedProductSoldToday(caller.orgId, caller.storeId, purchase.id, 'Unrelated');
+
+    const res = await post(caller, {
+      kind: 'COST_PROFILE_EDIT',
+      profileId: bag.id,
+      originVariantId: origin.variantId,
+    });
+
+    expect(res.status).toBe(200);
+    const body: ImpactBody = await res.json();
+    expect(body.changedOrderCount).toBe(2);
+    expect(body.uncalculableOrderCount).toBe(0);
+    expect(body.recalculatedOrderCount).toBe(2);
+    expect(body.sharedAcrossProducts).toBe(true);
+    expect(body.otherProducts.map((product) => product.productId)).toEqual([second.productId]);
+
+    // The change itself reaches the orders the preview counted, and no other.
+    const change = await app.request(`/v1/organizations/${caller.orgId}/cost-profiles/${bag.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: bearer(caller.accessToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chargeBasis: CostChargeBasis.PER_ORDER }),
+    });
+    expect(change.status).toBe(200);
+    const soldItems = await prisma.orderItem.findMany({
+      where: { productVariantId: { in: [origin.variantId, second.variantId] } },
+      select: { orderId: true },
+    });
+    const queued = await prisma.profitRecomputeRequest.findMany({ select: { orderId: true } });
+    expect(queued).toHaveLength(body.changedOrderCount);
+    expect(queued.map((row) => row.orderId).sort()).toEqual(
+      soldItems.map((item) => item.orderId).sort(),
+    );
   });
 
   it('rejects an unknown kind', async () => {

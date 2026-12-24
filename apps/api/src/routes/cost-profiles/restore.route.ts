@@ -107,6 +107,7 @@ app.openapi(restoreCostProfileRoute, async (c) => {
     storeId: profile.storeId,
     name: requireSharedProfileName(profile),
     type: profile.type,
+    chargeBasis: profile.chargeBasis,
     amountGross: profile.amountGross.toString(),
     vatRate: Number(profile.vatRate),
     note: profile.note,

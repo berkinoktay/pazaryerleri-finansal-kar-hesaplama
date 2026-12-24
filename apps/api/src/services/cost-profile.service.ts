@@ -3,14 +3,15 @@ import { Decimal } from 'decimal.js';
 import { LISTED_VARIANT_WHERE } from '@pazarsync/catalog-sync';
 import { prisma } from '@pazarsync/db';
 import type { CostProfile, CostProfileVersion, Prisma } from '@pazarsync/db';
-import { CostProfileScope, ProfitRecomputeReason } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileScope, ProfitRecomputeReason } from '@pazarsync/db/enums';
 import { enqueueProfitRecomputeForVariants } from '@pazarsync/profit';
-import { foldSearchText, SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
+import { foldSearchText, isPurchaseCostType, SELLER_INPUT_TX_OPTIONS } from '@pazarsync/utils';
 
 import {
   CostProfileNameTakenError,
   CostProfileNotArchivedError,
   CostProfileNotFoundError,
+  ValidationError,
 } from '../lib/errors';
 import { foldedLikePattern, SEARCH_FOLD_FROM, SEARCH_FOLD_TO } from '../lib/search-like';
 import { SHARED_COST_PROFILE_WHERE } from '../lib/shared-cost-profile';
@@ -156,6 +157,44 @@ function toWireProfile(row: CostProfile): CostProfile {
 }
 
 /**
+ * What a version records of the profile row it is written for. Every version row this
+ * service writes takes these columns from here, so no writer can leave one out: a version
+ * without the charge basis would fall to the column default and price its orders per unit.
+ */
+function versionSnapshotOf(
+  row: CostProfile,
+): Pick<
+  CostProfileVersion,
+  'name' | 'type' | 'chargeBasis' | 'amountGross' | 'vatRate' | 'note' | 'archivedAt'
+> {
+  return {
+    name: row.name,
+    type: row.type,
+    chargeBasis: row.chargeBasis,
+    amountGross: row.amountGross,
+    vatRate: row.vatRate,
+    note: row.note,
+    archivedAt: row.archivedAt,
+  };
+}
+
+/**
+ * Only an extra expense can be charged once per order: a purchase cost is paid for every
+ * unit. The database refuses the pair too; this answers it as a 422 on the field. An
+ * undefined basis (the request did not send one) is always allowed.
+ */
+function assertChargeBasisAllowed(
+  type: CostProfile['type'],
+  chargeBasis: CostChargeBasis | undefined,
+): void {
+  if (chargeBasis === CostChargeBasis.PER_ORDER && isPurchaseCostType(type)) {
+    throw new ValidationError([
+      { field: 'chargeBasis', code: 'CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE' },
+    ]);
+  }
+}
+
+/**
  * Intercept Prisma P2002 on the (store_id, name) unique constraint and
  * translate to the domain-specific error. Re-throws everything else.
  */
@@ -177,7 +216,7 @@ function handlePrismaError(err: unknown, context: { name?: string }): never {
  */
 function diffFields(before: CostProfile, after: Partial<CostProfile>): string[] {
   // No type: no writer can change a profile's role after creation.
-  const TRACKED = ['name', 'amountGross', 'vatRate', 'note', 'archivedAt'] as const;
+  const TRACKED = ['name', 'chargeBasis', 'amountGross', 'vatRate', 'note', 'archivedAt'] as const;
 
   const changed: string[] = [];
   for (const field of TRACKED) {
@@ -416,13 +455,15 @@ export async function getCostProfile(orgId: string, profileId: string): Promise<
 
 /**
  * Create a new cost profile and seed its first version (version=1,
- * changedFields=[]) in a single transaction.
+ * changedFields=[]) in a single transaction. A profile created without a charge basis is
+ * charged per unit; a purchase cost with PER_ORDER is refused before any write.
  */
 export async function createCostProfile(
   orgId: string,
   input: CreateCostProfileInput,
   actorId: string,
 ): Promise<CostProfile> {
+  assertChargeBasisAllowed(input.type, input.chargeBasis);
   try {
     // Every transaction in this file stamps seller-input history (a cost version), so
     // each runs with SELLER_INPUT_TX_OPTIONS: its short timeout keeps a write stamped
@@ -437,6 +478,7 @@ export async function createCostProfile(
           storeId: input.storeId,
           name: input.name,
           type: input.type,
+          chargeBasis: input.chargeBasis ?? CostChargeBasis.PER_UNIT,
           amountGross,
           vatRate,
           note: input.note ?? null,
@@ -450,12 +492,7 @@ export async function createCostProfile(
           profileId: row.id,
           organizationId: orgId,
           version: 1,
-          name: row.name,
-          type: row.type,
-          amountGross: row.amountGross,
-          vatRate: row.vatRate,
-          note: row.note,
-          archivedAt: null,
+          ...versionSnapshotOf(row),
           changedFields: [],
           changedBy: actorId,
         },
@@ -476,7 +513,8 @@ export async function createCostProfile(
  * transaction to prevent (profileId, version) collisions under concurrent
  * PATCH requests (spec §8.4). Computes changedFields diff between the
  * current row and the patch, then appends a new version row. A patch that
- * changes no field returns the profile unchanged.
+ * changes no field returns the profile unchanged. An omitted charge basis keeps the
+ * stored one; PER_ORDER on a purchase cost is refused before any write.
  */
 export async function updateCostProfile(
   orgId: string,
@@ -514,10 +552,13 @@ export async function updateCostProfile(
         throw new CostProfileNotFoundError(profileId);
       }
 
+      assertChargeBasisAllowed(locked.type, patch.chargeBasis);
+
       // A null note is compared as no note, so it is unchanged against a stored null
       // (and against an empty one). The patch carries no type: a role is fixed at creation.
       const changedFields = diffFields(locked, {
         ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.chargeBasis !== undefined ? { chargeBasis: patch.chargeBasis } : {}),
         ...(patch.amountGross !== undefined ? { amountGross: new Decimal(patch.amountGross) } : {}),
         ...(patch.vatRate !== undefined ? { vatRate: new Decimal(patch.vatRate) } : {}),
         ...(patch.note !== undefined ? { note: patch.note } : {}),
@@ -538,6 +579,7 @@ export async function updateCostProfile(
       const updateData: Parameters<typeof tx.costProfile.update>[0]['data'] = {
         updatedBy: actorId,
         ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.chargeBasis !== undefined ? { chargeBasis: patch.chargeBasis } : {}),
         ...(patch.amountGross !== undefined ? { amountGross: new Decimal(patch.amountGross) } : {}),
         ...(patch.vatRate !== undefined ? { vatRate: patch.vatRate } : {}),
         ...(patch.note !== undefined ? { note: patch.note } : {}),
@@ -553,12 +595,7 @@ export async function updateCostProfile(
           profileId,
           organizationId: orgId,
           version: nextVersion,
-          name: row.name,
-          type: row.type,
-          amountGross: row.amountGross,
-          vatRate: row.vatRate,
-          note: row.note,
-          archivedAt: row.archivedAt,
+          ...versionSnapshotOf(row),
           changedFields,
           changedBy: actorId,
         },
@@ -617,12 +654,7 @@ export async function archiveCostProfile(
         profileId,
         organizationId: orgId,
         version: nextVersion,
-        name: row.name,
-        type: row.type,
-        amountGross: row.amountGross,
-        vatRate: row.vatRate,
-        note: row.note,
-        archivedAt: now,
+        ...versionSnapshotOf(row),
         changedFields: ['archivedAt'],
         changedBy: actorId,
       },
@@ -701,12 +733,7 @@ export async function restoreCostProfile(
         profileId,
         organizationId: orgId,
         version: nextVersion,
-        name: row.name,
-        type: row.type,
-        amountGross: row.amountGross,
-        vatRate: row.vatRate,
-        note: row.note,
-        archivedAt: null,
+        ...versionSnapshotOf(row),
         changedFields: ['archivedAt'],
         changedBy: actorId,
       },

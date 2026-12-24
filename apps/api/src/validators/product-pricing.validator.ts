@@ -63,8 +63,9 @@ export const QuoteReasonSchema = z
       'requested target cannot be reached at any positive price, or only at one above ' +
       `${SALE_PRICE_GROSS_MAX}, the highest price that can be saved. ` +
       'NO_COST = the scenario has no usable purchase cost (same rule as the list ' +
-      'NO_PURCHASE_COST), ' +
-      'checked before the solver runs. ' +
+      'NO_PURCHASE_COST), checked before the solver runs; or the target is a markup and the ' +
+      'product cost and the per-unit extra expenses add up to 0, which the solver reports ' +
+      '(extra expenses charged once per order alone are no base for a markup). ' +
       'NOT_CALCULABLE = no price produced a computable statement (shipping or commission missing).',
     example: 'UNREACHABLE_TARGET',
   });
@@ -201,7 +202,9 @@ export const ProductPricingItemSchema = z
     costMarkupPct: percentString.nullable().openapi({
       description:
         'Net profit over cost GROSS as a percent, rounded through the stored percent scale. ' +
-        'Null when calculable=false or costGross=0.',
+        'The cost includes the extra expenses charged once per order. Null when ' +
+        'calculable=false and when the product cost and the per-unit extra expenses add up to ' +
+        '0 (the expenses charged once per order alone are no base for the ratio).',
       example: '42.30',
     }),
     imageUrl: z.string().url().nullable().openapi({
@@ -211,7 +214,8 @@ export const ProductPricingItemSchema = z
     cost: moneyString.nullable().openapi({
       description:
         'Gross cost (TRY) of the cost version(s) effective now, as the engine reads them, ' +
-        'decimal string. Null when costStatus is not OK.',
+        'decimal string. The scenario is one unit in one package, so an extra expense charged ' +
+        'once per order is included in full. Null when costStatus is not OK.',
       example: '250.00',
     }),
     categoryId: z
@@ -263,8 +267,9 @@ export const QuoteInputSchema = z
         description:
           'Pricing target to solve for. type=margin: solve for the sale price that yields ' +
           'the given net-profit / sale-GROSS percentage. type=markup: solve for the sale ' +
-          'price yielding the given net-profit / cost-GROSS percentage. type=profit: solve ' +
-          'for the sale price yielding the given absolute net profit (TRY).',
+          'price yielding the given net-profit / cost-GROSS percentage, the cost including the ' +
+          'extra expenses charged once per order. type=profit: solve for the sale price ' +
+          'yielding the given absolute net profit (TRY).',
         example: { type: 'margin', value: '20' },
       }),
   })
@@ -280,7 +285,12 @@ export const QuoteBreakdownSchema = z
     sellerDiscountGross: moneyString,
     saleGross: moneyString,
     saleVat: moneyString,
-    costGross: moneyString,
+    costGross: moneyString.openapi({
+      description:
+        'Seller cost incl. VAT, decimal string. The scenario is one unit in one package, so an ' +
+        'extra expense charged once per order is included in full.',
+      example: '112.00',
+    }),
     costVat: moneyString,
     commissionGross: moneyString,
     commissionVat: moneyString,
@@ -296,7 +306,10 @@ export const QuoteBreakdownSchema = z
       example: '20.00',
     }),
     costMarkupPct: percentString.nullable().openapi({
-      description: 'Null when costGross=0.',
+      description:
+        'Net profit / costGross * 100. Null when the product cost and the per-unit extra ' +
+        'expenses add up to 0 (extra expenses charged once per order alone are no base for the ' +
+        'ratio).',
       example: '45.00',
     }),
     marketplaceFeesGross: moneyString.openapi({

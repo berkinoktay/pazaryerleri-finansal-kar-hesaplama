@@ -14,12 +14,14 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
+import { CostChargeBasis, CostProfileType } from '@pazarsync/db/enums';
 
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
   createCostProfile,
+  createMemberStoreAccess,
   createMembership,
   createOrganization,
   createProduct,
@@ -214,6 +216,79 @@ describe('Tenant isolation — cost-profile routes', () => {
       body: JSON.stringify({ name: 'Hijacked', amountGross: '999.00' }),
     });
     expect(res.status).toBe(404);
+  });
+
+  // ─── PATCH chargeBasis — 404 for cross-org and for an ungranted store ────────
+
+  /** PATCHes the basis of `profileId` to PER_ORDER through `orgId`'s URL. */
+  async function patchToPerOrder(
+    accessToken: string,
+    orgId: string,
+    profileId: string,
+  ): Promise<Response> {
+    return app.request(`/v1/organizations/${orgId}/cost-profiles/${profileId}`, {
+      method: 'PATCH',
+      headers: { Authorization: bearer(accessToken), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chargeBasis: CostChargeBasis.PER_ORDER }),
+    });
+  }
+
+  /** The refused PATCH wrote neither the row nor a version. */
+  async function expectBasisUntouched(profileId: string): Promise<void> {
+    const stored = await prisma.costProfile.findUniqueOrThrow({ where: { id: profileId } });
+    expect(stored.chargeBasis).toBe(CostChargeBasis.PER_UNIT);
+    expect(await prisma.costProfileVersion.count({ where: { profileId } })).toBe(1);
+  }
+
+  it("a PATCH with chargeBasis on another organization's profile is 404 and leaves its basis", async () => {
+    const { userA, orgA } = await setupOrgAUser();
+    const orgB = await createOrganization();
+    // One extra expense and one product cost: the role of a foreign profile must not show
+    // through a 422 either.
+    for (const type of [CostProfileType.OTHER, CostProfileType.COGS]) {
+      const profileB = await createCostProfile(orgB.id, { type });
+
+      const res = await patchToPerOrder(userA.accessToken, orgA.id, profileB.id);
+
+      expect(res.status, type).toBe(404);
+      const err: { code?: string } = await res.json();
+      expect(err.code, type).toBe('COST_PROFILE_NOT_FOUND');
+      await expectBasisUntouched(profileB.id);
+    }
+
+    // Positive control: the same PATCH on Org A's own extra expense goes through.
+    const profileA = await createCostProfile(orgA.id, { type: CostProfileType.OTHER });
+    const own = await patchToPerOrder(userA.accessToken, orgA.id, profileA.id);
+    expect(own.status).toBe(200);
+    expect(await own.json()).toMatchObject({ chargeBasis: CostChargeBasis.PER_ORDER });
+  });
+
+  it('a PATCH with chargeBasis on a profile of a store the member was not granted is 404 and leaves its basis', async () => {
+    const member = await createAuthenticatedTestUser();
+    const org = await createOrganization();
+    const membership = await createMembership(org.id, member.id, 'MEMBER');
+    const grantedStore = await createStore(org.id);
+    const otherStore = await createStore(org.id);
+    await createMemberStoreAccess(org.id, membership.id, grantedStore.id);
+    for (const type of [CostProfileType.OTHER, CostProfileType.COGS]) {
+      const ungranted = await createCostProfile(org.id, { storeId: otherStore.id, type });
+
+      const res = await patchToPerOrder(member.accessToken, org.id, ungranted.id);
+
+      expect(res.status, type).toBe(404);
+      const err: { code?: string } = await res.json();
+      expect(err.code, type).toBe('COST_PROFILE_NOT_FOUND');
+      await expectBasisUntouched(ungranted.id);
+    }
+
+    // Positive control: the member may change the basis in the granted store.
+    const granted = await createCostProfile(org.id, {
+      storeId: grantedStore.id,
+      type: CostProfileType.OTHER,
+    });
+    const own = await patchToPerOrder(member.accessToken, org.id, granted.id);
+    expect(own.status).toBe(200);
+    expect(await own.json()).toMatchObject({ chargeBasis: CostChargeBasis.PER_ORDER });
   });
 
   // ─── POST /cost-profiles/:id/archive — 404 for cross-org ────────────────────

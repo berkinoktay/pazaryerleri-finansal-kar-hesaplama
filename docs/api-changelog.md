@@ -13,6 +13,19 @@ section "Versioning" for details.
 
 ### Added
 
+- **Charge basis of an extra expense (additive)** (`POST /v1/organizations/{orgId}/cost-profiles`,
+  `PATCH …/cost-profiles/{id}` and every cost profile response). `chargeBasis` says how the amount is charged: `PER_UNIT`, for every
+  unit sold, or `PER_ORDER`, once per shipment package whatever the number of products and units, split
+  equally over the package's products. It is optional in both bodies: omitted on create it is
+  `PER_UNIT`, omitted on a PATCH the stored basis stays. `CostProfile`, `CostProfileListItem`,
+  `VariantCostProfile`, `CostProfileVersion` and `RestoreCostProfileResponse` return it. A change of
+  the basis writes a version (`changedFields` holds `chargeBasis`) and recalculates today's orders;
+  earlier days keep their figures.
+  - 422 `VALIDATION_ERROR` with `CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE` (new field code) on
+    `chargeBasis` when a purchase cost (COGS) profile would get `PER_ORDER`; nothing is written.
+- **Expenses per order next to the unit cost (additive)**: `perOrderCostTry` on `VariantSummary` (the
+  products list) and on `ListVariantCostProfilesResponse`: the sum of the variant's active `PER_ORDER`
+  expenses, a decimal string, null when it has none.
 - **Link quantity on attach (additive)**
   (`POST /v1/organizations/{orgId}/cost-profile-attachments/attach`). A link between a variant and a
   purchase cost (COGS) profile has a quantity: how many of the profile's unit the variant contains.
@@ -238,6 +251,17 @@ section "Versioning" for details.
   PR.
 
 ### Changed
+
+- **`currentCostTry` holds the cost of one unit only.** On the products list variants, the
+  live-performance today products and the variant cost profiles read it sums the active `PER_UNIT`
+  profiles; expenses charged once per order are left out (see `perOrderCostTry`). It is null when the
+  variant has no active per-unit profile, so also when it has only per-order expenses. No value
+  changes until a profile with `PER_ORDER` exists.
+- **`costMarkupPct`, `costGross` and the profit/cost ratios** on orders, product pricing and
+  live-performance KPIs. The cost total includes the expenses charged once per order. The ratio is null
+  when the product cost and the per-unit extra expenses, less what a return took back, add up to 0,
+  for example after a full return, even if `costGross` is not 0. A price quote for a markup target then
+  answers `NO_COST`.
 
 - **Sale price ceiling on the price write and the quote**
   (`POST /v1/organizations/{orgId}/stores/{storeId}/product-pricing/price` and `…/quote`).

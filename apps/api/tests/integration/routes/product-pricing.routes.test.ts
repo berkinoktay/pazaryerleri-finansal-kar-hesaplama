@@ -23,7 +23,7 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
-import { CostProfileType, ProductVariantStatus } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType, ProductVariantStatus } from '@pazarsync/db/enums';
 
 import { createApp } from '@/app';
 import { listProductPricing } from '@/services/product-pricing.service';
@@ -38,7 +38,7 @@ import {
   createOrganization,
   createQuickCost,
 } from '../../helpers/factories';
-import { purchaseCostRuleFrom } from '../../helpers/profit-rule-cutovers';
+import { perOrderExpenseRuleFrom, purchaseCostRuleFrom } from '../../helpers/profit-rule-cutovers';
 import { ensureFeeDefinitions } from '../../helpers/seed-fee-definitions';
 
 const app = createApp();
@@ -1959,5 +1959,151 @@ describe('.../product-pricing -- extra expense only (purchase cost rule)', () =>
     const body = await quote();
     expect(body.calculable).toBe(true);
     expect(body.variantId).toBe(ectx.extraOnlyVariantId);
+  });
+});
+
+// -- An extra expense charged once per order ----------------------------------
+//
+// A price scenario is one product in one parcel, so it carries the whole per-order
+// amount. Built on the fully-configured store: a variant with the calculable variant's
+// inputs, a 100.00 purchase cost and a 12.00 per-order expense. The scenario date is now,
+// so each test sets the rule's cutover before or after today.
+
+interface PerOrderCtx extends FullySetupCtx {
+  perOrderVariantId: string;
+}
+
+async function setupPerOrderFixture(): Promise<PerOrderCtx> {
+  const base = await setupFullyConfiguredStore();
+
+  const calculable = await prisma.productVariant.findFirst({
+    where: { id: base.calculableVariantId, organizationId: base.orgId, storeId: base.storeId },
+    select: { productId: true },
+  });
+  if (calculable === null) {
+    throw new Error('fully-configured fixture is missing the calculable variant');
+  }
+
+  const variant = await prisma.productVariant.create({
+    data: {
+      organizationId: base.orgId,
+      storeId: base.storeId,
+      productId: calculable.productId,
+      platformVariantId: 80015n,
+      barcode: 'BC-PER-ORDER',
+      stockCode: 'STK-PER-ORDER',
+      salePrice: new Decimal('500.00'),
+      listPrice: new Decimal('500.00'),
+      vatRate: 20,
+      dimensionalWeightOverride: new Decimal('3.0'),
+    },
+  });
+  const purchase = await createCostProfile(base.orgId, {
+    storeId: base.storeId,
+    amountGross: '100.00',
+  });
+  const bag = await createCostProfile(base.orgId, {
+    storeId: base.storeId,
+    type: CostProfileType.OTHER,
+    chargeBasis: CostChargeBasis.PER_ORDER,
+    amountGross: '12.00',
+  });
+  await prisma.productVariantCostProfile.createMany({
+    data: [purchase, bag].map((profile) => ({
+      organizationId: base.orgId,
+      profileId: profile.id,
+      productVariantId: variant.id,
+      attachedAt: COST_FIXTURE_EPOCH,
+    })),
+  });
+
+  return { ...base, perOrderVariantId: variant.id };
+}
+
+const PerOrderListBodySchema = z.object({
+  data: z.array(
+    z.object({
+      variantId: z.string(),
+      cost: z.string().nullable(),
+      netProfit: z.string().nullable(),
+      costMarkupPct: z.string().nullable(),
+    }),
+  ),
+});
+
+const PerOrderQuoteBodySchema = z.object({
+  calculable: z.boolean(),
+  price: z.string().optional(),
+  breakdown: z
+    .object({
+      costGross: z.string(),
+      netProfit: z.string(),
+      costMarkupPct: z.string().nullable(),
+    })
+    .optional(),
+});
+
+describe('.../product-pricing -- an extra expense charged once per order', () => {
+  let pctx: PerOrderCtx;
+
+  beforeAll(async () => {
+    await truncateAll();
+    pctx = await setupPerOrderFixture();
+  });
+
+  async function expectWholeExpenseInBoth(): Promise<void> {
+    const listRes = await app.request(
+      `/v1/organizations/${pctx.orgId}/stores/${pctx.storeId}/product-pricing?perPage=25`,
+      { headers: { Authorization: bearer(pctx.accessToken) } },
+    );
+    expect(listRes.status).toBe(200);
+    const listed = PerOrderListBodySchema.parse(await listRes.json()).data.find(
+      (row) => row.variantId === pctx.perOrderVariantId,
+    );
+
+    // At 500.00: sale net 416.67, commission net 75.00, stoppage 4.17, shipping net 101.99,
+    // platform service net 10.99, purchase cost net 83.33, per-order expense net 10.00, so
+    // the net profit is 131.19. Over the whole cost: 131.19 / 112.00 = 117.1339 %.
+    expect(listed).toEqual({
+      variantId: pctx.perOrderVariantId,
+      cost: '112.00',
+      netProfit: '131.19',
+      costMarkupPct: '117.13',
+    });
+
+    // The quote asked for the listed profit solves the listed price, so both read one
+    // statement: the same cost and the same return on cost (the quote shows four decimals).
+    const quoteRes = await app.request(
+      `/v1/organizations/${pctx.orgId}/stores/${pctx.storeId}/product-pricing/quote`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: bearer(pctx.accessToken),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          variantId: pctx.perOrderVariantId,
+          target: { type: 'profit', value: '131.19' },
+        }),
+      },
+    );
+    expect(quoteRes.status).toBe(200);
+    expect(PerOrderQuoteBodySchema.parse(await quoteRes.json())).toEqual({
+      calculable: true,
+      price: '500.00',
+      breakdown: { costGross: '112.00', netProfit: '131.19', costMarkupPct: '117.1339' },
+    });
+  }
+
+  it('the list cost and the quote cost include the whole per-order expense', async () => {
+    await perOrderExpenseRuleFrom(new Date('2020-01-01T12:00:00Z'));
+
+    await expectWholeExpenseInBoth();
+  });
+
+  it('before the cutover the one unit of the scenario carries the same amount', async () => {
+    await perOrderExpenseRuleFrom(new Date(Date.now() + 24 * 60 * 60 * 1000));
+
+    await expectWholeExpenseInBoth();
   });
 });

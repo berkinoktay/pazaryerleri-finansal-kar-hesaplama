@@ -100,7 +100,7 @@ export const TodayOrderImpactChangeSchema = z
   ])
   .openapi('TodayOrderImpactChange', {
     description:
-      'The change to preview: an amount or VAT edit of a cost profile ' +
+      'The change to preview: an amount, VAT or charge basis edit of a cost profile ' +
       '(COST_PROFILE_EDIT), archiving a cost profile (COST_PROFILE_ARCHIVE), restoring an ' +
       'archived cost profile (COST_PROFILE_RESTORE; the counts describe a restore that keeps ' +
       "its links, so today's orders of the variants still linked to it are recalculated; a " +

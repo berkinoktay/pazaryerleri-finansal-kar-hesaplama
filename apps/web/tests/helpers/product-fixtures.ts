@@ -50,6 +50,7 @@ export function makeVariantSummary(overrides: Partial<VariantSummary> = {}): Var
     statusReason: null,
     delistedAt: null,
     currentCostTry: null,
+    perOrderCostTry: null,
     profileCount: 0,
     sharedProfileCount: 0,
     purchaseProfileCount: 0,

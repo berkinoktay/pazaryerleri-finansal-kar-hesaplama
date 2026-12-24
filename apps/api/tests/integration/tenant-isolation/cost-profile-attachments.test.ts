@@ -17,12 +17,14 @@ import { Decimal } from 'decimal.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { prisma } from '@pazarsync/db';
+import { CostChargeBasis, CostProfileType } from '@pazarsync/db/enums';
 
 import { createApp } from '../../../src/app';
 import { bearer, createAuthenticatedTestUser } from '../../helpers/auth';
 import { ensureDbReachable, truncateAll } from '../../helpers/db';
 import {
   COST_FIXTURE_EPOCH,
+  createCostProfile,
   createMemberStoreAccess,
   createMembership,
   createOrganization,
@@ -285,8 +287,44 @@ describe('Tenant isolation — cost-profile attachment routes', () => {
     // The refusal discloses none of Org B's cost facts.
     expect(body).not.toHaveProperty('data');
     expect(body).not.toHaveProperty('currentCostTry');
+    expect(body).not.toHaveProperty('perOrderCostTry');
     expect(body).not.toHaveProperty('defaultQuickVatRate');
     expect(JSON.stringify(body)).not.toContain('linkQuantity');
+  });
+
+  it("another organization's per-order profile is not in either total of the variant read", async () => {
+    const { userA, orgA, storeA } = await setupOrgAUser();
+    const { orgB, storeB } = await setupOrgB();
+    const variantA = await seedVariant(orgA.id, storeA.id);
+    const bagB = await createCostProfile(orgB.id, {
+      storeId: storeB.id,
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      amountGross: '9.00',
+    });
+    const bagA = await createCostProfile(orgA.id, {
+      storeId: storeA.id,
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      amountGross: '4.00',
+    });
+    // The link to org B's profile is a row no writer produces (the attach guard refuses
+    // it); org A's own profile next to it is the positive control.
+    await prisma.productVariantCostProfile.createMany({
+      data: [bagB, bagA].map((profile) => ({
+        organizationId: orgA.id,
+        productVariantId: variantA.id,
+        profileId: profile.id,
+      })),
+    });
+
+    const res = await app.request(
+      `/v1/organizations/${orgA.id}/variants/${variantA.id}/cost-profiles`,
+      { headers: { Authorization: bearer(userA.accessToken) } },
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ currentCostTry: null, perOrderCostTry: '4.00' });
   });
 
   it('MEMBER granted only store A cannot read a store B variant cost profiles (same org): 422', async () => {
@@ -321,6 +359,7 @@ describe('Tenant isolation — cost-profile attachment routes', () => {
     expect(body).toMatchObject({ code: 'COST_PROFILE_VARIANT_ORG_MISMATCH' });
     expect(body).not.toHaveProperty('data');
     expect(body).not.toHaveProperty('currentCostTry');
+    expect(body).not.toHaveProperty('perOrderCostTry');
     expect(body).not.toHaveProperty('defaultQuickVatRate');
     expect(JSON.stringify(body)).not.toContain('linkQuantity');
   });

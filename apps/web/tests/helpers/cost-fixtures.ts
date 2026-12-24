@@ -1,3 +1,5 @@
+import { CostChargeBasis } from '@pazarsync/db/enums';
+
 import {
   CostProfileType,
   type CostProfile,
@@ -26,6 +28,7 @@ export function makeCostProfile(overrides: Partial<CostProfile> = {}): CostProfi
     storeId: DEFAULT_STORE_ID,
     name: 'Profile',
     type: CostProfileType.COGS,
+    chargeBasis: CostChargeBasis.PER_UNIT,
     amountGross: '25.00',
     vatRate: 18,
     note: null,
@@ -49,6 +52,7 @@ export function makeVariantCostProfilesResponse({
   return {
     quickAmount: null,
     currentCostTry: null,
+    perOrderCostTry: null,
     defaultQuickVatRate: null,
     ...overrides,
     data: data.map((profile) => ({ ...profile, linkQuantity: profile.linkQuantity ?? 1 })),

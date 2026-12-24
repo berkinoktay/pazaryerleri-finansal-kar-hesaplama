@@ -513,6 +513,13 @@ const ShippingEstimateStatusSchema = z.enum(SHIPPING_ESTIMATE_STATUSES).openapi(
   example: 'OK',
 });
 
+/** The per-order total means the same on the products list and the variant cost-profile read. */
+export const PER_ORDER_COST_TRY_DESCRIPTION =
+  'Live TL sum of the active extra expenses charged once per order (PER_ORDER). A package of an ' +
+  'order carries each of them once, however many products and units it holds, so they are ' +
+  'reported apart from currentCostTry, which is per unit sold. Null when no active PER_ORDER ' +
+  'profile is attached. Decimal string.';
+
 const VariantSummarySchema = z
   .object({
     id: z.string().uuid(),
@@ -606,14 +613,26 @@ const VariantSummarySchema = z
       .nullable()
       .openapi({
         description:
-          'Live TL sum of all active cost profiles, each amount multiplied by its link quantity. ' +
-          'Null when profileCount is 0. Decimal string.',
+          'Live TL cost of one unit sold: the sum of the active PER_UNIT cost profiles, each ' +
+          'amount multiplied by its link quantity. The expenses charged once per order are not ' +
+          'in it (see perOrderCostTry). Null when no active PER_UNIT profile is attached. ' +
+          'Decimal string.',
         example: '45.75',
       }),
-    profileCount: z.number().int().nonnegative().openapi({
-      description: 'Number of active (non-archived) cost profiles attached to this variant.',
-      example: 2,
+    perOrderCostTry: z.string().nullable().openapi({
+      description: PER_ORDER_COST_TRY_DESCRIPTION,
+      example: '4.00',
     }),
+    profileCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .openapi({
+        description:
+          'Number of active (non-archived) cost profiles attached to this variant, PER_UNIT and ' +
+          'PER_ORDER together.',
+        example: 2,
+      }),
     purchaseProfileCount: z
       .number()
       .int()
@@ -809,7 +828,10 @@ type ProductWithRelations = Prisma.ProductGetPayload<{
 type VariantRow = ProductWithRelations['variants'][number];
 
 export interface VariantCostAggregate {
+  /** Cost of one unit sold: the active PER_UNIT profiles, each amount times its link quantity. */
   currentCostTry: string | null;
+  /** The active PER_ORDER profiles' amounts, charged once per order; never in currentCostTry. */
+  perOrderCostTry: string | null;
   profileCount: number;
   /** Active purchase cost (COGS) profiles, the quick amount included; decides costStatus. */
   purchaseProfileCount: number;
@@ -875,6 +897,7 @@ export function toVariantSummary(
     statusReason: variant.statusReason,
     delistedAt: variant.delistedAt?.toISOString() ?? null,
     currentCostTry: cost.currentCostTry,
+    perOrderCostTry: cost.perOrderCostTry,
     profileCount: cost.profileCount,
     purchaseProfileCount: cost.purchaseProfileCount,
     sharedProfileCount: cost.sharedProfileCount,
@@ -894,6 +917,7 @@ export function toProductWithVariantsResponse(
 ): z.infer<typeof ProductWithVariantsSchema> {
   const defaultCost: VariantCostAggregate = {
     currentCostTry: null,
+    perOrderCostTry: null,
     profileCount: 0,
     purchaseProfileCount: 0,
     sharedProfileCount: 0,

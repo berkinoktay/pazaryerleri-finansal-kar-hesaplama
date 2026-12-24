@@ -209,6 +209,7 @@ describe('useSetQuickCost optimistic patch', () => {
       data: [{ ...PACKAGING_PROFILE, linkQuantity: 1 }],
       quickAmount: { amountGross: AMOUNT, vatRate: PREVIOUS_QUICK_AMOUNT.vatRate },
       currentCostTry: SEEDED_TOTAL,
+      perOrderCostTry: null,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
     });
   });
@@ -272,6 +273,7 @@ describe('useSetQuickCost optimistic patch', () => {
       data: [{ ...PACKAGING_PROFILE, linkQuantity: 1 }],
       quickAmount: { amountGross: AMOUNT, vatRate: SEEDED_DEFAULT_VAT_RATE },
       currentCostTry: SEEDED_TOTAL,
+      perOrderCostTry: null,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
     });
   });

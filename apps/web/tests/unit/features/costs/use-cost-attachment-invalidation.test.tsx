@@ -167,6 +167,7 @@ function makeProfile(type: CostProfile['type']): CostProfile {
     storeId: STORE_ID,
     name: 'Profile',
     type,
+    chargeBasis: 'PER_UNIT',
     amountGross: '10.00',
     vatRate: 20,
     note: null,
@@ -264,6 +265,7 @@ describe('attach mirrors the quick amount rule in its optimistic update', () => 
       data: [{ ...cogs, linkQuantity: 1 }],
       quickAmount: null,
       currentCostTry: SEEDED_TOTAL,
+      perOrderCostTry: null,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
     });
   });
@@ -275,6 +277,7 @@ describe('attach mirrors the quick amount rule in its optimistic update', () => 
       data: [{ ...packaging, linkQuantity: 1 }],
       quickAmount: QUICK_AMOUNT,
       currentCostTry: SEEDED_TOTAL,
+      perOrderCostTry: null,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
     });
   });
@@ -383,6 +386,7 @@ describe('optimistic writers patch existing entries only, never the server facts
       data: [{ ...packaging, linkQuantity: 1 }],
       quickAmount: QUICK_AMOUNT,
       currentCostTry: SEEDED_TOTAL,
+      perOrderCostTry: null,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
     });
   });
@@ -405,6 +409,7 @@ describe('optimistic writers patch existing entries only, never the server facts
       data: [],
       quickAmount: QUICK_AMOUNT,
       currentCostTry: SEEDED_TOTAL,
+      perOrderCostTry: null,
       defaultQuickVatRate: SEEDED_DEFAULT_VAT_RATE,
     });
   });

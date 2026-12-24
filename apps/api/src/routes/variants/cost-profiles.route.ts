@@ -8,7 +8,10 @@ import { requireSharedProfileName } from '../../lib/shared-cost-profile';
 import { Common429Response, ProblemDetailsSchema, RateLimitHeaders } from '../../openapi';
 import * as attachmentService from '../../services/cost-profile-attachment.service';
 import { VariantCostProfileSchema } from '../../validators/cost-profile.validator';
-import { QuickAmountSchema } from '../../validators/product.validator';
+import {
+  PER_ORDER_COST_TRY_DESCRIPTION,
+  QuickAmountSchema,
+} from '../../validators/product.validator';
 
 const app = createSubApp<{ Variables: { userId: string } }>();
 
@@ -36,13 +39,18 @@ const listVariantCostProfilesResponseSchema = z
       .nullable()
       .openapi({
         description:
-          'Live TL sum of every active cost profile of the variant, each amount times its ' +
-          'link quantity, the quick amount and extra expenses included: the same value and ' +
-          'format as the products list field of the same name. It does not say whether the ' +
-          'variant is costed (only a purchase cost does). Null when the variant has no active ' +
-          'cost link. Decimal string.',
+          'Live TL cost of one unit sold: the sum of every active PER_UNIT cost profile of the ' +
+          'variant, each amount times its link quantity, the quick amount and the per-unit extra ' +
+          'expenses included: the same value and format as the products list field of the same ' +
+          'name. The expenses charged once per order are not in it (see perOrderCostTry). It ' +
+          'does not say whether the variant is costed (only a purchase cost does). Null when ' +
+          'the variant has no active PER_UNIT cost link. Decimal string.',
         example: '45.75',
       }),
+    perOrderCostTry: z.string().nullable().openapi({
+      description: PER_ORDER_COST_TRY_DESCRIPTION,
+      example: '4.00',
+    }),
     defaultQuickVatRate: z
       .number()
       .nullable()
@@ -105,7 +113,7 @@ app.openapi(listVariantCostProfilesRoute, async (c) => {
   }
   const storeIds = await accessibleStoreIds(userId, orgId, role);
 
-  const { profiles, quickAmount, currentCostTry, defaultQuickVatRate } =
+  const { profiles, quickAmount, currentCostTry, perOrderCostTry, defaultQuickVatRate } =
     await attachmentService.listCostProfilesForVariant(orgId, variantId, storeIds);
 
   const data = profiles.map(
@@ -115,6 +123,7 @@ app.openapi(listVariantCostProfilesRoute, async (c) => {
       storeId: profile.storeId,
       name: requireSharedProfileName(profile),
       type: profile.type,
+      chargeBasis: profile.chargeBasis,
       amountGross: profile.amountGross.toString(),
       vatRate: Number(profile.vatRate),
       note: profile.note,
@@ -127,7 +136,7 @@ app.openapi(listVariantCostProfilesRoute, async (c) => {
     }),
   );
 
-  return c.json({ data, quickAmount, currentCostTry, defaultQuickVatRate }, 200);
+  return c.json({ data, quickAmount, currentCostTry, perOrderCostTry, defaultQuickVatRate }, 200);
 });
 
 export default app;

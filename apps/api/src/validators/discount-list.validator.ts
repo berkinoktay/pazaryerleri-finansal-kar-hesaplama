@@ -411,7 +411,8 @@ export const DiscountBasketScenarioSchema = z
         description:
           'Order net profit for the assumed n-unit basket, from the scenario engine over the ' +
           'order with the store profit settings applied: one parcel of n units -- n x product ' +
-          'cost, one shipping and one platform-service fee (per-parcel, so a basket of n ' +
+          'cost and per-unit extra expenses, and once each the shipping, the platform-service fee ' +
+          'and every extra expense charged once per order (per-parcel, so a basket of n ' +
           'identical units ships once), desi x n. 2-decimal string, null when the discounted ' +
           'scenario is not calculable (for example when the n-unit desi exceeds the carrier tariff).',
       }),

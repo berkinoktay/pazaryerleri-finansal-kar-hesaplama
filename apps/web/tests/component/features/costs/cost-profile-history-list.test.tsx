@@ -56,6 +56,7 @@ const BASE_VERSION: CostProfileVersion = {
   version: 1,
   name: 'Flag 100x150',
   type: 'COGS',
+  chargeBasis: 'PER_UNIT',
   amountGross: '25.50',
   vatRate: 18,
   note: null,

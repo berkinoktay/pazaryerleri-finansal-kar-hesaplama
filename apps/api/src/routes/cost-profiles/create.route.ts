@@ -58,7 +58,8 @@ const createCostProfileRoute = createRoute({
     422: {
       content: { 'application/json': { schema: ProblemDetailsSchema } },
       description:
-        'Validation failed (e.g. AMOUNT_INVALID_FORMAT, AMOUNT_TOO_LARGE, NOTE_TOO_LONG on their fields)',
+        'Validation failed (e.g. AMOUNT_INVALID_FORMAT, AMOUNT_TOO_LARGE, NOTE_TOO_LONG on their fields; ' +
+        'CHARGE_BASIS_ONLY_FOR_EXTRA_EXPENSE on `chargeBasis` when a product cost is sent PER_ORDER)',
     },
     429: Common429Response,
   },
@@ -81,6 +82,7 @@ app.openapi(createCostProfileRoute, async (c) => {
     storeId: profile.storeId,
     name: requireSharedProfileName(profile),
     type: profile.type,
+    chargeBasis: profile.chargeBasis,
     amountGross: profile.amountGross.toString(),
     vatRate: Number(profile.vatRate),
     note: profile.note,
