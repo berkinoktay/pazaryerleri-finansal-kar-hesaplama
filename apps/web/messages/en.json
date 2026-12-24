@@ -1850,7 +1850,7 @@
       "paidTotal": "Customer pays",
       "distributionNote": "Trendyol splits the discount across items proportionally; settlement and returns run on this per-unit amount.",
       "orderProfit": "Order profit ({qty} units)",
-      "singleParcelNote": "The order estimate counts shipping and the platform service fee once, as a single shipment ({qty} units ship together); parcel volume is not aggregated, so this is an estimate.",
+      "singleParcelNote": "The order estimate counts shipping, the platform service fee and extra expenses charged once per order just once, as a single shipment ({qty} units ship together); parcel volume is not aggregated, so this is an estimate.",
       "orderProfitLabel": "Estimated order profit ({qty} units)",
       "rowQty": "{qty} units",
       "customerPays": "customer pays",
@@ -2055,7 +2055,7 @@
       "trendyolFunded": "Funded by Trendyol",
       "sellerSettlement": "Seller settlement",
       "orderProfit": "Order profit ({qty} units)",
-      "singleParcelNote": "The order estimate counts shipping and the platform service fee once, as a single shipment ({qty} units ship together); parcel volume is not aggregated, so this is an estimate.",
+      "singleParcelNote": "The order estimate counts shipping, the platform service fee and extra expenses charged once per order just once, as a single shipment ({qty} units ship together); parcel volume is not aggregated, so this is an estimate.",
       "distributionNote": "Trendyol splits the discount across items proportionally; settlement and returns run on this per-unit amount.",
       "fundingTitle": "Trendyol funding",
       "campaignPrice": "Campaign price",
@@ -3153,6 +3153,8 @@
         "quickAmountLabel": "Entered amount",
         "vatIncluded": "VAT {rate}% included",
         "total": "Total unit cost",
+        "totalWithoutPerOrder": "Total unit cost (without expenses per order)",
+        "perOrderTotal": "Expenses per order",
         "pickerPurchaseGroup": "Product cost profiles",
         "pickerExtrasGroup": "Extra expense profiles",
         "newPurchaseProfile": "New product cost profile",
@@ -3271,7 +3273,8 @@
         "title": "Add with a quantity",
         "description": "\"{name}\" will be added to the {count, plural, one {# selected variant} other {# selected variants}} with quantity {quantity}. Where a product already has the profile, its quantity becomes {quantity} too. Today's orders are recalculated with the new quantity.",
         "confirm": "Yes, add"
-      }
+      },
+      "perOrderDescription": "{amount}, once per order"
     },
     "bulkDesi": {
       "actionLabel": "Set desi",
@@ -3312,6 +3315,10 @@
       "COGS": "Product cost",
       "OTHER": "Extra expense"
     },
+    "chargeBasis": {
+      "PER_UNIT": "For every unit sold",
+      "PER_ORDER": "Once per order"
+    },
     "vatRates": {
       "0": "0%",
       "1": "1%",
@@ -3323,8 +3330,10 @@
         "name": "Cost name",
         "namePlaceholder": "e.g. Flag 100x150 Raschel",
         "type": "Type",
+        "chargeBasis": "How it is charged",
         "amountGross": "Cost (VAT included)",
         "amountGrossHelp": "Enter the VAT-included amount from your supplier invoice.",
+        "amountGrossPerOrderHelp": "Enter what you spend on one order on average, VAT included.",
         "vatRate": "VAT rate",
         "vatRatePlaceholder": "Choose a VAT rate",
         "note": "Note",
@@ -3344,6 +3353,10 @@
       "typeHelp": {
         "COGS": "The purchase cost of the product. You can attach it to every product that sells the same item.",
         "OTHER": "An expense added on top of the purchase cost, such as a shipping bag or a gift card."
+      },
+      "chargeBasisHelp": {
+        "PER_UNIT": "Charged as many times as units are sold in the order. For example a gift card.",
+        "PER_ORDER": "Charged once however many products and units the order has, split equally over its products. For example a shipping bag."
       }
     },
     "panel": {
@@ -3352,6 +3365,7 @@
       "searchPlaceholder": "Search profiles",
       "new": "New",
       "typeAll": "All",
+      "typePerOrder": "Extra expense, per order",
       "variantCount": "{count, plural, =0 {No products} one {# variant} other {# variants}}",
       "showProductsAria": "Show the products that use {name}",
       "editAria": "Edit {name}",
@@ -3369,7 +3383,7 @@
       },
       "viewAria": "Show the details of {name}",
       "viewTitle": "Profile details",
-      "viewDescription": "The profile's saved values and price history. A change to the amount or VAT rate also reaches today's orders until the day closes at 00:00; orders of earlier days do not change.",
+      "viewDescription": "The profile's saved values and price history. A change of the amount, the VAT rate or how the expense is charged also applies to today's orders until the end of the day (00:00); orders of earlier days do not change.",
       "archivedBadge": "Archived",
       "loadMore": "Load more"
     },
@@ -3440,6 +3454,7 @@
         "fields": {
           "name": "Name",
           "type": "Type",
+          "chargeBasis": "How it is charged",
           "amountGross": "Amount",
           "vatRate": "VAT rate",
           "note": "Note",

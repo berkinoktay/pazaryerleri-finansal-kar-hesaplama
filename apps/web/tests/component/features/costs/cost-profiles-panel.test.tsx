@@ -20,6 +20,11 @@ vi.mock('@/i18n/navigation', () => ({
   ),
 }));
 
+import {
+  CostChargeBasis,
+  type CostProfileListItem,
+} from '@/features/costs/types/cost-profile.types';
+
 import trMessages from '../../../../messages/tr.json';
 import { problemApiError } from '../../../helpers/api-error';
 import { pickFormVatRate } from '../../../helpers/cost-profile-form';
@@ -80,6 +85,28 @@ describe('CostProfilesPanel list', () => {
     expect(bag.getByText(tCosts('types.OTHER'))).toBeInTheDocument();
     expect(bag.getByText(formatCurrency('4.50'))).toBeInTheDocument();
     expect(lists).toEqual([{ q: null, type: null, archived: 'false', cursor: null }]);
+  });
+
+  it('a per-order expense reads as such in its row, a per-unit one shows its role only', async () => {
+    const parcelBag: CostProfileListItem = {
+      ...BAG,
+      id: '00000000-0000-0000-0000-0000000000c3',
+      name: 'Parcel bag',
+      chargeBasis: CostChargeBasis.PER_ORDER,
+    };
+    serveProfiles([FLAG, BAG, parcelBag]);
+    renderPanel();
+
+    await screen.findByText(parcelBag.name);
+    const perOrder = within(rowOf(parcelBag.name));
+    // The role text is what tells the two kinds of expense apart, so it wraps instead of
+    // being cut.
+    expect(perOrder.getByText(tCosts('panel.typePerOrder'))).not.toHaveClass('truncate');
+    expect(perOrder.queryByText(tCosts('types.OTHER'))).toBeNull();
+    const perUnit = within(rowOf(BAG.name));
+    expect(perUnit.getByText(tCosts('types.OTHER'))).toBeInTheDocument();
+    expect(perUnit.queryByText(tCosts('panel.typePerOrder'))).toBeNull();
+    expect(within(rowOf(FLAG.name)).getByText(tCosts('types.COGS'))).toBeInTheDocument();
   });
 
   it('typing searches on the server after the debounce', async () => {

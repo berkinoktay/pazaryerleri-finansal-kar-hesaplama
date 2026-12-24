@@ -10,6 +10,7 @@ import {
   type CostEntryCellProps,
 } from '@/features/costs/components/cost-entry-cell';
 import {
+  CostChargeBasis,
   CostProfileType,
   type ListVariantCostProfilesResponse,
 } from '@/features/costs/types/cost-profile.types';
@@ -39,6 +40,11 @@ const tConflict = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'costs.quickConflict',
+});
+const tChargeBasis = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.chargeBasis',
 });
 const tVatRates = createTranslator({
   locale: 'tr',
@@ -108,6 +114,27 @@ const FROM_PROFILE: Partial<CostEntryCellProps> = {
   profileCount: 1,
   quickAmount: null,
 };
+
+// An extra expense charged once per order: in no unit total.
+const PER_ORDER_PROFILE = makeCostProfile({
+  id: 'profile-uuid-003',
+  organizationId: ORG_ID,
+  storeId: STORE_ID,
+  name: 'Shipping Bag',
+  type: CostProfileType.OTHER,
+  chargeBasis: CostChargeBasis.PER_ORDER,
+  amountGross: '4.00',
+  vatRate: 20,
+});
+
+// The costs behind a quick amount of 150.00 and that expense, as the backend sums them.
+const QUICK_AND_PER_ORDER = makeVariantCostProfilesResponse({
+  data: [PER_ORDER_PROFILE],
+  quickAmount: { amountGross: '150.00', vatRate: 20 },
+  currentCostTry: '150.00',
+  perOrderCostTry: '4.00',
+  defaultQuickVatRate: 20,
+});
 
 // A variant with no cost at all.
 const MISSING: Partial<CostEntryCellProps> = {
@@ -806,6 +833,20 @@ describe('CostEntryCell popover and dialogs', () => {
     expect(await screen.findByRole('textbox', { name: tCostCell('purchaseInput') })).toBeVisible();
   });
 
+  it('a product with 150.00 and a per-order 4.00 shows 150.00; its popover explains the 4.00', async () => {
+    serve({ variant: QUICK_AND_PER_ORDER });
+    const { user } = renderCell({ profileCount: 2 });
+    expect(amountButton()).toHaveTextContent(formatCurrency('150.00'));
+
+    await user.click(detailsButton());
+
+    const perOrder = await screen.findByRole('group', { name: tPopover('perOrderTotal') });
+    expect(await within(perOrder).findByText(formatCurrency('4.00'))).toBeInTheDocument();
+    // Reading the costs changes nothing in the cell: a per-order amount is never part of it.
+    expect(amountButton()).toHaveTextContent(formatCurrency('150.00'));
+    expect(screen.queryByText(formatCurrency('154.00'))).toBeNull();
+  });
+
   it('a 422 VAT answer opens the popover with the typed amount and the VAT select marked', async () => {
     serve({ puts: [VAT_REQUIRED] });
     const { user } = renderCell(FROM_PROFILE);
@@ -1347,6 +1388,26 @@ describe('CostEntryCell read-only breakdown', () => {
     expect(within(panel).queryByText(tPopover('linkQuantity', { count: 1 }))).toBeNull();
     // Text only: a member who cannot write gets no way to change it.
     expect(within(panel).queryAllByRole('button')).toHaveLength(0);
+    expect(traffic.writes).toEqual([]);
+  });
+
+  it('shows the per-order expense and the same two total lines as the writer popover', async () => {
+    const traffic = serveReadOnly(QUICK_AND_PER_ORDER);
+    const { user } = renderCell({ canWrite: false, profileCount: 2 });
+
+    await user.click(detailsButton());
+
+    const unitTotal = await screen.findByRole('group', {
+      name: tPopover('totalWithoutPerOrder'),
+    });
+    expect(await within(unitTotal).findByText(formatCurrency('150.00'))).toBeInTheDocument();
+    const perOrder = screen.getByRole('group', { name: tPopover('perOrderTotal') });
+    expect(within(perOrder).getByText(formatCurrency('4.00'))).toBeInTheDocument();
+    expect(screen.queryByText(formatCurrency('154.00'))).toBeNull();
+    expect(screen.queryByRole('group', { name: tPopover('total') })).toBeNull();
+    const note = within(extrasRegion()).getByText(tChargeBasis('PER_ORDER'));
+    expect(note).not.toHaveClass('truncate');
+    expect(note.closest('li')).toHaveTextContent(PER_ORDER_PROFILE.name);
     expect(traffic.writes).toEqual([]);
   });
 

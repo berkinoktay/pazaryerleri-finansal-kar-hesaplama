@@ -10,7 +10,7 @@
 
 import { z } from 'zod';
 
-import { CostProfileType } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType } from '@pazarsync/db/enums';
 import {
   COST_PROFILE_NAME_MAX_LENGTH,
   COST_PROFILE_NOTE_MAX_LENGTH,
@@ -79,6 +79,9 @@ export const costProfileFormSchema = z.object({
   name: costProfileNameSchema,
   // The profile's role; it follows the enum, as the API's schema does.
   type: z.enum(CostProfileType),
+  // How an extra expense is charged. A product cost has no such field, but the form keeps the
+  // basis picked before the role was switched, so it is valid here and left out of the request.
+  chargeBasis: z.enum(CostChargeBasis),
   // The field holds the text the seller typed. It is read the way every cost amount field
   // reads it, and a refused text gets exactly one message naming why: never rounded or
   // corrected, so the seller sees the amount that is saved.

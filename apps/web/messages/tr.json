@@ -1850,7 +1850,7 @@
       "paidTotal": "Müşterinin ödediği",
       "distributionNote": "Trendyol indirimi ürünlere oransal dağıtır; hakediş ve iade ürün bazında bu tutar üzerinden yürür.",
       "orderProfit": "Sipariş kârı ({qty} adet)",
-      "singleParcelNote": "Sipariş hesabında kargo ve platform hizmet bedeli tek gönderi olarak bir kez sayılır ({qty} adet birlikte gönderilir); koli desisi birleştirilmediği için tahmindir.",
+      "singleParcelNote": "Sipariş hesabında kargo, platform hizmet bedeli ve her sipariş için bir kez yazılan ek giderler tek gönderi olarak bir kez sayılır ({qty} adet birlikte gönderilir); koli desisi birleştirilmediği için tahmindir.",
       "orderProfitLabel": "Tahmini sipariş kârı ({qty} adet)",
       "rowQty": "{qty} adet",
       "customerPays": "müşteri ödemesi",
@@ -2055,7 +2055,7 @@
       "trendyolFunded": "Trendyol'un karşıladığı",
       "sellerSettlement": "Satıcının hakedişi",
       "orderProfit": "Sipariş kârı ({qty} adet)",
-      "singleParcelNote": "Sipariş hesabında kargo ve platform hizmet bedeli tek gönderi olarak bir kez sayılır ({qty} adet birlikte gönderilir); koli desisi birleştirilmediği için tahmindir.",
+      "singleParcelNote": "Sipariş hesabında kargo, platform hizmet bedeli ve her sipariş için bir kez yazılan ek giderler tek gönderi olarak bir kez sayılır ({qty} adet birlikte gönderilir); koli desisi birleştirilmediği için tahmindir.",
       "distributionNote": "Trendyol indirimi ürünlere oransal dağıtır; hakediş ve iade ürün bazında bu tutar üzerinden yürür.",
       "fundingTitle": "Trendyol karşılaması",
       "campaignPrice": "Kampanya fiyatı",
@@ -3153,6 +3153,8 @@
         "quickAmountLabel": "Girilen tutar",
         "vatIncluded": "KDV %{rate} dahil",
         "total": "Toplam birim maliyet",
+        "totalWithoutPerOrder": "Toplam birim maliyet (sipariş giderleri hariç)",
+        "perOrderTotal": "Sipariş başına giderler",
         "pickerPurchaseGroup": "Ürün maliyeti profilleri",
         "pickerExtrasGroup": "Ek gider profilleri",
         "newPurchaseProfile": "Yeni ürün maliyeti profili",
@@ -3271,7 +3273,8 @@
         "title": "Adetle ekle",
         "description": "«{name}» profili seçili {count} varyanta {quantity} adetle eklenecek. Profil bir üründe zaten varsa oradaki adet de {quantity} olur. Bugünkü siparişler yeni adetle yeniden hesaplanır.",
         "confirm": "Evet, ekle"
-      }
+      },
+      "perOrderDescription": "{amount}, her sipariş için bir kez"
     },
     "bulkDesi": {
       "actionLabel": "Desi ayarla",
@@ -3312,6 +3315,10 @@
       "COGS": "Ürün maliyeti",
       "OTHER": "Ek gider"
     },
+    "chargeBasis": {
+      "PER_UNIT": "Her satılan ürün için",
+      "PER_ORDER": "Her sipariş için bir kez"
+    },
     "vatRates": {
       "0": "%0",
       "1": "%1",
@@ -3323,8 +3330,10 @@
         "name": "Maliyet adı",
         "namePlaceholder": "ör. Bayrak 100x150 Raşel",
         "type": "Tür",
+        "chargeBasis": "Hesaplama biçimi",
         "amountGross": "Maliyet (KDV dahil)",
         "amountGrossHelp": "Tedarikçi faturandaki KDV-dahil tutarı gir.",
+        "amountGrossPerOrderHelp": "Bir siparişte ortalama ne harcıyorsan KDV dahil olarak onu yaz.",
         "vatRate": "KDV oranı",
         "vatRatePlaceholder": "KDV oranı seç",
         "note": "Not",
@@ -3344,6 +3353,10 @@
       "typeHelp": {
         "COGS": "Ürünün alış maliyeti. Aynı malı sattığın bütün ürünlere bağlayabilirsin.",
         "OTHER": "Alış maliyetinin üstüne eklenen gider. Örneğin kargo poşeti ya da hediye kartı."
+      },
+      "chargeBasisHelp": {
+        "PER_UNIT": "Siparişte kaç adet satıldıysa o kadar kez yazılır. Örneğin hediye kartı.",
+        "PER_ORDER": "Siparişte kaç ürün ve kaç adet olursa olsun bir kez yazılır, siparişteki ürünlere eşit bölünür. Örneğin kargo poşeti."
       }
     },
     "panel": {
@@ -3352,6 +3365,7 @@
       "searchPlaceholder": "Profil ara",
       "new": "Yeni",
       "typeAll": "Tümü",
+      "typePerOrder": "Ek gider, her sipariş",
       "variantCount": "{count, plural, =0 {Bağlı ürün yok} one {# varyant} other {# varyant}}",
       "showProductsAria": "{name} profilini kullanan ürünleri göster",
       "editAria": "{name} profilini düzenle",
@@ -3369,7 +3383,7 @@
       },
       "viewAria": "{name} profilinin ayrıntısını göster",
       "viewTitle": "Profil ayrıntısı",
-      "viewDescription": "Profilin kayıtlı değerleri ve fiyat geçmişi. Tutar ya da KDV oranı değişikliği bugünkü siparişlere de gün sonuna (00:00) kadar yansır; önceki günlerin siparişleri değişmez.",
+      "viewDescription": "Profilin kayıtlı değerleri ve fiyat geçmişi. Tutar, KDV oranı ya da giderin hesaplama biçimi değişirse bugünkü siparişlere de gün sonuna (00:00) kadar yansır; önceki günlerin siparişleri değişmez.",
       "archivedBadge": "Arşivlendi",
       "loadMore": "Daha fazla yükle"
     },
@@ -3440,6 +3454,7 @@
         "fields": {
           "name": "Ad",
           "type": "Tür",
+          "chargeBasis": "Hesaplama biçimi",
           "amountGross": "Tutar",
           "vatRate": "KDV oranı",
           "note": "Not",

@@ -98,6 +98,44 @@ describe('useUpdateCostProfile', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['live-performance'] });
   });
 
+  it('sends the charge basis, returns the saved one and writes it into the cached lists', async () => {
+    const PER_UNIT_EXPENSE = {
+      ...BASE_PROFILE,
+      type: 'OTHER' as const,
+      chargeBasis: 'PER_UNIT' as const,
+    };
+    const bodies: unknown[] = [];
+    server.use(
+      http.patch(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles/${PROFILE_ID}`,
+        async ({ request }) => {
+          bodies.push(await request.json());
+          return HttpResponse.json({ ...PER_UNIT_EXPENSE, chargeBasis: 'PER_ORDER' });
+        },
+      ),
+    );
+    const queryClient = makeQueryClient();
+    queryClient.setQueryData(costsKeys.variantAttachments(VARIANT_ID), {
+      data: [{ ...PER_UNIT_EXPENSE, linkQuantity: 1 }],
+    });
+    const { result } = renderHook(() => useUpdateCostProfile(), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    result.current.mutate({
+      orgId: ORG_ID,
+      profileId: PROFILE_ID,
+      body: { chargeBasis: 'PER_ORDER' },
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(bodies).toEqual([{ chargeBasis: 'PER_ORDER' }]);
+    expect(result.current.data?.chargeBasis).toBe('PER_ORDER');
+    expect(queryClient.getQueryData(costsKeys.variantAttachments(VARIANT_ID))).toMatchObject({
+      data: [{ id: PROFILE_ID, chargeBasis: 'PER_ORDER' }],
+    });
+  });
+
   it('writes the saved profile into every cached variant list before the refetch; server facts stay', async () => {
     const UPDATED_PROFILE = { ...BASE_PROFILE, amountGross: '15.00' };
     const OTHER_ROW = {

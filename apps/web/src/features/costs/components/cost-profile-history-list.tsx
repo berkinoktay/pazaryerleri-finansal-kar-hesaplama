@@ -19,7 +19,10 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 
 import {
+  isCostChargeBasis,
   isCostProfileType,
+  isPurchaseProfile,
+  type CostChargeBasis,
   type CostProfileType,
   type CostProfileVersion,
 } from '../types/cost-profile.types';
@@ -35,7 +38,15 @@ export interface CostProfileHistoryListProps {
 // cost-profile.service.ts plus `type`. A profile's role is now fixed at creation,
 // so no new version changes it, but rows written before that still carry `type`
 // in their changed fields.
-const DIFF_FIELDS = ['name', 'type', 'amountGross', 'vatRate', 'note', 'archivedAt'] as const;
+const DIFF_FIELDS = [
+  'name',
+  'type',
+  'chargeBasis',
+  'amountGross',
+  'vatRate',
+  'note',
+  'archivedAt',
+] as const;
 
 type DiffField = (typeof DIFF_FIELDS)[number];
 
@@ -46,6 +57,7 @@ const DIFF_FIELD_SET: ReadonlySet<string> = new Set(DIFF_FIELDS);
 const FIELD_LABEL_KEY = {
   name: 'fields.name',
   type: 'fields.type',
+  chargeBasis: 'fields.chargeBasis',
   amountGross: 'fields.amountGross',
   vatRate: 'fields.vatRate',
   note: 'fields.note',
@@ -56,10 +68,22 @@ function isDiffField(key: string): key is DiffField {
   return DIFF_FIELD_SET.has(key);
 }
 
+/**
+ * The fields the "created" entry lists. A product cost is always charged per unit, so its basis
+ * is no choice the seller made and is left out.
+ */
+function initialFieldsOf(version: CostProfileVersion): DiffField[] {
+  return DIFF_FIELDS.filter(
+    (field) => field !== 'archivedAt' && (field !== 'chargeBasis' || !isPurchaseProfile(version)),
+  );
+}
+
 /** The locale-bound pieces a rendered value needs. */
 interface ValueFormatters {
   /** The display name of a role, from the `costs.types` messages. */
   roleLabel: (type: CostProfileType) => string;
+  /** How an extra expense is charged, from the `costs.chargeBasis` messages. */
+  basisLabel: (basis: CostChargeBasis) => string;
   /** An ISO instant through a registered next-intl date preset. */
   dateTime: (iso: string) => string;
   /** Stands in for the name of a version written while the profile was a quick amount. */
@@ -68,14 +92,18 @@ interface ValueFormatters {
 
 type HistoryTranslator = ReturnType<typeof useTranslations<'costs.detail.history'>>;
 
-// How each field reads in the timeline; null renders as a dash. The role reads as its
-// name ("product cost"), never the enum literal, and a stored value that is no longer a
-// role falls back to the raw text. Amount and VAT read as they do everywhere else. Display
-// formatting only: no amount is computed here.
+// How each field reads in the timeline; null renders as a dash. The role and the charge basis
+// read as their names ("product cost", "once per order"), never the enum literal, and a stored
+// value that is no longer one of them falls back to the raw text. Amount and VAT read as they
+// do everywhere else. Display formatting only: no amount is computed here.
 const FIELD_FORMATTERS = {
   name: (version, fmt) => version.name ?? fmt.quickAmountLabel,
   type: (version, fmt) =>
     isCostProfileType(version.type) ? fmt.roleLabel(version.type) : String(version.type),
+  chargeBasis: (version, fmt) =>
+    isCostChargeBasis(version.chargeBasis)
+      ? fmt.basisLabel(version.chargeBasis)
+      : String(version.chargeBasis),
   amountGross: (version) => formatCurrency(version.amountGross),
   vatRate: (version) => `%${version.vatRate}`,
   note: (version) => version.note,
@@ -210,9 +238,11 @@ interface VersionRowProps {
 function VersionRow({ version, previousVersion, isLast }: VersionRowProps): React.ReactElement {
   const t = useTranslations('costs.detail.history');
   const tTypes = useTranslations('costs.types');
+  const tChargeBasis = useTranslations('costs.chargeBasis');
   const format = useFormatter();
   const fmt: ValueFormatters = {
     roleLabel: (type) => tTypes(type),
+    basisLabel: (basis) => tChargeBasis(basis),
     dateTime: (iso) => format.dateTime(new Date(iso), 'short'),
     quickAmountLabel: t('quickAmountVersionName'),
   };
@@ -270,7 +300,7 @@ function VersionRow({ version, previousVersion, isLast }: VersionRowProps): Reac
         {/* Diff body */}
         {isInitialCreate ? (
           <div className="gap-2xs mt-xs flex flex-col">
-            {DIFF_FIELDS.filter((f) => f !== 'archivedAt').map((field) => {
+            {initialFieldsOf(version).map((field) => {
               const v = version[field];
               if (v === null || v === undefined) return null;
               return (

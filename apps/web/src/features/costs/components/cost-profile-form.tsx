@@ -31,13 +31,20 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 
+import { isPerOrderExpense } from '../lib/charge-basis';
 import {
   isCostProfileValidationError,
   readCostProfileFieldIssues,
 } from '../lib/cost-profile-field-error';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { quickVatRateLabel, quickVatRateOptions, readAmountDraft } from '../lib/quick-amount-draft';
-import { CostProfileType, isCostProfileType } from '../types/cost-profile.types';
+import {
+  CostChargeBasis,
+  CostProfileType,
+  isCostChargeBasis,
+  isCostProfileType,
+  isPurchaseProfile,
+} from '../types/cost-profile.types';
 import type { CostProfile } from '../types/cost-profile.types';
 import {
   AMOUNT_INVALID_ERROR_CODE,
@@ -110,7 +117,8 @@ interface CostProfileFormProps {
   beforeActions?: React.ReactNode;
   /**
    * Fixes the profile's role and hides the role field: the seller writes name,
-   * amount and VAT only (a profile created from a cost popover section).
+   * amount and VAT, and picks how an extra expense is charged (a profile created
+   * from a cost popover section).
    */
   lockedType?: CostProfileType;
   /**
@@ -130,8 +138,10 @@ interface CostProfileFormProps {
  * Shared form for creating and editing cost profiles.
  *
  * Used by `CostProfileCreateDialog`, for both flows.
- * Fields: name, role, amount, vatRate, note. The role is a two-option choice on a
- * create, read-only on an edit (`savedType`) and hidden when `lockedType` is set.
+ * Fields: name, role, charge basis, amount, vatRate, note. The role is a two-option
+ * choice on a create, read-only on an edit (`savedType`) and hidden when `lockedType`
+ * is set. The charge basis is a two-option choice shown for an extra expense only, in
+ * all three cases.
  * A new profile's VAT starts unpicked; an edit offers the stored rate too.
  */
 export function CostProfileForm({
@@ -147,6 +157,7 @@ export function CostProfileForm({
 }: CostProfileFormProps): React.ReactElement {
   const t = useTranslations('costs.form');
   const tTypes = useTranslations('costs.types');
+  const tChargeBasis = useTranslations('costs.chargeBasis');
   const tValidation = useTranslations('costs.form.validation');
   const tAmountEditor = useTranslations('products.costCell.popover');
   const tQuickCostErrors = useTranslations('costs.quickCost.errors');
@@ -182,12 +193,17 @@ export function CostProfileForm({
     defaultValues: {
       name: initialValues?.name ?? '',
       type: lockedType ?? initialValues?.type ?? CostProfileType.COGS,
+      chargeBasis: initialValues?.chargeBasis ?? CostChargeBasis.PER_UNIT,
       amountGross: initialAmountText,
       // A new profile assumes no rate: the seller picks one before the save.
       vatRate: initialValues?.vatRate ?? null,
       note: initialValues?.note ?? null,
     },
   });
+
+  // The picked basis keeps its value when the role is switched to product cost, so the basis
+  // counts only together with the role.
+  const [type, chargeBasis] = useWatch({ control: form.control, name: ['type', 'chargeBasis'] });
 
   // The current rates; an edit of a stored rate outside them offers that rate too. Built
   // from the form's own default rate, not from `initialValues`: a parent may re-render the
@@ -278,12 +294,12 @@ export function CostProfileForm({
                       aria-label={t('fields.type')}
                       className="gap-sm flex flex-col"
                     >
-                      {Object.values(CostProfileType).map((type) => (
-                        <CostProfileRoleOption
-                          key={type}
-                          type={type}
-                          label={tTypes(type)}
-                          help={t(`typeHelp.${type}`)}
+                      {Object.values(CostProfileType).map((role) => (
+                        <RadioChoiceOption
+                          key={role}
+                          value={role}
+                          label={tTypes(role)}
+                          help={t(`typeHelp.${role}`)}
                         />
                       ))}
                     </RadioGroup>
@@ -295,14 +311,48 @@ export function CostProfileForm({
           />
         ) : null}
 
+        {/* How an extra expense is charged; a product cost has no choice. */}
+        {isPurchaseProfile({ type }) ? null : (
+          <FormField
+            control={form.control}
+            name="chargeBasis"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('fields.chargeBasis')}</FormLabel>
+                {/* A label's `for` names no radio group, so the group carries its own name. */}
+                <FormControl>
+                  <RadioGroup
+                    value={field.value}
+                    onValueChange={(next) => {
+                      if (isCostChargeBasis(next)) field.onChange(next);
+                    }}
+                    aria-label={t('fields.chargeBasis')}
+                    className="gap-sm flex flex-col"
+                  >
+                    {Object.values(CostChargeBasis).map((basis) => (
+                      <RadioChoiceOption
+                        key={basis}
+                        value={basis}
+                        label={tChargeBasis(basis)}
+                        help={t(`chargeBasisHelp.${basis}`)}
+                      />
+                    ))}
+                  </RadioGroup>
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        )}
+
         {/* Amount */}
         <FormField
           control={form.control}
           name="amountGross"
           render={({ field, fieldState }) => (
             <FormItem>
-              {/* GROSS konvansiyon (2026-06-16): maliyet KDV-dahil girilir. Etiket
-                  + yardım metni satıcıyı tedarikçi faturasındaki KDV-dahil tutara yönlendirir. */}
+              {/* The amount is entered with VAT included, which the label and the help text say:
+                  the amount on the supplier invoice, or, for an expense charged once per
+                  order, what one order costs on average. */}
               <FormLabel>{t('fields.amountGross')}</FormLabel>
               {/* The field keeps the text the seller typed ('1.250,50', '12.50'); the
                   schema reads it and the submit sends the amount it reads. MoneyInput
@@ -322,7 +372,11 @@ export function CostProfileForm({
                   invalid={fieldState.invalid}
                 />
               </FormControl>
-              <FormDescription>{t('fields.amountGrossHelp')}</FormDescription>
+              <FormDescription>
+                {isPerOrderExpense({ type, chargeBasis })
+                  ? t('fields.amountGrossPerOrderHelp')
+                  : t('fields.amountGrossHelp')}
+              </FormDescription>
               <FormMessage render={renderValidation} />
             </FormItem>
           )}
@@ -404,29 +458,26 @@ export function CostProfileForm({
   );
 }
 
-interface CostProfileRoleOptionProps {
-  type: CostProfileType;
+interface RadioChoiceOptionProps {
+  value: string;
   label: string;
-  /** One line on what the role is for, read out as the radio's description. */
+  /** What the option means, read out as the radio's description. */
   help: string;
 }
 
 /**
- * One option of the create form's role choice: the radio, its label and its help line
- * stacked under the label. The label carries the 44px touch target on a coarse pointer;
- * the radio's top margin keeps it level with the label's first line in both sizes.
+ * One option of the form's radio choices (the role, how an extra expense is charged): the
+ * radio, its label and its help text stacked under the label. The label carries the 44px
+ * touch target on a coarse pointer; the radio's top margin keeps it level with the label's
+ * first line in both sizes.
  */
-function CostProfileRoleOption({
-  type,
-  label,
-  help,
-}: CostProfileRoleOptionProps): React.ReactElement {
+function RadioChoiceOption({ value, label, help }: RadioChoiceOptionProps): React.ReactElement {
   const itemId = React.useId();
   const helpId = React.useId();
   return (
     <div className="gap-sm flex min-w-0 items-start">
       <RadioGroupItem
-        value={type}
+        value={value}
         id={itemId}
         aria-describedby={helpId}
         className="mt-0.5 pointer-coarse:mt-3"
@@ -471,26 +522,27 @@ interface CostProfileEditImpactNoteProps {
 
 /**
  * The edit form's note on how many of today's orders the save recalculates,
- * shown only while the amount or the VAT rate differs from the saved profile:
- * a name- or note-only save recalculates nothing, so it shows no line and asks
- * for no preview. Reads the values of the enclosing `CostProfileForm` (its form
- * context), so it is rendered as that form's `footerNote`. Watches only the two
- * priced fields, so typing a name does not re-render it.
+ * shown only while the amount, the VAT rate or the charge basis differs from the
+ * saved profile: a name- or note-only save recalculates nothing, so it shows no
+ * line and asks for no preview. Reads the values of the enclosing `CostProfileForm`
+ * (its form context), so it is rendered as that form's `footerNote`. Watches only
+ * the priced fields, so typing a name does not re-render it.
  */
 export function CostProfileEditImpactNote({
   orgId,
   profile,
 }: CostProfileEditImpactNoteProps): React.ReactElement | null {
   const { control } = useFormContext<CostProfileFormInput>();
-  const [vatRate, amountGross] = useWatch({
+  const [vatRate, amountGross, chargeBasis] = useWatch({
     control,
-    name: ['vatRate', 'amountGross'],
+    name: ['vatRate', 'amountGross', 'chargeBasis'],
   });
   // Name, note and role never count as a priced change, so the saved ones stand in.
   const values = {
     name: profile.name,
     note: profile.note,
     type: profile.type,
+    chargeBasis,
     vatRate,
     amountGross,
   };
@@ -512,6 +564,7 @@ export function profileToFormValues(profile: CostProfile): CostProfileFormValues
   return {
     name: profile.name,
     type: profile.type,
+    chargeBasis: profile.chargeBasis,
     amountGross: profile.amountGross,
     vatRate: profile.vatRate,
     note: profile.note,

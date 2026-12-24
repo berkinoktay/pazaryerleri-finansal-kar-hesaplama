@@ -7,7 +7,11 @@ import { describe, expect, it } from 'vitest';
 
 import { costsKeys } from '@/features/costs/hooks/costs-keys';
 import type { VatRateLabelKey } from '@/features/costs/lib/quick-amount-draft';
-import type { ListVariantCostProfilesResponse } from '@/features/costs/types/cost-profile.types';
+import {
+  CostChargeBasis,
+  CostProfileType,
+  type ListVariantCostProfilesResponse,
+} from '@/features/costs/types/cost-profile.types';
 import type {
   ProductWithVariants,
   VariantSummary,
@@ -47,6 +51,11 @@ const tConflict = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'costs.quickConflict',
+});
+const tChargeBasis = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.chargeBasis',
 });
 const tQuickErrors = createTranslator({
   locale: 'tr',
@@ -478,6 +487,48 @@ describe('ParentRowCostCell display', () => {
     expect(screen.getByPlaceholderText(tParent('applyToAllSearch'))).toHaveFocus();
     expect(await screen.findByRole('option', { name: /Supplier price/ })).toBeInTheDocument();
     expect(screen.queryByText(tPopover('profilesLoadError'))).toBeNull();
+  });
+
+  it('a per-order option in the picker says so; another one shows its name and amount only', async () => {
+    const bag = makeCostProfile({
+      id: 'dddddddd-dddd-dddd-dddd-dddddddddddd',
+      organizationId: ORG_ID,
+      storeId: STORE_ID,
+      name: 'Shipping bag',
+      type: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      amountGross: '4.00',
+      vatRate: 20,
+    });
+    serve();
+    server.use(
+      http.get(ALL_PROFILES_URL, () =>
+        HttpResponse.json({ data: [PROFILE, bag], meta: { nextCursor: null, hasMore: false } }),
+      ),
+    );
+    const { user } = renderCell(makeProduct(quick('100.00'), quick('100.00')));
+
+    await user.click(detailsButton());
+
+    const bagOption = await screen.findByRole('option', { name: /Shipping bag/ });
+    // The note tells the two kinds of expense apart, so it wraps instead of being cut.
+    expect(within(bagOption).getByText(tChargeBasis('PER_ORDER'))).not.toHaveClass('truncate');
+    expect(within(bagOption).getByText(formatCurrency('4.00'))).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Supplier price/ })).toHaveTextContent(
+      `${PROFILE.name}${formatCurrency('25.00')}`,
+    );
+  });
+
+  it('the row shows the unit totals only, never with a per-order amount added', () => {
+    renderCell(
+      makeProduct(
+        { ...quick('150.00'), profileCount: 2, perOrderCostTry: '4.00' },
+        { ...quick('150.00'), profileCount: 2, perOrderCostTry: '4.00' },
+      ),
+    );
+
+    expect(amountButton()).toHaveTextContent(formatCurrency('150.00'));
+    expect(screen.queryByText(formatCurrency('154.00'))).toBeNull();
   });
 });
 

@@ -10,6 +10,7 @@ import {
   type CostCellPopoverProps,
 } from '@/features/costs/components/cost-cell-popover';
 import {
+  CostChargeBasis,
   CostProfileType,
   type CostProfile,
   type ListVariantCostProfilesResponse,
@@ -31,6 +32,11 @@ const tPopover = createTranslator({
   locale: 'tr',
   messages: trMessages,
   namespace: 'products.costCell.popover',
+});
+const tChargeBasis = createTranslator({
+  locale: 'tr',
+  messages: trMessages,
+  namespace: 'costs.chargeBasis',
 });
 const tCostCell = createTranslator({
   locale: 'tr',
@@ -276,6 +282,28 @@ describe('CostCellPopover link quantity on a row', () => {
       within(extrasSection()).queryByText(tPopover('linkQuantity', { count: 1 })),
     ).not.toBeInTheDocument();
     expect(within(extrasSection()).getAllByRole('button')).toEqual([
+      editAmountButton('Gift box'),
+      removeButton('Gift box'),
+    ]);
+  });
+
+  it('a per-order expense row says how it is charged and has no quantity', async () => {
+    serve({
+      variant: [
+        {
+          body: makeVariantCostProfilesResponse({
+            data: [{ ...GIFT_BOX, chargeBasis: CostChargeBasis.PER_ORDER }],
+            perOrderCostTry: GIFT_BOX.amountGross,
+          }),
+        },
+      ],
+    });
+    await openPopover();
+
+    const row = rowOf(removeButton('Gift box'));
+    expect(within(row).getByText(tChargeBasis('PER_ORDER'))).toBeInTheDocument();
+    expect(within(row).queryByText(tPopover('linkQuantity', { count: 1 }))).toBeNull();
+    expect(within(row).getAllByRole('button')).toEqual([
       editAmountButton('Gift box'),
       removeButton('Gift box'),
     ]);

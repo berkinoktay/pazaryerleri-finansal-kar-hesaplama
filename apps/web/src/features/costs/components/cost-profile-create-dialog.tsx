@@ -22,6 +22,7 @@ import {
 } from '../types/cost-profile.types';
 import { useCreateCostProfile } from '../hooks/use-create-cost-profile';
 import { useUpdateCostProfile } from '../hooks/use-update-cost-profile';
+import { chargeBasisToSend } from '../lib/charge-basis';
 import { isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { editedNote } from '../lib/edited-note';
@@ -78,7 +79,8 @@ interface CostProfileCreateDialogProps {
   onSuccess?: (profile: CostProfile) => void;
   /**
    * Creates a profile of this role with the role field hidden (a cost popover
-   * section: name, amount and VAT only). Ignored when editing.
+   * section: name, amount and VAT, and how an extra expense is charged). Ignored when
+   * editing.
    */
   presetType?: CostProfileType;
   /**
@@ -112,12 +114,12 @@ interface CostProfileCreateDialogProps {
  * shows each message under its field and keeps the dialog open.
  *
  * Edit mode shows the profile's role read-only (it is fixed at creation) and,
- * while the amount or VAT differs from the saved profile, how many of today's
- * orders the save recalculates. An amount or VAT change of a profile that another
- * product also uses asks first (the impact dialog opens over this one, which stays
- * open on cancel); a name-only or note-only save never asks. An unchanged save is still sent: the cached
- * profile may be stale, so only the API judges it, and it answers an unchanged patch
- * without a version or a recompute.
+ * while the amount, the VAT or how the expense is charged differs from the saved
+ * profile, how many of today's orders the save recalculates. Such a change of a
+ * profile that another product also uses asks first (the impact dialog opens over
+ * this one, which stays open on cancel); a name-only or note-only save never asks.
+ * An unchanged save is still sent: the cached profile may be stale, so only the API
+ * judges it, and it answers an unchanged patch without a version or a recompute.
  *
  * The dialog is never taller than the screen: the header and its close button stay, and the
  * form scrolls under them, so an open `extraSection` or a short phone screen never pushes the
@@ -233,9 +235,15 @@ export function CostProfileCreateDialog({
     if (isEditing && editProfile !== null && editProfile !== undefined) {
       if (editGateBusy) return;
       // Written field by field: the role is fixed at creation and is never sent. A cleared
-      // note is sent as null, which clears the saved one.
+      // note is sent as null, which clears the saved one. The basis is sent only when it was
+      // changed here: the PATCH keeps an omitted field, and the loaded one may be out of date,
+      // so sending it could undo a change made elsewhere without asking.
       const editBody: UpdateCostProfileInput = {
         name: values.name,
+        chargeBasis:
+          values.chargeBasis === editProfile.chargeBasis
+            ? undefined
+            : chargeBasisToSend(editProfile.type, values.chargeBasis),
         amountGross: values.amountGross,
         vatRate: values.vatRate,
         note: editedNote(values.note),
@@ -255,8 +263,14 @@ export function CostProfileCreateDialog({
         },
       );
     } else {
-      // A new profile without a note (an empty or whitespace one included) leaves the field out.
-      const createBody = { ...values, note: editedNote(values.note) ?? undefined, storeId };
+      // A new profile without a note (an empty or whitespace one included) leaves the field
+      // out, and so does a product cost for the basis.
+      const createBody = {
+        ...values,
+        chargeBasis: chargeBasisToSend(values.type, values.chargeBasis),
+        note: editedNote(values.note) ?? undefined,
+        storeId,
+      };
       createMutation.mutate(
         { orgId, body: createBody },
         {

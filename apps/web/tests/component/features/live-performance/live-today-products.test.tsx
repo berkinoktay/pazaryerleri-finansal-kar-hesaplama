@@ -7,9 +7,10 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/lib/active-store-actions', () => ({ setActiveStoreIdAction: vi.fn() }));
 vi.mock('@/lib/active-org-actions', () => ({ setActiveOrgIdAction: vi.fn() }));
 
+import { formatCurrency } from '@pazarsync/utils';
 import type { QueryClient } from '@tanstack/react-query';
 
-import { CostProfileType } from '@/features/costs/types/cost-profile.types';
+import { CostChargeBasis, CostProfileType } from '@/features/costs/types/cost-profile.types';
 import type { TodayProductRow } from '@/features/live-performance/api/get-live-today-products.api';
 import { LiveTodayProducts } from '@/features/live-performance/components/live-today-products';
 import { liveKeys } from '@/features/live-performance/query-keys';
@@ -1244,6 +1245,35 @@ describe('LiveTodayProducts', () => {
       expect(within(panel).queryByRole('textbox')).toBeNull();
       expect(within(panel).queryByRole('combobox')).toBeNull();
       expect(within(panel).queryAllByRole('button')).toHaveLength(0);
+    });
+
+    it('keeps the unit total in the row and explains a per-order expense in its window', async () => {
+      server.use(
+        http.get(URL, () => HttpResponse.json(response)),
+        http.get(`${API}/organizations/${ORG_ID}/variants/v-top/cost-profiles`, () =>
+          HttpResponse.json(
+            makeVariantCostProfilesResponse({
+              data: [{ ...PACKAGING_PROFILE, chargeBasis: CostChargeBasis.PER_ORDER }],
+              currentCostTry: '42.00',
+              perOrderCostTry: '10.00',
+            }),
+          ),
+        ),
+      );
+      const { user } = renderTable('VIEWER');
+
+      const topRow = await findRow('8690000000001');
+      const topCell = productCellOf(topRow, '8690000000001');
+      await user.click(await within(topCell).findByRole('button', { name: detailsName('v-top') }));
+
+      const unitTotal = await screen.findByRole('group', {
+        name: tPopover('totalWithoutPerOrder'),
+      });
+      expect(await within(unitTotal).findByText(formatCurrency('42.00'))).toBeInTheDocument();
+      const perOrder = screen.getByRole('group', { name: tPopover('perOrderTotal') });
+      expect(within(perOrder).getByText(formatCurrency('10.00'))).toBeInTheDocument();
+      expect(within(topCell).getByText(formatCurrency('42.00'))).toBeInTheDocument();
+      expect(screen.queryByText(formatCurrency('52.00'))).toBeNull();
     });
   });
 

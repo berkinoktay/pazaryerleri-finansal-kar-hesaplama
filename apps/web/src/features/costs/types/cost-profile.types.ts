@@ -7,13 +7,13 @@
  */
 
 import type { components } from '@pazarsync/api-client';
-import { CostProfileType } from '@pazarsync/db/enums';
+import { CostChargeBasis, CostProfileType } from '@pazarsync/db/enums';
 import { isPurchaseCostType } from '@pazarsync/utils';
 
 // ─── Domain enums (from Prisma-generated enums) ────────────────────────
 // Never redeclare as string literals — the enum VALUES live exactly once
 // in schema.prisma and flow here after `pnpm db:generate`.
-export { CostProfileType };
+export { CostChargeBasis, CostProfileType };
 
 export type { CostProfileType as CostProfileTypeValue } from '@pazarsync/db/enums';
 
@@ -71,6 +71,18 @@ const COST_PROFILE_TYPE_SET: ReadonlySet<string> = new Set(Object.values(CostPro
  */
 export function isCostProfileType(value: string): value is CostProfileType {
   return COST_PROFILE_TYPE_SET.has(value);
+}
+
+// ─── Charge basis ──────────────────────────────────────────────────────
+const COST_CHARGE_BASIS_SET: ReadonlySet<string> = new Set(Object.values(CostChargeBasis));
+
+/**
+ * True when the text is one of the ways an extra expense is charged. Guards a value read
+ * from outside the typed client (a radio's value, a version row's stored basis) before it
+ * is used as a basis.
+ */
+export function isCostChargeBasis(value: string): value is CostChargeBasis {
+  return COST_CHARGE_BASIS_SET.has(value);
 }
 
 // ─── List filter shape ─────────────────────────────────────────────────

@@ -16,13 +16,7 @@ import { Currency } from '@/components/patterns/currency';
 import { MoneyInput } from '@/components/patterns/money-input';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Command,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
+import { Command, CommandGroup, CommandInput, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   Select,
@@ -32,11 +26,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
-  CostProfileTypeIconSquare,
-  ProfileAmount,
-} from '@/features/costs/components/cost-profile-glyphs';
-import {
   COST_POPOVER_CONTENT_CLASS,
+  CostPickerItem,
   CostPopoverSection,
 } from '@/features/costs/components/cost-cell-popover';
 import { COST_CELL_ICON_BUTTON_SIZE } from '@/features/costs/components/cost-entry-cell';
@@ -889,23 +880,12 @@ function WritableParentCost({
               {availableProfiles.length > 0 ? (
                 <CommandGroup className="p-xs">
                   {availableProfiles.map((profile) => (
-                    <CommandItem
+                    <CostPickerItem
                       key={profile.id}
-                      // cmdk does not filter here, so the value only identifies the row.
-                      value={profile.id}
+                      profile={profile}
                       onSelect={() => handleAttachToAll(profile)}
-                      className="gap-sm flex items-center"
                       disabled={attachMutation.isPending || searchSettling}
-                    >
-                      <CostProfileTypeIconSquare type={profile.type} />
-                      <span className="text-foreground min-w-0 flex-1 truncate text-sm">
-                        {profile.name}
-                      </span>
-                      <ProfileAmount
-                        amount={profile.amountGross}
-                        className="text-muted-foreground shrink-0 text-xs"
-                      />
-                    </CommandItem>
+                    />
                   ))}
                 </CommandGroup>
               ) : null}

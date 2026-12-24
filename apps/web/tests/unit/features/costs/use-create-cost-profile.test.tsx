@@ -84,6 +84,42 @@ describe('useCreateCostProfile', () => {
     expect(queryClient.getQueryState(costsKeys.profiles(OTHER_ORG_ID))?.isInvalidated).toBe(false);
   });
 
+  it('sends the charge basis and returns the saved one', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(
+        `http://localhost:3001/v1/organizations/${ORG_ID}/cost-profiles`,
+        async ({ request }) => {
+          bodies.push(await request.json());
+          return HttpResponse.json(
+            { ...PROFILE_RESPONSE, type: 'OTHER', chargeBasis: 'PER_ORDER' },
+            { status: 201 },
+          );
+        },
+      ),
+    );
+    const { result } = renderHook(() => useCreateCostProfile(), {
+      wrapper: makeWrapper(makeQueryClient()),
+    });
+
+    result.current.mutate({
+      orgId: ORG_ID,
+      body: {
+        storeId: STORE_ID,
+        name: 'Shipping bag',
+        type: 'OTHER',
+        chargeBasis: 'PER_ORDER',
+        amountGross: '4.00',
+        vatRate: 20,
+      },
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ type: 'OTHER', chargeBasis: 'PER_ORDER' });
+    expect(result.current.data?.chargeBasis).toBe('PER_ORDER');
+  });
+
   it('fails at once offline instead of pausing and never resends on reconnect', async () => {
     let calls = 0;
     server.use(

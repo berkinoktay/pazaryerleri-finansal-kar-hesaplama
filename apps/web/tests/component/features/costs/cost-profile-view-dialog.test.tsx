@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { CostProfileViewDialog } from '@/features/costs/components/cost-profile-view-dialog';
 import {
+  CostChargeBasis,
   CostProfileType,
   type CostProfile,
   type CostProfileVersion,
@@ -99,6 +100,25 @@ describe('CostProfileViewDialog', () => {
       historyTrigger(),
       view.getByRole('button', { name: tCommon('close') }),
     ]);
+  });
+
+  it.each([CostChargeBasis.PER_UNIT, CostChargeBasis.PER_ORDER])(
+    'shows the charge basis of an extra expense (%s)',
+    (chargeBasis) => {
+      renderDialog({ ...PROFILE, chargeBasis });
+
+      const term = within(dialog()).getByText(tCosts('form.fields.chargeBasis'));
+      expect(term.nextElementSibling).toHaveTextContent(tCosts(`chargeBasis.${chargeBasis}`));
+    },
+  );
+
+  it('shows no charge basis for a product cost', () => {
+    renderDialog({ ...PROFILE, type: CostProfileType.COGS });
+
+    const view = within(dialog());
+    expect(view.getByText(tCosts('types.COGS'))).toBeInTheDocument();
+    expect(view.queryByText(tCosts('form.fields.chargeBasis'))).toBeNull();
+    expect(view.queryByText(tCosts('chargeBasis.PER_UNIT'))).toBeNull();
   });
 
   it('the description states the same-day rule, with the 00:00 close, in both catalogs', () => {
