@@ -433,7 +433,9 @@ describe('CostProfileCreateDialog in edit mode', () => {
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toMatchObject({ name: 'Renamed cost' });
+    // The loaded amount and VAT may be out of date: sent along, they would undo a change made
+    // in another tab.
+    expect(bodies[0]).toEqual({ name: 'Renamed cost' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     // Neither a note nor the gate asked for a preview.
     expect(previewCalls()).toBe(0);
@@ -457,7 +459,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     await user.click(within(dialog).getByRole('button', { name: tEditConfirm('confirm') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toMatchObject({ chargeBasis: 'PER_ORDER', amountGross: '10.00' });
+    expect(bodies[0]).toEqual({ chargeBasis: 'PER_ORDER' });
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 
@@ -486,14 +488,13 @@ describe('CostProfileCreateDialog in edit mode', () => {
       await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
       await waitFor(() => expect(bodies).toHaveLength(1));
-      expect(bodies[0]).toMatchObject({ name: `${PROFILE.name} 2` });
-      expect(bodies[0]).not.toHaveProperty('chargeBasis');
+      expect(bodies[0]).toEqual({ name: `${PROFILE.name} 2` });
       expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(previewCalls()).toBe(0);
     },
   );
 
-  it('an amount change leaves the basis out', async () => {
+  it('an amount change sends the amount alone', async () => {
     serveImpact(SIZES_ONLY_IMPACT);
     const { bodies } = servePatch();
     const { user } = renderEditDialog({ ...PROFILE, chargeBasis: 'PER_ORDER' });
@@ -502,8 +503,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toMatchObject({ amountGross: '30.00' });
-    expect(bodies[0]).not.toHaveProperty('chargeBasis');
+    expect(bodies[0]).toEqual({ amountGross: '30.00' });
   });
 
   it('the edit of a product cost offers no basis and sends none', async () => {
@@ -518,7 +518,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     expect(bodies[0]).not.toHaveProperty('chargeBasis');
   });
 
-  it('an unchanged save (the amount in another notation, the name padded) still sends one PATCH and closes', async () => {
+  it('an unchanged save (the amount in another notation, the name padded) still sends one PATCH, an empty one, and closes', async () => {
     const previewCalls = serveImpact(SHARED_IMPACT);
     const { bodies } = servePatch();
     const { user, onOpenChange, onSuccess } = renderEditDialog();
@@ -535,13 +535,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
 
     // The cached profile may be stale, so the web never skips the save: the API judges it.
     await waitFor(() => expect(bodies).toHaveLength(1));
-    // The role is fixed at creation, so an edit never sends it; the basis goes only when changed.
-    expect(bodies[0]).toEqual({
-      name: ` ${PROFILE.name} `,
-      amountGross: '10.00',
-      vatRate: PROFILE.vatRate,
-      note: null,
-    });
+    expect(bodies[0]).toEqual({});
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(onSuccess).toHaveBeenCalledWith(PROFILE);
     expect(bodies).toHaveLength(1);
@@ -561,7 +555,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toMatchObject({ name: PROFILE.name, note: null });
+    expect(bodies[0]).toEqual({ note: null });
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 
@@ -818,7 +812,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
     const vatSelect = (): HTMLElement =>
       screen.getByRole('combobox', { name: tForm('fields.vatRate') });
 
-    it('pre-fills the saved amount and the stored 18% rate; an untouched save sends them back in one PATCH', async () => {
+    it('pre-fills the saved amount and the stored 18% rate; an untouched save sends neither', async () => {
       const previewCalls = serveImpact(SHARED_IMPACT);
       const { bodies } = servePatch();
       const { user } = renderEditDialog(OLD_RATE_PROFILE);
@@ -828,12 +822,7 @@ describe('CostProfileCreateDialog in edit mode', () => {
       await user.click(screen.getByRole('button', { name: tForm('submit') }));
 
       await waitFor(() => expect(bodies).toHaveLength(1));
-      expect(bodies[0]).toEqual({
-        name: PROFILE.name,
-        amountGross: '25.50',
-        vatRate: 18,
-        note: null,
-      });
+      expect(bodies[0]).toEqual({});
       expect(screen.queryByRole('alertdialog')).toBeNull();
       // Not a priced change: neither a note nor the gate asked for a preview.
       expect(previewCalls()).toBe(0);
