@@ -3826,6 +3826,7 @@
     "netVatResult": "Net VAT",
     "saleVat": "Sale VAT",
     "costVat": "Product cost VAT",
+    "costWithExpensesVat": "Product cost and extra expense VAT",
     "commissionVat": "Commission VAT",
     "shippingVat": "Shipping VAT",
     "outboundShippingVat": "Outbound shipping VAT",
@@ -3847,6 +3848,7 @@
     "incomeSaleVat": "Sale VAT within",
     "groups": {
       "cost": "Product cost",
+      "costWithExpenses": "Product cost and extra expenses",
       "marketplace": "Marketplace fees",
       "taxes": "Taxes",
       "profit": "Net profit"
@@ -3962,7 +3964,29 @@
       },
       "unknownVariant": "Variant not linked",
       "costMissing": "Cost missing",
-      "costFrozen": "Excluded"
+      "costFrozen": "Excluded",
+      "costBreakdown": {
+        "toggle": "Cost breakdown",
+        "groups": {
+          "purchase": "Product cost",
+          "perUnit": "Extra expenses (for every unit sold)",
+          "perOrder": "Per-order expenses (this product's share)"
+        },
+        "quickAmountName": "Purchase cost (quick entry)",
+        "plainPurchaseName": "Product cost",
+        "plainExtraName": "Extra expense",
+        "unitDetail": "{unitAmount} each, {quantity} in the order",
+        "unitDetailWithLink": "{unitAmount} each, {linkQuantity} per product, {quantity} in the order",
+        "perOrderDetail": "{itemCount, plural, =1 {Once per order {orderAmount}} other {Once per order {orderAmount}, split over # products}}",
+        "returnedPurchaseOnly": "Taken back by the return (purchase cost only, qty {quantity})",
+        "returnedPurchaseOnlyNoCount": "Taken back by the return (purchase cost only)",
+        "returnedAll": "Taken back by the return (qty {quantity})",
+        "returnedAllNoCount": "Taken back by the return",
+        "total": "Cost of this product in the order",
+        "empty": "No cost was written for this product in this order.",
+        "unavailable": "The cost breakdown of this product cannot be shown.",
+        "unitCostNote": "The unit cost is the purchase cost plus the extra expenses of one unit; the amounts above are for every unit in the order. Per-order expenses and returns are not part of the unit cost."
+      }
     },
     "claims": {
       "title": "Return claims",

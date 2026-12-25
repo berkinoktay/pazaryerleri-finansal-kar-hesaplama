@@ -8,6 +8,7 @@ import { OrderDetailClient } from '@/features/orders/components/order-detail-cli
 import trMessages from '../../../../messages/tr.json';
 import { TestScope, type TestScopeProps } from '../../../helpers/current-scope';
 import { HttpResponse, http, server } from '../../../helpers/msw';
+import { makeCostComponents, makeOrderItem } from '../../../helpers/order-item-fixtures';
 import { render, screen } from '../../../helpers/render';
 
 // `refresh` and the two server actions are for `TestScope` (the real
@@ -38,7 +39,8 @@ const BREAKDOWN_TITLE = trMessages.profitBreakdown.title;
 const MICRO_EXPORT = trMessages.profitBreakdown.microExport;
 // Rendered only by the profit hero (the summary card never prints it).
 const HERO_LABEL = trMessages.profitBreakdown.estimatedProfit;
-const COST_GROUP = trMessages.profitBreakdown.groups.cost;
+const COST_GROUP = trMessages.profitBreakdown.groups.costWithExpenses;
+const COST_BREAKDOWN_TOGGLE = trMessages.orderDetail.items.costBreakdown.toggle;
 const OWN_TARIFF_CTA = trMessages.profitBlockers.ownTariffCta;
 const SHIPPING_SETTINGS_HREF = '/settings/stores/shipping';
 // A carrier no tariff knows. Not "Alternative Delivery": a seller-agreement order
@@ -248,5 +250,26 @@ describe('OrderDetailClient - not-computable profit', () => {
     expect(screen.getByText(BREAKDOWN_TITLE)).toBeInTheDocument();
     expect(screen.getByText(COST_GROUP)).toBeInTheDocument();
     expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+  });
+});
+
+describe('OrderDetailClient - cost of the products', () => {
+  it('shows the breakdown under each product and lists the products in the cost group', async () => {
+    serveOrder({
+      ...BLOCKED_ORDER,
+      profitBlockers: [],
+      estimatedNetProfit: BREAKDOWN.netProfit,
+      profitBreakdown: BREAKDOWN,
+      items: [
+        makeOrderItem({ id: 'i1', costComponents: makeCostComponents({ totalGross: '300.00' }) }),
+        makeOrderItem({ id: 'i2', costComponents: makeCostComponents({ totalGross: '107.00' }) }),
+      ],
+    });
+    renderDetail();
+
+    expect(
+      await screen.findAllByRole('button', { name: new RegExp(COST_BREAKDOWN_TOGGLE) }),
+    ).toHaveLength(2);
+    expect(screen.getByRole('button', { name: new RegExp(COST_GROUP) })).toBeInTheDocument();
   });
 });

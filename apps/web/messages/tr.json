@@ -3826,6 +3826,7 @@
     "netVatResult": "Net KDV",
     "saleVat": "Satış KDV",
     "costVat": "Ürün maliyeti KDV",
+    "costWithExpensesVat": "Ürün maliyeti ve ek gider KDV",
     "commissionVat": "Komisyon KDV",
     "shippingVat": "Kargo KDV",
     "outboundShippingVat": "Gidiş kargo KDV",
@@ -3847,6 +3848,7 @@
     "incomeSaleVat": "İçindeki satış KDV'si",
     "groups": {
       "cost": "Ürün maliyeti",
+      "costWithExpenses": "Ürün maliyeti ve ek giderler",
       "marketplace": "Pazaryeri kesintileri",
       "taxes": "Vergiler",
       "profit": "Net kâr"
@@ -3962,7 +3964,29 @@
       },
       "unknownVariant": "Varyant bağlı değil",
       "costMissing": "Maliyet eksik",
-      "costFrozen": "Kâr hesabı dışı"
+      "costFrozen": "Kâr hesabı dışı",
+      "costBreakdown": {
+        "toggle": "Maliyet dökümü",
+        "groups": {
+          "purchase": "Ürün maliyeti",
+          "perUnit": "Ek giderler (her satılan ürün için)",
+          "perOrder": "Sipariş başına giderler (bu ürüne düşen pay)"
+        },
+        "quickAmountName": "Alış maliyeti (hızlı giriş)",
+        "plainPurchaseName": "Ürün maliyeti",
+        "plainExtraName": "Ek gider",
+        "unitDetail": "Tanesi {unitAmount}, siparişte {quantity} adet",
+        "unitDetailWithLink": "Tanesi {unitAmount}, bir üründe {linkQuantity} adet, siparişte {quantity} adet",
+        "perOrderDetail": "{itemCount, plural, =1 {Siparişte bir kez {orderAmount}} other {Siparişte bir kez {orderAmount}, # ürüne bölündü}}",
+        "returnedPurchaseOnly": "İade ile geri alınan (yalnız alış maliyeti, {quantity} adet)",
+        "returnedPurchaseOnlyNoCount": "İade ile geri alınan (yalnız alış maliyeti)",
+        "returnedAll": "İade ile geri alınan ({quantity} adet)",
+        "returnedAllNoCount": "İade ile geri alınan",
+        "total": "Bu ürünün siparişteki maliyeti",
+        "empty": "Bu siparişte bu ürüne maliyet yazılmadı.",
+        "unavailable": "Bu ürünün maliyet dökümü gösterilemiyor.",
+        "unitCostNote": "Birim maliyet, bu üründen bir adedin alış maliyeti ile ek giderlerinin toplamıdır; yukarıdaki tutarlar ise siparişteki bütün adetler içindir. Sipariş başına giderler ve iade birim maliyete dahil değildir."
+      }
     },
     "claims": {
       "title": "İade talepleri",

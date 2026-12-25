@@ -60,26 +60,52 @@ export function AllocationSectionLabel({
 /** A label → value row (muted / emphasis variants) used inside groups and income lists. */
 export function AllocationLine({
   label,
+  detail,
   children,
   muted = false,
   emphasis = false,
+  wrap = false,
 }: {
   label: string;
+  /** A muted second line under the label; a line that has one also wraps. */
+  detail?: string;
   children: React.ReactNode;
   muted?: boolean;
   emphasis?: boolean;
+  /**
+   * For a label of any length, like a name the seller typed: it wraps, breaking an
+   * over-long word, and the value keeps its place on the right.
+   */
+  wrap?: boolean;
 }): React.ReactElement {
+  const wraps = wrap || detail !== undefined;
   return (
-    <div className="flex items-center justify-between text-sm">
-      <span className={cn(muted && 'text-muted-foreground', emphasis && 'font-semibold')}>
+    <div className={cn('flex items-center justify-between text-sm', wraps && 'gap-sm items-start')}>
+      <span
+        className={cn(
+          muted && 'text-muted-foreground',
+          emphasis && 'font-semibold',
+          wraps && 'min-w-0 break-words',
+        )}
+      >
         {label}
+        {detail !== undefined ? (
+          <span className="text-2xs text-muted-foreground block font-normal">{detail}</span>
+        ) : null}
       </span>
-      <span className={cn('tabular-nums', emphasis && 'font-semibold')}>{children}</span>
+      <span
+        className={cn('tabular-nums', emphasis && 'font-semibold', wraps && 'shrink-0 text-right')}
+      >
+        {children}
+      </span>
     </div>
   );
 }
 
-/** A non-expandable group row (swatch + name + amount + share). */
+/**
+ * A non-expandable group row (swatch + name + amount + share). Only the name gives way on a
+ * narrow screen: it wraps, so the amounts stay in one column across the rows.
+ */
 export function AllocationGroupHeader({
   segment,
   name,
@@ -94,15 +120,18 @@ export function AllocationGroupHeader({
   return (
     <div className="gap-sm border-border-muted py-sm flex items-center border-t first:border-t-0">
       <GroupSwatch color={segment.color} />
-      <span className={cn('text-sm font-medium', emphasize && 'text-success')}>{name}</span>
+      <span className={cn('min-w-0 text-sm font-medium', emphasize && 'text-success')}>{name}</span>
       <span
-        className={cn('ml-auto text-sm font-semibold tabular-nums', emphasize && 'text-success')}
+        className={cn(
+          'ml-auto shrink-0 text-sm font-semibold tabular-nums',
+          emphasize && 'text-success',
+        )}
       >
         <Currency value={segment.amount} />
       </span>
       <span
         className={cn(
-          'text-muted-foreground w-11 text-right text-sm tabular-nums',
+          'text-muted-foreground w-11 shrink-0 text-right text-sm tabular-nums',
           emphasize && 'text-success',
         )}
       >
@@ -125,19 +154,21 @@ export function AllocationGroupCollapsible({
   children: React.ReactNode;
 }): React.ReactElement {
   return (
-    <Collapsible>
+    // group/row: the first group has no line above it, like a leaf header in that place.
+    <Collapsible className="group/row">
       <CollapsibleTrigger asChild>
         <button
           type="button"
-          className="gap-sm border-border-muted py-sm hover:bg-row-hover group flex w-full cursor-pointer items-center border-t transition-colors"
+          className="gap-sm border-border-muted py-sm hover:bg-surface-row-hover group flex w-full cursor-pointer items-center border-t transition-colors group-first/row:border-t-0"
         >
           <GroupSwatch color={segment.color} />
-          <span className="text-sm font-medium">{name}</span>
-          <ArrowDown01Icon className="text-muted-foreground size-icon-xs transition-transform group-data-[state=open]:rotate-180" />
-          <span className="ml-auto text-sm font-semibold tabular-nums">
+          {/* A button centers its text: a name that wraps on a phone stays on the left. */}
+          <span className="min-w-0 text-left text-sm font-medium">{name}</span>
+          <ArrowDown01Icon className="text-muted-foreground size-icon-xs shrink-0 transition-transform group-data-[state=open]:rotate-180" />
+          <span className="ml-auto shrink-0 text-sm font-semibold tabular-nums">
             <Currency value={segment.amount} />
           </span>
-          <span className="text-muted-foreground w-11 text-right text-sm tabular-nums">
+          <span className="text-muted-foreground w-11 shrink-0 text-right text-sm tabular-nums">
             {pct(segment.percent)}
           </span>
         </button>
