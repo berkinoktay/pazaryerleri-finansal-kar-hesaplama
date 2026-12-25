@@ -60,7 +60,7 @@ export interface PageHeaderProps extends React.HTMLAttributes<HTMLElement> {
    * Number-first ("metric") mode. Only meaningful with `variant='framed'` —
    * ignored under `'plain'`. When present with status `'ready'` or `'loading'`,
    * the title shrinks to a small identity (text-lg) and this hero value renders
-   * large (text-5xl) beneath it; `intent` is NOT rendered in this mode — the
+   * large (text-5xl, text-4xl on a phone) beneath it; `intent` is NOT rendered in this mode — the
    * `caption` takes its place. Status `'empty'` or `'error'` falls back to the
    * title-first layout: the header NEVER prints a placeholder "₺0,00" or an
    * error string as the hero value — surfacing an error message is the
@@ -213,7 +213,7 @@ export function PageHeader({
           </div>
         ) : (
           <>
-            <span className="text-foreground text-5xl leading-none font-semibold tracking-tight tabular-nums">
+            <span className="text-foreground text-4xl leading-none font-semibold tracking-tight tabular-nums sm:text-5xl">
               {hero.value}
             </span>
             {hero.caption ? (

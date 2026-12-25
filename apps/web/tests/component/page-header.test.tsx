@@ -138,9 +138,10 @@ describe('<PageHeader> framed variant', () => {
     expect(screen.getByText('CAPTION_MARK')).toBeInTheDocument();
     // Metric mode drops the intent line — the caption stands in its place.
     expect(screen.queryByText('April period')).not.toBeInTheDocument();
-    // Typography step-down: title shrinks to text-lg, the star figure leads at text-5xl.
+    // Typography step-down: title shrinks to text-lg, the star figure leads at text-5xl,
+    // one step smaller on a phone, where a six-digit loss would not fit the card.
     expect(screen.getByRole('heading', { level: 1, name: 'Orders' })).toHaveClass('text-lg');
-    expect(screen.getByText('HERO_VALUE')).toHaveClass('text-5xl');
+    expect(screen.getByText('HERO_VALUE')).toHaveClass('text-4xl', 'sm:text-5xl');
   });
 
   it('keeps meta on the identity row (with the small title) in metric mode, before the hero', () => {

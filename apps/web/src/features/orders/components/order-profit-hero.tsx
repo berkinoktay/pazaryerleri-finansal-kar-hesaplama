@@ -50,7 +50,8 @@ export function OrderProfitHero({
   return (
     <Card>
       <CardContent className="p-lg gap-lg flex flex-col">
-        <div className="gap-md flex items-start justify-between">
+        {/* flex-wrap: the amount never breaks, so on a phone the badge goes under a long one. */}
+        <div className="gap-md flex flex-wrap items-start justify-between">
           <div className="gap-2xs flex min-w-0 flex-col">
             <span className="text-2xs text-muted-foreground font-medium tracking-wide uppercase">
               {t('estimatedProfit')}
