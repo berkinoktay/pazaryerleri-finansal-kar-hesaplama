@@ -26,6 +26,7 @@ import { chargeBasisToSend } from '../lib/charge-basis';
 import { isFinalCostWriteRefusal } from '../lib/cost-write-refusal';
 import { pricedFieldsChanged } from '../lib/priced-fields-changed';
 import { editedNote } from '../lib/edited-note';
+import { editedProfileFields } from '../lib/edited-profile-fields';
 import type { CostProfileFormValues } from '../validation/cost-profile.schema';
 
 import {
@@ -118,8 +119,9 @@ interface CostProfileCreateDialogProps {
  * profile, how many of today's orders the save recalculates. Such a change of a
  * profile that another product also uses asks first (the impact dialog opens over
  * this one, which stays open on cancel); a name-only or note-only save never asks.
- * An unchanged save is still sent: the cached profile may be stale, so only the API
- * judges it, and it answers an unchanged patch without a version or a recompute.
+ * An edit sends only the fields changed here, so it never undoes a change made elsewhere to
+ * another field. An unchanged save is still sent, as an empty patch: the cached profile may
+ * be stale, and the API answers it with the current one, without a version or a recompute.
  *
  * The dialog is never taller than the screen: the header and its close button stay, and the
  * form scrolls under them, so an open `extraSection` or a short phone screen never pushes the
@@ -234,20 +236,7 @@ export function CostProfileCreateDialog({
 
     if (isEditing && editProfile !== null && editProfile !== undefined) {
       if (editGateBusy) return;
-      // Written field by field: the role is fixed at creation and is never sent. A cleared
-      // note is sent as null, which clears the saved one. The basis is sent only when it was
-      // changed here: the PATCH keeps an omitted field, and the loaded one may be out of date,
-      // so sending it could undo a change made elsewhere without asking.
-      const editBody: UpdateCostProfileInput = {
-        name: values.name,
-        chargeBasis:
-          values.chargeBasis === editProfile.chargeBasis
-            ? undefined
-            : chargeBasisToSend(editProfile.type, values.chargeBasis),
-        amountGross: values.amountGross,
-        vatRate: values.vatRate,
-        note: editedNote(values.note),
-      };
+      const editBody = editedProfileFields(editProfile, values);
       if (pricedFieldsChanged(editProfile, values)) {
         void savePricedEdit(editProfile, editBody, helpers);
         return;
