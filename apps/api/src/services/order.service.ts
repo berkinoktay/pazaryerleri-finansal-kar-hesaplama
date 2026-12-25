@@ -11,15 +11,21 @@ import {
 import {
   STORED_STATEMENT_TOTALS_SELECT,
   buildStatementBreakdown,
+  itemCostComponents,
   itemProfitValues,
+  loadOrderPerOrderShares,
   loadOrderProfitLines,
   parseStoredIssues,
+  perOrderSharesOf,
   roundPercent,
   selectLines,
   statementTotalsFromRow,
   statementTotalsFromStatement,
   visibleProfitIssues,
+  type CostComponent,
+  type ItemCostComponents,
   type ItemProfitValues,
+  type PerOrderExpenseShare,
   type ProfitIssue,
   type ProfitLine,
   type ProfitStatement,
@@ -49,6 +55,7 @@ import type {
   OpenDayMatchResponse,
   OpenDayResponse,
   OrderDetailResponse,
+  OrderItemCostComponents,
   OrderListItemResponse,
   OrderListSort,
   OrderSummaryQuery,
@@ -802,6 +809,11 @@ interface OrderProfitLineContext {
   readonly bestKnownLines: readonly ProfitLine[];
   readonly estimateLines: readonly ProfitLine[];
   readonly issues: readonly ProfitIssue[];
+  /**
+   * The items' shares of the per-order expenses when the profit was computed in the request;
+   * null when it is stored, and the shares are then read next to the stored lines.
+   */
+  readonly computedPerOrderShares: readonly PerOrderExpenseShare[] | null;
 }
 
 /**
@@ -937,6 +949,7 @@ async function loadOrderProfitDetail(
         bestKnownLines: selectLines(lines, 'BEST_KNOWN'),
         estimateLines: selectLines(lines, 'ESTIMATE'),
         issues: parseStoredIssues(bestKnownRow.issues),
+        computedPerOrderShares: null,
       };
       const profitBreakdown = buildStatementBreakdown({
         totals: statementTotalsFromRow(bestKnownRow),
@@ -1007,8 +1020,124 @@ async function loadOrderProfitDetail(
       bestKnownLines: computed.bestKnown.selectedLines,
       estimateLines: computed.estimate.selectedLines,
       issues: computed.bestKnown.issues,
+      computedPerOrderShares: perOrderSharesOf(computed.lines, computed.allocations),
     },
     profitBlockers: profitBlockers(computed.bestKnown),
+  };
+}
+
+/**
+ * Lists what each item of the order cost, component by component, by order item id. Null when
+ * the profit part is empty.
+ *
+ * The components are extra detail next to the item's figures, so a failure here (a query, a
+ * line that names an impossible version) is logged and returns null: the profit breakdown and
+ * the other item figures stay. Every query filters organizationId + storeId (tenant defense).
+ */
+async function loadOrderCostComponents(params: {
+  readonly organizationId: string;
+  readonly storeId: string;
+  readonly orderId: string;
+  readonly orderItemIds: readonly string[];
+  readonly lineContext: OrderProfitLineContext | null;
+}): Promise<ReadonlyMap<string, OrderItemCostComponents> | null> {
+  const { organizationId, storeId, orderId, orderItemIds, lineContext } = params;
+  if (lineContext === null) {
+    return null;
+  }
+
+  try {
+    const perOrderShares =
+      lineContext.computedPerOrderShares ??
+      (await loadOrderPerOrderShares(prisma, { organizationId, storeId, orderId }));
+    const componentsByItemId = new Map(
+      orderItemIds.map((orderItemId) => [
+        orderItemId,
+        itemCostComponents({
+          orderItemId,
+          bestKnownLines: lineContext.bestKnownLines,
+          estimateLines: lineContext.estimateLines,
+          perOrderShares,
+          issues: lineContext.issues,
+        }),
+      ]),
+    );
+    const nameByVersionId = await loadCostVersionNames({
+      organizationId,
+      storeId,
+      versionIds: [...componentsByItemId.values()].flatMap(costVersionIdsOf),
+    });
+    return new Map(
+      [...componentsByItemId].map(([orderItemId, components]) => [
+        orderItemId,
+        withCostNames(components, nameByVersionId),
+      ]),
+    );
+  } catch (err) {
+    logProfitReadFailure({
+      surface: 'order-detail-cost-components',
+      organizationId,
+      orderId,
+      err,
+    });
+    return null;
+  }
+}
+
+/** The cost versions an item's components name; a line without one contributes nothing. */
+function costVersionIdsOf(components: ItemCostComponents): string[] {
+  return [
+    ...components.purchase,
+    ...components.perUnitExtras,
+    ...components.perOrderExpenses,
+  ].flatMap(({ versionId }) => (versionId === null ? [] : [versionId]));
+}
+
+/**
+ * The names the given cost versions carry, by version id. The name in the version is the one
+ * the seller saw when the cost was fixed, so it is read instead of the profile's name today. A
+ * quick amount has no name, and a version of another organization or store is not found:
+ * neither has an entry.
+ */
+async function loadCostVersionNames(params: {
+  readonly organizationId: string;
+  readonly storeId: string;
+  readonly versionIds: readonly string[];
+}): Promise<ReadonlyMap<string, string>> {
+  const { organizationId, storeId, versionIds } = params;
+  if (versionIds.length === 0) {
+    return new Map();
+  }
+  const versions = await prisma.costProfileVersion.findMany({
+    where: { id: { in: [...new Set(versionIds)] }, organizationId, profile: { storeId } },
+    select: { id: true, name: true },
+  });
+  return new Map(
+    versions.flatMap(({ id, name }): [string, string][] => (name === null ? [] : [[id, name]])),
+  );
+}
+
+/** Puts the names on an item's components, the shape the API returns. */
+function withCostNames(
+  components: ItemCostComponents,
+  nameByVersionId: ReadonlyMap<string, string>,
+): OrderItemCostComponents {
+  const nameOf = (versionId: string | null): string | null =>
+    versionId === null ? null : (nameByVersionId.get(versionId) ?? null);
+  const withName = (component: CostComponent) => ({
+    ...component,
+    name: component.quickAmount ? null : nameOf(component.versionId),
+  });
+
+  return {
+    purchase: components.purchase.map(withName),
+    perUnitExtras: components.perUnitExtras.map(withName),
+    perOrderExpenses: components.perOrderExpenses.map((expense) => ({
+      ...expense,
+      name: nameOf(expense.versionId),
+    })),
+    returned: components.returned,
+    totalGross: components.totalGross,
   };
 }
 
@@ -1072,6 +1201,13 @@ export async function getOrderById(
   // statement is stored yet, loadOrderProfitDetail computes them read-only in the
   // request.
   const profit = await loadOrderProfitDetail(orgId, storeId, row);
+  const costComponentsByItemId = await loadOrderCostComponents({
+    organizationId: orgId,
+    storeId,
+    orderId: row.id,
+    orderItemIds: row.items.map((item) => item.id),
+    lineContext: profit.lineContext,
+  });
 
   return {
     id: row.id,
@@ -1159,6 +1295,7 @@ export async function getOrderById(
         settledCommissionGross: values.settledCommissionGross,
         unitCostSnapshotGross: values.unitCostGross,
         unitCostSnapshotVatRate: values.unitCostVatRate,
+        costComponents: costComponentsByItemId?.get(item.id) ?? null,
         barcode: item.barcode,
         // Only an unmatched line (no variant) with a confirmed catalog gap is true;
         // matched lines are always false.

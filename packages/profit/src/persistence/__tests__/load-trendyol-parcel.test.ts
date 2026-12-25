@@ -2164,7 +2164,9 @@ describe('loadTrendyolParcel', () => {
       });
 
       const costA = loaded.estimateInput.costs.find((entry) => entry.orderItemId === parcel.itemA);
-      const cogsVersion = (amountGross: string): CostProfileVersionInput => ({
+      const cogsVersion = (id: string, amountGross: string): CostProfileVersionInput => ({
+        id,
+        quickAmount: false,
         type: CostProfileType.COGS,
         chargeBasis: CostChargeBasis.PER_UNIT,
         effectiveFrom: COST_FIXTURE_EPOCH,
@@ -2179,12 +2181,12 @@ describe('loadTrendyolParcel', () => {
           {
             profileId: versionB.profileId,
             linkQuantity: 1,
-            versions: [cogsVersion(MELONTIK.items.b.costGross)],
+            versions: [cogsVersion(versionB.id, MELONTIK.items.b.costGross)],
           },
           {
             profileId: versionA.profileId,
             linkQuantity: 1,
-            versions: [cogsVersion(MELONTIK.items.a.costGross)],
+            versions: [cogsVersion(versionA.id, MELONTIK.items.a.costGross)],
           },
         ],
       });

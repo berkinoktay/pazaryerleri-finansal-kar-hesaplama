@@ -54,5 +54,8 @@
  *     the profile and version of the line it takes back. Earlier days take back every cost
  *     line. The return on cost is empty when no cost is left on units that were not returned;
  *     an export return takes back no cost, so such an order keeps it.
+ * 18: a cost line also records its version id, its unit amount and whether it was a quick
+ *     amount, and a cost whose amount is zero writes a line of 0.00 (and a per-order one its
+ *     zero shares). No amount, issue or status changes.
  */
-export const PROFIT_ENGINE_VERSION = 17;
+export const PROFIT_ENGINE_VERSION = 18;

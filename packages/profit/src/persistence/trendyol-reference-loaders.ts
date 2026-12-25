@@ -66,6 +66,7 @@ export function decOrNull(value: Prisma.Decimal | null): Decimal | null {
 /** The cost profile version columns the cost loaders read. */
 interface CostProfileVersionRow {
   readonly id: string;
+  readonly name: string | null;
   readonly type: CostProfileType;
   readonly chargeBasis: CostChargeBasis;
   readonly effectiveFrom: Date;
@@ -82,6 +83,8 @@ interface CostProfileVersionRow {
  */
 function toCostVersion(version: CostProfileVersionRow): CostProfileVersionInput {
   return {
+    id: version.id,
+    quickAmount: version.name === null, // only a quick amount's versions have no name
     type: version.type,
     chargeBasis: version.chargeBasis,
     effectiveFrom: version.effectiveFrom,
@@ -92,55 +95,43 @@ function toCostVersion(version: CostProfileVersionRow): CostProfileVersionInput 
   };
 }
 
-/** A cost version input that also carries its row id, so the order snapshot can pin it. */
-export interface IdentifiedCostProfileVersionInput extends CostProfileVersionInput {
-  readonly id: string;
-}
+/** The cost version input under the name the order snapshot uses: it pins a version by its `id`. */
+export type IdentifiedCostProfileVersionInput = CostProfileVersionInput;
 
 /**
- * A linked cost profile with its version history, each version shaped as `V`, the
- * start instant of its link's current quantity period (the cost rule judges the
- * versions and this instant), and the link's quantity: how many pieces of the profile
- * one unit of the variant contains.
+ * A linked cost profile with its version history, the start instant of its link's current
+ * quantity period (the cost rule judges the versions and this instant), and the link's
+ * quantity: how many pieces of the profile one unit of the variant contains.
  */
-interface LoadedCostProfile<V> {
+interface LoadedCostProfile {
   readonly profileId: string;
   readonly attachedAt: Date;
   readonly linkQuantity: number;
-  readonly versions: readonly V[];
+  readonly versions: readonly CostProfileVersionInput[];
 }
 
 /** A linked cost profile with its full version history, link instant and link quantity (the engine's view). */
-export type LinkedItemCostProfileInput = LoadedCostProfile<CostProfileVersionInput>;
+export type LinkedItemCostProfileInput = LoadedCostProfile;
 
-/** A cost profile whose versions carry their row ids (the order snapshot's view). */
-export type IdentifiedItemCostProfileInput = LoadedCostProfile<IdentifiedCostProfileVersionInput>;
-
-/** One cost profile version row -> the cost version input plus its row id. */
-function toIdentifiedCostVersion(
-  version: CostProfileVersionRow,
-): IdentifiedCostProfileVersionInput {
-  return { id: version.id, ...toCostVersion(version) };
-}
+/** The same linked cost profile, as the order snapshot reads it: it pins one version by its `id`. */
+export type IdentifiedItemCostProfileInput = LoadedCostProfile;
 
 // --- Cost profiles -----------------------------------------------------------
 
 /**
  * The cost profiles linked to the given variants, org-filtered (the link and its
  * profile), each with its link's `attachedAt` and quantity and its full version history
- * in (effectiveFrom, version) order, each version mapped by `toVersion`. A profile with
- * no version is dropped: the cost module throws on a versionless profile, so it could
- * never be costed anyway. The result maps only variants that have at least one usable
- * profile.
+ * in (effectiveFrom, version) order. A profile with no version is dropped: the cost module
+ * throws on a versionless profile, so it could never be costed anyway. The result maps
+ * only variants that have at least one usable profile.
  */
-async function loadCostProfiles<V>(
+async function loadCostProfiles(
   tx: Prisma.TransactionClient,
   params: { readonly organizationId: string; readonly variantIds: readonly string[] },
-  toVersion: (version: CostProfileVersionRow) => V,
-): Promise<Map<string, LoadedCostProfile<V>[]>> {
+): Promise<Map<string, LoadedCostProfile[]>> {
   const { organizationId } = params;
   const variantIds = [...new Set(params.variantIds)];
-  const profilesByVariant = new Map<string, LoadedCostProfile<V>[]>();
+  const profilesByVariant = new Map<string, LoadedCostProfile[]>();
   if (variantIds.length === 0) {
     return profilesByVariant;
   }
@@ -159,7 +150,7 @@ async function loadCostProfiles<V>(
   });
 
   for (const link of links) {
-    const versions = link.profile.versions.map(toVersion);
+    const versions = link.profile.versions.map(toCostVersion);
     if (versions.length === 0) {
       continue; // a profile with no versions cannot be costed and would break indexing
     }
@@ -187,19 +178,18 @@ export async function loadCostProfilesByVariant(
   tx: Prisma.TransactionClient,
   params: { readonly organizationId: string; readonly variantIds: readonly string[] },
 ): Promise<Map<string, LinkedItemCostProfileInput[]>> {
-  return loadCostProfiles(tx, params, toCostVersion);
+  return loadCostProfiles(tx, params);
 }
 
 /**
- * The same cost profiles as `loadCostProfilesByVariant` (one query, same filter and
- * order), with each version also carrying its row id. Used by the order profit
- * snapshot to pin the version the cost rule chooses (`chooseOrderCostVersion`).
+ * The same cost profiles as `loadCostProfilesByVariant`, for the order profit snapshot,
+ * which pins the version the cost rule chooses (`chooseOrderCostVersion`) by its row id.
  */
 export async function loadIdentifiedCostProfilesByVariant(
   tx: Prisma.TransactionClient,
   params: { readonly organizationId: string; readonly variantIds: readonly string[] },
 ): Promise<Map<string, IdentifiedItemCostProfileInput[]>> {
-  return loadCostProfiles(tx, params, toIdentifiedCostVersion);
+  return loadCostProfiles(tx, params);
 }
 
 /** A cost profile's identified version history (each version with its own type), without a link. */
@@ -230,7 +220,7 @@ export async function loadIdentifiedCostProfilesById(
     include: { versions: { orderBy: [{ effectiveFrom: 'asc' }, { version: 'asc' }] } },
   });
   for (const profile of profiles) {
-    const versions = profile.versions.map(toIdentifiedCostVersion);
+    const versions = profile.versions.map(toCostVersion);
     if (versions.length === 0) {
       continue; // a profile with no versions cannot be costed and would break indexing
     }

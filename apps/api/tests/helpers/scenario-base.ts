@@ -88,6 +88,8 @@ function cogs(amountGross: Decimal, vatRatePct: Decimal): ItemCostProfileInput[]
       linkQuantity: 1,
       versions: [
         {
+          id: 'cogs-discount-fixture-v1',
+          quickAmount: false,
           type: CostProfileType.COGS,
           chargeBasis: CostChargeBasis.PER_UNIT,
           effectiveFrom: new Date('2026-01-01T00:00:00Z'),

@@ -18,6 +18,7 @@ import {
   perOrderExpenseCutoversFrom,
 } from '../../../__tests__/fixtures/profit-rule-cutovers';
 import { type ParcelSnapshot } from '../../parcel-snapshot';
+import { type ProfitLine } from '../../profit-line';
 import {
   buildSellerCostLines,
   type CostProfileVersionInput,
@@ -27,6 +28,8 @@ import {
 import { type ProfitRuleCutovers } from '../purchase-cost-rule';
 
 interface MakeVersionParams {
+  readonly id?: string;
+  readonly quickAmount?: boolean;
   readonly type?: CostProfileType;
   readonly chargeBasis?: CostChargeBasis;
   readonly effectiveFrom: string;
@@ -38,6 +41,8 @@ interface MakeVersionParams {
 
 function makeVersion(params: MakeVersionParams): CostProfileVersionInput {
   return {
+    id: params.id ?? 'version-1',
+    quickAmount: params.quickAmount ?? false,
     type: params.type ?? CostProfileType.COGS,
     chargeBasis: params.chargeBasis ?? CostChargeBasis.PER_UNIT,
     effectiveFrom: new Date(params.effectiveFrom),
@@ -76,6 +81,11 @@ function build(params: {
   });
 }
 
+/** A line as [type, gross, VAT]. */
+function typeAndAmount(line: ProfitLine): string[] {
+  return [line.type, line.amount.gross.toFixed(2), line.amount.vat.toFixed(2)];
+}
+
 describe('buildSellerCostLines', () => {
   it('builds a cost line from the version valid at the order date', () => {
     const snapshot = makeParcel({ items: [makeItem({ orderItemId: 'a', listGross: '500' })] });
@@ -108,7 +118,10 @@ describe('buildSellerCostLines', () => {
       profileId: 'p1',
       profileType: CostProfileType.COGS,
       chargeBasis: CostChargeBasis.PER_UNIT,
+      versionId: 'version-1',
       versionEffectiveFrom: new Date('2026-10-01T00:00:00Z').toISOString(),
+      unitAmountGross: '233.00',
+      quickAmount: false,
       linkQuantity: '1',
     });
   });
@@ -289,7 +302,7 @@ describe('buildSellerCostLines', () => {
     expect(afterUnarchive.lines[0]?.amount.gross.toFixed(2)).toBe('100.00');
   });
 
-  it('treats a zero-amount profile as costed without a line', () => {
+  it('treats a zero-amount profile as costed and writes its line of 0.00', () => {
     const snapshot = makeParcel({ items: [makeItem({ orderItemId: 'a', listGross: '500' })] });
     const { lines, issues } = build({
       snapshot,
@@ -306,8 +319,8 @@ describe('buildSellerCostLines', () => {
       ],
     });
 
-    expect(lines).toEqual([]);
     expect(issues).toEqual([]);
+    expect(lines.map(typeAndAmount)).toEqual([[ProfitLineType.COST_COGS, '0.00', '0.00']]);
   });
 
   it('skips cancelled items', () => {
@@ -468,7 +481,10 @@ describe('buildSellerCostLines with a link quantity', () => {
       profileId: 'p1',
       profileType: CostProfileType.COGS,
       chargeBasis: CostChargeBasis.PER_UNIT,
+      versionId: 'version-1',
       versionEffectiveFrom: new Date('2026-10-01T00:00:00Z').toISOString(),
+      unitAmountGross: '4.50',
+      quickAmount: false,
       linkQuantity: '10',
     });
   });
@@ -497,9 +513,7 @@ describe('buildSellerCostLines with a link quantity', () => {
     });
 
     expect(issues).toEqual([]);
-    expect(
-      lines.map((line) => [line.type, line.amount.gross.toFixed(2), line.amount.vat.toFixed(2)]),
-    ).toEqual([
+    expect(lines.map(typeAndAmount)).toEqual([
       [ProfitLineType.COST_COGS, '90.00', '15.00'],
       [ProfitLineType.COST_OTHER, '6.00', '1.00'],
     ]);
@@ -511,15 +525,15 @@ describe('buildSellerCostLines with a link quantity', () => {
     );
   });
 
-  it('a zero amount times 10 still writes no line and still counts as costed', () => {
+  it('a zero amount times 10 writes a line of 0.00 and still counts as costed', () => {
     const { lines, issues } = buildWithLinkQuantity({
       amountGross: '0',
       linkQuantity: 10,
       ordered: 2,
     });
 
-    expect(lines).toEqual([]);
     expect(issues).toEqual([]);
+    expect(lines.map(typeAndAmount)).toEqual([[ProfitLineType.COST_COGS, '0.00', '0.00']]);
   });
 });
 
@@ -570,7 +584,7 @@ describe('buildSellerCostLines under the purchase cost rule', () => {
     expect(lines[0]?.amount.gross.toFixed(2)).toBe('12.00');
   });
 
-  it('a zero-amount product cost next to an extra expense is costed: no COST_COGS line, one COST_OTHER line, no issue', () => {
+  it('a zero-amount product cost next to an extra expense is costed: a COST_COGS line and a COST_OTHER line, no issue', () => {
     const { lines, issues } = build({
       snapshot,
       costs: [
@@ -585,7 +599,10 @@ describe('buildSellerCostLines under the purchase cost rule', () => {
     });
 
     expect(issues).toEqual([]);
-    expect(lines.map((line) => line.type)).toEqual([ProfitLineType.COST_OTHER]);
+    expect(lines.map((line) => line.type)).toEqual([
+      ProfitLineType.COST_COGS,
+      ProfitLineType.COST_OTHER,
+    ]);
   });
 
   it('an archived product cost next to an active extra expense raises MISSING_COST', () => {
@@ -613,14 +630,18 @@ describe('buildSellerCostLines under the purchase cost rule', () => {
   });
 
   it("a quick amount's own COGS version counts", () => {
-    // The engine does not know profile scopes: a quick amount reaches it as a
-    // one-version COGS profile like any product cost, so it makes the item costed.
+    // The rule reads the version's role alone: a quick amount is a one-version COGS
+    // profile like any product cost, so it makes the item costed.
     const { lines, issues } = build({
       snapshot,
       costs: [
         makeCost('a', [
           makeProfile('quick-amount', [
-            makeVersion({ effectiveFrom: '2026-10-01T00:00:00Z', amountGross: '45.00' }),
+            makeVersion({
+              effectiveFrom: '2026-10-01T00:00:00Z',
+              amountGross: '45.00',
+              quickAmount: true,
+            }),
           ]),
           extraExpense('extra'),
         ]),
@@ -740,7 +761,10 @@ describe('buildSellerCostLines under the per-order expense rule', () => {
       profileId: 'bag',
       profileType: CostProfileType.OTHER,
       chargeBasis: CostChargeBasis.PER_ORDER,
+      versionId: 'version-1',
       versionEffectiveFrom: new Date(FIRST_VERSION_FROM).toISOString(),
+      unitAmountGross: '4.00',
+      quickAmount: false,
       linkQuantity: '1',
     });
   });
@@ -886,21 +910,38 @@ describe('buildSellerCostLines under the per-order expense rule', () => {
     expect(summaryOf(result)).toEqual([itemLine('a', '20.00', '3.33'), parcelLine('4.00', '0.67')]);
   });
 
-  it('an archived version and a zero amount write no line', () => {
+  it('an archived version writes no line', () => {
     const result = build({
       snapshot: twoItems(),
       costs: [
         makeCost('a', [
           perOrder('archived-bag', '4.00', { archivedAt: FIRST_VERSION_FROM }),
-          perOrder('free-bag', '0'),
+          perUnit('card', '1.00'),
         ]),
+        makeCost('b', [perUnit('card', '1.00')]),
+      ],
+      cutovers: RULE_IN_FORCE,
+    });
+
+    expect(summaryOf(result)).toEqual([
+      itemLine('a', '5.00', '0.83'),
+      itemLine('b', '1.00', '0.17'),
+    ]);
+    expect(result.issues).toEqual([]);
+  });
+
+  it('a zero amount writes one parcel line of 0.00', () => {
+    const result = build({
+      snapshot: twoItems(),
+      costs: [
+        makeCost('a', [perOrder('free-bag', '0')]),
         makeCost('b', [perOrder('free-bag', '0')]),
       ],
       cutovers: RULE_IN_FORCE,
     });
 
-    expect(result.lines).toEqual([]);
-    // The zero amount still makes both items costed under the role-blind rule.
+    expect(summaryOf(result)).toEqual([parcelLine('0.00', '0.00')]);
+    // The zero amount makes both items costed under the role-blind rule.
     expect(result.issues).toEqual([]);
   });
 
@@ -931,5 +972,144 @@ describe('buildSellerCostLines under the per-order expense rule', () => {
       ],
       parcelLine('4.00', '0.67'),
     ]);
+  });
+});
+
+describe('buildSellerCostLines records the components of a cost', () => {
+  // makeParcel's default order date is on the Istanbul business day 2026-10-28.
+  const DAY_START = getBusinessDayRangeOfDate('2026-10-28').start;
+  const RULES_IN_FORCE = perOrderExpenseCutoversFrom(DAY_START, cutoversFrom(DAY_START));
+  const EFFECTIVE_FROM = '2026-10-01T00:00:00Z';
+
+  const version = (params: Partial<MakeVersionParams>): CostProfileVersionInput =>
+    makeVersion({ effectiveFrom: EFFECTIVE_FROM, amountGross: '0', ...params });
+
+  const flag = makeProfile('flag', [version({ id: 'flag-v3', amountGross: '4.50' })], 10);
+  const card = makeProfile('card', [
+    version({ id: 'card-v1', type: CostProfileType.OTHER, amountGross: '1.00' }),
+  ]);
+  const freeKeychain = makeProfile('keychain', [
+    version({ id: 'keychain-v1', type: CostProfileType.OTHER, amountGross: '0' }),
+  ]);
+  const bagOf = (amountGross: string): ItemCostProfileInput =>
+    makeProfile('bag', [
+      version({
+        id: 'bag-v2',
+        type: CostProfileType.OTHER,
+        chargeBasis: CostChargeBasis.PER_ORDER,
+        amountGross,
+      }),
+    ]);
+  const quickAmountOf = (amountGross: string): ItemCostProfileInput =>
+    makeProfile('own-b', [version({ id: 'own-b-v1', quickAmount: true, amountGross })]);
+
+  /** Item a (2 units: flag, card, free keychain, bag) and item b (1 unit: quick amount, card, bag). */
+  function buildOrder(
+    amounts: { readonly bag?: string; readonly quickAmount?: string } = {},
+  ): ReturnType<typeof buildSellerCostLines> {
+    const bag = bagOf(amounts.bag ?? '4.00');
+    return build({
+      snapshot: makeParcel({
+        items: [
+          makeItem({ orderItemId: 'a', listGross: '500', quantity: 2 }),
+          makeItem({ orderItemId: 'b', listGross: '100', quantity: 1 }),
+        ],
+      }),
+      costs: [
+        makeCost('a', [flag, card, freeKeychain, bag]),
+        makeCost('b', [quickAmountOf(amounts.quickAmount ?? '30.00'), card, bag]),
+      ],
+      cutovers: RULES_IN_FORCE,
+    });
+  }
+
+  /** The one line a profile writes for an item, or for the parcel when `orderItemId` is null. */
+  function lineOf(
+    result: ReturnType<typeof buildSellerCostLines>,
+    profileId: string,
+    orderItemId: string | null,
+  ): ProfitLine {
+    const found = result.lines.filter(
+      (line) => line.inputs.profileId === profileId && line.orderItemId === orderItemId,
+    );
+    const line = found[0];
+    if (line === undefined || found.length !== 1) {
+      throw new Error(`expected one line of '${profileId}', got ${String(found.length)}`);
+    }
+    return line;
+  }
+
+  it('a cost line records the version, the unit amount and the link quantity', () => {
+    const line = lineOf(buildOrder(), 'flag', 'a');
+
+    expect(typeAndAmount(line)).toEqual([ProfitLineType.COST_COGS, '90.00', '15.00']);
+    expect(line.inputs).toEqual({
+      profileId: 'flag',
+      profileType: CostProfileType.COGS,
+      chargeBasis: CostChargeBasis.PER_UNIT,
+      versionId: 'flag-v3',
+      versionEffectiveFrom: new Date(EFFECTIVE_FROM).toISOString(),
+      unitAmountGross: '4.50',
+      quickAmount: false,
+      linkQuantity: '10',
+    });
+  });
+
+  it('a zero amount writes a line of 0.00 with its inputs', () => {
+    const line = lineOf(buildOrder(), 'keychain', 'a');
+
+    expect(typeAndAmount(line)).toEqual([ProfitLineType.COST_OTHER, '0.00', '0.00']);
+    expect(line.vatRatePct?.toFixed()).toBe('20');
+    expect(line.inputs).toEqual({
+      profileId: 'keychain',
+      profileType: CostProfileType.OTHER,
+      chargeBasis: CostChargeBasis.PER_UNIT,
+      versionId: 'keychain-v1',
+      versionEffectiveFrom: new Date(EFFECTIVE_FROM).toISOString(),
+      unitAmountGross: '0.00',
+      quickAmount: false,
+      linkQuantity: '1',
+    });
+  });
+
+  it('a quick amount says so', () => {
+    const line = lineOf(buildOrder(), 'own-b', 'b');
+
+    expect(typeAndAmount(line)).toEqual([ProfitLineType.COST_COGS, '30.00', '5.00']);
+    expect(line.inputs).toMatchObject({
+      versionId: 'own-b-v1',
+      unitAmountGross: '30.00',
+      quickAmount: true,
+    });
+  });
+
+  it('a zero quick amount is costed and writes its line', () => {
+    const result = buildOrder({ quickAmount: '0' });
+    const line = lineOf(result, 'own-b', 'b');
+
+    expect(result.issues).toEqual([]);
+    expect(typeAndAmount(line)).toEqual([ProfitLineType.COST_COGS, '0.00', '0.00']);
+    expect(line.inputs).toMatchObject({ unitAmountGross: '0.00', quickAmount: true });
+  });
+
+  it('the parcel line records the order amount', () => {
+    const line = lineOf(buildOrder(), 'bag', null);
+
+    expect(typeAndAmount(line)).toEqual([ProfitLineType.SELLER_ORDER_EXPENSE, '4.00', '0.67']);
+    expect(line.inputs).toMatchObject({
+      chargeBasis: CostChargeBasis.PER_ORDER,
+      versionId: 'bag-v2',
+      unitAmountGross: '4.00',
+      quickAmount: false,
+      linkQuantity: '1',
+    });
+  });
+
+  it('a zero per-order expense writes its parcel line', () => {
+    const line = lineOf(buildOrder({ bag: '0' }), 'bag', null);
+
+    expect(typeAndAmount(line)).toEqual([ProfitLineType.SELLER_ORDER_EXPENSE, '0.00', '0.00']);
+    expect(line.level).toBe(ProfitLineLevel.PARCEL);
+    expect(line.inputs).toMatchObject({ versionId: 'bag-v2', unitAmountGross: '0.00' });
   });
 });

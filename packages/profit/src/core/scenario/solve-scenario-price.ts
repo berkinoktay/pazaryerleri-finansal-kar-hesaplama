@@ -39,7 +39,8 @@ export const SCENARIO_SAMPLE_SPAN = new Decimal('1000.00');
 /**
  * The most one profit line can move the net profit through rounding: its gross and
  * its VAT each round by at most half a kurus, so one kurus in total. A segment's
- * noise bound is this times the line count, and it sizes the scan window below.
+ * noise bound is this times the count of lines with an amount, and it sizes the scan
+ * window below.
  */
 export const SCENARIO_LINE_ROUNDING_BOUND = new Decimal('0.01');
 
@@ -214,10 +215,14 @@ function spanOf(segment: Segment): Decimal {
   return segment.end === null ? SCENARIO_SAMPLE_SPAN : segment.end.sub(segment.start);
 }
 
-/** The rounding noise on net profit for a segment: one kurus per line, at its busiest sample. */
+/** How many lines of a sample carry an amount: a cost of 0.00 is exact, so it rounds nothing. */
+function roundedLineCount(sample: ComputableSample): number {
+  return sample.statement.selectedLines.filter((line) => !line.amount.gross.isZero()).length;
+}
+
+/** The rounding noise on net profit for a segment: one kurus per rounded line, at its busiest sample. */
 function segmentNoiseBound(a: ComputableSample, b: ComputableSample): Decimal {
-  const maxLines = Math.max(a.statement.selectedLines.length, b.statement.selectedLines.length);
-  return SCENARIO_LINE_ROUNDING_BOUND.mul(maxLines);
+  return SCENARIO_LINE_ROUNDING_BOUND.mul(Math.max(roundedLineCount(a), roundedLineCount(b)));
 }
 
 /**

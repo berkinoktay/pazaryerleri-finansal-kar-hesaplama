@@ -1027,19 +1027,21 @@ export async function sellFiveUnitsOfItemA(parcel: MelontikParcel): Promise<void
 }
 
 /**
- * Attaches one extra expense of 4.00 (VAT 20) to both products of the parcel, charged by
- * `chargeBasis`, and returns its profile id. It is in force at any order date.
+ * Attaches one extra expense (4.00 unless `amountGross` says otherwise, VAT 20) to both
+ * products of the parcel, charged by `chargeBasis`, and returns its profile id. It is in
+ * force at any order date.
  */
 export async function attachSharedExtraExpense(
   parcel: MelontikParcel,
   chargeBasis: CostChargeBasis,
+  amountGross = '4.00',
 ): Promise<string> {
   const { organizationId, storeId } = parcel;
   const profileId = await attachCostProfile({
     organizationId,
     storeId,
     productVariantId: parcel.variantA,
-    amountGross: '4.00',
+    amountGross,
     vatRate: '20',
     type: CostProfileType.OTHER,
     chargeBasis,

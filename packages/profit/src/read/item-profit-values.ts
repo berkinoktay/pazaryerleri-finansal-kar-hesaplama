@@ -89,11 +89,17 @@ function hasAcceptedReturn(lines: readonly ProfitLine[]): boolean {
   return lines.some((line) => line.type === ProfitLineType.SALE_RETURN);
 }
 
-/** The item's product-cost expense lines (COST_* without COST_RETURN), by catalog spec. */
+/**
+ * The item's product-cost expense lines (COST_* without COST_RETURN) that carry an amount, by
+ * catalog spec. A line of 0.00 adds nothing to the unit cost, so its VAT rate must not decide
+ * the shared rate either.
+ */
 function costExpenseLines(lines: readonly ProfitLine[]): ProfitLine[] {
   return lines.filter((line) => {
     const spec = getLineSpec(line.type);
-    return spec.group === 'PRODUCT_COST' && spec.direction === 'EXPENSE';
+    return (
+      spec.group === 'PRODUCT_COST' && spec.direction === 'EXPENSE' && !line.amount.gross.isZero()
+    );
   });
 }
 
@@ -113,7 +119,7 @@ function hasIssueForItem(
 }
 
 /** True when a blocking MISSING_COST issue covers this item. */
-function hasMissingCost(issues: readonly ProfitIssue[], orderItemId: string): boolean {
+export function hasMissingCost(issues: readonly ProfitIssue[], orderItemId: string): boolean {
   return hasIssueForItem(issues, ProfitIssueCode.MISSING_COST, orderItemId);
 }
 
@@ -123,9 +129,9 @@ function hasMissingCommissionRate(issues: readonly ProfitIssue[], orderItemId: s
 }
 
 /**
- * Unit cost: null when a MISSING_COST issue covers the item; "0.00" when the item has no
- * cost line; otherwise the item's cost lines summed and divided by the quantity (two
- * decimals, half-up). A non-positive quantity yields null -- there is no unit to divide
+ * Unit cost: null when a MISSING_COST issue covers the item; "0.00" when no cost line of the
+ * item carries an amount; otherwise the item's cost lines summed and divided by the quantity
+ * (two decimals, half-up). A non-positive quantity yields null -- there is no unit to divide
  * into.
  */
 function unitCostGrossOf(
@@ -148,7 +154,7 @@ function unitCostGrossOf(
   return roundMoney(total.div(quantity)).toFixed(2);
 }
 
-/** The VAT rate shared by every cost line as a string; null when none or they differ. */
+/** The VAT rate shared by every cost line with an amount, as a string; null when none or they differ. */
 function sharedCostVatRate(lines: readonly ProfitLine[]): string | null {
   const costLines = costExpenseLines(lines);
   let shared: string | null = null;

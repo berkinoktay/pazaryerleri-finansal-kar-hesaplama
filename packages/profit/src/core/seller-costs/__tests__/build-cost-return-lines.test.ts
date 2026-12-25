@@ -197,11 +197,11 @@ describe('buildCostReturnLines and the extra expenses of the returned units', ()
     });
   });
 
-  it('a zero purchase cost writes no line and its extra expense still counts as kept', () => {
-    // A zero amount writes no cost line, so the extra expense is the only line of the item.
+  it('a zero purchase cost writes no return line and its extra expense still counts as kept', () => {
+    const freePurchase = costLine(ProfitLineType.COST_COGS, '0.00', '0.00');
     const card = costLine(ProfitLineType.COST_OTHER, '1.00', '0.17');
 
-    expect(returnOf([card], { ratio: ['a', '1'], purchaseCostOnly: true })).toEqual({
+    expect(returnOf([freePurchase, card], { ratio: ['a', '1'], purchaseCostOnly: true })).toEqual({
       lines: [],
       keptGross: '1.00',
     });

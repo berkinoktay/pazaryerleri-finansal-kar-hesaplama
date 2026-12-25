@@ -466,6 +466,157 @@ const OrderItemVariantSchema = z
   })
   .openapi('OrderItemVariant');
 
+const costComponentNameField = z
+  .string()
+  .nullable()
+  .openapi({
+    description:
+      'The name the cost profile had in the version that priced the order; a rename after the ' +
+      "order's business day does not change it. Null for a quick amount, which has no name, and " +
+      'when the version is unknown.',
+    example: 'Hediye paketi',
+  });
+
+const costComponentVersionIdField = z
+  .string()
+  .uuid()
+  .nullable()
+  .openapi({
+    description:
+      'The cost profile version that priced the component; null when the profit line does not ' +
+      'record one.',
+  });
+
+const costComponentVatRateField = z.string().nullable().openapi({
+  description: 'VAT rate % of the component (decimal string); null when the line has none.',
+  example: '20',
+});
+
+const OrderItemCostComponentSchema = z
+  .object({
+    name: costComponentNameField,
+    versionId: costComponentVersionIdField,
+    quickAmount: z.boolean().openapi({
+      description:
+        'True for a purchase amount typed on the product instead of a named cost profile. It ' +
+        'stays true on an earlier order after the amount is turned into a profile.',
+      example: false,
+    }),
+    unitAmountGross: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          'The amount of one piece incl. VAT (decimal string); null when the profit line does not ' +
+          'record it.',
+        example: '4.50',
+      }),
+    linkQuantity: z.number().int().positive().nullable().openapi({
+      description:
+        'How many pieces one ordered unit contains; null when the profit line does not record it.',
+      example: 10,
+    }),
+    vatRatePct: costComponentVatRateField,
+    totalGross: z.string().openapi({
+      description:
+        "The cost of the item's whole ordered quantity incl. VAT (decimal string), before any " +
+        "return; '0.00' for a cost whose amount is zero.",
+      example: '90.00',
+    }),
+    returnedGross: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "What a return took back from this component incl. VAT (decimal string); '0.00' when " +
+          'nothing, null when the return is known only for the whole item (see returned).',
+        example: '45.00',
+      }),
+  })
+  .openapi('OrderItemCostComponent');
+
+const OrderItemPerOrderCostComponentSchema = z
+  .object({
+    name: costComponentNameField,
+    versionId: costComponentVersionIdField,
+    orderAmountGross: z.string().openapi({
+      description: 'The expense of the whole order incl. VAT (decimal string).',
+      example: '4.00',
+    }),
+    vatRatePct: costComponentVatRateField,
+    shareGross: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "This item's share of the expense incl. VAT (decimal string), as it was stored; null " +
+          'when the share is unknown.',
+        example: '2.00',
+      }),
+    sharedByItemCount: z.number().int().positive().nullable().openapi({
+      description:
+        'How many items of the order the expense is shared over; null when the shares are unknown.',
+      example: 2,
+    }),
+  })
+  .openapi('OrderItemPerOrderCostComponent');
+
+const OrderItemCostComponentsSchema = z
+  .object({
+    purchase: z.array(OrderItemCostComponentSchema).openapi({
+      description:
+        'The purchase costs of the item; empty when it has none or none was charged (e.g. a ' +
+        'cancelled order).',
+    }),
+    perUnitExtras: z.array(OrderItemCostComponentSchema).openapi({
+      description: 'The extra expenses charged for every unit sold.',
+    }),
+    perOrderExpenses: z.array(OrderItemPerOrderCostComponentSchema).openapi({
+      description:
+        "The extra expenses charged once for the whole order, each with this item's share. An " +
+        'order from before an expense could be charged per order lists it under perUnitExtras, ' +
+        'as it was charged.',
+    }),
+    returned: z
+      .object({
+        gross: z.string().openapi({
+          description:
+            'The cost an accepted return took back from the item incl. VAT (decimal string).',
+          example: '45.00',
+        }),
+        purchaseCostOnly: z.boolean().openapi({
+          description:
+            'True when the return took back only the purchase cost; false when it took back ' +
+            'every per-unit cost, or nothing.',
+          example: true,
+        }),
+        quantity: z.number().int().positive().nullable().openapi({
+          description: 'The returned units; null when they are unknown.',
+          example: 1,
+        }),
+      })
+      .nullable()
+      .openapi({
+        description:
+          'What an accepted return took back; null when the item has no accepted return, or when ' +
+          'what it took back is unknown because the purchase cost is missing.',
+      }),
+    totalGross: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "What the item adds to the order's cost incl. VAT (decimal string): its components and " +
+          "shares less what a return took back. When no item's is null they add up to " +
+          'profitBreakdown.costGross. Null when the purchase cost of the item is missing or a ' +
+          'share is unknown.',
+        example: '49.00',
+      }),
+  })
+  .openapi('OrderItemCostComponents');
+
+export type OrderItemCostComponents = z.infer<typeof OrderItemCostComponentsSchema>;
+
 const OrderItemDetailSchema = z
   .object({
     id: z.string().uuid(),
@@ -543,8 +694,8 @@ const OrderItemDetailSchema = z
       .openapi({
         description:
           "Unit cost incl. VAT (decimal string) from the order's best-known profit lines; '0.00' " +
-          'when no cost line exists; null when the quantity is not positive, a MISSING_COST issue ' +
-          'covers the item, or the profit cannot be computed.',
+          'when no cost line carries an amount; null when the quantity is not positive, a ' +
+          'MISSING_COST issue covers the item, or the profit cannot be computed.',
       }),
     unitCostSnapshotVatRate: z
       .string()
@@ -552,9 +703,15 @@ const OrderItemDetailSchema = z
       .openapi({
         description:
           "Unit cost VAT rate % (decimal string) from the order's best-known profit lines; null when " +
-          'no cost line exists, when the cost lines carry different VAT rates, or when the profit ' +
-          'cannot be computed.',
+          'no cost line carries an amount, when those lines carry different VAT rates, or when ' +
+          'the profit cannot be computed.',
       }),
+    costComponents: OrderItemCostComponentsSchema.nullable().openapi({
+      description:
+        'Every cost of the item by component, as the order was priced. Null when the profit part ' +
+        'is empty or the components cannot be read; the other figures of the item do not depend ' +
+        'on it.',
+    }),
     barcode: z.string().nullable().openapi({
       description:
         'Vendor barcode on the order line — the only product trace while productVariantId is null (unmatched line).',

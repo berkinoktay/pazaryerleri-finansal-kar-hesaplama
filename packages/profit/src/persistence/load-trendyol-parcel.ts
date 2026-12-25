@@ -18,7 +18,6 @@ import { compareText } from '../core/compare-text';
 import { type AcceptedReturn, type ParcelItemSnapshot } from '../core/parcel-snapshot';
 import { type ProfitIssue } from '../core/profit-issue';
 import {
-  type CostProfileVersionInput,
   type ItemCostInput,
   type ItemCostProfileInput,
 } from '../core/seller-costs/build-seller-cost-lines';
@@ -649,28 +648,12 @@ function uncapturedItemCosts(params: {
       if (version === null) continue;
       // The same linked profile (id, link instant, link quantity), priced by the chosen
       // version only: its type, charge basis, amount and VAT all come from that version.
-      profiles.push({ ...profile, versions: [engineCostVersion(version)] });
+      profiles.push({ ...profile, versions: [version] });
     }
     if (profiles.length === 0) continue;
     costs.push({ orderItemId: item.id, profiles });
   }
   return costs;
-}
-
-/**
- * A cost version as the engine reads it, without the row id the day-end loader
- * carries: the same shape the other cost loaders hand to the engine.
- */
-function engineCostVersion(version: CostProfileVersionInput): CostProfileVersionInput {
-  return {
-    type: version.type,
-    chargeBasis: version.chargeBasis,
-    effectiveFrom: version.effectiveFrom,
-    versionNumber: version.versionNumber,
-    amountGross: version.amountGross,
-    vatRatePct: version.vatRatePct,
-    archivedAt: version.archivedAt,
-  };
 }
 
 /**

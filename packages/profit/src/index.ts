@@ -324,6 +324,16 @@ export {
   type StoredStatementTotalsRow,
 } from './read/statement-breakdown';
 export { itemProfitValues, type ItemProfitValues } from './read/item-profit-values';
+// What each item of an order cost, component by component, and the stored shares it reads
+export {
+  itemCostComponents,
+  type CostComponent,
+  type ItemCostComponents,
+  type PerOrderCostComponent,
+  type PerOrderExpenseShare,
+  type ReturnedCost,
+} from './read/item-cost-components';
+export { loadOrderPerOrderShares, perOrderSharesOf } from './read/load-order-per-order-shares';
 export { visibleProfitIssues } from './read/visible-profit-issues';
 
 // Profit recompute queue (rebuild, phase 3B) -- docs/plans/2026-10-30-profit-engine-faz-3b-plan.md

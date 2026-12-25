@@ -34,11 +34,12 @@ function eightLines(): readonly ProfitLine[] {
  * A toy whose net profit has a tiny slope (so the solve window is very wide) and a
  * downward step at 10006.00 TL. The closed form, fit from the low samples, lands a
  * few lira below the true solution, so the centered scan misses it -- exactly the
- * case the upper-point fallback must rescue. Statements carry 8 lines (noise bound
- * 0.08) and have no VAT, so no net VAT kink interferes.
+ * case the upper-point fallback must rescue. Statements carry 8 lines by default (noise
+ * bound 0.08) and have no VAT, so no net VAT kink interferes.
  */
-function steppedTinySlopeEvaluate(): (unitPrice: Decimal) => ProfitStatement {
-  const lines = eightLines();
+function steppedTinySlopeEvaluate(
+  lines: readonly ProfitLine[] = eightLines(),
+): (unitPrice: Decimal) => ProfitStatement {
   return (unitPrice: Decimal): ProfitStatement => {
     const base = unitPrice.mul('0.001').sub('10');
     const netProfit = unitPrice.lte(D('10006.00')) ? base.sub('0.05') : base;
@@ -285,11 +286,12 @@ describe('solveScenarioPrice', () => {
   });
 
   it('reports NO_COST for a markup target over a per-order expense alone', () => {
-    // A purchase cost of 0.00 writes no line, so the per-order expense is the whole cost.
+    // The purchase cost is 0.00, so the per-order expense is the whole cost.
     const evaluate = (unitPrice: Decimal): ProfitStatement =>
       computeProfitStatement({
         lines: [
           makeLine({ type: ProfitLineType.SALE, gross: unitPrice.toFixed(2) }),
+          makeLine({ type: ProfitLineType.COST_COGS, gross: '0.00' }),
           makeLine({ type: ProfitLineType.SELLER_ORDER_EXPENSE, gross: '4.00' }),
         ],
         view: 'ESTIMATE',
@@ -353,6 +355,25 @@ describe('solveScenarioPrice', () => {
     const ok = expectOk(result);
     expect(ok.statement.netProfit?.gte(ZERO)).toBe(true);
     expect(ok.unitPrice.gt(D('10006.00'))).toBe(true);
+  });
+
+  it('a zero-amount line does not move the solved price', () => {
+    const solveWith = (lines: readonly ProfitLine[]): string =>
+      expectOk(
+        solveScenarioPrice({
+          evaluate: steppedTinySlopeEvaluate(lines),
+          breakpoints: [],
+          target: PROFIT('0'),
+          minUnitPrice: MIN,
+          maxUnitPrice: null,
+        }),
+      ).unitPrice.toFixed(2);
+    const charged = makeLine({ type: ProfitLineType.COST_OTHER, gross: '1.00' });
+    const free = makeLine({ type: ProfitLineType.COST_OTHER, gross: '0.00' });
+
+    // Positive control: a ninth line with an amount does widen the scan and moves the price.
+    expect(solveWith([...eightLines(), charged])).not.toBe(solveWith(eightLines()));
+    expect(solveWith([...eightLines(), free])).toBe(solveWith(eightLines()));
   });
 
   it('splits at the net VAT zero crossing when the store clamps negative net VAT', () => {

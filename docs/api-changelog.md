@@ -13,6 +13,18 @@ section "Versioning" for details.
 
 ### Added
 
+- **Cost components of an order item (additive)**
+  (`GET /v1/organizations/{orgId}/stores/{storeId}/orders/{orderId}`). Each item gains
+  `costComponents`, every cost the item was priced with: `purchase` and `perUnitExtras`
+  (`OrderItemCostComponent`: name, version id, quick-amount flag, unit amount, link quantity, VAT
+  rate, total and what a return took back), `perOrderExpenses` (`OrderItemPerOrderCostComponent`: the
+  amount of the whole order, this item's stored share and the number of items it is shared over),
+  `returned` and `totalGross`. A cost whose amount is zero is listed. The names are the ones the
+  profiles had when the order was priced; a quick amount has none. When no item's `totalGross` is
+  null, they add up to `profitBreakdown.costGross`; it is null when the purchase cost of the item is
+  missing or a share is unknown. `costComponents` is null when the profit part is empty or the
+  components cannot be read; the other figures of the item do not depend on it. No existing field
+  changes.
 - **Charge basis of an extra expense (additive)** (`POST /v1/organizations/{orgId}/cost-profiles`,
   `PATCH …/cost-profiles/{id}` and every cost profile response). `chargeBasis` says how the amount is charged: `PER_UNIT`, for every
   unit sold, or `PER_ORDER`, once per shipment package whatever the number of products and units, split
