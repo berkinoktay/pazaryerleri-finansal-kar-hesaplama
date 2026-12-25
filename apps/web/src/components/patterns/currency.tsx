@@ -36,7 +36,8 @@ export function Currency({
   const decimal = value instanceof Decimal ? value : new Decimal(value);
   const isZero = decimal.isZero();
   const classes = cn(
-    'tabular-nums',
+    // A line may break after a leading minus, and the sign alone reads like an em dash.
+    'whitespace-nowrap tabular-nums',
     emphasis && 'font-semibold',
     dimWhenZero && isZero && 'text-muted-foreground',
     className,
