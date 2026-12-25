@@ -22,6 +22,8 @@ import {
   type ProfitGroupKey,
 } from '@/lib/build-profit-allocation';
 
+import { type OrderItemDetail } from '../api/get-order.api';
+
 type ProfitBreakdownData = NonNullable<components['schemas']['ProfitBreakdown']>;
 type PromotionDisplay = NonNullable<
   NonNullable<components['schemas']['OrderDetail']>['promotionDisplays']
@@ -29,6 +31,11 @@ type PromotionDisplay = NonNullable<
 
 export interface OrderProfitSummaryProps {
   breakdown: ProfitBreakdownData | null;
+  /**
+   * The products of the order. When the cost of every one is known they are the lines of
+   * the cost group; otherwise the group stays a single row.
+   */
+  items?: OrderItemDetail[];
   promotionDisplays?: PromotionDisplay[] | null;
   isExportSale?: boolean;
   /**
@@ -50,13 +57,16 @@ export interface OrderProfitSummaryProps {
  */
 export function OrderProfitSummary({
   breakdown,
+  items,
   promotionDisplays,
   isExportSale = false,
   hideUnavailableText = false,
 }: OrderProfitSummaryProps): React.ReactElement {
   const t = useTranslations('profitBreakdown');
+  const tItems = useTranslations('orderDetail.items');
   const formatter = useFormatter();
   const promotions = promotionDisplays ?? [];
+  const costLines = costLinesOf(items ?? []);
 
   const pct = (percent: number): string => formatter.number(percent / 100, 'percentInt');
   const segmentOf = (
@@ -147,12 +157,36 @@ export function OrderProfitSummary({
               ) : null}
 
               <div className="mt-md flex flex-col">
-                {/* Ürün maliyeti — yaprak (ürün kırılımı Ürünler bölümünde) */}
-                <AllocationGroupHeader
-                  segment={segmentOf(allocation.segments, 'cost')}
-                  name={t('groups.cost')}
-                  pct={pct}
-                />
+                {/* Product cost: one line per product; the components of each are in the
+                    products section. A leaf when the products cannot account for it. */}
+                {costLines === null ? (
+                  <AllocationGroupHeader
+                    segment={segmentOf(allocation.segments, 'cost')}
+                    name={t('groups.costWithExpenses')}
+                    pct={pct}
+                  />
+                ) : (
+                  <AllocationGroupCollapsible
+                    segment={segmentOf(allocation.segments, 'cost')}
+                    name={t('groups.costWithExpenses')}
+                    pct={pct}
+                  >
+                    {costLines.map((line) => (
+                      <AllocationLine
+                        key={line.id}
+                        label={line.productName ?? tItems('unknownVariant')}
+                        detail={
+                          line.barcode !== null
+                            ? `${tItems('barcode')}: ${line.barcode}`
+                            : undefined
+                        }
+                        wrap
+                      >
+                        <SignedAmount value={line.totalGross} positive={false} />
+                      </AllocationLine>
+                    ))}
+                  </AllocationGroupCollapsible>
+                )}
                 {/* Pazaryeri kesintileri — açılır */}
                 <AllocationGroupCollapsible
                   segment={segmentOf(allocation.segments, 'marketplace')}
@@ -218,7 +252,7 @@ export function OrderProfitSummary({
                     <AllocationLine label={t('saleVat')} muted>
                       <SignedAmount value={breakdown.saleVat} positive />
                     </AllocationLine>
-                    <AllocationLine label={t('costVat')} muted>
+                    <AllocationLine label={t('costWithExpensesVat')} muted>
                       <SignedAmount value={breakdown.costVat} positive={false} />
                     </AllocationLine>
                     <AllocationLine label={t('commissionVat')} muted>
@@ -264,4 +298,40 @@ export function OrderProfitSummary({
       </CardContent>
     </Card>
   );
+}
+
+interface ProductCostLine {
+  id: string;
+  /** Null for a line without a matched product variant. */
+  productName: string | null;
+  /**
+   * Set when another line reads the same, since the variants of a product share its name.
+   * Null otherwise, and when the barcode is not known.
+   */
+  barcode: string | null;
+  totalGross: string;
+}
+
+/**
+ * The products with what each adds to the order's cost, or null when there is none or the
+ * cost of one is unknown: the lines would then not add up to the group.
+ */
+function costLinesOf(items: OrderItemDetail[]): ProductCostLine[] | null {
+  if (items.length === 0) return null;
+
+  const names = items.map((item) => item.variant?.productName ?? null);
+  const lines: ProductCostLine[] = [];
+  for (const item of items) {
+    const totalGross = item.costComponents?.totalGross ?? null;
+    if (totalGross === null) return null;
+    const productName = item.variant?.productName ?? null;
+    const isNameShared = names.filter((name) => name === productName).length > 1;
+    lines.push({
+      id: item.id,
+      productName,
+      barcode: isNameShared ? (item.variant?.barcode ?? item.barcode) : null,
+      totalGross,
+    });
+  }
+  return lines;
 }

@@ -12,6 +12,8 @@ import { EM_DASH, formatPercentDisplay } from '@/lib/format-percent';
 
 import { type OrderItemDetail } from '../api/get-order.api';
 
+import { MissingCostLabel, OrderItemCostBreakdown } from './order-item-cost-breakdown';
+
 export interface OrderItemsListProps {
   items: OrderItemDetail[];
   /**
@@ -22,9 +24,10 @@ export interface OrderItemsListProps {
 }
 
 /**
- * Siparişteki ürünler — resimleriyle zengin kartlar. Her satır: ürün görseli
- * (tıkla→tam ekran), ad + sağda satır satışı, barkod, ve hizalı 3-sütun meta
- * (adet · birim maliyet · komisyon). Per-item kâr YOK (kâr sipariş düzeyinde).
+ * The products of the order as cards. Each one: the product image (a click opens it full
+ * screen), the name with the line sale on the right, the barcode, the meta grid (quantity,
+ * unit cost, commission rate and amount) and, at the card's full width, the breakdown of
+ * its cost. No profit per product: profit belongs to the order.
  */
 export function OrderItemsList({
   items,
@@ -56,72 +59,79 @@ export function OrderItemsList({
               return (
                 <li
                   key={item.id}
-                  className="border-border gap-md p-md hover:bg-row-hover flex items-start rounded-md border transition-colors"
+                  className="border-border gap-sm p-md flex flex-col rounded-md border"
                 >
-                  <ProductImageCell
-                    url={item.variant?.productImageUrl ?? null}
-                    alt={item.variant?.productName ?? t('unknownVariant')}
-                    size="lg"
-                  />
-                  <div className="gap-2xs flex min-w-0 flex-1 flex-col">
-                    {/* min-w-0 + break-words: the name takes the room the price leaves and
-                        breaks an over-long word, so it never pushes the card wider than a
-                        phone-width sheet; the price stays on the right. */}
-                    <div className="gap-sm flex items-start justify-between">
-                      <span className="min-w-0 flex-1 text-sm font-medium break-words">
-                        {item.variant?.productName ?? t('unknownVariant')}
-                      </span>
-                      <Currency
-                        className="shrink-0 text-base font-semibold"
-                        value={item.lineSaleGross}
-                      />
-                    </div>
-                    {item.variant === null ? (
-                      <UnmatchedVariantBadge className="w-fit" vendorMissing={item.vendorMissing} />
-                    ) : null}
-                    {displayBarcode !== null ? (
-                      <span className="text-2xs gap-x-xs flex flex-wrap items-baseline">
-                        <span className="text-muted-foreground">{t('barcode')}</span>
-                        <span className="text-foreground break-all tabular-nums">
-                          {displayBarcode}
+                  <div className="gap-md flex items-start">
+                    <ProductImageCell
+                      url={item.variant?.productImageUrl ?? null}
+                      alt={item.variant?.productName ?? t('unknownVariant')}
+                      size="lg"
+                    />
+                    <div className="gap-2xs flex min-w-0 flex-1 flex-col">
+                      {/* min-w-0 + break-words: the name takes the room the price leaves and
+                          breaks an over-long word, so it never pushes the card wider than a
+                          phone-width sheet; the price stays on the right. */}
+                      <div className="gap-sm flex items-start justify-between">
+                        <span className="min-w-0 flex-1 text-sm font-medium break-words">
+                          {item.variant?.productName ?? t('unknownVariant')}
                         </span>
-                      </span>
-                    ) : null}
-                    <div className="border-border-muted gap-x-md gap-y-sm mt-xs pt-sm grid grid-cols-2 border-t">
-                      <MetaCol
-                        label={t('meta.quantity')}
-                        value={formatter.number(item.quantity, 'integer')}
-                      />
-                      <MetaCol
-                        label={t('meta.cost')}
-                        value={
-                          item.unitCostSnapshotGross !== null ? (
-                            <Currency value={item.unitCostSnapshotGross} />
-                          ) : profitExcluded ? (
-                            <span className="text-muted-foreground">{t('costFrozen')}</span>
-                          ) : (
-                            <span className="text-warning">{t('costMissing')}</span>
-                          )
-                        }
-                      />
-                      <MetaCol
-                        label={t('meta.commissionRate')}
-                        value={formatPercentDisplay(item.commissionRate)}
-                      />
-                      <MetaCol
-                        label={t('meta.commissionAmount')}
-                        value={
-                          // Null = the order's profit part is empty or the item's commission
-                          // rate could not be resolved (not a zero commission).
-                          item.commissionGross !== null ? (
-                            <Currency value={item.commissionGross} />
-                          ) : (
-                            EM_DASH
-                          )
-                        }
-                      />
+                        <Currency
+                          className="shrink-0 text-base font-semibold"
+                          value={item.lineSaleGross}
+                        />
+                      </div>
+                      {item.variant === null ? (
+                        <UnmatchedVariantBadge
+                          className="w-fit"
+                          vendorMissing={item.vendorMissing}
+                        />
+                      ) : null}
+                      {displayBarcode !== null ? (
+                        <span className="text-2xs gap-x-xs flex flex-wrap items-baseline">
+                          <span className="text-muted-foreground">{t('barcode')}</span>
+                          <span className="text-foreground break-all tabular-nums">
+                            {displayBarcode}
+                          </span>
+                        </span>
+                      ) : null}
+                      <div className="border-border-muted gap-x-md gap-y-sm mt-xs pt-sm grid grid-cols-2 border-t">
+                        <MetaCol
+                          label={t('meta.quantity')}
+                          value={formatter.number(item.quantity, 'integer')}
+                        />
+                        <MetaCol
+                          label={t('meta.cost')}
+                          value={
+                            item.unitCostSnapshotGross !== null ? (
+                              <Currency value={item.unitCostSnapshotGross} />
+                            ) : item.costComponents === null && !profitExcluded ? (
+                              // The cost could not be read; that does not make it missing.
+                              EM_DASH
+                            ) : (
+                              <MissingCostLabel profitExcluded={profitExcluded} />
+                            )
+                          }
+                        />
+                        <MetaCol
+                          label={t('meta.commissionRate')}
+                          value={formatPercentDisplay(item.commissionRate)}
+                        />
+                        <MetaCol
+                          label={t('meta.commissionAmount')}
+                          value={
+                            // Null = the order's profit part is empty or the item's commission
+                            // rate could not be resolved (not a zero commission).
+                            item.commissionGross !== null ? (
+                              <Currency value={item.commissionGross} />
+                            ) : (
+                              EM_DASH
+                            )
+                          }
+                        />
+                      </div>
                     </div>
                   </div>
+                  <OrderItemCostBreakdown item={item} profitExcluded={profitExcluded} />
                 </li>
               );
             })}
